@@ -61,14 +61,18 @@ export async function lockedGate(c,intent){
     !['actorId','appId','installationId'].every(k=>decimal(writer[k])&&writer[k]===rules[k])||
     (intent.writer&&!same(intent.writer,writer)))return null;
   if(!(await c.query('SELECT clock_timestamp()<LEAST($1::timestamptz,$2::timestamptz) AS live',[policy.expires_at,t.expiresAt])).rows[0].live)return null;
+  // Bind the two provider reads to the local inputs they were evaluated
+  // against, including fields (such as reviewer_provider) outside MergeTuple.
+  const authorityDigest=digest({approval:a,policy:{...policy,expires_at:policy.expires_at.toISOString()},review});
+  if(intent.authorityDigest&&intent.authorityDigest!==authorityDigest)return null;
   return {target:t,approvalActive:true,approverKind:'human',authorized:true,pause:false,mode:'manual_exact_head',approverId,workerPrincipalId,
-    policyVersion:policy.version,review,requiredChecks,rules,stamp};
+    policyVersion:policy.version,review,requiredChecks,writer,immutableBaseRequired:rules.immutableBaseRequired,authorityDigest,stamp};
 }
 
 export function workerHooks(pool){
   return {
-    authorizeLocked:async(c,r)=>!!await lockedGate(c,r),
-    settleLocked:async(c,r)=>!!await lockedGate(c,r),
+    authorizeLocked:async(c,r,phase)=>(phase!=='send'||/^[a-f0-9]{64}$/.test(r.authorityDigest))&&!!await lockedGate(c,r),
+    settleLocked:async(c,r)=>/^[a-f0-9]{64}$/.test(r.authorityDigest)&&!!await lockedGate(c,r),
     loadGate:({intent})=>transaction(pool,async c=>{await scope(c,intent.workspaceId,intent.projectId);return lockedGate(c,intent);}),
     async publishLocked(c,r){
       const {workspaceId:w,projectId:p}=r;

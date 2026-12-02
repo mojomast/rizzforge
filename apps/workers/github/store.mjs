@@ -13,6 +13,7 @@ export async function migrateBroker(pool){
       worker text NOT NULL,approver text NOT NULL,stamp text NOT NULL,
       send_at timestamptz,writer jsonb,outcome jsonb,claimed_at timestamptz,
       PRIMARY KEY(w,p,id),CHECK(state IN ('authorized','dispatching','reconciling','merged','failed','invalidated')));
+      ALTER TABLE rf_merge_intent ADD COLUMN IF NOT EXISTS authority_digest text;
       CREATE UNIQUE INDEX IF NOT EXISTS rf_merge_live ON rf_merge_intent(repo,pr)
         WHERE state IN ('authorized','dispatching','reconciling');
       ALTER TABLE rf_merge_intent ENABLE ROW LEVEL SECURITY;
@@ -24,7 +25,7 @@ export async function migrateBroker(pool){
 }
 const identifier=s=>typeof s==='string'&&/^[A-Za-z0-9][\w-]{0,95}$/.test(s);
 const key=k=>[k.workspaceId,k.projectId,k.id];
-function record(r){return r&&{id:r.id,workspaceId:r.w,projectId:r.p,state:r.state,revision:r.revision,target:r.target,workerPrincipalId:r.worker,approverId:r.approver,stamp:r.stamp,writer:r.writer,outcome:r.outcome};}
+function record(r){return r&&{id:r.id,workspaceId:r.w,projectId:r.p,state:r.state,revision:r.revision,target:r.target,workerPrincipalId:r.worker,approverId:r.approver,stamp:r.stamp,writer:r.writer,authorityDigest:r.authority_digest,outcome:r.outcome};}
 export function createIntentStore(pool,{authorizeLocked,publishLocked,settleLocked}){
   if(typeof authorizeLocked!=='function'||typeof publishLocked!=='function')throw TypeError('Trusted authorization and event transactions required');
   const scoped=(k,fn)=>transaction(pool,async c=>{
@@ -52,11 +53,11 @@ export function createIntentStore(pool,{authorizeLocked,publishLocked,settleLock
     });},
     beginSend(k){return scoped(k,async c=>{
       const r=await read(c,k);if(!r||!r.live||r.stamp!==k.stamp||r.state!=='dispatching'||r.revision!==k.revision||r.send_at)return false;
-      if(await authorizeLocked(c,{...record(r),stamp:r.stamp,writer:k.writer},'send')!==true)return false;
+      if(await authorizeLocked(c,{...record(r),stamp:r.stamp,writer:k.writer,authorityDigest:k.authorityDigest},'send')!==true)return false;
       const writer=Object.fromEntries(['actorId','appId','installationId'].map(s=>[s,k.writer?.[s]]));
       if(!Object.values(writer).every(s=>typeof s==='string'&&/^[1-9]\d*$/.test(s)))return false;
       const binding={...writer,...Object.fromEntries(['attribution','repositoryId','purpose','revision'].filter(s=>typeof k.writer[s]==='string').map(s=>[s,k.writer[s]]))};
-      return (await c.query("UPDATE rf_merge_intent SET send_at=clock_timestamp(),writer=$4 WHERE w=$1 AND p=$2 AND id=$3 AND clock_timestamp()<(target->>'expiresAt')::timestamptz",[...key(k),binding])).rowCount===1;
+      return (await c.query("UPDATE rf_merge_intent SET send_at=clock_timestamp(),writer=$4,authority_digest=$5 WHERE w=$1 AND p=$2 AND id=$3 AND clock_timestamp()<(target->>'expiresAt')::timestamptz",[...key(k),binding,k.authorityDigest??null])).rowCount===1;
     });},
     finish(k,outcome){return scoped(k,async c=>{
       const r=await read(c,k);if(!r||r.revision!==k.revision||!['dispatching','reconciling'].includes(r.state))return null;

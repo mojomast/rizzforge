@@ -150,11 +150,12 @@ export function createMergeBroker({ provider, store, loadGate, clock = Date.now,
           if (current.authorId !== initial.authorId || identityKeys.some(key => current.observer[key] !== initial.observer[key]) ||
               current.reviewCount !== initial.reviewCount || !sameChecks(current.checks, initial.checks)) deny('observation_changed');
           const gate = await gateFor(intent, 'dispatch', fresh, writer);
+          if(gate.authorityDigest!==preflight.authorityDigest)deny('approval_not_live');
           checkEvidence(intent.target, gate, current);
           // Atomically reauthorize against DB clock, bind the mapping and persist the one-shot send marker.
           writerIdentity = { actorId: writer.actorId, appId: writer.appId, installationId: writer.installationId };
           markerUncertain = true;
-          armed = await store.beginSend({ ...lease(intent), stamp: gate.stamp, writer }) === true;
+          armed = await store.beginSend({ ...lease(intent), stamp: gate.stamp, writer, authorityDigest:gate.authorityDigest }) === true;
           markerUncertain = false;
           if (!armed) deny('dispatch_denied');
         });
