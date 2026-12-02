@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { createFileDraftStore, DraftY as Y } from '../../apps/planner/index.mjs';
 
 test('two offline clients converge after reordered updates, duplicate replay and store reopen', async (t) => {
-  const directory = await mkdtemp('/tmp/opencode/rizzforge-f3-');
+  const directory = await mkdtemp(join(tmpdir(), 'rizzforge-f3-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const target = { documentId: 'shared-draft', workspaceId: 'w', projectId: 'p' };
   const alice = { ...target, actorId: 'alice' };

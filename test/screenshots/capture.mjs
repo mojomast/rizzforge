@@ -2,6 +2,8 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 const chromePath=process.env.CHROMIUM_BIN;
@@ -11,7 +13,7 @@ const until=async(fn,label)=>{for(let i=0;i<150;i++){const x=await fn();if(x)ret
 await until(async()=> (await fetch(origin+'/setup').catch(()=>null))?.ok,'service unavailable');
 const secret=execFileSync('docker',['exec',process.env.CONTAINER_NAME || 'rizzforge-screens-temp','cat','/data/setup-token'],{encoding:'utf8'}).trim();
 const axeSource=await readFile(process.env.AXE_JS || '/tmp/opencode/rizzforge-axe-final/node_modules/axe-core/axe.min.js','utf8');
-const profile=await mkdtemp('/tmp/opencode/screens-chrome-');
+const profile=await mkdtemp(join(tmpdir(),'screens-chrome-'));
 const chrome=spawn(chromePath,['--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:'ignore'});
 let socket;
 try {
