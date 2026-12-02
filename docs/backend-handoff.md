@@ -1,0 +1,13 @@
+# Web redesign: backend contract for the development preview
+
+[HTTP operations](../contracts/openapi.json) and [internal routes](../contracts/internal.md) are the source of truth. The backend change is additive; it requires no changes to existing browser requests or asset builds. Coordination: [initial handoff](https://github.com/mojomast/rizzforge/pull/1#issuecomment-7361736851) and [history-header update](https://github.com/mojomast/rizzforge/pull/1#issuecomment-7361941031).
+
+| View or action | Endpoint and state | Fixture / failure behavior |
+| --- | --- | --- |
+| Studio | `GET /internal/projects/{projectId}/view`. Use `fixture`, `revision`, `specification`, and the bounded collections. Draft and approved snapshots are distinct. | [UI fixture](../test/ui/fixture.mjs); stale revisions are `409`. Browser writes need the current CSRF token and an idempotency key. |
+| Mission Control | `GET /internal/projects/{projectId}/mission`. `cards[].pending` is an assigned human's **local evidence review**. `windows.items` shows bounded local work; read the handover to refresh availability. | [Mission fixture](../test/mission/fixture.mjs). Unassigned review is `403`; stale tuple/revision is `409`. `merge_eligible` is not `integrated`. |
+| Superseded reservation | `POST /internal/projects/{projectId}/cards/{cardId}/retire`. Owner/director only; a successful operation returns a `canceled` card, preserving the previous attempt and checkpoints. | [Board cases](../test/board/board.test.mjs). Current plan `409 plan_not_superseded`; stale revision `409 revision_conflict`. |
+| Event recovery | `GET /api/v1/projects/{projectId}/event-snapshot` and `/events`. `sequence` is a decimal string, including `"0"`. Return header `Rizzforge-Event-History` binds the watermark to this single API incarnation. | [Empty snapshot](../contracts/examples/event-snapshot.json). `410 resync_required` → fetch a fresh snapshot, replace cards/decisions, invalidate other project views, then resume. `401` → reauthenticate; `404` → do not switch to another project. |
+| Provider outcome | On `merge.changed`, `GET /api/v1/projects/{projectId}/merge-intents/{intentId}`. Display the returned state. `reconciling` holds the PR reservation and may persist indefinitely. | [MergeIntent schema](../contracts/openapi.json). Missing intent `404 not_found`; preview `POST .../merge-intents` `501 capability_unavailable`. A sample PR, successful local tests or a manual board answer never establish a provider merge. |
+
+Keep the application error code and request ID, not raw credential material. Render user/provider strings as text. Coordinate new shared fields, state meanings and build changes before editing the contracts.
