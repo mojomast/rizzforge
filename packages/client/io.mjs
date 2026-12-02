@@ -5,6 +5,7 @@ import { operations } from '../contracts/operations.mjs';
 
 export const id = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/;
 export const sequence = /^[1-9][0-9]*$/;
+export const watermark = /^(0|[1-9][0-9]*)$/;
 export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export class ClientError extends Error {
@@ -111,7 +112,7 @@ function checkStatus(got, expected, stream) {
   if (got === expected) return;
   if (got >= 300 && got <= 399) throw new ClientError(5, 'Redirect refused.');
   if ([401, 403, 404].includes(got)) throw new ClientError(3, `Authentication, access, or resource unavailable (HTTP ${got}).`);
-  if (stream && got === 410) throw new ClientError(4, 'Event cursor expired (HTTP 410); obtain a fresh authorized snapshot and watermark. Cursor unchanged.');
+  if (stream && got === 410) throw new ClientError(4, 'Event cursor cannot resume (HTTP 410); use events resync with the same project and cursor directory. Cursor unchanged.');
   if (got === 429 || got === 503) throw new ClientError(5, `Service temporarily unavailable (HTTP ${got}); back off before retrying.`);
   if (got >= 400 && got < 500) throw new ClientError(4, `API rejected the request (HTTP ${got}); check input and current state.`);
   throw new ClientError(5, 'Unexpected response status from the workspace API.');

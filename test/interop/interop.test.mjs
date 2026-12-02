@@ -205,15 +205,36 @@ test('A08: source enrollment and REST CLI on the production image', { timeout: 1
     await cli('reject bad cursor override', [...watch, '--after', after], { exit, diagnostic });
     check(await stored() === `${event.sequence}\n`, 'cursor errors must leave the stored cursor intact');
   }
-  // Move beyond the stored cursor before taking the authorized fixture snapshot.
-  // Resync must skip that intervening event and print only the event after the snapshot.
+  // An authorized future cursor elicits a real 410 without generating more than
+  // the retention window of events. Keep it unchanged until explicit acceptance.
+  const future = '9223372036854775807';
+  await writeFile(cursor, `${future}\n`);
+  await cli('watch rejects impossible stored cursor', watch, { exit: 4, diagnostic: /HTTP 410.*events resync.*Cursor unchanged/ });
   await cli('intervening comment before snapshot', ['card', 'comment', ...cardArgs, ...writeArgs(commentBody, randomUUID())]);
-  const snapshot = await view();
-  check(BigInt(snapshot.watermark) === BigInt(event.sequence) + 1n && snapshot.cards.some(c => c.id === card.id), 'owner fixture snapshot and watermark');
+  const snapshotPath = `${api}/event-snapshot`;
+  const resync = ['events', 'resync', ...projectArgs, '--cursor-dir', cursorDir];
+  await anonymous.expect('deny anonymous snapshot', 401, snapshotPath, undefined, { code: 'authentication_required' });
+  const stage = await cli('retrieve worker snapshot without moving the cursor', resync);
+  const { snapshot, acceptanceDigest } = stage;
+  const authorizedDecisions = (await worker.agent.expect('read authorized decisions for comparison', 200, api + '/decisions')).items;
+  check(snapshot.workspaceId === me.workspaceId && snapshot.projectId === project.id && /^[1-9][0-9]*$/.test(snapshot.sequence) &&
+    BigInt(snapshot.sequence) === BigInt(event.sequence) + 1n && snapshot.cards.length === ready.items.length &&
+    snapshot.cards.some(c => isDeepStrictEqual(c, claimed)) &&
+    isDeepStrictEqual(snapshot.decisions.slice().sort((a,b) => a.id.localeCompare(b.id)), authorizedDecisions.slice().sort((a,b) => a.id.localeCompare(b.id))) &&
+    /^[a-f0-9]{64}$/.test(acceptanceDigest) && await stored() === `${future}\n`, 'stage authorized Card and Decision state at its atomic watermark');
+  const readOnlySnapshot = await cli('read-only observer can fetch its own snapshot', resync, { bearer: reader.bearer });
+  check(isDeepStrictEqual(readOnlySnapshot.snapshot, snapshot) && readOnlySnapshot.acceptanceDigest !== acceptanceDigest,
+    'snapshot read scope must not share acceptance receipts between principals');
+  const accept = [...resync, '--accept', acceptanceDigest];
+  await cli('observer cannot accept worker snapshot', accept, { bearer: reader.bearer, exit: 4, diagnostic: /No matching snapshot/ });
+  check(await stored() === `${future}\n`, 'rejected acknowledgement must not move worker cursor');
   await cli('new comment after snapshot', ['card', 'comment', ...cardArgs, ...writeArgs(commentBody, randomUUID())]);
-  const recovered = await cli('resume from fixture snapshot watermark', [...watch, '--after', snapshot.watermark]);
-  checkCardEvent(recovered, String(BigInt(snapshot.watermark) + 1n));
-  check(await stored() === `${recovered.sequence}\n`, 'resync advances the cursor after delivery');
+  // The fixture has applied snapshot state by checking the exact view above.
+  const accepted = await cli('accept the applied worker snapshot', accept);
+  check(accepted.sequence === snapshot.sequence && await stored() === `${snapshot.sequence}\n`, 'accept only the applied snapshot watermark');
+  const recovered = await cli('resume using acknowledged snapshot watermark', watch);
+  checkCardEvent(recovered, String(BigInt(snapshot.sequence) + 1n));
+  check(await stored() === `${recovered.sequence}\n`, 'watch saves the event after the snapshot');
 
   const foreign = `not-${project.id}`;
   const deniedDir = join(dir, 'denied-cursors');
@@ -221,8 +242,12 @@ test('A08: source enrollment and REST CLI on the production image', { timeout: 1
   await cli('deny SSE on a different project path', ['events', 'watch', '--project', foreign, '--cursor-dir', deniedDir, '--limit', '1'],
     { exit: 3, diagnostic: /HTTP 404/ });
   check((await readdir(deniedDir)).length === 0, 'denied SSE must not create a cursor');
+  await cli('deny snapshot on a different project path', ['events', 'resync', '--project', foreign, '--cursor-dir', deniedDir],
+    { exit: 3, diagnostic: /HTTP 404/ });
+  check((await readdir(deniedDir)).length === 0, 'denied snapshot must not create a receipt or cursor');
   await owner.expect('revoke implementer device', 200, `/internal/devices/${me.deviceId}/revoke`, {});
   await worker.agent.expect('deny revoked bearer at SSE endpoint', 401, path, undefined, { code: 'invalid_or_revoked_credential' });
+  await worker.agent.expect('deny revoked bearer at snapshot endpoint', 401, snapshotPath, undefined, { code: 'invalid_or_revoked_credential' });
   await cli('deny revoked CLI reconnect', watch, { exit: 3, diagnostic: /HTTP 401/ });
   await cli('deny access to a receipt after revocation', commentCmd, { exit: 3, diagnostic: /HTTP 401/ });
   check(await stored() === `${recovered.sequence}\n`, 'credential denial must not alter cursor');
