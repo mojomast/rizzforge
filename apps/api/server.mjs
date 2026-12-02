@@ -15,7 +15,7 @@ if(!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))throw Error('Devel
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:12,connectionTimeoutMillis:4000});
 pool.on('error',()=>console.error('database connection lost'));
 const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
-await initIdentity(migrations);await initStore(migrations);
+await initIdentity(pool,migrations);await initStore(migrations);
 if(migrations!==pool)await migrations.end();
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
@@ -48,7 +48,7 @@ const server=http.createServer(async(req,res)=>{
     if(ctx.op==='streamEvents')return await stream(ctx,res);
     const reply=await transaction(pool,async client=>{
       const r=await dispatch({...ctx,client});
-      if(matched.route.output&&!matched.route.output(r.body))throw Error('Response violates contract');return r;
+      if(r.status<400&&matched.route.output&&!matched.route.output(r.body))throw Error('Response violates contract');return r;
     });json(res,reply.status,reply.body,reply.headers);
   }catch(e){
     const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;

@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { canonical, schemas } from '../../packages/contracts/index.mjs';
+import { authorizeBoard } from './board/index.mjs';
 
 export const digest = value => createHash('sha256').update(canonical(value)).digest('hex');
 export const fail = (status,code) => { throw Object.assign(new Error(code),{status,code}); };
@@ -43,6 +44,7 @@ export async function runDomain(ctx, handler) {
   await client.query('INSERT INTO rf_project(w,p) VALUES($1,$2) ON CONFLICT DO NOTHING',key);
   const writing=method==='POST';
   const row=(await client.query(`SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 ${writing?'FOR UPDATE':''}`,key)).rows[0];
+  authorizeBoard({...ctx,state:row.value});
   ctx.now=Number((await client.query('SELECT extract(epoch FROM clock_timestamp())*1000 AS ms')).rows[0].ms);
   const receipt=[...key,actor.actorId,path,req.headers['idempotency-key']];
   const hash=writing?digest(ctx.body):null;
