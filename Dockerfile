@@ -26,5 +26,6 @@ RUN test -f apps/api/server.mjs \
     && rm -rf test infra docs .gitignore Dockerfile .dockerignore AGENTS.md
 
 FROM runtime AS production
+ENV RIZZFORGE_BIND=0.0.0.0 RIZZFORGE_ORIGIN=http://127.0.0.1:8080
 COPY --from=app-build /app/ /app/
 CMD ["node", "apps/api/server.mjs"]

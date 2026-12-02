@@ -29,6 +29,7 @@ export async function initStore(pool) {
       const exists = (await c.query('SELECT 1 FROM pg_policies WHERE schemaname=current_schema() AND tablename=$1 AND policyname=$2',[t,'project_scope'])).rowCount;
       if(!exists) await c.query(`CREATE POLICY project_scope ON ${t} USING(w=current_setting('rf.workspace',true) AND p=current_setting('rf.project',true))`);
     }
+    if(process.env.MIGRATION_DATABASE_URL)await c.query(`GRANT SELECT,INSERT,UPDATE ON rf_project TO rizzforge; GRANT SELECT,INSERT,DELETE ON rf_receipt,rf_event TO rizzforge`);
   });
 }
 export async function scope(ctx) {

@@ -14,7 +14,9 @@ const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).o
 if(!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))throw Error('Development profile requires an explicit loopback origin');
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:12,connectionTimeoutMillis:4000});
 pool.on('error',()=>console.error('database connection lost'));
-await initIdentity(pool);await initStore(pool);
+const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
+await initIdentity(migrations);await initStore(migrations);
+if(migrations!==pool)await migrations.end();
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
   if(!c.op)fail(404,'not_found');
