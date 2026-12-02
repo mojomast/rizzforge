@@ -236,9 +236,14 @@ async function sendWinsAndRestart() {
     restartedPool = newPool();
     const restarted = createWorker(restartedPool, f.providerFixture.provider);
     assert.equal(await restarted.fence(intent), null); // Stale preclaim revision cannot fence current work.
-    const fenced = await restarted.fence({ ...intent, revision: 2 });
+    assert.deepEqual(await restarted.recover(f.ref),[]); // Do not fence a recently claimed attempt.
+    await scoped(pool,f.ref,(c,key)=>c.query("UPDATE rf_merge_intent SET claimed_at=clock_timestamp()-interval '3 minutes' WHERE w=$1 AND p=$2 AND id=$3",[...key,intent.id]));
+    assert.deepEqual(await restarted.recover(rival.ref),[]);
+    const [recovered]=await restarted.recover(f.ref);
+    assert.deepEqual(recovered,{id:intent.id,state:'reconciling',revision:3});
+    assert.deepEqual(await restarted.recover(f.ref),[]);
+    const fenced = {...intent,...recovered};
     assert.equal(fenced.state, 'reconciling');
-    assert.deepEqual(fenced.outcome, { reason: 'marker_present' });
     assert.equal(await restarted.reconcile(fenced), null); // Request outcome not yet known.
     assert.equal(await restarted.dispatch(fenced), null);
     await assert.rejects(rival.worker.register(rival.ref), { code: 'target_unavailable' });
