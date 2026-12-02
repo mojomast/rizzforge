@@ -4,6 +4,8 @@
 
 ## Environment and reproduction
 
+**Integration follow-up (`4675ceb`):** `bash test/sync/run.sh` now invokes this proof directly. Board records the authenticated reviewing device and legacy reviews without that binding cannot authorize dispatch. To register and send, the worker verifies the approving device's Ed25519 signature over a domain-separated canonical payload: scope, one-use stamp, approving actor/device, card, reviewer device/provider ID, worker/writer assignment and complete target tuple. It locks current role, membership, device, approval, policy, project and evidence at the marker. The private assertion alone is insufficient. This uses disposable enrolled-key **fixtures**; there is no shipped signing ceremony or live provisioning of provider identity. A focused run denied missing consent, altered reviewer binding and changed provider identity. A send that observed revocation after its marker and then returned success stayed `reconciling` even without a separate operator fence. See [independent verification](terra-4675.md). The later `recover` command discovers scoped stale dispatches and fences by revision. Its SQL-aged claim/replacement-worker test is not provider reconciliation.
+
 Run `npm ci`, `npm --prefix apps/planner ci`, then `bash test/sync/run.sh` with the integrator's `node test/worker/authority.mjs` invocation after `test/worker/intent.mjs`. On the bounded worktree, the same harness was run with the invocation injected in memory from the repository root:
 
 ```sh

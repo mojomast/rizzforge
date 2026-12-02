@@ -48,6 +48,25 @@ The history keeps the original lane commits and affected paths. For each SHA, `g
 
 ## Delivery checks
 
+### Resumed backend engineering
+
+Astra `openai/gpt-6.2-astra` resumed session `ses_dc73c35cdffe3k3q5Rgw8ZHniH`. The checked-in Sol and Terra agent configurations select `openai/gpt-6.2-sol` and `openai/gpt-6.1-terra`. `368ab1b` was fetched from draft PR #1 (both starting checks green). Each `resume/*` lane had its own worktree; the lead retained shared contracts, worker authorization, CI integration and the [redesign handoff](backend-handoff.md). No web assets were edited by the backend lanes.
+
+| Lane / privately owned changes | Base → implementation / review head | Child session and proof |
+| --- | --- | --- |
+| Sol: Pi adapter/wallet + PG tests | `368ab1b` → `bfb8cc2` | `ses_dc6f6cdf4ffejcuJkQa40Cp6ed` · [A04](proofs/pi-controls.md) |
+| Sol: source CLI / agent skill | `368ab1b` → `c9ef1c6` | `ses_dc6f6cdd0ffe4Khum20eCLSIIA` · [A08](proofs/agent-resync.md) |
+| Sol: CLI history receipts / restart | `475743d` → `6896b76` | `ses_dc6ed9c59ffejXw9dPhn4uzl8K` · [A08](proofs/resync-history.md) |
+| Sol: transport tests and companion packaging | `368ab1b` → `d0606b2` | `ses_dc6f6cda1ffeY5Rd7IN67ES1Zx` · [A02/A08](proofs/transport-candidate.md) |
+| Sol: action pins, offline image verification | `368ab1b` → `0936ac8` | `ses_dc6f6cda0ffeGG66bALeN5zP1W` · [A12](proofs/release-candidate-supply.md) |
+| Sol: workflow tests, window projection | `368ab1b` → `1684b09` | `ses_dc6f6cd9fffeLm8ZaAH32pFmWt` · [A03/A06/A09/A11](proofs/workflow-candidate.md) |
+| Sol: provider adapter and broker policy | `368ab1b` → `4cd35d9` → `09adc64` | `ses_dc6f6cd60ffeOtHHUxyojwm110` · [A07/A10](proofs/provider-rules.md) |
+| Sol: preview recovery fixtures | `368ab1b` → `a124d7d` | `ses_dc6f6cd5fffeTN2AlF6rEN4nt0` · [A06/A12](proofs/preview-upgrade.md) |
+| Sol: worker DB proof (no worker implementation writes) | `2bbb8ab` → `cf3716d` | `ses_dc6f0561bffeHz3sEP1AIxP24i` · [A07/A09](proofs/worker-authority.md) |
+| Terra: independent retirement, grants, resync, consent, after-marker races | `368ab1b` → `eef3946`; `2bbb8ab` → `4a6e51c`; `4675ceb` → `2a6af0e` | `ses_dc6f6cd8dffetAHh8xVHmzZ3Rj` · [initial](proofs/terra-resume.md), [worker](proofs/terra-worker.md), [integrated](proofs/terra-4675.md) |
+
+Backend ownership paths, reproduction commands, environments and fixture/live boundaries are in each linked proof and the corresponding `git show --stat`. Checks run on the engineering PR do not exercise the gated product merge.
+
 The development branch is submitted for review in [mojomast/rizzforge#1](https://github.com/mojomast/rizzforge/pull/1). The repository About text was read through the GitHub API and matched the requested baseline exactly. The branch README was rendered on github.com in headless Chromium: all three screenshot images decoded at 1600 × 1100 and had descriptive alt text. None is a design mockup. The first CI run exposed a fixture that assumed `/tmp/opencode`; replacing the path with the OS temp directory fixed it. GitHub Actions passed both push and PR checks at `f7bfc78`.
 
 Clean local release-profile runs at `26667f2` and `88210e7` passed; the latter includes real owner recovery, scoped PostgreSQL marker tests, live window claim/pause/handover, encrypted product restore, and crash recovery. A separate clean-checkout Chromium run at `e15613f` passed two-client draft editing and revocation. The [upgrade drill](proofs/product-restore.md) records a successful upgrade from `19fccc7` with both databases on 17.12. An inventory rerun at `88210e7` counted 426 records, 387 with collected notices; manifest checksum verification and four inventory tests passed. Missing notices and advisory dispositions remain open. CI/test runs establish development behavior, not provider authorization or release signatures.
