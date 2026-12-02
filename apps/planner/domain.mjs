@@ -8,7 +8,7 @@ export const isId = (x) => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0
 export const isRevision = (x) => Number.isSafeInteger(x) && x > 0;
 export const exact = (x, keys) => x !== null && typeof x === 'object' && !Array.isArray(x) &&
   Object.keys(x).length === keys.length && keys.every((k) => Object.hasOwn(x, k));
-const plain = (x, max) => typeof x === 'string' && x.trim().length > 0 && x.length <= max && !/[<>\u0000-\u001f\u007f]/u.test(x);
+const plain = (x, max) => typeof x === 'string' && x.trim().length > 0 && x.length <= max && x.isWellFormed() && !/[<>\u0000-\u001f\u007f]/u.test(x);
 const ids = (x, max = 16) => Array.isArray(x) && x.length > 0 && x.length <= max && x.every(isId) && new Set(x).size === x.length;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const copy = structuredClone;
@@ -33,6 +33,19 @@ export function validateCandidate(x) {
   if (x.widget !== null && (!exact(x.widget, ['type', 'label', 'objectIds']) || x.widget.type !== 'selection' ||
       !plain(x.widget.label, 120) || !ids(x.widget.objectIds))) fail('invalid_output');
   return copy(x);
+}
+
+export function makeProposal(id, selection, raw) {
+  const { changes, sourceIds, widget } = validateCandidate(raw);
+  const selected = new Map(selection.map((r) => [r.id, r]));
+  const links = [...sourceIds, ...(widget?.objectIds ?? []), ...changes.flatMap(({ id, kind, value }) =>
+    kind === 'set_requirement' ? [id, ...value.acceptanceIds] : [id])];
+  if (links.some((link) => !selected.has(link))) fail('invalid_link');
+  const types = { set_requirement: 'requirement', rename_note: 'note', move_package: 'work_package' };
+  if (changes.some(({ id, kind, value }) => selected.get(id).type !== types[kind] ||
+      (kind === 'set_requirement' && value.acceptanceIds.some((link) => selected.get(link).type !== 'acceptance_criterion')))) fail('invalid_link');
+  const baseRevisions = selection.map(({ id, revision }) => ({ id, revision }));
+  return { proposal: { id, revision: 1, state: 'open', changes, baseRevisions, sourceIds }, widget };
 }
 
 /** Single-process domain fixture. Replace the synchronous transaction with the app's ACL + store. */
@@ -90,18 +103,12 @@ export function createPlanningDomain({ authorize, artifacts }) {
     getArtifact: (ctx, id) => copy(read(ctx, id)),
     stage(ctx, invocation, selection, raw) {
       auth(ctx, 'invoke');
-      const { changes, sourceIds, widget } = validateCandidate(raw);
-      const selected = new Map(selection.map((r) => [r.id, r.revision]));
-      const links = new Set([...sourceIds, ...(widget?.objectIds ?? []), ...changes.flatMap(({ id, kind, value }) =>
-        kind === 'set_requirement' ? [id, ...value.acceptanceIds] : [id])]);
-      if ([...links].some((id) => !selected.has(id))) fail('invalid_link');
-      const baseRevisions = [...selected].map(([id, revision]) => ({ id, revision }));
-      if (baseRevisions.some(({ id, revision }) => read(ctx, id).revision !== revision)) fail('stale');
-      checkChanges(ctx, changes);
       const id = invocation.id;
+      const { proposal, widget } = makeProposal(id, selection, raw);
+      if (proposal.baseRevisions.some(({ id, revision }) => read(ctx, id).revision !== revision)) fail('stale');
+      checkChanges(ctx, proposal.changes);
       const address = key(ctx, id);
       if (proposals.has(address)) fail('conflict');
-      const proposal = { id, revision: 1, state: 'open', changes, baseRevisions, sourceIds };
       proposals.set(address, { proposal, widget, provenance: { ...invocation, ...ctx } });
       return copy({ proposal, widget });
     },
