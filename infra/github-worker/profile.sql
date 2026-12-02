@@ -1,5 +1,5 @@
--- Disposable sidecar candidate. Run once as the non-superuser owner of the
--- installed rizzforge tables, after the cluster operator creates rf_worker.
+-- Historical b4bdb5378a789f15132f55a86e6444f047573592 fixture only.
+-- Not a product migration; not compatible with the current signed-consent worker.
 BEGIN;
 CREATE SCHEMA rf_worker_sql;
 REVOKE ALL ON SCHEMA rf_worker_sql FROM PUBLIC;

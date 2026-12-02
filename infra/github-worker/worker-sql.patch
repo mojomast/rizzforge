@@ -1,3 +1,5 @@
+# Historical proof patch for b4bdb5378a789f15132f55a86e6444f047573592 only.
+# Does not apply to the current signed-consent worker. Do not deploy.
 --- a/apps/workers/github/authority.mjs
 +++ b/apps/workers/github/authority.mjs
 @@ -1,6 +1,5 @@

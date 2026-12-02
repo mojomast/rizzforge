@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${RIZZFORGE_TEST_IMAGE:?set to a local rizzforge production image (runtime binaries only)}"
+base=b4bdb5378a789f15132f55a86e6444f047573592
+fixture_rev=$(git rev-parse --verify HEAD)
+git cat-file -e "$base^{commit}" || { echo "Historical fixture requires commit $base locally" >&2; exit 1; }
+umask 022
 work=$(mktemp -d "${TMPDIR:-/tmp/opencode}/rf-worker.XXXXXXXX")
 db="rizzforge-worker-${work##*.}"
 cleanup(){
@@ -13,14 +17,25 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-mkdir "$work/src"
-cp -a apps packages contracts package.json node_modules "$work/src/"
-mkdir -p "$work/src/test"
-cp -a test/{worker-role,github} "$work/src/test/"
-cp infra/github-worker/profile.sql "$work/src/"
-# Apply the integration handoff to the disposable source copy only.
-patch --batch --fuzz=0 -d "$work/src" -p1 < infra/github-worker/worker-sql.patch
-chmod -R a+rX "$work/src"
+mkdir "$work/src" "$work/npm-home"
+touch "$work/npm-user.conf" "$work/npm-global.conf"
+printf 'Historical worker base: %s; tracked fixture revision: %s\n' "$base" "$fixture_rev"
+git archive "$base" -- \
+  apps/api/board/index.mjs apps/api/github apps/api/identity/schema.sql apps/api/store.mjs apps/workers/github \
+  packages/contracts/index.mjs packages/planner/index.mjs packages/planner/schema.mjs \
+  contracts/{openapi.json,compiler-input.schema.json,compiler-output.schema.json,event.schema.json} \
+  test/github/fixture.mjs package.json package-lock.json | tar -xf - -C "$work/src"
+git archive "$fixture_rev" -- infra/github-worker/{profile.sql,worker-sql.patch} \
+  test/worker-role/{api.mjs,fixture.mjs,lock-check.sql,worker.mjs} | tar -xf - -C "$work/src"
+# This patch is only for the archived b4bdb53 fixture, never for the current worker.
+patch --batch --fuzz=0 -d "$work/src" -p1 < "$work/src/infra/github-worker/worker-sql.patch"
+(
+  cd "$work/src"
+  # No inherited npm/token/proxy environment, .npmrc, home cache, or lifecycle scripts.
+  env -i PATH="$PATH" HOME="$work/npm-home" npm ci --userconfig="$work/npm-user.conf" --globalconfig="$work/npm-global.conf" \
+    --registry=https://registry.npmjs.org/ --cache="$work/npm-cache" --engine-strict \
+    --omit=dev --ignore-scripts --no-audit --no-fund
+)
 
 cat > "$work/pg_hba.conf" <<'EOF'
 local all postgres peer
@@ -62,7 +77,7 @@ GRANT CONNECT ON DATABASE worker_proof TO rizzforge,rf_worker;
 SQL
 docker exec "$db" node /proof/test/worker-role/fixture.mjs
 provision=("${admin[@]}" -U rf_provisioner -d worker_proof)
-"${provision[@]}" -f /proof/profile.sql
+"${provision[@]}" -f /proof/infra/github-worker/profile.sql
 "${provision[@]}" -c "INSERT INTO rf_worker_sql.assignment VALUES ('rf_worker','ws','project')"
 
 sidecar(){
