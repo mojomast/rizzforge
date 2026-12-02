@@ -67,6 +67,16 @@ Astra `openai/gpt-6.2-astra` resumed session `ses_dc73c35cdffe3k3q5Rgw8ZHniH`. T
 
 Backend ownership paths, reproduction commands, environments and fixture/live boundaries are in each linked proof and the corresponding `git show --stat`. Checks run on the engineering PR do not exercise the gated product merge.
 
+| Follow-up lane | Base → verified head | Session / proof |
+| --- | --- | --- |
+| Sol: provider reviewer identity and immutable review IDs | `4675ceb` → `7e82813` | `ses_dc6e348c7ffeqEiFDUe4Iy1KH4` · [provider review](proofs/provider-review.md) |
+| Sol: isolated synthetic Pi process, then PostgreSQL wallet integration | `b4bdb53` → `2f4c545` → `18c3645` | `ses_dc6e9eae4ffe9k3j4PmCvSXcSf` · [A04](proofs/pi-process.md) |
+| Sol: separate worker-role fixture topology | `b4bdb53` → `c541548` → `024dac9` | `ses_dc6e9eae3ffe1Vl1uClkOB9Gpn` · [A09, historical fixture only](proofs/worker-role.md) |
+| Sol: packaged enrollment, CLI and skill | `8db3c18` → `dc986cc` | `ses_dc6df6c46ffesgQ0A1of7ivFUE` · [A08/A12](proofs/client-package.md) |
+| Terra: clause-by-clause workflow and Pi process review | `391950d` → `0acd181` | `ses_dc6f6cd8dffetAHh8xVHmzZ3Rj` · [A03/A06/A09/A11](proofs/terra-workflow.md) |
+
+At `4675ceb`, a clean detached checkout passed the self-hosted release suite, push and PR CI, and the separate upgrade drill from `26667f2` (17 events, 7.052 s to verified restored state). Linux/amd64, Node 22.19.0, PostgreSQL 17.12, Docker 26.1.5; local production image `sha256:9099b7fedddf30d99ebe3164e02b52151fdb6a5984fefdc2e7d35c8a5f474f64`. `4d04648` and `e60d832` failed CI because the recovery report indexed a missing Docker labels map; `4675ceb` handles the unlabelled image. At `0b5b9ab`, `TMPDIR=/tmp/opencode bash test/pi-process/run-wallet.sh` passed 5 sandbox/wallet and 7 database tests with Node 22.23.5 and the synthetic transport.
+
 The development branch is submitted for review in [mojomast/rizzforge#1](https://github.com/mojomast/rizzforge/pull/1). The repository About text was read through the GitHub API and matched the requested baseline exactly. The branch README was rendered on github.com in headless Chromium: all three screenshot images decoded at 1600 × 1100 and had descriptive alt text. None is a design mockup. The first CI run exposed a fixture that assumed `/tmp/opencode`; replacing the path with the OS temp directory fixed it. GitHub Actions passed both push and PR checks at `f7bfc78`.
 
 Clean local release-profile runs at `26667f2` and `88210e7` passed; the latter includes real owner recovery, scoped PostgreSQL marker tests, live window claim/pause/handover, encrypted product restore, and crash recovery. A separate clean-checkout Chromium run at `e15613f` passed two-client draft editing and revocation. The [upgrade drill](proofs/product-restore.md) records a successful upgrade from `19fccc7` with both databases on 17.12. An inventory rerun at `88210e7` counted 426 records, 387 with collected notices; manifest checksum verification and four inventory tests passed. Missing notices and advisory dispositions remain open. CI/test runs establish development behavior, not provider authorization or release signatures.
