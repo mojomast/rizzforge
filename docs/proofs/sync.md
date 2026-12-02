@@ -1,0 +1,30 @@
+# F3 → T03: draft sync and fixture proposal
+
+Base: `9855dc2be3086aa636a7ce186140656c7abaed37`. Evidence: the `lane/sync` commit containing this file. Scope: A03/A04; R-STU-01/02 and R-PI-01 integration subset. The backend is in [`apps/api/draft-sync.mjs`](../../apps/api/draft-sync.mjs); [`test/sync`](../../test/sync/) exercises the Node handler and C0 store. Implementation and review were performed in separate passes by the same author; independent review is pending.
+
+## Backend handoff
+
+Wire these **internal** authenticated routes in `apps/api/http.mjs` and `apps/api/server.mjs`. Do not expose them as public v1 operations.
+
+| Method and path | C0 op | Input | 200 response |
+| --- | --- | --- | --- |
+| `GET /internal/projects/:projectId/artifacts/:artifactId/draft` | `studioDraftRead` | Optional `?stateVector=…`, at most one query value; omit for full sync | `{sequence, vector, update}` |
+| `POST /internal/projects/:projectId/artifacts/:artifactId/draft` | `studioDraftWrite` | JSON `{update}`, normal C0 `Idempotency-Key` | `{sequence, duplicate}` |
+
+Supply both path params; pass the optional query through as `params.stateVector` (`undefined` when absent). Set both route scopes to `workspace:read`. After authentication, call `authorizeDraft(c)` **before** `runDomain` so a revoked editor role cannot receive a replayed receipt through C0's fast path. In the `runDomain` callback, try `await handleDraft(ctx)` before Studio/Board. Keep the normal outer `transaction()` and send the response only after its commit; do not directly call the draft handler from HTTP. The auth helper is a no-op for other operations. Draft access follows existing project artifact visibility; writes require human owner/contributor/director membership. The handler verifies the artifact is present in the scoped project state.
+
+Wire values are unpadded base64url Yjs v1 bytes. Each draft starts empty and uses only `doc.getText('text')`. On connect/reconnect, apply the GET diff using `Y.applyUpdate`, and send locally buffered updates attached to their original artifact ID. Use `Y.encodeStateVector` for incremental GETs. Keep updates buffered until ACK; retry transport failures with the same idempotency key and body. A replay with the same key returns the originally committed ACK; an exact update replay with a new key returns `duplicate: true` and its original 1-based draft sequence. That sequence counts stored updates, including ones whose prerequisites have not arrived yet, and is separate from the semantic revision and SSE sequence. An update larger than 32 KiB must be emitted as bounded local transactions, not byte-split. A state vector is at most 8 KiB. Keep the document on the authenticated project stream: on `artifact.updated` for this artifact, fetch its diff again, even if `subjectRevision` did not change. On reconnect or an event-stream resync, fetch a diff independently of the stream. Events disclose no draft content.
+
+The worker has a 2.5 s timeout, V8 heap/stack limits and four concurrent slots per process. Size limits include 65,536 UTF-16 code units of materialized text, 512 retained updates and a 512 KiB serialized document log; the C0 aggregate project cap still applies. `503 draft_busy` or `draft_timeout` is retryable with backoff. `422 draft_full` requires intervention; this slice has no compaction or quota reset. Worker threads provide bounded parsing, not an OS sandbox. A Yjs update is not intrinsically signed or bound to an artifact; scope is enforced on the operation, not the bytes.
+
+## Fixture handoff
+
+In the existing `studioPropose` case, replace proposal construction with `const proposal = await buildFixtureProposal(ctx)`, then keep the existing `s.proposals[proposal.id] = proposal`, event emission and return. `studio` may become async; its dispatch already awaits it. The helper checks the human editor and current project revision, reads the selected artifact in scoped state, and calls the actual F3 `createFixtureAdapter` with that artifact as the source. It validates the result and maps its deterministic statement to Studio's existing `derive_requirement` change. Synthetic F3 requirement/criterion IDs and the fixture widget are not persisted; the proposal retains the actual source ID, source and brief base revisions, and requesting actor. Keep Studio's existing separate `applyProposal`/approval paths. The input proposal source is the authoritative selected artifact, not the collaborative draft log.
+
+Build/release must install planner dependencies on Node 22.19+ (`npm ci --prefix apps/planner --omit=dev`) and retain `apps/planner/node_modules` in the image. This lane does not provide a browser bundle; the static baseline has no way to load the pinned server-side package as a browser ESM client.
+
+## Verification and remaining gates
+
+Node 22.23.5, pinned `yjs@13.6.33` and `@earendil-works/pi-agent-core@1.7.0`, and a disposable PostgreSQL 17 Docker container. Use the existing root install for C0 (`npm ci`) plus `npm ci --prefix apps/planner`. Run `node --test test/sync/*.test.mjs` (five local tests; database test skips without a test DSN) and `bash test/sync/run.sh` (all six tests). The database test uses a non-superuser, non-BYPASSRLS role. It checks rollback after receipt/outbox staging, ACK retry, exact replay, concurrent writers, reordered/offline changes, cross-project/workspace binding, event count and metadata, semantic-state isolation and a diff read from a fresh process. The fixture test compares the mapped statement with the F3 adapter result and checks the selected artifact and brief revisions. The pinned planner install reports two moderate dependency audit findings.
+
+These tests do not exercise the shipped HTTP/SSE or browser entry points; wire and test two sessions there before claiming A03. Browser editing, accessibility, awareness, abrupt database crash/recovery, and the full semantic canvas/compiler case were not run here. A04 live Pi, provider controls and broader release proof remain blocked or unverified; the fixture adapter is the only integration in this lane.
