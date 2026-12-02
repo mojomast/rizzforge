@@ -40,7 +40,7 @@ export async function body(req){
 export function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));}
 export async function staticPage(req,res,path){
   if(req.method!=='GET')return false;
-  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js'})[path];
+  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js'})[path];
   if(typeof name!=='string')return false;
   const file=await readFile(new URL(`../web/${name}`,import.meta.url));
   res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css'})[name.split('.').at(-1)]+'; charset=utf-8'});res.end(file);return true;

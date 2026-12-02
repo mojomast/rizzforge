@@ -351,6 +351,7 @@ function inspectorContents() {
     el('div', 'meta-block', el('span', 'eyebrow', 'ARTIFACT ID'), mono(a.id)),
     arr(a.provenanceIds).length ? el('div', 'meta-block', el('span', 'eyebrow', 'PROVENANCE'), el('ul', 'plain', a.provenanceIds.map(id => el('li', '', artifactLink(id))))) : null,
     details('Artifact data', json(a.content)),
+    pageLink('Open collaborative draft',`/draft?projectId=${pathId(projectId)}&artifactId=${pathId(a.id)}`),
     relations.length ? details(`Related edges (${relations.length})`, edgeList(relations)) : null,
     a.type === 'note' && button('Request Pi fixture', () => mutate(local('propose'), { artifactId:a.id, expectedRevision:model.revision }, 'Fixture proposal added for review.'), 'secondary', 'spark'));
   return [header, content];

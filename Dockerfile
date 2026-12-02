@@ -24,7 +24,10 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY apps/planner/package*.json apps/planner/
 RUN npm ci --prefix apps/planner --omit=dev --no-audit --no-fund
+COPY apps/draft-client/package*.json apps/draft-client/
+RUN npm ci --prefix apps/draft-client --include=dev --no-audit --no-fund
 COPY apps/ apps/
+RUN npm run build --prefix apps/draft-client && cp apps/draft-client/dist/draft.js apps/web/draft.js && rm -rf apps/draft-client
 COPY packages/ packages/
 COPY contracts/ contracts/
 
