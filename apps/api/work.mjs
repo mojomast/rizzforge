@@ -25,7 +25,7 @@ export async function work(c){
   if(op==='assignReview'){
     authorizeWork(c);board({...c,op:'getCard'});
     if(!eqKeys(b,['reviewerId'])||typeof b.reviewerId!=='string')fail(422,'invalid_reviewer');
-    const rows=await c.client.query("SELECT 1 FROM identity_actors WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND actor_type='human' AND role IN ('owner','director','reviewer') AND revoked_at IS NULL FOR SHARE",[a.workspaceId,a.projectId,b.reviewerId]);
+    const rows=await c.client.query("SELECT 1 FROM identity_actors a JOIN identity_devices d ON d.workspace_id=a.workspace_id AND d.actor_id=a.id WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.id=$3 AND a.actor_type='human' AND a.role IN ('owner','director','reviewer') AND a.revoked_at IS NULL AND d.activated_at IS NOT NULL AND d.revoked_at IS NULL FOR SHARE OF a,d",[a.workspaceId,a.projectId,b.reviewerId]);
     if(!rows.rowCount)fail(404,'not_found');s.reviewAssignments??={};s.reviewAssignments[params.cardId]=[b.reviewerId];
     emit('card.changed',params.cardId,s.board.cards[params.cardId].view.revision);return {assigned:true};
   }

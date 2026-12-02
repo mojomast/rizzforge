@@ -7,6 +7,7 @@ npm run check
 npm run test:contracts
 node --test test/graph/*.test.mjs test/draft-browser/model.test.mjs
 go test ./...
+bash test/sync/run.sh
 node --check apps/web/app.js
 node test/docs.mjs
 image="rizzforge:verify-$(git rev-parse --short HEAD)"

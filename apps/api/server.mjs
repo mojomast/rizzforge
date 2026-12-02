@@ -9,6 +9,7 @@ import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
 import {graph,authorizeGraph} from './graph.mjs';
+import {mission} from './mission.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
 import {stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
@@ -28,13 +29,16 @@ async function dispatch(c){
   if(c.params.projectId&&c.params.projectId!==c.actor.projectId)fail(404,'not_found');
   if(!c.actor.scopes.includes(c.route.scope))fail(403,'scope_required');
   authorizeDraft(c);
+  if(c.op==='studioSample'&&c.actor.role!=='owner')fail(403,'owner_required');
+  if(['studioPropose','studioNote'].includes(c.op)&&(c.actor.actorType!=='human'||!['owner','contributor','director'].includes(c.actor.role)))fail(403,'editor_required');
+  if(c.op==='studioPlan'&&!c.actor.scopes.includes('plan:edit'))fail(403,'scope_required');
   if(c.op==='studioView'||c.op==='getBriefing')c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
   const status=c.route.status||200;
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
     verifyRelease(ctx);
-    const result=await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
+    const result=await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
   },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);});return {status,body:value};
 }
@@ -56,7 +60,12 @@ const server=http.createServer(async(req,res)=>{
     const reply=await transaction(pool,async client=>{
       const r=await dispatch({...ctx,client});
       if(r.status<400&&matched.route.output&&!matched.route.output(r.body))throw Error('Response violates contract');return r;
-    });json(res,reply.status,reply.body,reply.headers);
+    });
+    if(reply.status>=400){
+      const code=reply.body?.code||'request_denied';
+      return json(res,reply.status,{type:'about:blank',title:http.STATUS_CODES[reply.status],status:reply.status,code,requestId},{...reply.headers,'Content-Type':'application/problem+json'});
+    }
+    json(res,reply.status,reply.body,reply.headers);
   }catch(e){
     const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;
     const code=status!==500&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(e.code)?e.code:'service_error';

@@ -246,6 +246,20 @@ async function journey(clients, container) {
   check((await card()).state === 'merge_eligible' && (await view()).watermark === beforeMerge,
     'fallback merge denial must not integrate the card or emit an event');
   await release(2, 409, 'wave_blocked');
+  const windowPath=api+'/windows';
+  const limits={startsAt:new Date(Date.now()-1000).toISOString(),endsAt:new Date(Date.now()+300000).toISOString(),agentIds:[winner.me.actorId],batchIds:[batch.batchId],repositoryIds:[],maxClaims:1,mergeMode:'none',policyVersion:1};
+  await owner.expect('no unregistered repository scope',403,windowPath,{...limits,repositoryIds:['31']});
+  const grant=await owner.expect('open local bounded window',201,windowPath,limits);
+  const remaining=await owner.expect('read expired independent reservation',200,independentPath);
+  const claimBody={expectedRevision:remaining.revision},claimKey=randomUUID();
+  await loser.client.expect('unlisted agent denied during window',403,independentPath+'/claim',claimBody);
+  const counted=await winner.client.expect('count a fresh window claim',201,independentPath+'/claim',claimBody,{key:claimKey});
+  check(isDeepStrictEqual(counted,await winner.client.expect('replay counted claim',201,independentPath+'/claim',claimBody,{key:claimKey})),'window replay changed lease');
+  const reportPath=`${base}/windows/${grant.id}`;
+  const report=await owner.expect('read window handover',200,reportPath+'/handover');
+  check(report.claims.length===1&&report.claims[0].attemptId===counted.id,'handover must contain one counted attempt');
+  await owner.expect('pause without canceling the in-flight attempt',200,`${windowPath}/${grant.id}/pause`,{expectedRevision:report.window.revision});
+  await winner.client.expect('paused window denies new claims',403,independentPath+'/claim',claimBody,{code:'window_not_active'});
 }
 
 test('shipped container: approved plan to parked recovery and exact-head fixture review', { timeout: 270000 }, async () => {

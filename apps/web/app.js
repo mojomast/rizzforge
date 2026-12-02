@@ -200,6 +200,7 @@ function render() {
   rail.querySelector('nav').setAttribute('aria-label', 'Workspace views');
   rail.querySelector('nav').append(pageLink('People & devices','/connect.html'));
   if(actor?.scopes?.includes('plan:edit'))rail.querySelector('nav').append(pageLink('Edit graph','/graph.html'));
+  if(actor?.scopes?.includes('card:review'))rail.querySelector('nav').append(pageLink('Reviews & windows','/review.html'));
   const switcher = el('select');
   if (projects.length > 1) {
     for (const p of projects) { const option = el('option', '', p.name); option.value = p.id; switcher.append(option); }
