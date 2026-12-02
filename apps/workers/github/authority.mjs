@@ -36,7 +36,7 @@ export async function lockedGate(c,intent){
   const card=own(state?.board?.cards,a.card),v=card?.view,sub=card?.submissions?.at(-1),r=card?.reviews?.at(-1);
   if(!v||v.projectId!==p||v.id!==a.card||v.state!=='merge_eligible'||!state.approvedDigest||
     own(state.board.plans,v.planDigest)?.view.specificationDigest!==state.approvedDigest||!sub||!r||
-    r.verdict!=='accept'||r.attemptId!==sub.attemptId||r.submissionRevision!==sub.revision||
+    r.verdict!=='accept'||r.deviceId!==a.reviewer_device||r.attemptId!==sub.attemptId||r.submissionRevision!==sub.revision||
     r.headSha!==t.headSha||sub.evidence.headSha!==t.headSha||r.evidenceDigest!==sub.evidenceDigest||
     sub.evidence.repositoryId!==t.repositoryId||sub.evidence.pullNumber!==t.pullNumber||sub.evidence.baseRef!==t.targetRef||
     !own(state.reviewAssignments,a.card)?.includes(r.actorId)||r.actorId===sub.actorId||approverId===sub.actorId||
@@ -60,6 +60,7 @@ export async function lockedGate(c,intent){
     writer?.repositoryId!==t.repositoryId||writer.purpose!=='merge'||writer.attribution!=='dedicated'||
     !['actorId','appId','installationId'].every(k=>decimal(writer[k])&&writer[k]===rules[k])||
     (intent.writer&&!same(intent.writer,writer)))return null;
+  if(!(await c.query('SELECT clock_timestamp()<LEAST($1::timestamptz,$2::timestamptz) AS live',[policy.expires_at,t.expiresAt])).rows[0].live)return null;
   return {target:t,approvalActive:true,approverKind:'human',authorized:true,pause:false,mode:'manual_exact_head',approverId,workerPrincipalId,
     policyVersion:policy.version,review,requiredChecks,rules,stamp};
 }
@@ -67,6 +68,7 @@ export async function lockedGate(c,intent){
 export function workerHooks(pool){
   return {
     authorizeLocked:async(c,r)=>!!await lockedGate(c,r),
+    settleLocked:async(c,r)=>!!await lockedGate(c,r),
     loadGate:({intent})=>transaction(pool,async c=>{await scope(c,intent.workspaceId,intent.projectId);return lockedGate(c,intent);}),
     async publishLocked(c,r){
       const {workspaceId:w,projectId:p}=r;

@@ -25,7 +25,7 @@ export async function migrateBroker(pool){
 const identifier=s=>typeof s==='string'&&/^[A-Za-z0-9][\w-]{0,95}$/.test(s);
 const key=k=>[k.workspaceId,k.projectId,k.id];
 function record(r){return r&&{id:r.id,workspaceId:r.w,projectId:r.p,state:r.state,revision:r.revision,target:r.target,workerPrincipalId:r.worker,approverId:r.approver,stamp:r.stamp,writer:r.writer,outcome:r.outcome};}
-export function createIntentStore(pool,{authorizeLocked,publishLocked}){
+export function createIntentStore(pool,{authorizeLocked,publishLocked,settleLocked}){
   if(typeof authorizeLocked!=='function'||typeof publishLocked!=='function')throw TypeError('Trusted authorization and event transactions required');
   const scoped=(k,fn)=>transaction(pool,async c=>{
     if(!key(k).every(identifier))fail(400,'invalid_intent_key');
@@ -55,11 +55,16 @@ export function createIntentStore(pool,{authorizeLocked,publishLocked}){
       if(await authorizeLocked(c,{...record(r),stamp:r.stamp,writer:k.writer},'send')!==true)return false;
       const writer=Object.fromEntries(['actorId','appId','installationId'].map(s=>[s,k.writer?.[s]]));
       if(!Object.values(writer).every(s=>typeof s==='string'&&/^[1-9]\d*$/.test(s)))return false;
-      return (await c.query("UPDATE rf_merge_intent SET send_at=clock_timestamp(),writer=$4 WHERE w=$1 AND p=$2 AND id=$3 AND clock_timestamp()<(target->>'expiresAt')::timestamptz",[...key(k),writer])).rowCount===1;
+      const binding={...writer,...Object.fromEntries(['attribution','repositoryId','purpose','revision'].filter(s=>typeof k.writer[s]==='string').map(s=>[s,k.writer[s]]))};
+      return (await c.query("UPDATE rf_merge_intent SET send_at=clock_timestamp(),writer=$4 WHERE w=$1 AND p=$2 AND id=$3 AND clock_timestamp()<(target->>'expiresAt')::timestamptz",[...key(k),binding])).rowCount===1;
     });},
     finish(k,outcome){return scoped(k,async c=>{
       const r=await read(c,k);if(!r||r.revision!==k.revision||!['dispatching','reconciling'].includes(r.state))return null;
       if(!['merged','failed','invalidated','reconciling'].includes(outcome.state))fail(422,'invalid_outcome');
+      // A callback may already have transmitted. If the approval changed, even
+      // a late direct success cannot release the reservation as authorized.
+      if(r.send_at&&r.state==='dispatching'&&outcome.state!=='reconciling'&&settleLocked&&!(await settleLocked(c,record(r))))
+        outcome={state:'reconciling',reason:'authority_changed_after_marker'};
       if(outcome.state==='merged'&&(!r.send_at||!/^[0-9a-f]{40}$/.test(outcome.mergeSha)||outcome.source!==(r.state==='reconciling'?'correlated_receipt':'direct_response')))fail(409,'receipt_required');
       if(r.state==='reconciling'&&!['reconciling','merged'].includes(outcome.state))fail(409,'outcome_uncertain');
       if(r.send_at&&['failed','invalidated'].includes(outcome.state)&&!(outcome.state==='invalidated'&&outcome.reason==='head_changed_at_provider'))fail(409,'outcome_uncertain');
