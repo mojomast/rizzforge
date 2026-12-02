@@ -8,6 +8,8 @@ import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
 import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
+import {graph,authorizeGraph} from './graph.mjs';
+import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
 import {stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 
@@ -32,9 +34,9 @@ async function dispatch(c){
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
     verifyRelease(ctx);
-    const result=await handleDraft(ctx)??await work(ctx)??await studio(ctx)??await board(ctx);
+    const result=await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  },authorizeWork);return {status,body:value};
+  },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);});return {status,body:value};
 }
 const server=http.createServer(async(req,res)=>{
   const requestId=randomUUID();
@@ -47,7 +49,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,origin),path=url.pathname;
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
     if(await staticPage(req,res,path))return;
-    const matched=resolve(req,url),payload=await body(req);
+    const matched=resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
     if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
     const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);
@@ -63,5 +65,5 @@ const server=http.createServer(async(req,res)=>{
   }
 });
 server.requestTimeout=15000;server.headersTimeout=10000;
-server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup`));
+server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
 for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{server.closeAllConnections();server.close(()=>pool.end());});

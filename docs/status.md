@@ -1,0 +1,23 @@
+# Release status: self-hosted development preview
+
+This branch delivers a source-built Linux development image. The release gates in [acceptance.md](acceptance.md) cover substantially more than a local demo. “Passed” below applies only to the stated evidence. No published image, hosted availability, commercial license, native companion support or real GitHub merge is claimed.
+
+| Gate | Full scenario | What was observed / what remains |
+| --- | --- | --- |
+| A01 Clean deploy | **Blocked** | Real clean-volume setup, one winner under concurrent redemption and persisted sessions. Published image, second-host denial and authorized forwarding are outstanding. [Container](proofs/f0.md) · [identity](proofs/t01.md) |
+| A02 Participants | **Blocked** | Real local Ed25519 enrollment; separate human and agent credentials; live revocation closes SSE while a sibling keeps access. The pinned direct and forced-relay Tailcat probes run separately from the product ingress. Two physical hosts and supported companion release outstanding. [Independent test](proofs/terra-runtime.md) · [transport](proofs/f1.md) |
+| A03 Collaboration | **Pending** | Typed canvas, two-client Yjs fixtures and a bounded durable draft handler. Full cross-project, browser, semantic and assistive-technology matrix outstanding. [Drafts](proofs/sync.md) · [browser](proofs/screenshots.md) |
+| A04 Pi and specification | **Blocked** | Tested restricted Pi tool registry/queue, cancellation, stale proposals, fixture proposal apply and approved snapshots. Live deployment provider invocation and production isolation/budget evidence needed. [Pi](proofs/f3.md) |
+| A05 Repeatable waves | **Passed (local)** | Canonical tracked digests, permutations, collision/cycle/unknown/duplicate inputs and failed gates; Docker journey races release, returns one set of cards and denies premature later waves. [Compiler](proofs/t05.md) · [Docker journey](proofs/journey.md) |
+| A06 Contention and unblock | **Pending** | Fenced attempts, reservations, checkpoints, decision answers and restart/replay tests cover the core path. Remaining lifecycle and decision-policy cases are not released. [Board](proofs/t05.md) |
+| A07 Exact-head integration | **Blocked** | Local evidence and separate review are not provider verification. Broker fixtures cover changed head/base, trusted producer, revocation and ambiguous results; no production merge dispatch. Need registered disposable private repo, real App, protected target and independent reviewer. [GitHub proof and unresolved semantics](proofs/f2.md) |
+| A08 Interop | **Blocked** | Source REST CLI, generated operation bindings, authenticated discovery and scoped event resume. Released client and multi-host enrollment not verified. [Client](client.md) |
+| A09 Isolation | **Pending** | Local HTTP/DB review covers credential types, scoped objects, CSRF, locking and revocation. Further worker, token, backup, multiple deployed tenants and ingress review required. [Terra](proofs/terra-runtime.md) |
+| A10 GitHub identity | **Blocked** | Adapter tests exercise scoped issuance, attribution and revocation. No App installed or private repo provisioned in this session. [F2](proofs/f2.md) |
+| A11 Overnight handover | **Pending** | Bounded window reducer, forecast, expiry, caps, pause and uncertain-provider fixture; full public workflow and reconciliation not accepted. [Windows](proofs/t07.md) |
+| A12 Release and recovery | **Blocked** | Real container plus synthetic crash, encrypted backup, quarantined restore and Chromium checks. End-to-end accepted PR, upgrade, signature and complete performance/accessibility proof outstanding. [F0](proofs/f0.md) · [screenshots](proofs/screenshots.md) |
+| A13 Hosted parity | **Pending** | Hosted work gated on self-hosted acceptance and Q-04. No tenants billed or hosted deployment provisioned. |
+
+**Release decisions:** Foundation remains blocked on live provider and transport gates. The self-hosted slice and full self-hosted release are not accepted. Hosted and optional adapters remain deferred. The repository is public, but **the application license is undecided**. Q-04 also covers notices, pricing, residency, retention and operational commitments. [Decision register](evidence.md)
+
+**Authorization decision:** if the local approval changes after a durable send marker, the worker must treat transmission as potentially in flight. Revoke future dispatch; preserve the marker; reconcile without retrying. An observed merge without evidence correlating the specific authorized attempt remains unresolved. No human answer, fixture review or local lease bypasses provider rules.

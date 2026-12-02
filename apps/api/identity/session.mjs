@@ -28,7 +28,7 @@ function presented(req) {
 export async function authenticate(ctx) {
   const { client } = ctx;
   const { kind, token } = presented(ctx.req);
-  const row = await one(client, `SELECT a.id AS actor_id, a.actor_type, a.role, a.project_id, a.workspace_id,
+  const row = await one(client, `SELECT a.id AS actor_id, a.display_name, a.actor_type, a.role, a.project_id, a.workspace_id,
     d.id AS device_id, c.expires_at FROM identity_credentials c
     JOIN identity_devices d ON d.id=c.device_id AND d.workspace_id=c.workspace_id
     JOIN identity_actors a ON a.id=d.actor_id AND a.workspace_id=d.workspace_id
@@ -45,7 +45,7 @@ export async function authenticate(ctx) {
   if (scope && !scopes.includes(scope)) fail(403, 'insufficient_scope');
   if (kind === 'human' && !['GET', 'HEAD', 'OPTIONS'].includes(ctx.method) &&
       !has(ctx.req.headers['x-csrf-token'], csrf(token))) fail(403, 'invalid_csrf');
-  return { actorId, actorType, deviceId, workspaceId, projectId, scopes, role };
+  return { actorId, actorType, deviceId, workspaceId, projectId, scopes, role, displayName:row.display_name };
 }
 
 export async function humanOwner(ctx) {

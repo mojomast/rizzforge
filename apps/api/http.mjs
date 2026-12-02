@@ -16,9 +16,9 @@ export function resolve(req,url){
     }
     return {route:r,params,op:r.op};
   }
-  const m=/^\/internal\/projects\/([a-zA-Z0-9_-]{1,96})\/(view|notes|sample|propose|plan|snapshots\/([a-f0-9]{64}))$/.exec(url.pathname);
+  const m=/^\/internal\/projects\/([a-zA-Z0-9_-]{1,96})\/(view|notes|sample|propose|plan|graph|snapshots\/([a-f0-9]{64}))$/.exec(url.pathname);
   if(m){const verb=m[2]==='view'||m[3]?'GET':'POST';if(req.method!==verb)fail(405,'method_not_allowed');
-    const op=m[3]?'studioHistory':({view:'studioView',notes:'studioNote',sample:'studioSample',propose:'studioPropose',plan:'studioPlan'})[m[2]];
+    const op=m[3]?'studioHistory':({view:'studioView',notes:'studioNote',sample:'studioSample',propose:'studioPropose',plan:'studioPlan',graph:'studioGraph'})[m[2]];
     return {params:{projectId:m[1],digest:m[3]},op,route:{scope:'workspace:read',status:verb==='GET'?200:201}};
   }
   const draft=/^\/internal\/projects\/([\w-]{1,96})\/artifacts\/([\w-]{1,96})\/draft$/.exec(url.pathname);
@@ -40,7 +40,7 @@ export async function body(req){
 export function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));}
 export async function staticPage(req,res,path){
   if(req.method!=='GET')return false;
-  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/style.css':'style.css'})[path];
+  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js'})[path];
   if(typeof name!=='string')return false;
   const file=await readFile(new URL(`../web/${name}`,import.meta.url));
   res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css'})[name.split('.').at(-1)]+'; charset=utf-8'});res.end(file);return true;

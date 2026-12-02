@@ -44,6 +44,7 @@ const button = (label, action, cls = '', glyph) => {
 const pill = (label, tone = '') => el('span', `pill ${tone}`, label);
 const hint = text => el('p', 'muted', text);
 const mono = text => el('code', '', text);
+const pageLink=(text,href)=>{const a=el('a','btn quiet',text);a.href=href;return a;};
 const empty = (title, text, glyph = 'canvas') => el('div', 'empty', icon(glyph), el('h3', '', title), hint(text));
 const field = (label, control) => el('label', 'field', el('span', '', label), control);
 const readable = text => String(text ?? '').replace(/[_-]/g, ' ');
@@ -138,6 +139,10 @@ function setup() {
     }, 'Workspace created.', { refresh:false });
   });
   app.replaceChildren(main(el('div', 'setup', el('section', 'setup-art', brand(), el('div', 'setup-story', el('span', 'eyebrow', 'SELF-HOSTED WORKSPACE'), el('h2', '', 'From first idea', el('br'), 'to reviewed work.'), hint('A shared studio for product decisions, specifications and execution.')), el('div', 'setup-orbit', icon('brand'))), el('section', 'setup-form', el('span', 'eyebrow', '01 / OWNER SETUP'), el('h1', '', 'Create your workspace'), hint('Use the one-time credential retrieved locally from the server. Do not share or paste it into an agent prompt.'), form))));
+  const recovery=document.createElement('details'),grant=el('input');grant.type='password';grant.required=true;grant.autocomplete='off';
+  const recoverForm=el('form','form stack',field('Local recovery grant',grant),el('button','btn secondary','Restore owner session'));
+  recoverForm.addEventListener('submit',e=>{e.preventDefault();act(async()=>{try{await request('/internal/recover',{recoveryGrant:grant.value});}finally{grant.value='';}await initialize();},'Owner session restored.',{refresh:false});});
+  recovery.append(el('summary','','Recover an existing owner session'),hint('Retrieve a short-lived recovery grant in your private Docker terminal.'),recoverForm);form.after(recovery);
 }
 function unavailable(title, text) {
   app.replaceChildren(main(el('div', 'gate panel', brand(), el('h1', '', title), hint(text), button('Try again', () => initialize(), '', 'refresh'))));
@@ -150,7 +155,7 @@ async function initialize() {
       else if (location.pathname === '/setup' || session?.setupRequired === true) setup();
       else {
         const link = el('a', 'btn primary', 'Open owner setup'); link.href = '/setup';
-        app.replaceChildren(main(el('div', 'gate panel', brand(), el('h1', '', 'Session required'), hint('Open an authorized browser session, or go to setup if you are creating the first owner.'), link)));
+        app.replaceChildren(main(el('div', 'gate panel', brand(), el('h1', '', 'Session required'), hint('Pair an invited device, or go to setup if you are creating the first owner.'),pageLink('Pair a device','/connect.html'),link)));
       }
       return false;
     }
@@ -193,6 +198,8 @@ function render() {
   const display = session.displayName || (typeof actor === 'string' ? actor : actor?.displayName || actor?.name) || 'Workspace member';
   const rail = el('aside', 'rail', brand(), el('div', 'rail-caption', 'WORKSPACE'), el('div', 'project-chip', el('span', 'project-mark', icon('layers')), el('div', '', el('strong', '', model.project.name), el('small', '', 'Project workspace'))), el('div', 'rail-caption', 'WORKBENCH'), el('nav', 'primary-nav', tabs.map(([id, label, glyph]) => navItem(id, label, glyph, id === view))), el('div', 'identity', el('span', 'avatar', display.slice(0, 1).toUpperCase()), el('div', '', el('strong', '', display), el('small', '', 'Signed in'))));
   rail.querySelector('nav').setAttribute('aria-label', 'Workspace views');
+  rail.querySelector('nav').append(pageLink('People & devices','/connect.html'));
+  if(actor?.scopes?.includes('plan:edit'))rail.querySelector('nav').append(pageLink('Edit graph','/graph.html'));
   const switcher = el('select');
   if (projects.length > 1) {
     for (const p of projects) { const option = el('option', '', p.name); option.value = p.id; switcher.append(option); }

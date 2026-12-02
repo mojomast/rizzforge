@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node apps/api/server.mjs",
-    "check": "node packages/contracts/generate.mjs --check && node --test test/contracts/*.test.mjs test/board/*.test.mjs test/github/*.test.mjs test/planner/*.test.mjs",
+    "check": "node packages/contracts/generate.mjs --check && node --test test/contracts/*.test.mjs test/board/*.test.mjs test/client/*.test.mjs test/github/*.test.mjs test/planner/*.test.mjs test/windows/*.test.mjs",
     "test:contracts": "node --test test/contracts/*.test.mjs",
     "test:e2e": "bash test/e2e/run.sh",
     "test:release": "bash test/release.sh"

@@ -46,7 +46,7 @@ function sample(ctx){
 }
 const mergeExample={title:'Dusk route marker contrast',headSha:'6f391a008914d55b0cc7787bf20de39f779dcd1e',verifiedBaseSha:'981d23ab88ea6ac9918a169eb29967ddf212431e',repository:'night-garden / field-guide',pullNumber:12,reviewer:'Garden reviewer',checks:['Path contrast · passed','Guide links · passed'],mode:'fixture'};
 function project(ctx){return {id:ctx.actor.projectId,name:ctx.actor.projectName||ctx.state.projectName||'Workspace project',revision:ctx.state.revision};}
-export async function studio(ctx){
+export function studio(ctx){
   const {op,actor,state:s,params,body:b,emit}=ctx;init(s);
   switch(op){
   case 'listProjects':return {items:[project(ctx)],nextCursor:null};
@@ -70,8 +70,7 @@ export async function studio(ctx){
   case 'studioPropose':{
     if(actor.actorType!=='human'||!['owner','contributor','director'].includes(actor.role)) fail(403,'editor_required');
     fields(b,['artifactId','expectedRevision']);const a=byId(s.artifacts,b.artifactId);checkRev(b.expectedRevision,s.revision);
-    const proposal=await buildFixtureProposal(ctx);
-    s.proposals[proposal.id]=proposal;emit('artifact.updated',proposal.id,1);return proposal;
+    return buildFixtureProposal(ctx).then(proposal=>{s.proposals[proposal.id]=proposal;emit('artifact.updated',proposal.id,1);return proposal;});
   }
   case 'applyProposal':{
     requireScope(ctx,'proposal:apply');const p=byId(s.proposals,params.proposalId);
