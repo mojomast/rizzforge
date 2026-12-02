@@ -1,0 +1,88 @@
+--- a/apps/workers/github/authority.mjs
++++ b/apps/workers/github/authority.mjs
+@@ -1,6 +1,5 @@
+ import {readFile} from 'node:fs/promises';
+-import {randomUUID} from 'node:crypto';
+-import {canonical,schemas} from '../../../packages/contracts/index.mjs';
++import {canonical} from '../../../packages/contracts/index.mjs';
+ import {digest,transaction} from '../../api/store.mjs';
+ import {mergeEvidenceDigest} from '../../api/github/broker.mjs';
+ import {decimal} from '../../api/github/values.mjs';
+@@ -28,11 +27,11 @@
+ // there is deliberately no API for writing these private records in preview.
+ export async function lockedGate(c,intent){
+   const {workspaceId:w,projectId:p,target:t,approverId,workerPrincipalId,stamp}=intent;
+-  const a=(await c.query(`SELECT * FROM rf_merge_approval WHERE w=$1 AND p=$2 AND stamp=$3 AND revoked_at IS NULL FOR SHARE`,[w,p,stamp])).rows[0];
++  const a=(await c.query(`SELECT * FROM rf_worker_sql.lock_approval($1,$2,$3)`,[w,p,stamp])).rows[0];
+   if(!a||a.approver!==approverId||!same(a.target,t))return null;
+-  const policy=(await c.query(`SELECT * FROM rf_merge_policy WHERE w=$1 AND p=$2 AND repo=$3 AND ref=$4 AND enabled AND version=$5 AND worker=$6 AND expires_at>clock_timestamp() FOR SHARE`,[w,p,t.repositoryId,t.targetRef,t.policyVersion,workerPrincipalId])).rows[0];
++  const policy=(await c.query(`SELECT * FROM rf_worker_sql.lock_policy($1,$2,$3,$4,$5,$6)`,[w,p,t.repositoryId,t.targetRef,t.policyVersion,workerPrincipalId])).rows[0];
+   if(!policy||!decimal(a.reviewer_provider))return null;
+-  const state=(await c.query('SELECT value FROM rf_project WHERE w=$1 AND p=$2 FOR SHARE',[w,p])).rows[0]?.value;
++  const state=(await c.query('SELECT value FROM rf_worker_sql.lock_project($1,$2)',[w,p])).rows[0]?.value;
+   const card=own(state?.board?.cards,a.card),v=card?.view,sub=card?.submissions?.at(-1),r=card?.reviews?.at(-1);
+   if(!v||v.projectId!==p||v.id!==a.card||v.state!=='merge_eligible'||!state.approvedDigest||
+     own(state.board.plans,v.planDigest)?.view.specificationDigest!==state.approvedDigest||!sub||!r||
+@@ -46,10 +45,8 @@
+     const obj=own(state.artifacts,id)??own(state.checkpoints,id);
+     if(!obj||(obj.workspaceId!==undefined&&obj.workspaceId!==w)||(obj.projectId!==undefined&&obj.projectId!==p)||digest(obj)!==frozen)return null;
+   }
+-  for(const [id,device,roles] of [[approverId,a.device,['owner','director']],[r.actorId,a.reviewer_device,['owner','director','reviewer']]]){
+-    if(!(await c.query(`SELECT 1 FROM identity_actors a JOIN identity_devices d ON d.actor_id=a.id AND d.workspace_id=a.workspace_id
+-      WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.id=$3 AND d.id=$4 AND a.actor_type='human' AND a.role=ANY($5)
+-      AND a.revoked_at IS NULL AND d.revoked_at IS NULL AND d.activated_at IS NOT NULL FOR SHARE OF a,d`,[w,p,id,device,roles])).rowCount)return null;
++  for(const [id,device,approving] of [[approverId,a.device,true],[r.actorId,a.reviewer_device,false]]){
++    if(!(await c.query('SELECT * FROM rf_worker_sql.lock_identity($1,$2,$3,$4,$5)',[w,p,id,device,approving])).rowCount)return null;
+   }
+   const review={id:a.card,revision:sub.revision,reviewerId:r.actorId,submitterId:sub.actorId,artifactDigest:sub.evidenceDigest,
+     reviewerProviderId:a.reviewer_provider,active:true,independent:true,verdict:'approve',headSha:r.headSha};
+@@ -62,7 +59,7 @@
+     (intent.writer&&!same(intent.writer,writer)))return null;
+   if(!(await c.query('SELECT clock_timestamp()<LEAST($1::timestamptz,$2::timestamptz) AS live',[policy.expires_at,t.expiresAt])).rows[0].live)return null;
+   return {target:t,approvalActive:true,approverKind:'human',authorized:true,pause:false,mode:'manual_exact_head',approverId,workerPrincipalId,
+-    policyVersion:policy.version,review,requiredChecks,rules,stamp};
++    policyVersion:policy.version,review,requiredChecks,rules,writer,immutableBaseRequired:rules.immutableBaseRequired,stamp};
+ }
+
+ export function workerHooks(pool){
+@@ -71,14 +68,8 @@
+     settleLocked:async(c,r)=>!!await lockedGate(c,r),
+     loadGate:({intent})=>transaction(pool,async c=>{await scope(c,intent.workspaceId,intent.projectId);return lockedGate(c,intent);}),
+     async publishLocked(c,r){
+-      const {workspaceId:w,projectId:p}=r;
+-      const row=(await c.query('UPDATE rf_project SET seq=seq+1 WHERE w=$1 AND p=$2 RETURNING seq,clock_timestamp() AS at',[w,p])).rows[0];
+-      if(!row)throw Error('project unavailable');
+-      const event={schemaVersion:1,eventId:randomUUID(),workspaceId:w,projectId:p,sequence:String(row.seq),type:'merge.changed',
+-        occurredAt:row.at.toISOString(),actorId:null,subjectId:r.id,subjectRevision:r.revision,correlationId:r.id};
+-      if(!schemas.ProjectEvent(event))throw Error('invalid transition');
+-      await c.query('INSERT INTO rf_event(w,p,seq,value) VALUES($1,$2,$3,$4)',[w,p,row.seq,event]);
+-      await c.query('DELETE FROM rf_event WHERE w=$1 AND p=$2 AND seq<=$3',[w,p,String(BigInt(row.seq)-1000n)]);
++      if(!(await c.query('SELECT rf_worker_sql.publish($1,$2,$3,$4) AS published',
++        [r.workspaceId,r.projectId,r.id,r.revision])).rows[0].published)throw Error('publication unavailable');
+     }
+   };
+ }
+--- a/apps/workers/github/worker.mjs
++++ b/apps/workers/github/worker.mjs
+@@ -15,9 +15,7 @@
+     async register({workspaceId,projectId,stamp}){
+       const input=await transaction(pool,async c=>{
+         await c.query("SELECT set_config('rf.workspace',$1,true),set_config('rf.project',$2,true)",[workspaceId,projectId]);
+-        return (await c.query(`SELECT a.target,a.approver AS "approverId",g.worker AS "workerPrincipalId"
+-          FROM rf_merge_approval a JOIN rf_merge_policy g ON (g.w,g.p,g.repo,g.ref)=(a.w,a.p,a.target->>'repositoryId',a.target->>'targetRef')
+-          WHERE a.w=$1 AND a.p=$2 AND a.stamp=$3`,[workspaceId,projectId,stamp])).rows[0];
++        return (await c.query(`SELECT * FROM rf_worker_sql.registration($1,$2,$3)`,[workspaceId,projectId,stamp])).rows[0];
+       });
+       if(!input)return null;
+       return store.register({workspaceId,projectId,stamp,...input});
+--- a/apps/workers/github/store.mjs
++++ b/apps/workers/github/store.mjs
+@@ -56,7 +56,7 @@
+       const writer=Object.fromEntries(['actorId','appId','installationId'].map(s=>[s,k.writer?.[s]]));
+       if(!Object.values(writer).every(s=>typeof s==='string'&&/^[1-9]\d*$/.test(s)))return false;
+       const binding={...writer,...Object.fromEntries(['attribution','repositoryId','purpose','revision'].filter(s=>typeof k.writer[s]==='string').map(s=>[s,k.writer[s]]))};
+-      return (await c.query("UPDATE rf_merge_intent SET send_at=clock_timestamp(),writer=$4 WHERE w=$1 AND p=$2 AND id=$3 AND clock_timestamp()<(target->>'expiresAt')::timestamptz",[...key(k),binding])).rowCount===1;
++      return (await c.query("SELECT * FROM rf_worker_sql.mark_send($1,$2,$3,$4,$5,$6)",[...key(k),k.revision,k.stamp,binding])).rowCount===1;
+     });},
+     finish(k,outcome){return scoped(k,async c=>{
+       const r=await read(c,k);if(!r||r.revision!==k.revision||!['dispatching','reconciling'].includes(r.state))return null;
