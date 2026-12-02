@@ -1,0 +1,9 @@
+# Local development boundary (C0)
+
+The Node HTTP router binds method and normalized path to a tracked operation, validates request and response, and resolves the principal from the live identity store inside the transaction. The local development profile admits only the configured loopback HTTP authority. Enrollment and transport proof are separate gates. Never use forwarded headers as identity or trust a project supplied by a client.
+
+Domain handlers receive a server-created `{actor, params, op, body, state, now, emit}`. The project is authorized **before** reading or locking state. One PostgreSQL project row serializes the development reducer, event sequence and idempotency records. This favors correctness over throughput; no multi-tenant capacity claim. Application time for leases comes from the DB after acquiring the lock. Acknowledgement follows commit. Events contain only versioned change signals. A browser or harness must re-read authorized state.
+
+Internal project routes under `/internal/projects/{projectId}/` are not portable client APIs. `view` is a bounded read projection. `notes` (title, text, expectedRevision), `propose` (artifactId, expectedRevision), `sample` (empty object, owner only) and `plan` (empty object, approved specification required) are POST operations. The sample is opt-in, synthetic and only installs on empty projects. A sample provider record does not grant merge authority. No production provider execution or external effects through these routes.
+
+Component-owned migrations are additive and take a transaction-scoped advisory lock; unsupported future schema versions require operator intervention rather than a destructive reset. Never store authentication material in project state, events or replay caches. A contract change must update schema, fixtures, bindings and acceptance evidence together.

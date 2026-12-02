@@ -1,0 +1,21 @@
+{
+  "name": "rizzforge",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "start": "node apps/api/server.mjs",
+    "check": "node packages/contracts/generate.mjs --check && node --test test/contracts/*.test.mjs test/board/*.test.mjs test/github/*.test.mjs test/planner/*.test.mjs",
+    "test:contracts": "node --test test/contracts/*.test.mjs",
+    "test:e2e": "bash test/e2e/run.sh",
+    "test:release": "bash test/release.sh"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "pg": "8.23.1"
+  }
+}
