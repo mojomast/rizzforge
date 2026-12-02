@@ -111,3 +111,48 @@ CREATE TABLE IF NOT EXISTS identity_audit (
   subject_id text NOT NULL,
   FOREIGN KEY (workspace_id, actor_id) REFERENCES identity_actors(workspace_id, id)
 );
+
+-- Internal enrollment authority versions. Existing approvals/activations have
+-- no binding and must not be backfilled from whichever owner happens to be live.
+ALTER TABLE identity_installation ADD COLUMN IF NOT EXISTS owner_generation bigint NOT NULL DEFAULT 0;
+ALTER TABLE identity_actors ADD COLUMN IF NOT EXISTS authority_generation bigint NOT NULL DEFAULT 0;
+ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS authority_generation bigint NOT NULL DEFAULT 0;
+ALTER TABLE identity_attempts
+  ADD COLUMN IF NOT EXISTS approval_owner_id text,
+  ADD COLUMN IF NOT EXISTS approval_device_id text,
+  ADD COLUMN IF NOT EXISTS approval_owner_generation bigint,
+  ADD COLUMN IF NOT EXISTS approval_actor_generation bigint,
+  ADD COLUMN IF NOT EXISTS approval_device_generation bigint;
+
+-- Even a change away and back invalidates a binding. Bump in the same write
+-- that changes authority, including setup, recovery and device revocation.
+CREATE OR REPLACE FUNCTION identity_bump_installation_owner() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.owner_generation := OLD.owner_generation + 1;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER identity_installation_owner_changed
+BEFORE UPDATE OF owner_id ON identity_installation
+FOR EACH ROW WHEN (OLD.owner_id IS DISTINCT FROM NEW.owner_id)
+EXECUTE FUNCTION identity_bump_installation_owner();
+
+CREATE OR REPLACE FUNCTION identity_bump_authority() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.authority_generation := OLD.authority_generation + 1;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER identity_actor_authority_changed
+BEFORE UPDATE OF role, revoked_at, actor_type, workspace_id, project_id ON identity_actors
+FOR EACH ROW WHEN ((OLD.role, OLD.revoked_at, OLD.actor_type, OLD.workspace_id, OLD.project_id)
+  IS DISTINCT FROM (NEW.role, NEW.revoked_at, NEW.actor_type, NEW.workspace_id, NEW.project_id))
+EXECUTE FUNCTION identity_bump_authority();
+
+CREATE OR REPLACE TRIGGER identity_device_authority_changed
+BEFORE UPDATE OF activated_at, revoked_at, actor_id, workspace_id ON identity_devices
+FOR EACH ROW WHEN ((OLD.activated_at, OLD.revoked_at, OLD.actor_id, OLD.workspace_id)
+  IS DISTINCT FROM (NEW.activated_at, NEW.revoked_at, NEW.actor_id, NEW.workspace_id))
+EXECUTE FUNCTION identity_bump_authority();

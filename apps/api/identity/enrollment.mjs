@@ -104,6 +104,29 @@ async function lockAttempt(client, attemptId, workspaceId) {
   return { invite, attempt };
 }
 
+// Setup/recovery lock installation first. Pin this row before other approval
+// locks so they cannot straddle an owner change or invert recovery's lock order.
+const lockInstallation = client => one(client, 'SELECT owner_id,owner_generation FROM identity_installation FOR SHARE');
+
+function lockApprover(client, workspaceId, projectId, actorId, deviceId) {
+  return one(client, `SELECT a.authority_generation AS actor_generation,d.authority_generation AS device_generation
+    FROM identity_actors a JOIN identity_devices d ON d.actor_id=a.id AND d.workspace_id=a.workspace_id
+    WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.id=$3 AND d.id=$4
+      AND a.actor_type='human' AND a.role='owner' AND a.revoked_at IS NULL
+      AND d.activated_at IS NOT NULL AND d.revoked_at IS NULL
+    FOR SHARE OF a,d`, [workspaceId, projectId, actorId, deviceId]);
+}
+
+async function currentApproval(client, installation, binding, scope) {
+  if (!binding?.approval_owner_id || !binding.approval_device_id ||
+      installation?.owner_id !== binding.approval_owner_id ||
+      installation.owner_generation !== binding.approval_owner_generation) return false;
+  const approver = await lockApprover(client, scope.workspace_id, scope.project_id,
+    binding.approval_owner_id, binding.approval_device_id);
+  return Boolean(approver && approver.actor_generation === binding.approval_actor_generation &&
+    approver.device_generation === binding.approval_device_generation);
+}
+
 export async function listAttempts(ctx) {
   const owner = await humanOwner(ctx);
   const { rows } = await ctx.client.query(`SELECT a.id AS "attemptId", i.id AS "inviteId", i.display_name AS "displayName",
@@ -116,16 +139,23 @@ export async function listAttempts(ctx) {
 }
 
 export async function approveAttempt(ctx, attemptId) {
+  const installation = await lockInstallation(ctx.client);
   const owner = await humanOwner(ctx);
   const { deviceFingerprint } = fields(ctx.body, ['deviceFingerprint']);
   const { invite, attempt } = await lockAttempt(ctx.client, attemptId, owner.workspaceId);
   if (!attempt) fail(404, 'enrollment_attempt_not_found');
+  if (installation?.owner_id !== owner.actorId || invite.project_id !== owner.projectId) fail(403, 'owner_required');
+  const approver = await lockApprover(ctx.client, owner.workspaceId, owner.projectId, owner.actorId, owner.deviceId);
+  if (!approver) fail(403, 'owner_required');
   if (!openInvite(invite) || !live(attempt.expires_at) || !has(deviceFingerprint, attempt.device_fingerprint)) fail(409, 'enrollment_not_approvable');
   if (attempt.receipt_hash) fail(409, 'enrollment_already_approved');
   const authorizationReceipt = secret();
   const expiresAt = new Date(Math.min(attempt.expires_at.getTime(), future(10 * minute).getTime()));
-  await ctx.client.query('UPDATE identity_attempts SET receipt_hash=$2,receipt_expires_at=$3 WHERE id=$1',
-    [attempt.id, hash(authorizationReceipt), expiresAt]);
+  await ctx.client.query(`UPDATE identity_attempts SET receipt_hash=$2,receipt_expires_at=$3,
+    approval_owner_id=$4,approval_device_id=$5,approval_owner_generation=$6,
+    approval_actor_generation=$7,approval_device_generation=$8 WHERE id=$1`,
+  [attempt.id, hash(authorizationReceipt), expiresAt, owner.actorId, owner.deviceId, installation.owner_generation,
+    approver.actor_generation, approver.device_generation]);
   await audit(ctx.client, owner.workspaceId, owner.actorId, 'enrollment.approve', attempt.id);
   return json(200, { authorizationReceipt, expiresAt: expiresAt.toISOString() });
 }
@@ -133,10 +163,13 @@ export async function approveAttempt(ctx, attemptId) {
 export async function confirmEnrollment(ctx, attemptId) {
   const body = fields(ctx.body, ['possessionProof', 'authorizationReceipt']);
   requestKey(ctx);
+  const installation = await lockInstallation(ctx.client);
   const { invite, attempt } = await lockAttempt(ctx.client, attemptId);
   if (!openInvite(invite) || !attempt || !live(attempt.expires_at) || !live(attempt.receipt_expires_at) ||
     !has(hash(body.authorizationReceipt), attempt.receipt_hash) ||
     !proves(applicationKey(attempt.application_key), attempt.challenge, body.possessionProof)) fail(401, 'invalid_enrollment_proof');
+  if (!await currentApproval(ctx.client, installation, attempt, invite) ||
+      !openInvite(invite) || !live(attempt.expires_at) || !live(attempt.receipt_expires_at)) fail(401, 'invalid_enrollment_proof');
   const actorId = id();
   const deviceId = id();
   const actorType = invite.purpose === 'human_device' ? 'human' : 'agent';
@@ -166,11 +199,20 @@ async function lockDevice(client, deviceId) {
 export async function activateEnrollment(ctx) {
   const { activationGrant, possessionProof } = fields(ctx.body, ['activationGrant', 'possessionProof']);
   requestKey(ctx);
+  const installation = await lockInstallation(ctx.client);
   const grant = await one(ctx.client, 'SELECT * FROM identity_activations WHERE grant_hash=$1 FOR UPDATE', [hash(activationGrant)]);
   if (!grant || grant.used_at || !live(grant.expires_at)) fail(401, 'invalid_activation_grant');
+  // Confirmation consumes the receipt but preserves its approver binding for
+  // the unactivated device. No active device depends on this record afterward.
+  const approval = await one(ctx.client, `SELECT i.workspace_id,i.project_id,a.approval_owner_id,a.approval_device_id,
+    a.approval_owner_generation,a.approval_actor_generation,a.approval_device_generation
+    FROM identity_attempts a JOIN identity_invites i ON i.id=a.invite_id WHERE a.id=$1`, [grant.attempt_id]);
+  if (!approval || approval.workspace_id !== grant.workspace_id ||
+      !await currentApproval(ctx.client, installation, approval, approval)) fail(401, 'invalid_activation_grant');
   const device = await lockDevice(ctx.client, grant.device_id);
   const challenge = transcript('rizzforge-local-activation-v1', await instanceFingerprint(ctx.client), grant.device_id, activationGrant);
-  if (!device || device.workspaceId !== grant.workspace_id || device.activated_at || !live(grant.expires_at) ||
+  if (!device || device.workspaceId !== grant.workspace_id || device.projectId !== approval.project_id ||
+      device.activated_at || !live(grant.expires_at) ||
     !proves(applicationKey(device.application_key), challenge, possessionProof)) fail(401, 'invalid_activation_proof');
   await ctx.client.query('UPDATE identity_activations SET used_at=clock_timestamp() WHERE grant_hash=$1', [grant.grant_hash]);
   await ctx.client.query('UPDATE identity_devices SET activated_at=clock_timestamp() WHERE id=$1', [device.deviceId]);
