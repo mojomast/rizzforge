@@ -17,7 +17,9 @@ CREATE ROLE app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$POSTGRES_PASSWORD';
 CREATE DATABASE forge OWNER app;
 SQL
 export SYNC_TEST_DATABASE_URL="postgresql://app:$POSTGRES_PASSWORD@$(docker port "$cid" 5432/tcp)/forge"
+export IDENTITY_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@$(docker port "$cid" 5432/tcp)/postgres"
 unset POSTGRES_PASSWORD
+IDENTITY_TEST_SPLIT_ROLE=1 node --test test/identity/*.test.mjs
 node --test test/sync/*.test.mjs
 node test/worker/intent.mjs
 RF_DECISIONS_TEST_DB="$SYNC_TEST_DATABASE_URL" node --test test/decisions/*.test.mjs

@@ -132,14 +132,15 @@ test('setup file is private, survives initialization, and only one concurrent ow
   const attempts = await Promise.all([setup(), setup()]);
   assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 409]);
   const owner = attempts.find((r) => r.status === 201);
-  assert.match(owner.headers['Set-Cookie'], /HttpOnly; SameSite=Strict/);
+  assert.ok(/HttpOnly; SameSite=Strict/.test(owner.headers['Set-Cookie']), 'owner session cookie restrictions');
   assert.equal((await pool.query('SELECT count(*)::integer AS n FROM identity_actors')).rows[0].n, 1);
   assert.equal((await pool.query('SELECT setup_hash FROM identity_installation')).rows[0].setup_hash, null);
   await initialize();
   await assert.rejects(readToken, { code: 'ENOENT' });
   assert.deepEqual((await call('GET', '/enroll/v1/protocol')).body, protocol);
   const session = await call('GET', '/internal/session', undefined, cookie(owner));
-  assert.deepEqual(session.body, owner.body);
+  assert.deepEqual(session.body.actor, owner.body.actor);
+  assert.ok(session.body.csrf===owner.body.csrf, 'owner CSRF binding survives restart');
   assert.equal((await call('POST', '/internal/setup', { setupSecret: token, displayName: 'Again', projectName: 'Again' })).status, 409);
   assert.equal(await call('GET', '/arbitrary'), null);
 });

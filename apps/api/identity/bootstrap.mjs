@@ -140,5 +140,5 @@ export async function setup(ctx) {
     [deviceId, workspaceId, actorId]);
   await client.query('UPDATE identity_installation SET owner_id=$1,setup_hash=NULL,setup_failures=0,setup_window_until=NULL', [actorId]);
   await audit(client, workspaceId, actorId, 'setup.redeem', deviceId);
-  return issueCredential(ctx, { actorId, actorType: 'human', deviceId, workspaceId, projectId, role: 'owner' }, 201);
+  return issueCredential(ctx, { actorId, actorType: 'human', deviceId, workspaceId, projectId, role: 'owner', displayName }, 201);
 }
