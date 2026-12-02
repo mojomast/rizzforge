@@ -1,0 +1,113 @@
+CREATE TABLE IF NOT EXISTS identity_workspaces (
+  id text PRIMARY KEY,
+  name text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS identity_projects (
+  id text PRIMARY KEY,
+  workspace_id text NOT NULL REFERENCES identity_workspaces(id),
+  name text NOT NULL,
+  UNIQUE (workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS identity_actors (
+  id text PRIMARY KEY,
+  workspace_id text NOT NULL,
+  project_id text NOT NULL,
+  display_name text NOT NULL,
+  actor_type text NOT NULL CHECK (actor_type IN ('human', 'agent')),
+  role text NOT NULL,
+  revoked_at timestamptz,
+  UNIQUE (workspace_id, id),
+  FOREIGN KEY (workspace_id, project_id) REFERENCES identity_projects(workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS identity_installation (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  fingerprint text NOT NULL,
+  setup_hash text,
+  owner_id text REFERENCES identity_actors(id),
+  setup_failures integer NOT NULL DEFAULT 0,
+  setup_window_until timestamptz,
+  CHECK ((owner_id IS NULL) = (setup_hash IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS identity_devices (
+  id text PRIMARY KEY,
+  workspace_id text NOT NULL,
+  actor_id text NOT NULL,
+  application_key text,
+  application_fingerprint text,
+  activated_at timestamptz,
+  revoked_at timestamptz,
+  UNIQUE (workspace_id, id),
+  UNIQUE (workspace_id, application_fingerprint),
+  FOREIGN KEY (workspace_id, actor_id) REFERENCES identity_actors(workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS identity_credentials (
+  token_hash text PRIMARY KEY,
+  workspace_id text NOT NULL,
+  device_id text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('human', 'agent')),
+  expires_at timestamptz NOT NULL,
+  FOREIGN KEY (workspace_id, device_id) REFERENCES identity_devices(workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS identity_invites (
+  id text PRIMARY KEY,
+  workspace_id text NOT NULL,
+  project_id text NOT NULL,
+  issuer_id text NOT NULL,
+  request_key text NOT NULL,
+  proof_hash text NOT NULL,
+  display_name text NOT NULL,
+  role text NOT NULL,
+  purpose text NOT NULL CHECK (purpose IN ('human_device', 'agent_device')),
+  expires_at timestamptz NOT NULL,
+  redeemed_at timestamptz,
+  revoked_at timestamptz,
+  UNIQUE (workspace_id, issuer_id, request_key),
+  FOREIGN KEY (workspace_id, issuer_id) REFERENCES identity_actors(workspace_id, id),
+  FOREIGN KEY (workspace_id, project_id) REFERENCES identity_projects(workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS identity_attempts (
+  id text PRIMARY KEY,
+  invite_id text NOT NULL REFERENCES identity_invites(id),
+  request_key text NOT NULL,
+  application_key text NOT NULL,
+  transport_key text NOT NULL,
+  device_fingerprint text NOT NULL,
+  challenge text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  receipt_hash text,
+  receipt_expires_at timestamptz,
+  UNIQUE (invite_id, request_key)
+);
+
+CREATE TABLE IF NOT EXISTS identity_activations (
+  grant_hash text PRIMARY KEY,
+  workspace_id text NOT NULL,
+  device_id text NOT NULL,
+  attempt_id text NOT NULL UNIQUE REFERENCES identity_attempts(id),
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  FOREIGN KEY (workspace_id, device_id) REFERENCES identity_devices(workspace_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS identity_device_challenges (
+  device_id text PRIMARY KEY REFERENCES identity_devices(id),
+  challenge text NOT NULL,
+  expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS identity_audit (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  workspace_id text NOT NULL,
+  actor_id text NOT NULL,
+  action text NOT NULL,
+  subject_id text NOT NULL,
+  FOREIGN KEY (workspace_id, actor_id) REFERENCES identity_actors(workspace_id, id)
+);
