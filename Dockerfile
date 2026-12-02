@@ -20,10 +20,13 @@ CMD ["node", "/opt/rizzforge/recovery-fixture.mjs"]
 
 FROM node AS app-build
 WORKDIR /app
-COPY . .
-RUN test -f apps/api/server.mjs \
-    && if [ -f package.json ]; then npm ci --omit=dev; fi \
-    && rm -rf test infra docs .gitignore Dockerfile .dockerignore AGENTS.md
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY apps/planner/package*.json apps/planner/
+RUN npm ci --prefix apps/planner --omit=dev --no-audit --no-fund
+COPY apps/ apps/
+COPY packages/ packages/
+COPY contracts/ contracts/
 
 FROM runtime AS production
 ENV RIZZFORGE_BIND=0.0.0.0 RIZZFORGE_ORIGIN=http://127.0.0.1:8080
