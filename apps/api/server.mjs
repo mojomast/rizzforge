@@ -5,7 +5,7 @@ import {document} from '../../packages/contracts/index.mjs';
 import {body,resolve,staticPage,json} from './http.mjs';
 import {transaction,initStore,runDomain,fail} from './store.mjs';
 import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
-import {studio} from './studio.mjs';
+import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
 import {stream} from './events.mjs';
@@ -28,6 +28,7 @@ async function dispatch(c){
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
+    verifyRelease(ctx);
     const result=await work(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
   },authorizeWork);return {status,body:value};

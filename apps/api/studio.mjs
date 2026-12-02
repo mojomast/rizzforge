@@ -14,6 +14,15 @@ const plain=(s,max)=>{if(typeof s!=='string'||!s.trim()||s.length>max) fail(422,
 const artifact=(id,type,title,text,actor,source=[])=>({id,type,revision:1,title,provenanceIds:source,content:{text,author:actor}});
 function snapshot(s){return {revision:s.revision,artifacts:vals(s.artifacts).sort((a,b)=>a.id.localeCompare(b.id,'en')),edges:s.edges};}
 function currentSpec(s){const snap=snapshot(s),hash=digest(snap);return {id:'brief',revision:s.revision,state:s.approvedDigest===hash?'approved':'draft',digest:hash,artifactIds:snap.artifacts.map(a=>a.id)};}
+function packagesFor(snap){return snap.artifacts.filter(a=>a.type==='work_package'&&a.content.work).map(a=>({...a.content.work,id:a.id,title:a.title,dependsOn:snap.edges.filter(e=>e.type==='depends_on'&&e.from===a.id).map(e=>e.to)}));}
+export function verifyRelease(ctx){
+  if(ctx.op!=='releaseBatch')return;
+  const {state:s,body:b}=ctx,plan=s.board?.plans?.[b.planDigest],snap=s.snapshots?.[s.approvedDigest];
+  if(!plan||!snap||plan.input.specificationDigest!==s.approvedDigest)fail(409,'approved_plan_required');
+  // Only the manifest compiled from these approved work definitions can materialize cards.
+  const normalize=ps=>ps.map(p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,Array.isArray(v)?[...v].sort():v]))).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  if(canonical(normalize(plan.input.packages))!==canonical(normalize(packagesFor(snap))))fail(409,'package_baseline_mismatch');
+}
 function init(s){s.revision??=1;s.artifacts??={};s.edges??=[];s.proposals??={};s.snapshots??={};}
 function sample(ctx){
   const {actor,state:s,emit}=ctx;
@@ -80,7 +89,7 @@ export function studio(ctx){
   case 'studioHistory':return byId(s.snapshots,params.digest);
   case 'studioPlan':{
     fields(b,[]);requireScope(ctx,'plan:edit');if(!s.approvedDigest||currentSpec(s).state!=='approved')fail(409,'approval_required');
-    const snap=s.snapshots[s.approvedDigest],pkgs=snap.artifacts.filter(a=>a.type==='work_package'&&a.content.work).map(a=>({...a.content.work,id:a.id,title:a.title,dependsOn:snap.edges.filter(e=>e.type==='depends_on'&&e.from===a.id).map(e=>e.to)}));
+    const pkgs=packagesFor(s.snapshots[s.approvedDigest]);
     if(!pkgs.length)fail(422,'no_work_packages');
     return board({...ctx,op:'compilePlan',body:{compilerVersion:'1',projectId:actor.projectId,specificationDigest:s.approvedDigest,maxParallel:2,packages:pkgs}});
   }
@@ -88,5 +97,5 @@ export function studio(ctx){
 }
 function boardCards(ctx){
   // A view never returns lease material or internal attempt state.
-  return board({...ctx,op:'listReadyCards'})?.items || [];
+  return Object.keys(ctx.state.board?.cards||{}).map(cardId=>board({...ctx,op:'getCard',params:{projectId:ctx.actor.projectId,cardId}}));
 }
