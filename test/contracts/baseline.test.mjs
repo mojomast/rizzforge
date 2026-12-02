@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { document, schemas, routes } from '../../packages/contracts/index.mjs';
 const fixture = name => JSON.parse(readFileSync(new URL(`../../contracts/examples/${name}.json`, import.meta.url)));
 test('tracked examples satisfy the shipped validators; foreign extra event content is forbidden',()=>{
-  for (const [key,name] of [['CompilerInput','compiler-input'],['CompilerOutput','compiler-output'],['ProjectEvent','event']]) assert.ok(schemas[key](fixture(name)));
+  for (const [key,name] of [['CompilerInput','compiler-input'],['CompilerOutput','compiler-output'],['ProjectEvent','event'],['EventSnapshot','event-snapshot']]) assert.ok(schemas[key](fixture(name)));
   assert.equal(schemas.ProjectEvent({...fixture('event'),message:'not a signal'}),false);
 });
 test('bundled OpenAPI resolves every reference and has one guarded binding per operation',()=>{

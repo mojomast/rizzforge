@@ -32,6 +32,8 @@ Input arrays for packages, dependencies, resources, ownership paths, requirement
 
 ## Resumable project events
 
+On `410 resync_required`, `GET /api/v1/projects/{projectId}/event-snapshot` with the same authenticated client. The [snapshot](examples/event-snapshot.json) contains all public board card and decision projections and the decimal `sequence` from the same project row. `"0"` is valid for an empty history. Replace the board cache, invalidate any other cached project resources and only then save the watermark and resume. Re-read other resources through their normal authorized endpoints. An error or incomplete snapshot does not advance the cursor.
+
 Project event sequence increases in commit order. SSE id is the decimal sequence, event is the envelope type, and data contains one JSON envelope. Filter events by authorized project and actor at send time. Gaps due to scope filtering are permitted. HTTP Last-Event-ID resumes after the last consumed sequence, with per-project scope and bounded retention. Send keepalive comments and have the client save cursor only after processing. Duplicate delivery is safe by event ID. Return 410 for an authorized old cursor or produce a supported resync instruction after stream establishment, with no messages once access is revoked. Snapshot resync returns an atomic snapshot watermark to seed stream resumption. Use separate connections or multiplexed cursor protocol only when explicitly versioned. An event signals that current state should be re-read, rather than conveying permission or embedding private content. [WHATWG EventSource](https://html.spec.whatwg.org/multipage/server-sent-events.html)
 
 | Event | Producer and expected consumer behavior |

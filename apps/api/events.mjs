@@ -1,5 +1,16 @@
 import {transaction,scope,fail} from './store.mjs';
 import {authenticate} from './identity/index.mjs';
+import {board} from './board/index.mjs';
+
+// runDomain supplied state and seq from the same project-row version. Reuse
+// getCard so lease expiry and blocker visibility match ordinary reads.
+export function eventSnapshot(ctx){
+  if(ctx.op!=='getEventSnapshot')return;
+  const {actor,state,watermark:sequence}=ctx;
+  const cards=Object.keys(state.board?.cards??{}).sort().map(cardId=>board({...ctx,op:'getCard',params:{...ctx.params,cardId}}));
+  const decisions=Object.keys(state.board?.decisions??{}).sort().map(id=>state.board.decisions[id].view);
+  return {workspaceId:actor.workspaceId,projectId:actor.projectId,sequence,cards,decisions};
+}
 export async function stream(ctx,res){
   const raw=ctx.req.headers['last-event-id']||'0';
   if(!/^\d{1,19}$/.test(raw)||BigInt(raw)>9223372036854775807n)fail(400,'invalid_cursor');

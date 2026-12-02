@@ -12,7 +12,7 @@ import {graph,authorizeGraph} from './graph.mjs';
 import {mission} from './mission.mjs';
 import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
-import {stream} from './events.mjs';
+import {eventSnapshot,stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 
 const port=Number(process.env.PORT||7410);
@@ -39,7 +39,7 @@ async function dispatch(c){
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
     verifyRelease(ctx);
-    const result=await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
+    const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
   },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }

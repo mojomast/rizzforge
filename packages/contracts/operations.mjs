@@ -156,6 +156,12 @@ export const operations = {
     "scope": "window:authorize",
     "status": 200
   },
+  "getEventSnapshot": {
+    "method": "GET",
+    "path": "/api/v1/projects/{projectId}/event-snapshot",
+    "scope": "workspace:read",
+    "status": 200
+  },
   "streamEvents": {
     "method": "GET",
     "path": "/api/v1/projects/{projectId}/events",
