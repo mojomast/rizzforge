@@ -83,7 +83,8 @@ export async function initIdentity(pool, migrationPool = pool) {
         GRANT UPDATE (expires_at) ON identity_credentials TO ${grantee};
         GRANT UPDATE (activated_at,revoked_at) ON identity_devices TO ${grantee};
         GRANT UPDATE (redeemed_at,revoked_at) ON identity_invites TO ${grantee};
-        GRANT UPDATE (receipt_hash,receipt_expires_at) ON identity_attempts TO ${grantee};
+        GRANT UPDATE (receipt_hash,receipt_expires_at,approval_owner_id,approval_device_id,
+          approval_owner_generation,approval_actor_generation,approval_device_generation) ON identity_attempts TO ${grantee};
         GRANT UPDATE (used_at) ON identity_activations TO ${grantee};
         GRANT UPDATE (challenge,expires_at),DELETE ON identity_device_challenges TO ${grantee}`);
     }

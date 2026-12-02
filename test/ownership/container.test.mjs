@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:net';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const image = process.env.RIZZFORGE_OWNERSHIP_IMAGE;
+const legacyImage = process.env.RIZZFORGE_OWNERSHIP_LEGACY_IMAGE;
 const skip = image ? false : 'set RIZZFORGE_OWNERSHIP_IMAGE to the production image built from this checkout';
 const digest = value => createHash('sha256').update(value).digest('hex');
 
@@ -20,7 +22,7 @@ async function docker(...args) {
   catch { return null; }
 }
 
-async function fixture(t) {
+async function fixture(t, initialImage = image) {
   const name = `rizzforge-ownership-${randomUUID()}`;
   const listener = createServer();
   await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
@@ -31,15 +33,23 @@ async function fixture(t) {
     await docker('rm', '-fv', name);
     await docker('volume', 'rm', name);
   });
-  assert.ok(await docker('run', '-d', '--name', name, '--mount', `type=volume,src=${name},dst=/data`,
-    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--stop-timeout', '60',
-    '-e', `RIZZFORGE_ORIGIN=${origin}`, '-p', `127.0.0.1:${port}:7410`, image), 'production container failed to start');
-  let ready = false;
-  for (let i = 0; i < 120 && !ready; i++) {
-    ready = await fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(1_000) }).then(r => r.ok, () => false);
-    if (!ready) await delay(250);
+  async function start(target) {
+    assert.ok(await docker('run', '-d', '--name', name, '--mount', `type=volume,src=${name},dst=/data`,
+      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--stop-timeout', '60',
+      '-e', `RIZZFORGE_ORIGIN=${origin}`, '-p', `127.0.0.1:${port}:7410`, target), 'production container failed to start');
+    let ready = false;
+    for (let i = 0; i < 120 && !ready; i++) {
+      ready = await fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(1_000) }).then(r => r.ok, () => false);
+      if (!ready) await delay(250);
+    }
+    assert.ok(ready, 'production server did not become ready');
   }
-  assert.ok(ready, 'production server did not become ready');
+  await start(initialImage);
+  async function upgrade() {
+    assert.notEqual(await docker('stop', name), null, 'could not stop old container');
+    assert.notEqual(await docker('rm', name), null, 'could not remove stopped container');
+    await start(image);
+  }
 
   async function request(path, { body, auth, key = randomUUID() } = {}) {
     try {
@@ -58,8 +68,32 @@ async function fixture(t) {
     if (status >= 400) assert.ok(!reply.cookie, `${label}: denied request issued a cookie`);
     return reply.body;
   }
-  const sql = text => docker('exec', name, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
-    '-h', '/run/rizzforge-pg', '-U', 'rizzforge_admin', '-d', 'rizzforge', '-c', text);
+  const psql = role => ['exec', name, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1',
+    '-h', '/run/rizzforge-pg', '-U', role, '-d', 'rizzforge'];
+  const sql = (text, role = 'rizzforge_admin') => docker(...psql(role), '-c', text);
+  async function holdWrite(statement, whileLocked) {
+    const args = psql('rizzforge_admin');
+    const child = spawn('docker', [args[0], '-i', ...args.slice(1)], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const lines = createInterface({ input: child.stdout });
+    child.stdin.on('error', () => {});
+    const finished = new Promise(resolve => {
+      child.once('error', () => resolve(false));
+      child.once('close', code => resolve(code === 0));
+    });
+    const locked = new Promise(resolve => lines.once('line', text => resolve(text === 'fixture-locked')));
+    child.stdin.write(`BEGIN; SET LOCAL idle_in_transaction_session_timeout='8s';\n${statement}\n\\echo fixture-locked\n`);
+    try {
+      assert.ok(await Promise.race([locked, finished.then(() => false), delay(4_000, false, { ref: false })]),
+        'fixture write did not acquire its lock');
+      await whileLocked();
+      child.stdin.end('COMMIT;\n');
+      assert.ok(await finished, 'could not commit the held fixture write');
+    } finally {
+      if (!child.stdin.writableEnded) child.stdin.end('ROLLBACK;\n');
+      await finished;
+      lines.close();
+    }
+  }
   const mint = () => docker('exec', '-t', name, 'node', '/app/apps/api/identity/recovery.mjs', 'mint');
   const recovery = recoveryGrant => request('/internal/recover', { body: { recoveryGrant } });
   const session = auth => request('/internal/session', { auth });
@@ -84,8 +118,8 @@ async function fixture(t) {
     if (reply.status === 201) credentials.push(reply.body.redeemMaterial);
     return reply;
   }
-  async function prepare({ auth, label, role = 'director', issued }) {
-    const { invitation: grant, redeemMaterial } = issued ?? expect(await invite(auth, invitation(role, label)), 201, `invite ${label}`);
+  async function prepare({ auth, label, role = 'director' }) {
+    const { invitation: grant, redeemMaterial } = expect(await invite(auth, invitation(role, label)), 201, `invite ${label}`);
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
     const der = publicKey.export({ format: 'der', type: 'spki' });
     const proof = challenge => sign(null, Buffer.from(challenge), privateKey).toString('base64url');
@@ -101,23 +135,27 @@ async function fixture(t) {
         authorizationReceipt: confirmation.authorizationReceipt, possessionProof: proof(challenge),
       } });
     };
-    async function pair({ deviceId, activationGrant }) {
+    function activate({ deviceId, activationGrant }) {
       credentials.push(activationGrant);
       const transcript = JSON.stringify(['rizzforge-local-activation-v1', instanceFingerprint, deviceId, activationGrant]);
       const activation = { activationGrant, possessionProof: proof(transcript) };
-      const activated = expect(await request('/api/v1/activation', { body: activation }), 200, `activate ${label}`);
-      expect(await request('/api/v1/activation', { body: activation }), 401, `spent activation ${label}`, 'invalid_activation_grant');
+      return request('/api/v1/activation', { body: activation });
+    }
+    async function pair(device) {
+      const { deviceId } = device;
+      const activated = expect(await activate(device), 200, `activate ${label}`);
+      expect(await activate(device), 401, `spent activation ${label}`, 'invalid_activation_grant');
       const { challenge: pairingChallenge } = expect(await request('/internal/device-challenges', { body: { deviceId } }), 200, `challenge ${label}`);
       const paired = browser(await request('/internal/pair', { body: { deviceId, possessionProof: proof(pairingChallenge) } }), 200, `pair ${label}`);
       assert.equal(paired.actor.actorId, activated.actorId);
       assert.equal(paired.actor.deviceId, deviceId);
       return paired;
     }
-    return { approve, confirm, pair };
+    return { attemptId, approve, confirm, activate, pair };
   }
-  async function enroll(label) {
-    const pending = await prepare({ auth: incumbent.auth, label });
-    const approval = expect(await pending.approve(incumbent.auth), 200, `approve ${label}`);
+  async function enroll(label, auth = incumbent.auth) {
+    const pending = await prepare({ auth, label });
+    const approval = expect(await pending.approve(auth), 200, `approve ${label}`);
     const result = await pending.pair(expect(await pending.confirm(approval), 201, `confirm ${label}`));
     expect(await pending.confirm(approval), 401, `spent enrollment receipt ${label}`, 'invalid_enrollment_proof');
     return { ...result, replay: () => pending.confirm(approval) };
@@ -129,7 +167,35 @@ async function fixture(t) {
     assert.ok(credentials.every(value => !logs.includes(value) && !audit.includes(value)),
       'fixture secret found in process logs or identity audit');
   }
-  return { request, expect, sql, mint, recovery, session, incumbent, browser, credentials, invitation, invite, prepare, enroll, assertRedacted };
+  return { request, expect, sql, holdWrite, mint, recovery, session, incumbent, browser, credentials,
+    invitation, invite, prepare, enroll, assertRedacted, upgrade };
+}
+
+async function stageAdmission(f, approvalAuth, label) {
+  const pending = await f.prepare({ auth: approvalAuth, label: `${label} pending`, role: 'observer' });
+  const approval = f.expect(await pending.approve(approvalAuth), 200, `approve ${label} pending`);
+  const confirmed = await f.prepare({ auth: approvalAuth, label: `${label} confirmed`, role: 'observer' });
+  const receipt = f.expect(await confirmed.approve(approvalAuth), 200, `approve ${label} confirmed`);
+  const device = f.expect(await confirmed.confirm(receipt), 201, `confirm ${label} before change`);
+  return { pending, confirmed, approval, device };
+}
+
+async function expectAdmissionDenied(f, { pending, confirmed, approval, device }, label) {
+  const attempt = uuid(pending.attemptId), pendingDevice = uuid(device.deviceId);
+  // Prove these were still unspent and unexpired, and denial did not consume them.
+  async function stillPending() {
+    assert.equal(await f.sql(`SELECT count(*) FROM identity_attempts a JOIN identity_invites i ON i.id=a.invite_id
+      WHERE a.id=${attempt} AND a.receipt_hash IS NOT NULL AND a.receipt_expires_at>clock_timestamp()
+      AND a.expires_at>clock_timestamp() AND i.expires_at>clock_timestamp() AND i.redeemed_at IS NULL AND i.revoked_at IS NULL`), '1');
+    assert.equal(await f.sql(`SELECT count(*) FROM identity_activations a JOIN identity_devices d ON d.id=a.device_id
+      WHERE d.id=${pendingDevice} AND a.used_at IS NULL AND a.expires_at>clock_timestamp() AND d.activated_at IS NULL`), '1');
+  }
+  await stillPending();
+  f.expect(await pending.confirm(approval), 401, `${label}: pending approval`, 'invalid_enrollment_proof');
+  f.expect(await confirmed.activate(device), 401, `${label}: pending activation`, 'invalid_activation_grant');
+  f.expect(await f.request('/internal/device-challenges', { body: { deviceId: device.deviceId } }), 401,
+    `${label}: denied device cannot get credentials`, 'device_not_active');
+  await stillPending();
 }
 
 // Only generated IDs returned by this fresh fixture may be used in fixture SQL.
@@ -143,6 +209,7 @@ test('live role checks, decision receipts, and recovery follow the committed DB 
   const { request, expect, sql, mint, recovery, session, incumbent, invitation, invite } = f;
   const successor = await f.enroll('Fixture successor');
   const sibling = await f.enroll('Fixture sibling director');
+  const admission = await stageAdmission(f, incumbent.auth, 'Incumbent');
   const { actorId: oldId, projectId, workspaceId } = incumbent.actor;
   const { actorId: newId } = successor.actor;
   const actors = [incumbent, successor, sibling].map(({ actor }) => actor.actorId);
@@ -204,6 +271,7 @@ test('live role checks, decision receipts, and recovery follow the committed DB 
   expect(await invite(incumbent.auth, invitation('observer', 'Denied incumbent invite')), 403, 'demoted owner cannot issue invite', 'owner_required');
   expect(await answer(ownerAnswered, incumbent.auth, ownerKey), 403, 'demoted owner cannot replay stored answer', 'forbidden');
   expect(await answer(ownerOpen, incumbent.auth), 403, 'demoted owner cannot answer open owner decision', 'forbidden');
+  await expectAdmissionDenied(f, admission, 'after demotion');
 
   assert.equal(await sql(`BEGIN;
     UPDATE identity_actors SET role='owner' WHERE id=${next} AND role='director' RETURNING role;
@@ -214,6 +282,7 @@ test('live role checks, decision receipts, and recovery follow the committed DB 
   await assertOldGrantStillLive();
   expect(await recovery(oldGrant), 401, 'live recovery grant after owner pointer change', 'invalid_recovery_grant');
   expect(await successor.replay(), 401, 'old spent enrollment receipt after owner pointer change', 'invalid_enrollment_proof');
+  await expectAdmissionDenied(f, admission, 'after owner pointer change');
   expect(await answer(ownerAnswered, incumbent.auth, ownerKey), 403, 'incumbent still cannot replay prior owner receipt', 'forbidden');
   expect(await answer(ownerAnswered, successor.auth, ownerKey), 409, 'successor cannot inherit incumbent receipt', 'revision_conflict');
   expect(await answer(ownerOpen, { ...successor.auth, 'X-CSRF-Token': incumbent.auth['X-CSRF-Token'] }), 403,
@@ -250,39 +319,94 @@ test('live role checks, decision receipts, and recovery follow the committed DB 
   expect(await recovery(newGrant), 401, 'replayed successor grant', 'invalid_recovery_grant');
   await who(incumbent, 'observer');
   await who(sibling, 'director');
-  expect(await invite(replacement.auth, invitation('observer', 'Fresh owner invite')), 201, 'recovered session issues invite');
+  const fresh = await f.enroll('Fresh successor admission', replacement.auth);
+  await who(fresh, 'director');
   assert.equal(await sql(`SELECT count(*) FROM identity_audit m JOIN identity_audit r USING (workspace_id, actor_id, subject_id)
     WHERE m.actor_id=${next} AND m.action='owner.recovery.mint' AND r.action='owner.recovery.redeem'`), '1');
   await f.assertRedacted();
 });
 
-test('characterization only: outstanding local enrollment approval survives the DB fixture transition', { skip, timeout: 180_000 }, async t => {
+test('pending admissions do not revive when the actor, owner pointer, or original device is restored', { skip, timeout: 180_000 }, async t => {
   const f = await fixture(t);
-  const { incumbent, expect, sql, invitation, invite } = f;
+  const { incumbent, expect, sql, session } = f;
   const successor = await f.enroll('Fixture successor');
-  const pending = await f.prepare({ auth: incumbent.auth, label: 'Fixture approved before transition', role: 'observer' });
-  const approval = expect(await pending.approve(incumbent.auth), 200, 'approve before transition');
-  const issued = expect(await invite(incumbent.auth, invitation('observer', 'Fixture issued but not approved')), 201, 'issue before transition');
-
+  const sibling = await f.enroll('Activated sibling');
   const old = uuid(incumbent.actor.actorId), next = uuid(successor.actor.actorId);
+  const byRole = await stageAdmission(f, incumbent.auth, 'Role cycle');
   assert.equal(await sql(`BEGIN;
     UPDATE identity_actors SET role='director' WHERE id=${old} AND role='owner' RETURNING role;
-    UPDATE identity_actors SET role='owner' WHERE id=${next} AND role='director' RETURNING role;
-    UPDATE identity_installation SET owner_id=${next} WHERE owner_id=${old} RETURNING owner_id;
-    COMMIT;`), `director\nowner\n${successor.actor.actorId}`);
+    UPDATE identity_actors SET role='owner' WHERE id=${old} AND role='director' RETURNING role;
+    COMMIT;`), 'director\nowner');
+  await expectAdmissionDenied(f, byRole, 'after role loss and restoration alone');
 
-  const unapproved = await f.prepare({ issued, label: 'Fixture issued but not approved' });
-  expect(await unapproved.approve(incumbent.auth), 403, 'incumbent cannot approve after transition', 'owner_required');
-  expect(await unapproved.confirm(approval), 401, 'approval for a different attempt is invalid', 'invalid_enrollment_proof');
+  // Isolate the owner-pointer generation: keep the original actor and device
+  // untouched. Only use this dual-owner-role state in the DB fixture.
+  const byInstallation = await stageAdmission(f, incumbent.auth, 'Incumbency cycle');
+  let confirming, activating;
+  await f.holdWrite(`UPDATE identity_actors SET role='owner' WHERE id=${next} AND role='director';
+    UPDATE identity_installation SET owner_id=${next} WHERE owner_id=${old};`, async () => {
+    confirming = byInstallation.pending.confirm(byInstallation.approval);
+    activating = byInstallation.confirmed.activate(byInstallation.device);
+    // Both HTTP requests must wait on the real PostgreSQL installation row;
+    // after commit they must reject rather than use the pre-change view.
+    let waiting = false;
+    for (let i = 0; i < 30 && !waiting; i++) {
+      waiting = await sql(`SELECT count(*) FROM pg_stat_activity WHERE usename='rizzforge'
+        AND cardinality(pg_blocking_pids(pid))>0`) === '2';
+      if (!waiting) await delay(40);
+    }
+    assert.ok(waiting, 'confirmation and activation did not both wait on installation authority');
+  });
+  expect(await confirming, 401, 'racing confirmation after owner edit', 'invalid_enrollment_proof');
+  expect(await activating, 401, 'racing activation after owner edit', 'invalid_activation_grant');
+  assert.equal(await sql('SELECT owner_id FROM identity_installation'), successor.actor.actorId);
+  await expectAdmissionDenied(f, byInstallation, 'after loss of incumbency alone');
+  assert.equal(await sql(`UPDATE identity_installation SET owner_id=${old} WHERE owner_id=${next} RETURNING owner_id`), incumbent.actor.actorId);
+  await expectAdmissionDenied(f, byInstallation, 'after restoration of incumbency alone');
 
-  // Pin the observed carry-over as evidence, not as the desired transfer policy.
-  const device = expect(await pending.confirm(approval), 201, 'pre-transition approval is still consumable');
-  const paired = await pending.pair(device);
-  assert.equal(paired.actor.role, 'observer');
-  assert.equal(paired.actor.workspaceId, incumbent.actor.workspaceId);
-  assert.equal(paired.actor.projectId, incumbent.actor.projectId);
-  expect(await f.session(paired.auth), 200, 'device admitted under earlier approval');
-  expect(await pending.confirm(approval), 401, 'consumed approval cannot be replayed', 'invalid_enrollment_proof');
-  t.diagnostic('Observed carry-over: a pre-transition enrollment approval admitted its bound observer after the DB fixture change; not an invalidation pass.');
+  const byDevice = await stageAdmission(f, incumbent.auth, 'Original device');
+  const grant = await f.mint();
+  assert.ok(/^[\w-]{43}$/.test(grant ?? ''), 'owner local mint failed');
+  f.credentials.push(grant);
+  const replacement = f.browser(await f.recovery(grant), 200, 'recover same owner');
+  assert.equal(replacement.actor.actorId, incumbent.actor.actorId);
+  assert.notEqual(replacement.actor.deviceId, incumbent.actor.deviceId);
+  expect(await session(incumbent.auth), 401, 'approving device revoked', 'invalid_or_revoked_credential');
+  await expectAdmissionDenied(f, byDevice, 'after recovery revokes original approving device');
+  const oldDevice = uuid(incumbent.actor.deviceId);
+  // Restore the precise old row as a fixture only, to prove a device epoch
+  // change cannot be ignored even if the original approved device is active.
+  assert.equal(await sql(`UPDATE identity_devices SET revoked_at=NULL WHERE id=${oldDevice} AND revoked_at IS NOT NULL RETURNING id`),
+    incumbent.actor.deviceId);
+  expect(await session(incumbent.auth), 200, 'original device fixture reinstated');
+  await expectAdmissionDenied(f, byDevice, 'after restoration of original approving device');
+
+  const liveSibling = expect(await session(sibling.auth), 200, 'active sibling survives approval invalidation');
+  assert.equal(liveSibling.actor.actorId, sibling.actor.actorId);
+  const fresh = await f.enroll('Fresh approval from replacement device', replacement.auth);
+  expect(await session(fresh.auth), 200, 'fresh approval from replacement device works');
+  assert.equal(await sql(`SELECT has_column_privilege(current_user,'identity_installation','owner_generation','UPDATE'),
+    has_column_privilege(current_user,'identity_actors','authority_generation','UPDATE'),
+    has_column_privilege(current_user,'identity_devices','authority_generation','UPDATE'),
+    has_table_privilege(current_user,'identity_attempts','UPDATE')`, 'rizzforge'), 'f|f|f|f');
+  await f.assertRedacted();
+});
+
+test('production upgrade denies unbound legacy pending admissions but preserves active sessions', {
+  skip: skip || (legacyImage ? false : 'set RIZZFORGE_OWNERSHIP_LEGACY_IMAGE to the pre-binding production image'), timeout: 180_000,
+}, async t => {
+  const f = await fixture(t, legacyImage);
+  const sibling = await f.enroll('Activated before upgrade');
+  const legacy = await stageAdmission(f, f.incumbent.auth, 'Legacy');
+  assert.equal(await f.sql(`SELECT count(*) FROM information_schema.columns
+    WHERE table_name='identity_attempts' AND column_name='approval_owner_id'`), '0');
+  await f.assertRedacted();
+  await f.upgrade();
+  assert.equal(await f.sql(`SELECT count(*) FROM identity_attempts WHERE approval_owner_id IS NULL
+    AND id IN (${uuid(legacy.pending.attemptId)},${uuid(legacy.confirmed.attemptId)})`), '2');
+  await expectAdmissionDenied(f, legacy, 'after additive migration');
+  f.expect(await f.session(sibling.auth), 200, 'activated legacy sibling survives upgrade');
+  const reissued = await f.enroll('Reissued after upgrade');
+  f.expect(await f.session(reissued.auth), 200, 'reissued approval works after upgrade');
   await f.assertRedacted();
 });
