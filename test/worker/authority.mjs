@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync,randomUUID,sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
@@ -9,6 +9,7 @@ import { mergeEvidenceDigest } from '../../apps/api/github/broker.mjs';
 import { digest, initStore, transaction } from '../../apps/api/store.mjs';
 import { migrateAuthority, workerHooks } from '../../apps/workers/github/authority.mjs';
 import { createWorker } from '../../apps/workers/github/worker.mjs';
+import {consentBytes} from '../../apps/workers/github/consent.mjs';
 import { fixture, HEAD, MERGED } from '../github/fixture.mjs';
 
 // Run only in the disposable PostgreSQL database provisioned by test/sync/run.sh.
@@ -56,11 +57,11 @@ async function provision(name) {
   state.reviewAssignments = { [cardId]: [reviewer.actorId] };
   assert.equal(call('reviewCard', reviewer, card, { expectedRevision: submitted.revision, headSha: HEAD,
     evidenceDigest: submission.evidenceDigest, verdict: 'accept', findings: [] }).state, 'merge_eligible');
-  // Base board snapshots do not persist the authenticating device. Set the fixture's provenance
-  // explicitly so the review matches the private approval, including on runtimes that check it.
-  storedCard.reviews.at(-1).deviceId = reviewer.deviceId;
+  assert.equal(storedCard.reviews.at(-1).deviceId,reviewer.deviceId);
 
-  const { requiredChecks, rules } = f.s.gate;
+  const { requiredChecks } = f.s.gate;
+  const rules={repositoryId,targetRef,strictChecks:true,noBypass:true,requiredIndependentReview:true,targetPinned:true,
+    queueRequired:false,immutableBaseRequired:false,...f.s.gate.writer}; // Separate private host-policy record.
   f.s.maps.poll = { ...f.s.maps.poll, workspaceId, projectId };
   f.s.maps.merge = { ...f.s.maps.merge, workspaceId, projectId };
   // Adapter mappingFor projects exactly these fields for beforeSend, not the lookup scope or active bit.
@@ -68,6 +69,9 @@ async function provision(name) {
   const target = { ...f.target, expiresAt: new Date(Date.now() + 600_000).toISOString() };
   target.evidenceDigest = mergeEvidenceDigest(target, { id: cardId, revision: submission.revision,
     submitterId: submitter.actorId, reviewerId: reviewer.actorId, artifactDigest: submission.evidenceDigest }, requiredChecks);
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  const signature=sign(null,consentBytes({...ref,approverId:director.actorId,deviceId:director.deviceId,cardId,
+    reviewerDevice:reviewer.deviceId,reviewerProvider:f.s.gate.review.reviewerProviderId,worker:principalId,writer,target}),privateKey).toString('base64url');
 
   await scoped(pool, ref, async (c, key) => {
     await c.query('INSERT INTO identity_workspaces(id,name) VALUES ($1,$1)', [workspaceId]);
@@ -75,16 +79,16 @@ async function provision(name) {
     for (const who of [director, reviewer, submitter]) {
       await c.query(`INSERT INTO identity_actors(workspace_id,project_id,id,display_name,actor_type,role)
         VALUES ($1,$2,$3,$3,$4,$5)`, [...key, who.actorId, who.actorType, who.role]);
-      await c.query(`INSERT INTO identity_devices(workspace_id,id,actor_id,activated_at)
-        VALUES ($1,$2,$3,clock_timestamp())`, [workspaceId, who.deviceId, who.actorId]);
+      await c.query(`INSERT INTO identity_devices(workspace_id,id,actor_id,activated_at,application_key)
+        VALUES ($1,$2,$3,clock_timestamp(),$4)`, [workspaceId, who.deviceId, who.actorId,who===director?publicKey.export({format:'der',type:'spki'}).toString('base64url'):null]);
     }
     await c.query('INSERT INTO rf_project(w,p,value) VALUES ($1,$2,$3)', [...key, state]);
     await c.query(`INSERT INTO rf_merge_policy(w,p,repo,ref,version,worker,writer,checks,rules,expires_at,enabled)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true)`, [...key, repositoryId, targetRef, policyVersion,
       principalId, writer, json(requiredChecks), rules, target.expiresAt]);
-    await c.query(`INSERT INTO rf_merge_approval(w,p,stamp,target,card,approver,device,reviewer_device,reviewer_provider)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [...key, ref.stamp, target, cardId, director.actorId,
-      director.deviceId, reviewer.deviceId, f.s.gate.review.reviewerProviderId]);
+    await c.query(`INSERT INTO rf_merge_approval(w,p,stamp,target,card,approver,device,reviewer_device,reviewer_provider,device_signature)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [...key, ref.stamp, target, cardId, director.actorId,
+      director.deviceId, reviewer.deviceId, f.s.gate.review.reviewerProviderId,signature]);
   });
   const revoke = () => scoped(pool, ref, (c, key) => c.query(`UPDATE rf_merge_approval SET revoked_at=clock_timestamp()
     WHERE w=$1 AND p=$2 AND stamp=$3`, [...key, ref.stamp]));
@@ -224,7 +228,7 @@ async function sendWinsAndRestart() {
     const marked = await transitions(f, intent, [1, 2]);
     assert.equal(marked.state, 'dispatching');
     assert.ok(marked.send_at instanceof Date);
-    assert.deepEqual(marked.writer, { actorId: '32', appId: '12', installationId: '22' });
+    assert.deepEqual(marked.writer, { actorId: '32', appId: '12', installationId: '22',purpose:'merge',revision:'map-1',attribution:'dedicated',repositoryId:f.target.repositoryId });
     assert.equal(await workerHooks(pool).loadGate({ intent }), null);
     await assert.rejects(rival.worker.register(rival.ref), { code: 'target_unavailable' });
     await transitions(rival, null, []);
@@ -283,6 +287,9 @@ try {
   await revokeBeforeSend('approval', f => f.revoke());
   await revokeBeforeSend('approver-device', revokeDevice('director'));
   await revokeBeforeSend('reviewer-device', revokeDevice('reviewer'));
+  await revokeBeforeSend('reviewer-binding', f => updateOne(f, `UPDATE rf_project SET value=jsonb_set(value,ARRAY['board','cards',$3,'reviews','0','deviceId'],to_jsonb('different-device'::text)) WHERE w=$1 AND p=$2`,(_,key)=>[...key,f.cardId]));
+  await revokeBeforeSend('provider-account', f => updateOne(f, `UPDATE rf_merge_approval SET reviewer_provider='999' WHERE w=$1 AND p=$2 AND stamp=$3`,(_,key)=>[...key,f.stamp]));
+  await revokeBeforeSend('unsigned', f => updateOne(f, `UPDATE rf_merge_approval SET device_signature=NULL WHERE w=$1 AND p=$2 AND stamp=$3`,(_,key)=>[...key,f.stamp]));
   await revokeBeforeSend('role', f => updateOne(f, `UPDATE identity_actors SET role='observer'
     WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, (_, key) => [...key, f.director.actorId]));
   await revokeBeforeSend('member', f => updateOne(f, `UPDATE identity_actors SET revoked_at=clock_timestamp()
@@ -295,6 +302,19 @@ try {
     WHERE w=$1 AND p=$2 AND repo=$3 AND ref=$4`, (_, key) => [...key, f.target.repositoryId, f.target.targetRef]));
   await revokeBeforeSend('writer-mapping', f => updateOne(f, `UPDATE rf_merge_policy SET writer=jsonb_set(writer,'{revision}',to_jsonb('map-2'::text))
     WHERE w=$1 AND p=$2 AND repo=$3 AND ref=$4`, (_, key) => [...key, f.target.repositoryId, f.target.targetRef]));
+  // Revocation *without* a separate operator fence must still quarantine a
+  // late direct success when finish reacquires the approval lock.
+  const late=await provision('late-unfenced');
+  const lateIntent=await late.worker.register(late.ref);
+  late.providerFixture.s.hooks.send=late.revoke;
+  const lateResult=await late.worker.dispatch(lateIntent);
+  assert.equal(lateResult.state,'reconciling');
+  assert.equal(lateResult.outcome.reason,'authority_changed_after_marker');
+  assert.equal(late.providerFixture.mergeCalls().length,1);
+  assert.equal(await late.worker.dispatch(lateResult),null);
+  await transitions(late,lateIntent,[1,2,3]);
+  // Leave that reservation intact; the next independent test needs a different DB target.
+  await scoped(pool,late.ref,(c,key)=>c.query('DELETE FROM rf_merge_intent WHERE w=$1 AND p=$2',key)); // disposable test teardown
   await sendWinsAndRestart();
 } finally {
   await pool.end();

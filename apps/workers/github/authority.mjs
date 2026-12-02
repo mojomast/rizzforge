@@ -5,6 +5,7 @@ import {digest,transaction} from '../../api/store.mjs';
 import {mergeEvidenceDigest} from '../../api/github/broker.mjs';
 import {decimal} from '../../api/github/values.mjs';
 import {migrateBroker} from './store.mjs';
+import {verifiedConsent} from './consent.mjs';
 
 export async function migrateAuthority(pool){
   await migrateBroker(pool);
@@ -47,9 +48,13 @@ export async function lockedGate(c,intent){
     if(!obj||(obj.workspaceId!==undefined&&obj.workspaceId!==w)||(obj.projectId!==undefined&&obj.projectId!==p)||digest(obj)!==frozen)return null;
   }
   for(const [id,device,roles] of [[approverId,a.device,['owner','director']],[r.actorId,a.reviewer_device,['owner','director','reviewer']]]){
-    if(!(await c.query(`SELECT 1 FROM identity_actors a JOIN identity_devices d ON d.actor_id=a.id AND d.workspace_id=a.workspace_id
+    const principal=(await c.query(`SELECT d.application_key FROM identity_actors a JOIN identity_devices d ON d.actor_id=a.id AND d.workspace_id=a.workspace_id
       WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.id=$3 AND d.id=$4 AND a.actor_type='human' AND a.role=ANY($5)
-      AND a.revoked_at IS NULL AND d.revoked_at IS NULL AND d.activated_at IS NOT NULL FOR SHARE OF a,d`,[w,p,id,device,roles])).rowCount)return null;
+      AND a.revoked_at IS NULL AND d.revoked_at IS NULL AND d.activated_at IS NOT NULL FOR SHARE OF a,d`,[w,p,id,device,roles])).rows[0];
+    if(!principal)return null;
+    if(id===approverId&&device===a.device&&!verifiedConsent(principal.application_key,a.device_signature,{workspaceId:w,projectId:p,
+      stamp,approverId,deviceId:device,cardId:a.card,reviewerDevice:a.reviewer_device,reviewerProvider:a.reviewer_provider,
+      worker:workerPrincipalId,writer:policy.writer,target:t}))return null;
   }
   const review={id:a.card,revision:sub.revision,reviewerId:r.actorId,submitterId:sub.actorId,artifactDigest:sub.evidenceDigest,
     reviewerProviderId:a.reviewer_provider,active:true,independent:true,verdict:'approve',headSha:r.headSha};

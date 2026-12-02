@@ -75,7 +75,7 @@ for side in source candidate; do
     id=$image
     [[ $side != source ]] || id=$source_image
     printf '%s ' "$side"
-    docker image inspect -f '{{.Id}} ({{.Os}}/{{.Architecture}}), OCI revision={{index .Config.Labels "org.opencontainers.image.revision"}}, repo digests={{json .RepoDigests}}' "$id"
+    docker image inspect -f '{{.Id}} ({{.Os}}/{{.Architecture}}), OCI revision={{with .Config.Labels}}{{index . "org.opencontainers.image.revision"}}{{else}}unlabelled{{end}}, repo digests={{json .RepoDigests}}' "$id"
 done
 
 options=(--network none --cap-drop ALL --security-opt no-new-privileges)

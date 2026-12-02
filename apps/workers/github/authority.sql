@@ -14,4 +14,5 @@ CREATE TABLE IF NOT EXISTS rf_merge_approval (
   revoked_at timestamptz, PRIMARY KEY(w,p,stamp)
 );
 -- A one-use approval cannot be registered again after a terminal outcome.
+ALTER TABLE rf_merge_approval ADD COLUMN IF NOT EXISTS device_signature text;
 CREATE UNIQUE INDEX IF NOT EXISTS rf_merge_stamp_once ON rf_merge_intent(w,p,stamp);
