@@ -9,6 +9,7 @@ import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
 import {stream} from './events.mjs';
+import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -24,12 +25,14 @@ async function dispatch(c){
   c.actor=await authenticate(c);
   if(c.params.projectId&&c.params.projectId!==c.actor.projectId)fail(404,'not_found');
   if(!c.actor.scopes.includes(c.route.scope))fail(403,'scope_required');
+  authorizeDraft(c);
+  if(c.op==='studioView'||c.op==='getBriefing')c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
   const status=c.route.status||200;
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
     verifyRelease(ctx);
-    const result=await work(ctx)??await studio(ctx)??await board(ctx);
+    const result=await handleDraft(ctx)??await work(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
   },authorizeWork);return {status,body:value};
 }

@@ -21,6 +21,11 @@ export function resolve(req,url){
     const op=m[3]?'studioHistory':({view:'studioView',notes:'studioNote',sample:'studioSample',propose:'studioPropose',plan:'studioPlan'})[m[2]];
     return {params:{projectId:m[1],digest:m[3]},op,route:{scope:'workspace:read',status:verb==='GET'?200:201}};
   }
+  const draft=/^\/internal\/projects\/([\w-]{1,96})\/artifacts\/([\w-]{1,96})\/draft$/.exec(url.pathname);
+  if(draft&&['GET','POST'].includes(req.method)){
+    if(url.searchParams.getAll('stateVector').length>1)fail(400,'invalid_query');
+    return {params:{projectId:draft[1],artifactId:draft[2],stateVector:url.searchParams.get('stateVector')??undefined},op:req.method==='GET'?'studioDraftRead':'studioDraftWrite',route:{scope:'workspace:read',status:200}};
+  }
   const work=/^\/internal\/projects\/([\w-]{1,96})\/cards\/([\w-]{1,96})\/(checkpoint|assign-review|review)$/.exec(url.pathname);
   if(work&&req.method===(work[3]==='review'?'GET':'POST'))return {params:{projectId:work[1],cardId:work[2]},op:({checkpoint:'checkpoint','assign-review':'assignReview',review:'reviewProjection'})[work[3]],route:{scope:'workspace:read',status:200}};
   return {params:{},op:undefined,route:{}};

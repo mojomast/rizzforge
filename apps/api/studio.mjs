@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {digest,fail} from './store.mjs';
 import {canonical} from '../../packages/contracts/index.mjs';
 import {board} from './board/index.mjs';
+import {buildFixtureProposal} from './draft-sync.mjs';
 
 const vals = o => Object.values(o || {});
 const byId = (map,id) => map && Object.hasOwn(map,id) ? map[id] : fail(404,'not_found');
@@ -45,7 +46,7 @@ function sample(ctx){
 }
 const mergeExample={title:'Dusk route marker contrast',headSha:'6f391a008914d55b0cc7787bf20de39f779dcd1e',verifiedBaseSha:'981d23ab88ea6ac9918a169eb29967ddf212431e',repository:'night-garden / field-guide',pullNumber:12,reviewer:'Garden reviewer',checks:['Path contrast · passed','Guide links · passed'],mode:'fixture'};
 function project(ctx){return {id:ctx.actor.projectId,name:ctx.actor.projectName||ctx.state.projectName||'Workspace project',revision:ctx.state.revision};}
-export function studio(ctx){
+export async function studio(ctx){
   const {op,actor,state:s,params,body:b,emit}=ctx;init(s);
   switch(op){
   case 'listProjects':return {items:[project(ctx)],nextCursor:null};
@@ -69,7 +70,7 @@ export function studio(ctx){
   case 'studioPropose':{
     if(actor.actorType!=='human'||!['owner','contributor','director'].includes(actor.role)) fail(403,'editor_required');
     fields(b,['artifactId','expectedRevision']);const a=byId(s.artifacts,b.artifactId);checkRev(b.expectedRevision,s.revision);
-    const proposal={id:randomUUID(),revision:1,state:'open',changes:[{type:'derive_requirement',sourceId:a.id,title:`Clarify: ${a.title}`.slice(0,256),text:a.content.text,provider:'deterministic-fixture',requestedBy:actor.actorId}],baseRevisions:[{id:a.id,revision:a.revision},{id:'brief',revision:s.revision}],sourceIds:[a.id]};
+    const proposal=await buildFixtureProposal(ctx);
     s.proposals[proposal.id]=proposal;emit('artifact.updated',proposal.id,1);return proposal;
   }
   case 'applyProposal':{
