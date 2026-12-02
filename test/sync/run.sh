@@ -15,10 +15,13 @@ docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null
 docker exec -i "$cid" psql -U postgres -v ON_ERROR_STOP=1 >/dev/null <<SQL
 CREATE ROLE app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$POSTGRES_PASSWORD';
 CREATE DATABASE forge OWNER app;
+CREATE ROLE pi_test_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$POSTGRES_PASSWORD';
+CREATE DATABASE pi_fixture;
 SQL
 export SYNC_TEST_DATABASE_URL="postgresql://app:$POSTGRES_PASSWORD@$(docker port "$cid" 5432/tcp)/forge"
 export IDENTITY_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@$(docker port "$cid" 5432/tcp)/postgres"
 unset POSTGRES_PASSWORD
+PI_TEST_CONTAINER_ADMIN="${IDENTITY_TEST_DATABASE_URL%/postgres}/pi_fixture" node --test test/planner/pi-db.test.mjs
 IDENTITY_TEST_SPLIT_ROLE=1 node --test test/identity/*.test.mjs
 node --test test/sync/*.test.mjs
 node test/worker/intent.mjs

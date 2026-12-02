@@ -7,6 +7,7 @@ import { createDurablePi } from '../../apps/planner/index.mjs';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '../../apps/planner/node_modules/@earendil-works/pi-ai/dist/index.js';
 
 const socket = process.env.PI_TEST_SOCKET;
+const pgFixture = process.env.PI_TEST_CONTAINER_ADMIN;
 
 test('Pi is disabled by default, including when supplied a transport', async () => {
   const off = createDurablePi({ streamFn: () => assert.fail('unexpected transport') });
@@ -22,15 +23,23 @@ const seed = (w, p = 'project', actor = 'maker') => ({ workspaceId: w, projectId
 const input = (id) => ({ id, traceId: `trace-${id}`, roomId: 'room', selectedIds: ['req', 'ac', 'note'], prompt: 'Synthetic private prompt' });
 const expect = (promise, code) => assert.rejects(promise, { code });
 
-test('real PostgreSQL durable Pi with constrained pinned agent and synthetic transport', { skip: !socket, timeout: 20_000 }, async (t) => {
+test('real PostgreSQL durable Pi with constrained pinned agent and synthetic transport', { skip: !socket && !pgFixture, timeout: 45_000 }, async (t) => {
   const conn = { host: socket, database: 'postgres', port: 5432, connectionTimeoutMillis: 2000 };
-  const admin = new pg.Pool({ ...conn, user: 'pi_test_admin' });
-  const pool = new pg.Pool({ ...conn, user: 'pi_test_runtime' });
-  const other = new pg.Pool({ ...conn, user: 'pi_test_runtime' });
+  // Optional TCP profile is only for the disposable loopback DB created by
+  // test/sync/run.sh. The runtime pools login as the restricted SQL role.
+  let runtimeConfig={...conn,user:'pi_test_runtime'};
+  if(pgFixture){
+    const url=new URL(pgFixture);
+    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.pathname,'/pi_fixture');
+    url.username='pi_test_runtime';runtimeConfig={connectionString:url.href};
+  }
+  const admin = new pg.Pool(pgFixture?{connectionString:pgFixture}:{ ...conn, user: 'pi_test_admin' });
+  const pool = new pg.Pool(runtimeConfig);
+  const other = new pg.Pool(runtimeConfig);
   t.after(async () => Promise.all([pool.end(), other.end(), admin.end()]));
   await admin.query(await readFile(new URL('../../apps/planner/pi-schema.sql', import.meta.url), 'utf8'));
-  await admin.query(`CREATE ROLE pi_test_runtime LOGIN;
-    GRANT SELECT,UPDATE(remaining,admitted) ON rf_pi_budget TO pi_test_runtime;
+  if(!pgFixture)await admin.query('CREATE ROLE pi_test_runtime LOGIN');
+  await admin.query(`GRANT SELECT,UPDATE(remaining,admitted) ON rf_pi_budget TO pi_test_runtime;
     GRANT SELECT,INSERT,UPDATE(status,deadline,prompt,fence,charged,code,result) ON rf_pi_invocation TO pi_test_runtime;
     CREATE TABLE membership(w text,p text,a text,room text,PRIMARY KEY(w,p,a,room));
     CREATE TABLE selected(w text,p text,id text,revision int,type text,PRIMARY KEY(w,p,id));
