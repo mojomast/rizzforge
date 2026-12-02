@@ -1,0 +1,174 @@
+import { createHash } from 'node:crypto';
+import { GitHubError } from './adapter.mjs';
+import { baseRef, decimal, digest, method, positiveInt, sha, tokenId, utc } from './values.mjs';
+
+const deny = code => { throw new GitHubError(code); };
+const tupleKeys = ['repositoryId', 'pullNumber', 'targetRef', 'headSha', 'verifiedBaseSha',
+  'evidenceDigest', 'policyVersion', 'method', 'expiresAt'];
+const sameTarget = (a, b) => tupleKeys.every(key => a?.[key] === b[key]);
+const targetCopy = target => Object.freeze(Object.fromEntries(tupleKeys.map(key => [key, target[key]])));
+const validateTuple = t => decimal(t?.repositoryId) && positiveInt(t?.pullNumber) && baseRef(t?.targetRef) &&
+  sha(t?.headSha) && sha(t?.verifiedBaseSha) && digest(t?.evidenceDigest) && positiveInt(t?.policyVersion) &&
+  method(t?.method) && Number.isFinite(utc(t?.expiresAt));
+
+// Internal, versioned byte format. The integrator verifies the artifact digest independently.
+export function mergeEvidenceDigest(target, review, checks) {
+  const ordered = checks.map(({ name, appId, runId }) => [name, appId, runId])
+    .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+  const bytes = JSON.stringify(['rizzforge/merge-evidence/v1', target.repositoryId, target.pullNumber,
+    target.targetRef, target.headSha, target.verifiedBaseSha, review.id, review.revision, review.submitterId,
+    review.reviewerId, review.artifactDigest, ordered]);
+  return createHash('sha256').update(bytes, 'utf8').digest('hex');
+}
+
+function matchPull(t, pull) {
+  if (pull?.repositoryId !== t.repositoryId || pull.pullNumber !== t.pullNumber || pull.targetRef !== t.targetRef) deny('pull_scope_changed');
+  if (pull.headSha !== t.headSha) deny('head_changed');
+  if (pull.baseSha !== t.verifiedBaseSha) deny('stale_base');
+  if (!pull.open || pull.merged || pull.draft || !pull.mergeable || !decimal(pull.authorId)) deny('pull_not_eligible');
+}
+
+function checkEvidence(t, gate, observation) {
+  const { review, requiredChecks } = gate;
+  if (review?.independent !== true || review.verdict !== 'approve' || review.active !== true ||
+      ![review.id, review.submitterId, review.reviewerId].every(tokenId) || !positiveInt(review.revision) ||
+      review.submitterId === review.reviewerId || review.headSha !== t.headSha || !digest(review.artifactDigest) ||
+      (review.reviewerProviderId != null && (!decimal(review.reviewerProviderId) ||
+        review.reviewerProviderId === observation.pull.authorId))) deny('review_not_eligible');
+  if (!Array.isArray(requiredChecks) || !requiredChecks.length || !Array.isArray(observation.checks)) deny('checks_missing');
+  const names = new Set();
+  const ids = new Set();
+  const checks = requiredChecks.map(required => {
+    const { name, appId, runId } = required ?? {};
+    if (typeof name !== 'string' || !name.length || name.length > 256 || !decimal(appId) || !decimal(runId) ||
+        names.has(name) || ids.has(runId)) deny('checks_missing');
+    names.add(name);
+    ids.add(runId);
+    // Reject same-producer duplicate/rerun ambiguity; never pick an older passing run.
+    const matching = observation.checks.filter(run => run.name === name && run.appId === appId);
+    if (matching.length !== 1 || matching[0].runId !== runId || matching[0].headSha !== t.headSha ||
+        matching[0].status !== 'completed' || matching[0].conclusion !== 'success') deny('check_not_verified');
+    return { name, appId, runId };
+  });
+  if (mergeEvidenceDigest(t, review, checks) !== t.evidenceDigest) deny('evidence_changed');
+}
+
+export function createMergeBroker({ provider, store, loadGate, clock = Date.now, correlateReceipt }) {
+  if (typeof loadGate !== 'function' || typeof clock !== 'function' ||
+      !['claim', 'beginSend', 'finish', 'getReconciling'].every(key => typeof store?.[key] === 'function') ||
+      !['poll', 'merge'].every(key => typeof provider?.[key] === 'function')) deny('invalid_broker_config');
+
+  function validateKey(key, withRevision) {
+    if (![key?.workspaceId, key?.projectId, key?.id].every(tokenId) ||
+        (withRevision && !positiveInt(key.revision))) deny('invalid_intent_key');
+    return Object.freeze({ workspaceId: key.workspaceId, projectId: key.projectId, id: key.id,
+      ...(withRevision && { revision: key.revision }) });
+  }
+  function assertIntent(intent, key, state) {
+    if (intent.workspaceId !== key.workspaceId || intent.projectId !== key.projectId || intent.id !== key.id ||
+        intent.state !== state || !positiveInt(intent.revision) ||
+        (key.revision !== undefined && intent.revision <= key.revision) || !validateTuple(intent.target) ||
+        !tokenId(intent.workerPrincipalId) || !tokenId(intent.approverId)) deny('invalid_stored_intent');
+  }
+  const context = i => Object.freeze({ workspaceId: i.workspaceId, projectId: i.projectId, principalId: i.workerPrincipalId });
+  const lease = i => Object.freeze({ id: i.id, workspaceId: i.workspaceId, projectId: i.projectId, revision: i.revision });
+
+  async function gateFor(intent, phase, observation, writer) {
+    if (!(clock() < utc(intent.target.expiresAt))) deny('approval_expired');
+    const gate = await loadGate({ intent, phase, observation, writer });
+    if (!tokenId(gate?.stamp) || gate.approvalActive !== true || gate.approverKind !== 'human' ||
+        gate.approverId !== intent.approverId || gate.policyVersion !== intent.target.policyVersion ||
+        gate.workerPrincipalId !== intent.workerPrincipalId || !sameTarget(gate.target, intent.target) ||
+        gate.pause !== false || gate.authorized !== true || gate.mode !== 'manual_exact_head' ||
+        intent.approverId === gate.review?.submitterId) deny('approval_not_live');
+    const rules = gate.rules;
+    if (rules?.repositoryId !== intent.target.repositoryId || rules.targetRef !== intent.target.targetRef ||
+        rules.strictChecks !== true || rules.noBypass !== true || rules.requiredIndependentReview !== true ||
+        rules.targetPinned !== true || rules.queueRequired !== false || rules.immutableBaseRequired !== false ||
+        (writer && (rules.appId !== writer.appId || rules.installationId !== writer.installationId ||
+          rules.actorId !== writer.actorId))) deny('provider_policy_incompatible');
+    return gate;
+  }
+
+  return Object.freeze({
+    async dispatch(key) {
+      key = validateKey(key, true);
+      // Internal worker only. No transport or caller-supplied actor/target at this boundary.
+      const claimed = await store.claim(key);
+      if (!claimed) return null;
+      assertIntent(claimed, key, 'dispatching');
+      const intent = Object.freeze({ ...claimed, target: targetCopy(claimed.target) });
+      const ctx = context(intent);
+      let armed = false;
+      let markerUncertain = false;
+      let writerIdentity;
+      let outcome;
+      try {
+        const preflight = await gateFor(intent, 'preflight');
+        const observation = await provider.poll(ctx, intent.target);
+        matchPull(intent.target, observation.pull);
+        checkEvidence(intent.target, preflight, observation);
+        const result = await provider.merge(ctx, intent.target, async (pull, writer) => {
+          if (armed || ![writer?.appId, writer?.installationId, writer?.actorId].every(decimal) ||
+              !tokenId(writer.revision) || writer.repositoryId !== intent.target.repositoryId || writer.purpose !== 'merge' ||
+              writer.appId === observation.observer?.appId || writer.installationId === observation.observer?.installationId ||
+              writer.actorId === observation.observer?.actorId || writer.attribution !== 'dedicated') deny('writer_not_isolated');
+          matchPull(intent.target, pull);
+          if (pull.authorId !== observation.pull.authorId) deny('pull_author_changed');
+          const fresh = await provider.poll(ctx, intent.target);
+          matchPull(intent.target, fresh.pull);
+          if (fresh.pull.authorId !== pull.authorId || fresh.observer?.revision !== observation.observer?.revision ||
+              fresh.observer?.appId !== observation.observer?.appId ||
+              fresh.observer?.installationId !== observation.observer?.installationId ||
+              fresh.observer?.actorId !== observation.observer?.actorId) deny('observation_changed');
+          const gate = await gateFor(intent, 'dispatch', fresh, writer);
+          checkEvidence(intent.target, gate, fresh);
+          // Atomically reauthorize against DB clock, bind the mapping and persist the one-shot send marker.
+          writerIdentity = { actorId: writer.actorId, appId: writer.appId, installationId: writer.installationId };
+          markerUncertain = true;
+          armed = await store.beginSend({ ...lease(intent), stamp: gate.stamp, writer }) === true;
+          markerUncertain = false;
+          if (!armed) deny('dispatch_denied');
+        });
+        if (!armed) deny('send_not_armed');
+        if (result?.kind === 'merged' && sha(result.mergeSha)) {
+          outcome = { state: 'merged', mergeSha: result.mergeSha, source: 'direct_response', writer: writerIdentity };
+        } else if (result?.kind === 'head_mismatch') outcome = { state: 'invalidated', reason: 'head_changed_at_provider' };
+        else deny('provider_invalid_response');
+      } catch (error) {
+        const reason = error instanceof GitHubError ? error.code : 'verification_unavailable';
+        outcome = armed || markerUncertain ? { state: 'reconciling',
+          reason: armed ? 'send_outcome_unknown' : 'send_marker_unknown', writer: writerIdentity } :
+          { state: /unavailable|rate_limited/.test(reason) ? 'failed' : 'invalidated', reason };
+      }
+      return store.finish(lease(intent), outcome);
+    },
+
+    async reconcile(key) {
+      key = validateKey(key, false);
+      const record = await store.getReconciling(key);
+      if (!record) return null;
+      assertIntent(record, key, 'reconciling');
+      const intent = Object.freeze({ ...record, target: targetCopy(record.target) });
+      let result;
+      try { result = await provider.poll(context(intent), intent.target, { checks: false }); }
+      catch { return null; } // Access loss or unreadable provider state never resolves an uncertain send.
+      const { pull } = result;
+      const target = intent.target;
+      if (pull?.repositoryId !== target.repositoryId || pull.pullNumber !== target.pullNumber ||
+          !pull.merged || !sha(pull.mergeSha)) return null;
+      const observation = { mergeSha: pull.mergeSha, mergedBy: pull.mergedBy,
+        matchesDisplayedTarget: pull.headSha === target.headSha && pull.targetRef === target.targetRef };
+      // PR display + bot identity is not a causal receipt. Without independently correlated evidence,
+      // save only an observation and keep the intent quarantined.
+      let correlated = false;
+      if (observation.matchesDisplayedTarget && decimal(intent.writer?.actorId) && pull.mergedBy === intent.writer.actorId) {
+        try { correlated = await correlateReceipt?.({ intent, observation: Object.freeze({ ...observation }) }) === true; }
+        catch { /* ambiguous */ }
+      }
+      return store.finish(lease(intent), correlated ?
+        { state: 'merged', mergeSha: pull.mergeSha, source: 'correlated_receipt', writer: intent.writer } :
+        { state: 'reconciling', reason: 'observed_unattributed_merge', observation });
+    },
+  });
+}
