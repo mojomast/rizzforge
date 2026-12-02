@@ -133,6 +133,39 @@ function touch(card, emit) {
   emit('card.changed', card.view.id, card.view.revision);
 }
 
+// This retires a local reservation under the caller's project lock. It does not
+// settle a prerequisite, modify checkpoint history, or make a provider call.
+export function retireSupersededCard(ctx) {
+  const { actor, body, emit, now, params, state } = ctx;
+  const card = authorizeCardRetirement(ctx);
+  rev(card.view, body.expectedRevision);
+  const plan = own(state.board.plans, card.view.planDigest);
+  if (!state.approvedDigest || !plan || isCurrent(state, plan)) {
+    conflict('plan_not_superseded', 'Only work from a superseded plan can be retired.');
+  }
+  const attempt = currentAttempt(state.board, card);
+  if (!attempt || !['active', 'parked'].includes(card.view.state) || attempt.status !== card.view.state) {
+    conflict('reservation_not_open', 'The card has no open reservation to retire.');
+  }
+
+  attempt.status = 'superseded';
+  card.retirement = { actorId: actor.actorId, attemptId: attempt.id, reason: body.reason.trim(), at: now };
+  card.view.state = 'canceled';
+  card.view.activeAttemptId = null;
+  touch(card, emit);
+  return { ...card.view };
+}
+
+export function authorizeCardRetirement({ actor, params, state }) {
+  if (actor?.actorType !== 'human' || !['owner', 'director'].includes(actor.role) ||
+      !actor.scopes?.includes('batch:release')) deny();
+  const card = lookupCard(state.board ?? {}, params.cardId);
+  if (params.projectId !== actor.projectId || card.view.projectId !== actor.projectId) {
+    fail(404, 'not_found', 'Object not found.');
+  }
+  return card;
+}
+
 function liveAttempt(ctx, store, card) {
   const { body, actor, now, state } = ctx;
   const attempt = currentAttempt(store, card);

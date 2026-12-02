@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {fail} from './store.mjs';
-import {board,pendingReview} from './board/index.mjs';
+import {authorizeCardRetirement,board,pendingReview,retireSupersededCard} from './board/index.mjs';
+import {audit} from './identity/common.mjs';
 const eqKeys=(b,names)=>b&&typeof b==='object'&&Object.keys(b).sort().join(',')===names.sort().join(',');
 export function authorizeWork(c){
   const {state:s,actor:a,op,params}=c;
@@ -10,10 +11,21 @@ export function authorizeWork(c){
     if(!card?.view)fail(404,'not_found');if(!attempt||attempt.actorId!==a.actorId)fail(403,'attempt_required');
   }
   if(op==='assignReview'&&(a.role!=='owner'||a.actorType!=='human'))fail(403,'owner_required');
+  if(op==='retireCard')authorizeCardRetirement(c);
 }
 export async function work(c){
   const {op,state:s,actor:a,body:b,params,emit}=c;
   if(op==='reviewProjection')return pendingReview(c);
+  if (op === 'retireCard') {
+    if (!eqKeys(b, ['expectedRevision', 'reason']) || !Number.isSafeInteger(b.expectedRevision) ||
+        b.expectedRevision < 1 || typeof b.reason !== 'string' || !b.reason.trim() ||
+        b.reason.length > 2000 || b.reason.includes('\0')) {
+      fail(422, 'invalid_retirement');
+    }
+    const retired = retireSupersededCard(c);
+    await audit(c.client, a.workspaceId, a.actorId, 'card.reservation_retired', retired.id);
+    return retired;
+  }
   if(op==='checkpoint'){
     authorizeWork(c);
     if(!eqKeys(b,['attemptId','fence','text','expectedRevision'])||typeof b.text!=='string'||!b.text.trim()||b.text.length>12000)fail(422,'invalid_checkpoint');

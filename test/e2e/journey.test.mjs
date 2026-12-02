@@ -260,6 +260,38 @@ async function journey(clients, container) {
   check(report.claims.length===1&&report.claims[0].attemptId===counted.id,'handover must contain one counted attempt');
   await owner.expect('pause without canceling the in-flight attempt',200,`${windowPath}/${grant.id}/pause`,{expectedRevision:report.window.revision});
   await winner.client.expect('paused window denies new claims',403,independentPath+'/claim',claimBody,{code:'window_not_active'});
+
+  const retirePath = `${base}/cards/${independentId}/retire`;
+  const retirement = { expectedRevision: counted.cardRevision, reason: 'The approved specification changed.' };
+  await owner.expect('keep the current-plan reservation', 409, retirePath, retirement, { code: 'plan_not_superseded' });
+  const prior = await view();
+  await owner.expect('revise the specification', 201, base + '/notes', {
+    expectedRevision: prior.revision, title: 'Revised field scope', text: 'Document the updated planting boundary.',
+  });
+  const revised = (await view()).specification;
+  await owner.expect('approve the revised specification', 201, `${api}/specifications/${revised.id}/approve`, {
+    expectedRevision: revised.revision, snapshotDigest: revised.digest,
+  });
+  const nextManifest = await owner.expect('compile the revised plan', 201, base + '/plan', {});
+  const nextPlan = (await owner.expect('find the revised plan', 200, api + '/plans')).items
+    .find(plan => plan.manifest.planDigest === nextManifest.planDigest);
+  check(nextPlan?.specificationDigest === revised.digest, 'expected a plan for the revised specification');
+  const nextPath = `${api}/plans/${nextPlan.id}/batches/revised_wave_1/release`;
+  const nextWave = { expectedRevision: nextPlan.revision, planDigest: nextManifest.planDigest, wave: 1 };
+  await owner.expect('preserve the outstanding old reservation', 409, nextPath, nextWave, { code: 'prior_work_reserved' });
+  await reviewer.client.expect('deny retirement by reviewer', 403, retirePath, retirement, { code: 'scope_required' });
+  const beforeRetire = (await view()).watermark;
+  const retireKey = randomUUID();
+  const retired = await owner.expect('retire the superseded reservation', 200, retirePath, retirement, { key: retireKey });
+  check(retired.state === 'canceled' && retired.activeAttemptId === null, 'retirement must release the slot without settling the card');
+  const stable = await owner.expect('replay the retirement', 200, retirePath, retirement, { key: retireKey });
+  check(isDeepStrictEqual(stable, retired), 'retirement must replay its original receipt');
+  const retireEvents = await replay(owner, eventsPath, beforeRetire, (await view()).watermark);
+  check(retireEvents.length === 1 && retireEvents[0].subjectId === independentId && retireEvents[0].type === 'card.changed',
+    'retirement must publish exactly one committed event');
+  await winner.client.expect('deny the retired lease', 409, independentPath + '/heartbeat', leaseOf(counted, retired.revision),
+    { code: 'stale_lease' });
+  await owner.expect('release the revised plan', 201, nextPath, nextWave);
 }
 
 test('shipped container: approved plan to parked recovery and exact-head fixture review', { timeout: 270000 }, async () => {

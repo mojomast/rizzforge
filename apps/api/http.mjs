@@ -26,8 +26,8 @@ export function resolve(req,url){
     if(url.searchParams.getAll('stateVector').length>1)fail(400,'invalid_query');
     return {params:{projectId:draft[1],artifactId:draft[2],stateVector:url.searchParams.get('stateVector')??undefined},op:req.method==='GET'?'studioDraftRead':'studioDraftWrite',route:{scope:'workspace:read',status:200}};
   }
-  const work=/^\/internal\/projects\/([\w-]{1,96})\/cards\/([\w-]{1,96})\/(checkpoint|assign-review|review)$/.exec(url.pathname);
-  if(work&&req.method===(work[3]==='review'?'GET':'POST'))return {params:{projectId:work[1],cardId:work[2]},op:({checkpoint:'checkpoint','assign-review':'assignReview',review:'reviewProjection'})[work[3]],route:{scope:'workspace:read',status:200}};
+  const work=/^\/internal\/projects\/([\w-]{1,96})\/cards\/([\w-]{1,96})\/(checkpoint|assign-review|review|retire)$/.exec(url.pathname);
+  if(work&&req.method===(work[3]==='review'?'GET':'POST'))return {params:{projectId:work[1],cardId:work[2]},op:({checkpoint:'checkpoint','assign-review':'assignReview',review:'reviewProjection',retire:'retireCard'})[work[3]],route:{scope:work[3]==='retire'?'batch:release':'workspace:read',status:200}};
   return {params:{},op:undefined,route:{}};
 }
 export async function body(req){

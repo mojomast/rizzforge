@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { authorizeBoard, board, pendingReview } from '../../apps/api/board/index.mjs';
+import { resolve as resolveRoute } from '../../apps/api/http.mjs';
+import { authorizeWork, work } from '../../apps/api/work.mjs';
 import { digest } from '../../packages/planner/index.mjs';
 import { validate } from '../../packages/planner/schema.mjs';
 
@@ -215,4 +217,63 @@ test('submission review checks assignment, independence, exact head and frozen e
   h.state.reviewAssignments[cardId] = [];
   assert.throws(() => authorizeBoard(reviewCtx), { status: 403 });
   assert.equal(h.call('authorizeMerge'), undefined);
+});
+
+test('retiring a superseded parked reservation frees the new plan without settling the old card', async () => {
+  const h = harness();
+  const oldSpecDigest = h.state.approvedDigest;
+  const releaseOld = h.prepare();
+  const [cardId] = releaseOld(1).cardIds;
+  const attempt = h.claim(cardId);
+  const decision = h.call('createDecision', {}, {
+    kind: 'clarification', title: 'Confirm the approach', context: 'The planned design is expected to change.',
+    affected: [], blockingCardIds: [cardId], evidenceIds: [], ownerRole: 'owner',
+    options: [{ id: 'continue', label: 'Continue', consequence: 'Resume the existing approach.' }],
+  }, agent);
+  h.state.artifacts.saved = { type: 'checkpoint', content: { cardId, attemptId: attempt.id, fence: attempt.fence } };
+  h.call('parkCard', { cardId }, { expectedRevision: h.card(cardId).revision, attemptId: attempt.id,
+    fence: attempt.fence, checkpointId: 'saved', decisionId: decision.id }, agent);
+
+  const url = new URL(`http://localhost/internal/projects/demo/cards/${cardId}/retire`);
+  const route = resolveRoute({ method: 'POST', headers: {} }, url);
+  assert.equal(route.route.scope, 'batch:release');
+  const archived = [];
+  const retirement = { expectedRevision: h.card(cardId).revision, reason: ' Use the revised design. ' };
+  const retireContext = (auth, body) => ({
+    ...h.ctx(route.op, route.params, body, auth),
+    client: { query: async (_sql, args) => { archived.push(args); } },
+  });
+  const retire = (auth = owner, body = retirement) => {
+    const ctx = retireContext(auth, body);
+    return Promise.resolve().then(() => {
+      authorizeWork(ctx);
+      return work(ctx);
+    });
+  };
+  await assert.rejects(retire(), { code: 'plan_not_superseded' });
+  const specificationDigest = 'b'.repeat(64);
+  h.state.approvedDigest = specificationDigest;
+  const { planDigest } = h.call('compilePlan', {}, { ...fixture, specificationDigest });
+  const releaseNew = () => h.call('releaseBatch', { planId: `plan_${planDigest}`, batchId: 'new_batch' },
+    { planDigest, expectedRevision: 1, wave: 1 });
+  assert.throws(releaseNew, { code: 'prior_work_reserved' });
+  assert.throws(() => h.claim(cardId, agent, { resumeAttemptId: attempt.id }), { code: 'specification_not_current' });
+  await assert.rejects(retire(agent), { status: 403 });
+  await assert.rejects(retire(owner, { ...retirement, expectedRevision: retirement.expectedRevision - 1 }), { code: 'revision_conflict' });
+  assert.equal(archived.length, 0);
+
+  const retired = await retire();
+  assert.equal(retired.state, 'canceled');
+  assert.equal(retired.activeAttemptId, null);
+  assert.equal(retired.revision, retirement.expectedRevision + 1);
+  h.restart();
+  assert.equal(h.card(cardId).state, 'canceled');
+  assert.equal(h.state.board.attempts[attempt.id].status, 'superseded');
+  assert.equal(h.state.board.attempts[attempt.id].checkpoints[0].id, 'saved');
+  assert.equal(h.state.board.cards[cardId].retirement.reason, 'Use the revised design.');
+  assert.deepEqual(archived, [['workspace', 'owner', 'card.reservation_retired', cardId]]);
+  assert.deepEqual(h.events.at(-1), ['card.changed', cardId, retired.revision]);
+  assert.equal(releaseNew().cardIds.length, 2);
+  h.state.approvedDigest = oldSpecDigest;
+  assert.throws(() => releaseOld(2), { code: 'wave_blocked' });
 });
