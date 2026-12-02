@@ -7,6 +7,7 @@ import {transaction,initStore,runDomain,fail} from './store.mjs';
 import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
 import {studio} from './studio.mjs';
 import {board} from './board/index.mjs';
+import {work,authorizeWork} from './work.mjs';
 import {stream} from './events.mjs';
 
 const port=Number(process.env.PORT||7410);
@@ -27,9 +28,9 @@ async function dispatch(c){
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
-    const result=await studio(ctx)??await board(ctx);
+    const result=await work(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  });return {status,body:value};
+  },authorizeWork);return {status,body:value};
 }
 const server=http.createServer(async(req,res)=>{
   const requestId=randomUUID();

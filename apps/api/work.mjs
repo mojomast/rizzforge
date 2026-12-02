@@ -1,0 +1,32 @@
+import {randomUUID} from 'node:crypto';
+import {fail} from './store.mjs';
+import {board,pendingReview} from './board/index.mjs';
+const eqKeys=(b,names)=>b&&typeof b==='object'&&Object.keys(b).sort().join(',')===names.sort().join(',');
+export function authorizeWork(c){
+  const {state:s,actor:a,op,params}=c;
+  if(op==='checkpoint'){
+    if(!a.scopes.includes('card:claim'))fail(403,'scope_required');
+    const card=s.board?.cards?.[params.cardId],attempt=s.board?.attempts?.[card?.view?.activeAttemptId];
+    if(!card?.view)fail(404,'not_found');if(!attempt||attempt.actorId!==a.actorId)fail(403,'attempt_required');
+  }
+  if(op==='assignReview'&&(a.role!=='owner'||a.actorType!=='human'))fail(403,'owner_required');
+}
+export async function work(c){
+  const {op,state:s,actor:a,body:b,params,emit}=c;
+  if(op==='reviewProjection')return pendingReview(c);
+  if(op==='checkpoint'){
+    authorizeWork(c);
+    if(!eqKeys(b,['attemptId','fence','text','expectedRevision'])||typeof b.text!=='string'||!b.text.trim()||b.text.length>12000)fail(422,'invalid_checkpoint');
+    const card=s.board.cards[params.cardId],attempt=s.board.attempts[card.view.activeAttemptId];
+    if(card.view.revision!==b.expectedRevision||attempt.status!=='active'||attempt.expiresAt<=c.now||attempt.id!==b.attemptId||attempt.fence!==b.fence)fail(409,'stale_lease');
+    const id=randomUUID();s.checkpoints??={};s.checkpoints[id]={id,type:'checkpoint',title:'Work checkpoint',revision:1,provenanceIds:[],content:{cardId:params.cardId,attemptId:attempt.id,fence:attempt.fence,text:b.text,actorId:a.actorId}};
+    emit('card.changed',params.cardId,card.view.revision);return {checkpointId:id};
+  }
+  if(op==='assignReview'){
+    authorizeWork(c);board({...c,op:'getCard'});
+    if(!eqKeys(b,['reviewerId'])||typeof b.reviewerId!=='string')fail(422,'invalid_reviewer');
+    const rows=await c.client.query("SELECT 1 FROM identity_actors WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND actor_type='human' AND role IN ('owner','director','reviewer') AND revoked_at IS NULL FOR SHARE",[a.workspaceId,a.projectId,b.reviewerId]);
+    if(!rows.rowCount)fail(404,'not_found');s.reviewAssignments??={};s.reviewAssignments[params.cardId]=[b.reviewerId];
+    emit('card.changed',params.cardId,s.board.cards[params.cardId].view.revision);return {assigned:true};
+  }
+}

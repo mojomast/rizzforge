@@ -94,7 +94,7 @@ function paginate(op, params, actor, store, entries) {
 }
 
 function loadArtifact(state, actor, artifactId) {
-  const record = requireItem(own(state.artifacts, artifactId));
+  const record = requireItem(own(state.artifacts, artifactId) ?? own(state.checkpoints, artifactId));
   if ((record.workspaceId !== undefined && record.workspaceId !== actor.workspaceId) ||
       (record.projectId !== undefined && record.projectId !== actor.projectId)) fail(404, 'not_found', 'Object not found.');
   return record;

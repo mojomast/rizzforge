@@ -39,12 +39,13 @@ export async function scope(ctx) {
   await ctx.client.query("SELECT set_config('rf.workspace',$1,true),set_config('rf.project',$2,true)",[w,p]);
   return [w,p];
 }
-export async function runDomain(ctx, handler) {
+export async function runDomain(ctx, handler, authorize=()=>{}) {
   const key=await scope(ctx), {client,method,req,actor,path}=ctx;
   await client.query('INSERT INTO rf_project(w,p) VALUES($1,$2) ON CONFLICT DO NOTHING',key);
   const writing=method==='POST';
   const row=(await client.query(`SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 ${writing?'FOR UPDATE':''}`,key)).rows[0];
   authorizeBoard({...ctx,state:row.value});
+  authorize({...ctx,state:row.value});
   ctx.now=Number((await client.query('SELECT extract(epoch FROM clock_timestamp())*1000 AS ms')).rows[0].ms);
   const receipt=[...key,actor.actorId,path,req.headers['idempotency-key']];
   const hash=writing?digest(ctx.body):null;
