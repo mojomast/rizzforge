@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fixture, HEAD, CHANGED, MERGED } from './fixture.mjs';
+import { approvedReview, fixture, HEAD, CHANGED, MERGED } from './fixture.mjs';
 
 test('worker CAS admits one concurrent dispatch and records one exact-head attributed outcome', async () => {
   const f = fixture();
@@ -25,17 +25,52 @@ test('worker CAS admits one concurrent dispatch and records one exact-head attri
   assert.ok(initial < calls.findIndex(x => x.body?.permissions?.contents === 'write'));
   assert.ok(calls.findIndex(x => x.body?.permissions?.contents === 'write') < fresh);
   assert.ok(fresh < calls.findIndex(x => x.verb === 'PUT'));
+  const [initialReview, freshReview] = calls.map((x, i) => x.verb === 'GET' && x.path.endsWith('/reviews') ? i : -1)
+    .filter(i => i >= 0);
+  assert.equal(calls.filter(x => x.path.endsWith('/reviews')).length, 2);
+  assert.ok(initial < initialReview && initialReview < fresh && fresh < freshReview);
+  assert.ok(freshReview < calls.findIndex(x => x.verb === 'PUT'));
   assert.equal(await broker.dispatch(f.key), null);
   assert.equal(await broker.reconcile(f.key), null);
 });
 
 for (const [name, setup, reason] of [
-  ['stale head', s => { s.pr.head.sha = CHANGED; s.runs[0].head_sha = CHANGED; }, 'head_changed'],
+  ['stale head', s => {
+    s.pr.head.sha = s.runs[0].head_sha = s.reviews[0].commit_id = CHANGED;
+  }, 'head_changed'],
   ['stale base', s => { s.pr.base.sha = CHANGED; }, 'stale_base'],
   ['retargeted PR', s => { s.pr.base.ref = 'other'; }, 'pull_scope_changed'],
   ['draft', s => { s.pr.draft = true; }, 'pull_not_eligible'],
   ['self-review', s => { s.gate.review.reviewerId = s.gate.review.submitterId; }, 'review_not_eligible'],
   ['reviewer is GitHub author', s => { s.gate.review.reviewerProviderId = '410'; }, 'review_not_eligible'],
+  ['distinct local reviewer approves using GitHub author account', s => {
+    s.gate.review.reviewerProviderId = '410';
+    s.reviews[0].user.id = 410;
+  }, 'provider_review_not_verified'],
+  ['no provider ID in local grant', s => { delete s.gate.review.reviewerProviderId; }, 'review_not_eligible'],
+  ['reviewer is dedicated writer actor', s => {
+    s.gate.review.reviewerProviderId = '32';
+    s.reviews[0].user.id = 32;
+  }, 'review_not_eligible'],
+  ['reviewer is observer actor', s => {
+    s.gate.review.reviewerProviderId = '31';
+    s.reviews[0].user.id = 31;
+  }, 'review_not_eligible'],
+  ['no GitHub review', s => { s.reviews = []; }, 'provider_review_not_verified'],
+  ['same login but different immutable reviewer account', s => { s.reviews[0].user.id++; }, 'provider_review_not_verified'],
+  ['non-user approval', s => { s.reviews[0].user.type = 'Bot'; }, 'provider_review_not_verified'],
+  ['stale approval', s => { s.reviews[0].commit_id = CHANGED; }, 'provider_review_not_verified'],
+  ['dismissed review', s => { s.reviews[0].state = 'DISMISSED'; }, 'provider_review_not_verified'],
+  ['mixed approvals and changes requested', s => { s.reviews.push(approvedReview({ id: 512,
+    user: { id: 412, type: 'User' }, state: 'CHANGES_REQUESTED' })); }, 'provider_review_not_verified'],
+  ['pending review', s => { s.reviews[0].state = 'PENDING'; }, 'provider_review_not_verified'],
+  ['duplicate review ID', s => { s.reviews.push(approvedReview({ user: { id: 412, type: 'User' } })); }, 'provider_review_not_verified'],
+  ['two approvals by same reviewer', s => { s.reviews.push(approvedReview({ id: 512 })); }, 'provider_review_not_verified'],
+  ['local grant cannot satisfy higher minimum, even with another approval', s => {
+    s.protection.required_pull_request_reviews.required_approving_review_count = 2;
+    s.reviews.push(approvedReview({ id: 512, user: { id: 412, type: 'User' } }));
+  }, 'provider_review_not_verified'],
+  ['review list is partial', s => { s.reviewHeaders = { link: '<https://github.fixture.invalid/page2>; rel="next"' }; }, 'reviews_incomplete'],
   ['self-authorization', s => { s.gate.review.submitterId = 'human'; }, 'approval_not_live'],
   ['non-human authorization', s => { s.gate.approverKind = 'agent'; }, 'approval_not_live'],
   ['conditional authorization', s => { s.gate.mode = 'conditional'; }, 'approval_not_live'],
@@ -63,6 +98,7 @@ for (const [name, setup, reason] of [
     const result = await f.newBroker().dispatch(f.key);
     assert.equal(result.state, 'invalidated');
     assert.equal(result.reason, reason);
+    assert.equal(f.s.record.sent, undefined);
     assert.equal(f.mergeCalls().length, 0);
     assert.equal(f.s.effects.length, 0);
     if (!['wrong writer actor', 'shared writer'].includes(name)) assert.ok(f.mintCalls().every(x => x.body.permissions.contents !== 'write'));
@@ -116,6 +152,12 @@ for (const [name, change, reason] of [
   ['strict enforcement removed', s => { s.protection.required_status_checks.strict = false; }, 'provider_policy_incompatible'],
   ['rulesets introduced', s => { s.rulesets.push({ id: 11, enforcement: 'active' }); }, 'provider_policy_incompatible'],
   ['review minimum changed', s => { s.protection.required_pull_request_reviews.required_approving_review_count = 2; }, 'observation_changed'],
+  ['review replaced with new ID', s => { s.reviews[0].id++; }, 'observation_changed'],
+  ['review dismissed in place', s => { s.reviews[0].state = 'DISMISSED'; }, 'provider_review_not_verified'],
+  ['review changed to request changes', s => { s.reviews[0].state = 'CHANGES_REQUESTED'; }, 'provider_review_not_verified'],
+  ['complete reviews became partial', s => {
+    s.reviewHeaders = { link: '<https://github.fixture.invalid/page2>; rel="next"' };
+  }, 'reviews_incomplete'],
   ['successful CI run replaced', s => { s.runs[0].id = 889; }, 'observation_changed'],
   ['observer mapping changed', s => { s.maps.poll.revision = 'map-2'; }, 'observation_changed'],
   ['writer App became CI producer', s => {
@@ -128,6 +170,57 @@ for (const [name, change, reason] of [
   const result = await f.newBroker().dispatch(f.key);
   assert.equal(result.state, 'invalidated');
   assert.equal(result.reason, reason);
+  assert.equal(f.s.record.sent, undefined);
+  assert.deepEqual(f.mergeCalls(), []);
+});
+
+test('same review ID set with shuffled order and renamed provider account still matches', async () => {
+  const f = fixture();
+  f.s.reviews.push(approvedReview({ id: 512, user: { id: 412, type: 'User' } }));
+  f.s.hooks.mint = mode => {
+    if (mode === 'merge') {
+      f.s.reviews[0].user.login = 'renamed';
+      f.s.reviews.reverse();
+    }
+  };
+  assert.equal((await f.newBroker().dispatch(f.key)).state, 'merged');
+  assert.equal(f.s.record.sent, true);
+});
+
+test('local grant changes to another approved provider identity before the marker', async () => {
+  const f = fixture();
+  f.s.reviews.push(approvedReview({ id: 512, user: { id: 412, type: 'User' } }));
+  f.s.hooks.loadGate = phase => { if (phase === 'dispatch') f.s.gate.review.reviewerProviderId = '412'; };
+  const result = await f.newBroker().dispatch(f.key);
+  assert.equal(result.reason, 'approval_not_live');
+  assert.equal(f.s.record.sent, undefined);
+  assert.deepEqual(f.mergeCalls(), []);
+});
+
+test('dismissal on the last review read prevents even attempting the send marker', async () => {
+  const f = fixture();
+  let reads = 0, markerAttempts = 0;
+  f.s.hooks.request = ({ path, verb }) => {
+    if (verb === 'GET' && path.endsWith('/reviews') && ++reads === 2) f.s.reviews[0].state = 'DISMISSED';
+  };
+  f.s.hooks.beginSend = () => { markerAttempts++; };
+  const result = await f.newBroker().dispatch(f.key);
+  assert.equal(result.reason, 'provider_review_not_verified');
+  assert.equal(reads, 2);
+  assert.equal(markerAttempts, 0);
+  assert.deepEqual(f.mergeCalls(), []);
+});
+
+test('valid classic protection and checks do not substitute for missing provider reviews', async () => {
+  const f = fixture();
+  const provider = { ...f.provider, poll: async (...args) => {
+    const result = await f.provider.poll(...args);
+    const { reviews, ...policy } = result.policy;
+    return { ...result, policy };
+  } };
+  const result = await f.newBroker(provider).dispatch(f.key);
+  assert.equal(result.reason, 'provider_review_not_verified');
+  assert.ok(f.mintCalls().every(x => x.body.permissions.contents !== 'write'));
   assert.equal(f.s.record.sent, undefined);
   assert.deepEqual(f.mergeCalls(), []);
 });

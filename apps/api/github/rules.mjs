@@ -1,4 +1,4 @@
-import { checkName, decimal, providerId } from './values.mjs';
+import { checkName, decimal, providerId, sha, utc } from './values.mjs';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const shape = (value, keys) => object(value) && Object.keys(value).every(key => keys.includes(key));
@@ -68,4 +68,23 @@ export function verifyRequiredRuns(requirements, runs, headSha) {
     evidence.push(Object.freeze({ name, appId, runId: run.runId }));
   }
   return Object.freeze(evidence);
+}
+
+// This is not GitHub's effective-review algorithm. Only support a complete,
+// unambiguous list of exact-head approvals, at most one per non-author user.
+// Never infer that a later approval supersedes any earlier decision.
+export function verifyReviewSet(reviews, headSha, authorId) {
+  if (!Array.isArray(reviews) || reviews.length >= 100 || !sha(headSha) || !decimal(authorId)) return null;
+  const ids = new Set(), reviewers = new Set(), evidence = [];
+  for (const review of reviews) {
+    const { reviewId, reviewerProviderId, reviewerType, commitSha, state, submittedAt } = review ?? {};
+    if (!decimal(reviewId) || ids.has(reviewId) || !decimal(reviewerProviderId) || reviewers.has(reviewerProviderId) ||
+        reviewerProviderId === authorId || reviewerType !== 'User' || commitSha !== headSha ||
+        state !== 'APPROVED' || !Number.isFinite(utc(submittedAt))) return null;
+    ids.add(reviewId);
+    reviewers.add(reviewerProviderId);
+    evidence.push(Object.freeze({ reviewId, reviewerProviderId, reviewerType, commitSha, state, submittedAt }));
+  }
+  // Compare identity/decision, not presentation order.
+  return Object.freeze(evidence.sort((a, b) => a.reviewId < b.reviewId ? -1 : a.reviewId > b.reviewId ? 1 : 0));
 }

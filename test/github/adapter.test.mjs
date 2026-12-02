@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGitHubAdapter } from '../../apps/api/github/adapter.mjs';
-import { fixture } from './fixture.mjs';
+import { approvedReview, fixture } from './fixture.mjs';
 
 test('narrow just-in-time polling uses immutable IDs, explicit shared attribution and rename recovery', async () => {
   const f = fixture();
@@ -11,6 +11,7 @@ test('narrow just-in-time polling uses immutable IDs, explicit shared attributio
   assert.equal(result.observer.attribution, 'shared');
   assert.equal(result.observer.actorId, '31');
   assert.match(JSON.stringify(f.s.calls), /fixture-org\/renamed/);
+  assert.ok(!f.s.calls.some(call => call.path.endsWith('/reviews')));
   assert.ok(!JSON.stringify(result).includes('fixture_session_'));
   assert.deepEqual(f.mintCalls().map(x => x.body), Array.from({ length: 2 }, () => ({ repository_ids: [110],
     permissions: { metadata: 'read', pull_requests: 'read', checks: 'read' } })));
@@ -87,6 +88,7 @@ function policyFixture() {
         require_last_push_approval: true, required_approving_review_count: 1,
         bypass_pull_request_allowances: { users: [], teams: [], apps: [] } } },
     rulesets: [], rules: [], runPath: `${repo}/commits/${headSha}/check-runs`,
+    reviewPath: `${repo}/pulls/4/reviews`, reviews: [approvedReview()],
     suites: { total_count: 1, check_suites: [{ id: 787 }] },
     runs: [{ id: 888, name: 'ci', app: { id: 900 }, head_sha: headSha, status: 'completed', conclusion: 'success' }] };
   const provider = createGitHubAdapter({ enableFixtureMerge: true, clock: () => now, loadMapping: async () => s.row,
@@ -114,6 +116,11 @@ function policyFixture() {
       if (path === branch) return Response.json(s.branchBody);
       if (path === `${branch}/protection`) return Response.json(s.protection);
       if (path === `${repo}/pulls/4`) return Response.json(s.pr);
+      if (path === s.reviewPath) {
+        assert.equal(search, '?per_page=100');
+        assert.equal(init.method, 'GET');
+        return Response.json(s.reviews);
+      }
       if (path === `${repo}/rulesets`) {
         assert.equal(search, '?includes_parents=true&per_page=100');
         return Response.json(s.rulesets);
@@ -140,8 +147,12 @@ test('policy read derives an immutable repo/ref/head/base observation and pinned
   const result = await f.poll({ fullName: 'foreign/wrong', rules: { strictChecks: false }, trustedCheckAppIds: ['999'] });
   assert.deepEqual(result.policy, { profile: 'classic_strict_v1', repositoryId: '110', pullNumber: 4,
     targetRef: 'release/main', baseSha: f.baseSha, headSha: f.headSha, requiredApprovingReviewCount: 1,
-    requiredChecks: [{ name: 'ci', appId: '900', runId: '888' }] });
+    requiredChecks: [{ name: 'ci', appId: '900', runId: '888' }],
+    reviews: [{ reviewId: '511', reviewerProviderId: '411', reviewerType: 'User', commitSha: f.headSha,
+      state: 'APPROVED', submittedAt: '2026-01-01T11:59:00Z' }] });
   assert.ok(Object.isFrozen(result.policy.requiredChecks[0]));
+  assert.ok(Object.isFrozen(result.policy.reviews));
+  assert.ok(Object.isFrozen(result.policy.reviews[0]));
   assert.ok(!JSON.stringify(result).includes('synthetic-scoped'));
   assert.ok(!('trustedCheckAppIds' in result.observer));
   assert.equal(f.s.calls.filter(call => call.path === f.s.repo).length, 2);
@@ -157,6 +168,14 @@ for (const [name, mutate, code] of [
   ['merge queue', s => { s.rules = [{ type: 'merge_queue' }]; }, 'provider_policy_incompatible'],
   ['paginated rulesets', s => { s.hook = path => path.endsWith('/rulesets') ?
     Response.json([], { headers: { link: '<https://github.fixture.invalid/page2>; rel="next"' } }) : null; }, 'provider_policy_incompatible'],
+  ['paginated reviews', s => { s.hook = path => path === s.reviewPath ?
+    Response.json(s.reviews, { headers: { link: '<https://example.invalid/must-not-follow>; rel="next"' } }) : null; }, 'reviews_incomplete'],
+  ['full review page with no pagination header', s => { s.reviews = Array.from({ length: 100 }, (_, i) =>
+    approvedReview({ id: 511 + i, user: { id: 411 + i, type: 'User' } })); }, 'reviews_incomplete'],
+  ['malformed review page', s => { s.reviews = { total_count: 1, reviews: s.reviews }; }, 'reviews_incomplete'],
+  ['unreadable reviews', s => { s.hook = path => path === s.reviewPath ?
+    Response.json({ private: 'not returned' }, { status: 404 }) : null; }, 'provider_access_denied'],
+  ['review with unsafe provider identity', s => { s.reviews[0].user.id = Number.MAX_SAFE_INTEGER + 1; }, 'provider_review_not_verified'],
   ['unreadable rules', s => { s.hook = path => path.includes('/rules/branches/') ?
     Response.json({ private: 'not returned' }, { status: 404 }) : null; }, 'provider_access_denied'],
   ['unstable checks listing', s => { s.suites.total_count = 1001; }, 'checks_incomplete'],
