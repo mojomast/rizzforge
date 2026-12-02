@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPiAdapter } from './adapters.mjs';
 import { exact, fail, isId, isRevision, makeProposal, PlannerError } from './domain.mjs';
+import { createRestrictedPiAdapter } from './restricted-process/index.mjs';
 
 const ctxKeys = ['workspaceId', 'projectId', 'actorId'];
 const requestKeys = ['id', 'traceId', 'roomId', 'selectedIds', 'prompt'];
@@ -18,18 +19,29 @@ const errorCode = (error) => error instanceof PlannerError && knownCodes.has(err
 const basesOf = (rows) => rows.map(({ id, revision }) => ({ id, revision }));
 
 /** Server/worker boot API. No ambient discovery, transport, scheduler, or fallback. */
-export function createDurablePi({ enabled, pool, model, streamFn, deploymentId, authorize, prepare, checkProposal,
+export function createDurablePi({ enabled, pool, model, streamFn, restrictedRuntime, deploymentId, authorize, prepare, checkProposal,
   maxOutputTokens = 768, timeoutMs = 15_000, queueTtlMs = 60_000, maxPending = 3 } = {}) {
   if (enabled !== true) {
     const disabled = async () => fail('pi_disabled');
     return Object.freeze({ enabled: false, enqueue: disabled, status: disabled, cancel: disabled, runNext: disabled });
   }
   if (!pool?.connect || ![authorize, prepare, checkProposal].every((fn) => typeof fn === 'function') ||
-      !isId(deploymentId) || ![model?.provider, model?.id, model?.api, model?.baseUrl].every((s) =>
-        typeof s === 'string' && s.length > 0 && s.length <= 512) ||
-      !inRange(timeoutMs, 20, 120_000) || !inRange(queueTtlMs, timeoutMs, 600_000) || !inRange(maxPending, 1, 16)) fail('invalid_policy');
-  const adapter = createPiAdapter({ model, streamFn, maxOutputTokens });
-  const policyKey = createHash('sha256').update(JSON.stringify(['pi-controls-v1', deploymentId, model.provider, model.id,
+      !isId(deploymentId) || !inRange(timeoutMs, 20, 120_000) || !inRange(queueTtlMs, timeoutMs, 600_000) ||
+      !inRange(maxPending, 1, 16)) fail('invalid_policy');
+  const restricted = restrictedRuntime !== undefined;
+  let adapter;
+  if (restricted) {
+    // Synthetic-only boot path: no injection of a model, stream, launcher, or fallback.
+    if (!exact(restrictedRuntime, ['bundleDir']) || model !== undefined || streamFn !== undefined) fail('invalid_policy');
+    adapter = createRestrictedPiAdapter({ bundleDir: restrictedRuntime.bundleDir, maxOutputTokens, timeoutMs });
+    model = adapter.model;
+  } else {
+    if (![model?.provider, model?.id, model?.api, model?.baseUrl].every((s) =>
+      typeof s === 'string' && s.length > 0 && s.length <= 512)) fail('invalid_policy');
+    adapter = createPiAdapter({ model, streamFn, maxOutputTokens });
+  }
+  const profile = restricted ? 'pi-restricted-synthetic-v1' : 'pi-controls-v1';
+  const policyKey = createHash('sha256').update(JSON.stringify([profile, deploymentId, model.provider, model.id,
     model.api, model.baseUrl, adapter.reservation, timeoutMs, queueTtlMs, maxPending])).digest('hex');
 
   async function inScope(scope, work) {
@@ -205,9 +217,19 @@ export function createDurablePi({ enabled, pool, model, streamFn, deploymentId, 
     });
   }
 
+  let dispatching = false;
   async function runNext(projectScope) {
     const scope = scopeOf(projectScope);
     if (!scope.every(isId)) fail('not_found');
+    if (!restricted) return dispatch(scope);
+    // Claim only when this worker has capacity. Do not charge jobs for local contention.
+    if (dispatching) return null;
+    dispatching = true;
+    try { return await dispatch(scope); }
+    finally { dispatching = false; }
+  }
+
+  async function dispatch(scope) {
     const job = await claim(scope);
     if (!job) return null;
     const { r, prompt } = job;
@@ -230,11 +252,16 @@ export function createDurablePi({ enabled, pool, model, streamFn, deploymentId, 
     let failure;
     try {
       const nextSelection = inScope(scope, async (c) => { const fresh = await refresh(c, r); await active(c, r); return fresh; });
-      outcome = await Promise.race([stopped, nextSelection.then((fresh) => adapter.run({ selection: fresh,
+      const fresh = await Promise.race([stopped, nextSelection]);
+      signal.throwIfAborted();
+      const run = adapter.run({ selection: fresh,
         request: { prompt, locale: r.locale }, signal, beforeTurn: () => inScope(scope, async (c) => {
           await refresh(c, r);
           await active(c, r);
-        }) }))]);
+        }) });
+      // The restricted adapter is abortable even during a stuck turn check and
+      // reaps its launcher before settling. Keep the slot until that cleanup.
+      outcome = await (restricted ? run : Promise.race([stopped, run]));
     } catch (error) { failure = new PlannerError(errorCode(error)); }
     finally { clearTimeout(timeout); controller.abort(); }
     return finish(r, outcome, failure);

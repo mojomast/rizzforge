@@ -19,6 +19,9 @@ function launch(bundleDir) {
   } finally { closeSync(filter); }
 }
 
+const abortCode = (signal) => signal.reason instanceof PlannerError &&
+  ['cancelled', 'timeout', 'provider_error'].includes(signal.reason.code) ? signal.reason.code : 'cancelled';
+
 /** Trusted boot only. Matches the durable service's internal adapter interface. */
 export function createRestrictedPiAdapter({ bundleDir, maxOutputTokens = 768, timeoutMs = 5000 } = {}) {
   if (process.platform !== 'linux' || process.arch !== 'x64' || typeof bundleDir !== 'string' ||
@@ -28,7 +31,7 @@ export function createRestrictedPiAdapter({ bundleDir, maxOutputTokens = 768, ti
   return Object.freeze({ model: MODEL, reservation,
     async run({ selection, request, signal, beforeTurn = () => {} }) {
       if (!(signal instanceof AbortSignal) || typeof beforeTurn !== 'function') fail('invalid_invocation');
-      if (signal.aborted) throw new PlannerError(signal.reason?.code === 'timeout' ? 'timeout' : 'cancelled');
+      if (signal.aborted) fail(abortCode(signal));
       const input = encode(invocation(selection, request, maxOutputTokens), INPUT_LIMIT);
       if (busy) fail('provider_error'); // one child per adapter; schedule before claiming jobs
       busy = true;
@@ -43,7 +46,7 @@ export function createRestrictedPiAdapter({ bundleDir, maxOutputTokens = 768, ti
         kill();
         wake();
       };
-      const cancel = () => stop(signal.reason?.code === 'timeout' ? 'timeout' : 'cancelled');
+      const cancel = () => stop(abortCode(signal));
       const active = () => {
         if (!stopReason && signal.aborted) cancel();
         if (!stopReason && performance.now() >= deadline) stop('timeout');
