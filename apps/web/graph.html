@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project graph · rizzforge</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/graph.js"></script>
+</head>
+<body>
+  <main>
+    <nav aria-label="Studio navigation"><a href="/">Back to Studio</a></nav>
+    <h1>Project graph</h1>
+    <p id="project">Loading your project…</p>
+    <p id="status" role="status"></p>
+    <p id="error" role="alert"></p>
+    <button id="refresh" type="button">Reload latest graph and reset forms</button>
+    <noscript><p>JavaScript is needed to load and edit your project graph.</p></noscript>
+
+    <section aria-labelledby="artifacts-heading">
+      <h2 id="artifacts-heading">Artifacts</h2>
+      <p>Start with a requirement and an acceptance criterion. Link the criterion to the requirement with “verifies”. Create a work package and link it to the requirement with “implements”. Return to Studio to approve, compile, and release.</p>
+      <ul id="artifacts"></ul>
+      <form id="artifact-form" aria-labelledby="artifact-editor-heading">
+        <h3 id="artifact-editor-heading">Artifact editor</h3>
+        <fieldset id="artifact-fields" disabled>
+          <legend>Create or update a draft artifact</legend>
+          <p><label for="artifact-id">Artifact to edit</label> <select id="artifact-id"><option value="">Create a new artifact</option></select></p>
+          <p><label for="artifact-type">Artifact type</label>
+            <select id="artifact-type">
+              <option value="requirement">Requirement</option>
+              <option value="acceptance">Acceptance criterion</option>
+              <option value="work_package">Work package</option>
+              <option value="note">Source note</option>
+            </select>
+          </p>
+          <p><label for="artifact-title">Title</label><br><input id="artifact-title" required maxlength="256"></p>
+          <p><label for="artifact-text">Description</label><br><textarea id="artifact-text" required maxlength="12000" rows="4"></textarea></p>
+          <fieldset id="work-fields" hidden disabled>
+            <legend>Work package details</legend>
+            <p id="trace">Requirement and acceptance links come from “implements” and “verifies”.</p>
+            <p><label for="priority">Priority (lower runs first)</label> <input type="number" id="priority" required min="0" max="9999" step="1" value="1"></p>
+            <p><label for="verification">Verification instructions</label><br><textarea id="verification" required maxlength="16000" rows="3"></textarea></p>
+            <p><label for="handoff">Handoff instructions</label><br><textarea id="handoff" required maxlength="16000" rows="3"></textarea></p>
+            <p id="list-help">Enter one value per line. Use repository-relative paths and slash-separated resource keys.</p>
+            <p><label for="ownedPaths">Owned paths</label><br><textarea id="ownedPaths" aria-describedby="list-help" maxlength="32896" rows="3"></textarea></p>
+            <p><label for="resources">Exclusive resources</label><br><textarea id="resources" aria-describedby="list-help" maxlength="32896" rows="3"></textarea></p>
+            <p><label for="capabilities">Capabilities</label><br><textarea id="capabilities" aria-describedby="list-help" maxlength="12416" rows="3"></textarea></p>
+            <p><label for="effortMinutes">Estimated effort in minutes (optional)</label> <input type="number" id="effortMinutes" min="1" max="9007199254740991" step="1"></p>
+            <p><label for="gate">Manual gate key (optional)</label> <input id="gate" maxlength="96" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,95}"></p>
+          </fieldset>
+          <button type="submit">Save artifact</button>
+        </fieldset>
+      </form>
+    </section>
+
+    <section aria-labelledby="links-heading">
+      <h2 id="links-heading">Links</h2>
+      <ul id="links"></ul>
+      <form id="link-form" aria-labelledby="link-editor-heading">
+        <h3 id="link-editor-heading">Link editor</h3>
+        <p id="link-help">For “depends on”, select the dependent package as the source and its prerequisite as the target. Decorative links never set prerequisites.</p>
+        <fieldset id="link-fields" disabled>
+          <legend>Select a link and its endpoints</legend>
+          <p><label for="relation">Relation</label>
+            <select id="relation" aria-describedby="link-help">
+              <option value="verifies">Verifies</option>
+              <option value="implements">Implements</option>
+              <option value="depends_on">Depends on</option>
+              <option value="derived_from">Derived from</option>
+              <option value="decorative">Decorative</option>
+            </select>
+          </p>
+          <p><label for="from">Source artifact</label> <select id="from" required></select></p>
+          <p><label for="to">Target artifact</label> <select id="to" required></select></p>
+          <button type="submit" value="addEdge">Add link</button>
+          <button type="submit" value="removeEdge">Remove link</button>
+        </fieldset>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
