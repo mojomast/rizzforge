@@ -1,4 +1,4 @@
-// Package tailcat implements the F1 synthetic connectivity proof.
+// Package tailcat implements the F1 fixture and gated T02 local ingress.
 package tailcat
 
 import (
@@ -33,12 +33,13 @@ const (
 )
 
 type GatewayConfig struct {
-	Mode        string
-	Workspace   string
-	Identity    Identity
-	Region      *tailcfg.DERPRegion
-	EnrollPeers []key.NodePublic
-	WorkPeers   []Device
+	Mode         string
+	Workspace    string
+	Identity     Identity
+	Region       *tailcfg.DERPRegion
+	EnrollPeers  []key.NodePublic
+	WorkPeers    []Device
+	LocalIngress *LocalIngressConfig
 }
 
 type Device struct {
@@ -72,6 +73,7 @@ type Gateway struct {
 	server   *tc.Server
 	http     *http.Server
 	listener net.Listener
+	hop      *http.Transport
 	mu       sync.Mutex
 	stopMu   sync.Mutex // serializes upstream disconnect with shutdown
 	peers    map[key.NodePublic]*deviceState
@@ -87,6 +89,16 @@ func StartGateway(ctx context.Context, c GatewayConfig) (*Gateway, error) {
 		return nil, errors.New("invalid gateway configuration")
 	}
 	g := &Gateway{cfg: c, peers: make(map[key.NodePublic]*deviceState)}
+	if c.LocalIngress != nil {
+		if !localRegion(c.Region) || !bindingID.MatchString(c.Workspace) {
+			return nil, errors.New("local ingress requires a Linux loopback relay")
+		}
+		var err error
+		g.hop, err = privateHop(*c.LocalIngress)
+		if err != nil {
+			return nil, err
+		}
+	}
 	add := func(k key.NodePublic, app ed25519.PublicKey) bool {
 		if k.IsZero() || g.peers[k] != nil {
 			return false
@@ -180,6 +192,9 @@ func (g *Gateway) Close() {
 		c.Close()
 	}
 	g.http.Close()
+	if g.hop != nil {
+		g.hop.CloseIdleConnections()
+	}
 	g.stopMu.Lock()
 	defer g.stopMu.Unlock()
 	g.server.Close()
@@ -245,7 +260,7 @@ func publicRoute(mode, path string) bool {
 }
 
 func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
-	if !exact(r) || r.Host != upstreamHost {
+	if r.Host != upstreamHost || (g.hop == nil && !exact(r)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -255,8 +270,16 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if g.cfg.Mode == Work && r.Method == http.MethodPost && (r.URL.Path == challengePath || r.URL.Path == activatePath) {
+	if g.cfg.Mode == Work && r.Method == http.MethodPost && (r.RequestURI == challengePath || r.RequestURI == activatePath) {
+		if g.hop != nil && (len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Sec-Fetch-Site")) != 0 || len(r.Header.Values("Cookie")) != 0 || len(r.Header.Values("Authorization")) != 0) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		g.activate(w, r, c.peer)
+		return
+	}
+	if g.hop != nil {
+		g.serveLive(w, r, c)
 		return
 	}
 	if r.Method != http.MethodGet || r.ContentLength != 0 || !publicRoute(g.cfg.Mode, r.URL.Path) {
@@ -264,12 +287,7 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.cfg.Mode == Work {
-		secret := r.Header.Get(sessionHeader)
-		sum := sha256.Sum256([]byte(secret))
-		g.mu.Lock()
-		s := g.peers[c.peer]
-		active := s.active && !s.denied && !g.closed && subtle.ConstantTimeCompare(sum[:], s.session[:]) == 1
-		g.mu.Unlock()
+		_, active := g.activeApplication(r, c.peer)
 		if !active {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -280,6 +298,21 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	defer cancel()
 	serveFixture(w, r.WithContext(ctx), c.peer)
+}
+
+func (g *Gateway) activeApplication(r *http.Request, peer key.NodePublic) (ed25519.PublicKey, bool) {
+	values := r.Header.Values(sessionHeader)
+	if len(values) != 1 || !tokenPattern.MatchString(values[0]) {
+		return nil, false
+	}
+	sum := sha256.Sum256([]byte(values[0]))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.peers[peer]
+	if s != nil && s.active && !s.denied && !g.closed && subtle.ConstantTimeCompare(sum[:], s.session[:]) == 1 {
+		return s.app, true
+	}
+	return nil, false
 }
 
 func (g *Gateway) activate(w http.ResponseWriter, r *http.Request, k key.NodePublic) {
