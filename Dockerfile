@@ -1,0 +1,30 @@
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS node
+
+FROM postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7 AS runtime
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+RUN install -d -o 999 -g 999 -m 0700 /data /run/rizzforge-pg
+COPY infra/container/ /opt/rizzforge/
+WORKDIR /app
+ENV PORT=7410 RIZZFORGE_DATA=/data NODE_ENV=production
+USER 999:999
+VOLUME ["/data"]
+EXPOSE 7410/tcp
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=5s --timeout=3s --start-period=30s \
+  CMD ["node", "/opt/rizzforge/health.mjs"]
+ENTRYPOINT ["bash", "/opt/rizzforge/entrypoint.sh"]
+
+FROM runtime AS recovery-fixture
+COPY test/recovery/server.mjs /opt/rizzforge/recovery-fixture.mjs
+CMD ["node", "/opt/rizzforge/recovery-fixture.mjs"]
+
+FROM node AS app-build
+WORKDIR /app
+COPY . .
+RUN test -f apps/api/server.mjs \
+    && if [ -f package.json ]; then npm ci --omit=dev; fi \
+    && rm -rf test infra docs .gitignore Dockerfile .dockerignore AGENTS.md
+
+FROM runtime AS production
+COPY --from=app-build /app/ /app/
+CMD ["node", "apps/api/server.mjs"]
