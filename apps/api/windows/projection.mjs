@@ -118,7 +118,9 @@ function externalActions(ctx, window) {
 }
 
 export function handover(ctx, window) {
-  const upcoming = runway(ctx, window);
+  // Keep availability consistent with preview and admission after a window
+  // pauses or expires. Historical claims are still projected independently.
+  const { window: summary, packages: upcoming } = projectWindow(ctx, window);
   const board = ctx.state.board;
   const claims = window.claims.map(claim => {
     const card = own(board?.cards, claim.cardId);
@@ -140,7 +142,7 @@ export function handover(ctx, window) {
       claim.submissionRevision === submission.revision);
   });
   const external = externalActions(ctx, window);
-  return { window: report(ctx, window), claims,
+  return { window: summary, claims,
     integrated: observed.filter(row => row.availability === 'integrated').map(row => row.cardId),
     accepted: observed.filter(row => row.availability === 'accepted').map(row => row.cardId),
     failedChecks: sorted(new Set(claims.filter(claim => claim.evidence?.hasFailedChecks).map(claim => claim.cardId))),
