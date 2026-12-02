@@ -11,3 +11,5 @@
 | Provider outcome | On `merge.changed`, `GET /api/v1/projects/{projectId}/merge-intents/{intentId}`. Display the returned state. `reconciling` holds the PR reservation and may persist indefinitely. | [MergeIntent schema](../contracts/openapi.json). Missing intent `404 not_found`; preview `POST .../merge-intents` `501 capability_unavailable`. A sample PR, successful local tests or a manual board answer never establish a provider merge. |
 
 Keep the application error code and request ID, not raw credential material. Render user/provider strings as text. Coordinate new shared fields, state meanings and build changes before editing the contracts.
+
+Enrollment authority handoff: [coordination note](https://github.com/mojomast/rizzforge/pull/1#issuecomment-7362314976). Pending admission denied after an ownership change needs a fresh invitation from the current owner. Recovery of an established session and transfer of workspace ownership are different operations.
