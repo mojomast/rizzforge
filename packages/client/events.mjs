@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ClientError, hasToken, id, identity, object, readPrivate, sequence, watermark } from './io.mjs';
+import { ClientError, hasToken, id, identity, isEventHistory, object, readPrivate, resyncRequired, sequence, watermark } from './io.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -18,9 +18,12 @@ async function cursorFile(dir, scope) {
 
 async function loadCursor(file) {
   try {
-    const after = (await readPrivate(file, 4096)).replace(/\n$/, '');
-    if (!watermark.test(after)) throw new Error();
-    return after;
+    const raw = await readPrivate(file, 4096);
+    // Retain the old cursor for an explicit resync, but never resume from it.
+    if (watermark.test(raw.replace(/\n$/, ''))) return { raw };
+    const cursor = JSON.parse(raw);
+    if (!object(cursor) || !isWatermark(cursor.sequence) || !isEventHistory(cursor.history)) throw new Error();
+    return { raw, sequence: cursor.sequence, history: cursor.history };
   } catch (err) {
     if (err.code === 'ENOENT') return undefined;
     throw new ClientError(5, 'Cannot read the stored cursor; no event request was sent.');
@@ -38,9 +41,9 @@ async function putPrivate(file, text) {
   }
 }
 
-async function saveCursor(file, after) {
+async function saveCursor(file, sequence, history) {
   try {
-    await putPrivate(file, `${after}\n`);
+    await putPrivate(file, `${JSON.stringify({ sequence, history })}\n`);
   } catch {
     throw new ClientError(5, 'Cannot save the event cursor; a delivered event may be replayed.');
   }
@@ -92,17 +95,20 @@ export async function resync({ call, origin, projectId, dir, accept, write }) {
   const scopeDigest = hash(scope);
   const file = await cursorFile(dir, scope);
   const pendingFile = `${file}.resync`;
-  const previous = (await loadCursor(file)) ?? null;
-  const fetchSnapshot = async () => checkedSnapshot(await call('getEventSnapshot', { params: { projectId } }), workspaceId, projectId);
+  const previous = (await loadCursor(file))?.raw ?? null;
+  const fetchSnapshot = async history => {
+    const result = await call('getEventSnapshot', { params: { projectId }, history });
+    return { snapshot: checkedSnapshot(result.snapshot, workspaceId, projectId), history: result.history };
+  };
 
   if (!accept) {
-    const snapshot = await fetchSnapshot();
-    const acceptanceDigest = hash([scope, previous, randomUUID(), snapshot]);
+    const { snapshot, history } = await fetchSnapshot();
+    const acceptanceDigest = hash([scope, previous, history, randomUUID(), snapshot]);
     // Do not stage a receipt for a snapshot we could not deliver. The receipt
     // stores only enough information to commit the watermark, not project data.
     await write({ snapshot, acceptanceDigest });
     try {
-      await putPrivate(pendingFile, JSON.stringify({ acceptanceDigest, scopeDigest, previous, sequence: snapshot.sequence }));
+      await putPrivate(pendingFile, JSON.stringify({ acceptanceDigest, scopeDigest, previous, sequence: snapshot.sequence, history }));
     } catch {
       throw new ClientError(5, 'Cannot stage the snapshot acknowledgement; cursor unchanged.');
     }
@@ -121,13 +127,14 @@ export async function resync({ call, origin, projectId, dir, accept, write }) {
   try { receipt = JSON.parse(staged); } catch { throw rejected(); }
   if (!object(receipt) || receipt.acceptanceDigest !== accept || !digestPattern.test(receipt.acceptanceDigest) ||
       receipt.scopeDigest !== scopeDigest || receipt.previous !== previous ||
-      !isWatermark(receipt.sequence)) throw rejected();
+      !isWatermark(receipt.sequence) || !isEventHistory(receipt.history)) throw rejected();
   // Check live project authorization again; a newer snapshot does not replace
-  // what the caller applied. A lower watermark can indicate a restored project.
-  if (later(receipt.sequence, (await fetchSnapshot()).sequence)) throw rejected();
+  // what the caller applied. A different process cannot validate the receipt,
+  // even when its current watermark equals or exceeds the old watermark.
+  if (later(receipt.sequence, (await fetchSnapshot(receipt.history)).snapshot.sequence)) throw rejected();
   await write({ workspaceId, projectId, sequence: receipt.sequence });
-  if ((await loadCursor(file) ?? null) !== previous || await readPending() !== staged) throw rejected();
-  await saveCursor(file, receipt.sequence);
+  if (((await loadCursor(file))?.raw ?? null) !== previous || await readPending() !== staged) throw rejected();
+  await saveCursor(file, receipt.sequence, receipt.history);
   await unlink(pendingFile).catch(() => {});
 }
 
@@ -173,7 +180,7 @@ async function* frames(stream) {
 function checkedEvent(frame, workspaceId, projectId, token) {
   const event = JSON.parse(frame.data.join('\n'));
   if (!object(event) || event.schemaVersion !== 1 || event.workspaceId !== workspaceId || event.projectId !== projectId ||
-      event.sequence !== frame.id || typeof frame.id !== 'string' || frame.id.length > 4095 || !sequence.test(frame.id) ||
+      event.sequence !== frame.id || !isWatermark(frame.id) || !sequence.test(frame.id) ||
       event.type !== frame.event || typeof event.type !== 'string' || !/^[a-z]+\.[a-z]+$/.test(event.type) ||
       ![event.eventId, event.subjectId, event.correlationId].every(value => typeof value === 'string' && id.test(value)) ||
       (event.actorId !== null && !(typeof event.actorId === 'string' && id.test(event.actorId))) ||
@@ -196,15 +203,17 @@ export async function watch({ call, origin, projectId, dir, token, limit, after:
     const { workspaceId, actorId, actorType } = await identity(call, stop.signal);
     const file = await cursorFile(dir, [origin, workspaceId, actorType, actorId, projectId]);
     const stored = await loadCursor(file);
-    let after = override ?? stored;
-    stream = await call('streamEvents', { params: { projectId }, after, signal: stop.signal });
+    if (stored && !stored.history) throw resyncRequired('Stored event cursor has no history binding');
+    let after = override ?? stored?.sequence;
+    const opened = await call('streamEvents', { params: { projectId }, after, history: stored?.history, signal: stop.signal });
+    stream = opened.stream;
     let count = 0;
     for await (const frame of frames(stream)) {
       if (stop.signal.aborted) return;
       const event = checkedEvent(frame, workspaceId, projectId, token);
       if (!later(event.sequence, after)) continue;
       await write(event);
-      await saveCursor(file, event.sequence);
+      await saveCursor(file, event.sequence, opened.history);
       after = event.sequence;
       if (++count === limit) return;
     }
