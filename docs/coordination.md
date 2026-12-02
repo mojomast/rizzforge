@@ -76,6 +76,8 @@ Backend ownership paths, reproduction commands, environments and fixture/live bo
 | Terra: clause-by-clause workflow and Pi process review | `391950d` → `0acd181` | `ses_dc6f6cd8dffetAHh8xVHmzZ3Rj` · [A03/A06/A09/A11](proofs/terra-workflow.md) |
 | Sol: DB-fixture ownership changes, then enrollment fencing | `4675ceb` → `ddfb81e` → `6ea5820` | `ses_dc6e3e444ffeyrdW61E9vaPpP6` · [A06/A09/A12](proofs/ownership-transition.md) |
 | Sol: expired submission and observed Pi inactivity in the shipped journey | `e7e11c7` → `d895b7b` | `ses_dc6ddffd5ffeVfkgUXZlgnikJf` · [A06](proofs/a06-final.md) |
+| Terra: final A06 and restricted-wallet review | `3fe62b5` → `45e5d24` | `ses_dc6f6cd8dffetAHh8xVHmzZ3Rj` · [local acceptance](proofs/terra-a06-final.md) |
+| Terra: enrollment authority, migration and provider review scope | `1a70a77` → `19ff89c` | `ses_dc6d7e297ffesh3OJaDtLHcxca` · [A09/A12](proofs/terra-admission.md) |
 
 At `4675ceb`, a clean detached checkout passed the self-hosted release suite, push and PR CI, and the separate upgrade drill from `26667f2` (17 events, 7.052 s to verified restored state). Linux/amd64, Node 22.19.0, PostgreSQL 17.12, Docker 26.1.5; local production image `sha256:9099b7fedddf30d99ebe3164e02b52151fdb6a5984fefdc2e7d35c8a5f474f64`. `4d04648` and `e60d832` failed CI because the recovery report indexed a missing Docker labels map; `4675ceb` handles the unlabelled image. At `0b5b9ab`, `TMPDIR=/tmp/opencode bash test/pi-process/run-wallet.sh` passed 5 sandbox/wallet and 7 database tests with Node 22.23.5 and the synthetic transport.
 
