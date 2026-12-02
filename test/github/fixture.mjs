@@ -10,6 +10,9 @@ const json = (body, status = 200, headers) => Response.json(body, { status, head
 const context = { workspaceId: 'ws', projectId: 'project', principalId: 'worker' };
 const key = { workspaceId: 'ws', projectId: 'project', id: 'intent-1', revision: 1 };
 
+export const approvedReview = (overrides = {}) => ({ id: 511, user: { id: 411, type: 'User', login: 'fixture-reviewer' },
+  state: 'APPROVED', commit_id: HEAD, submitted_at: '2026-01-01T11:59:00Z', ...overrides });
+
 export function fixture({ flags = {}, correlateReceipt } = {}) {
   const providerTime = Date.parse('2026-01-01T12:00:00Z');
   const s = { now: providerTime, external: true, active: true, mergeActive: true, calls: [], effects: [],
@@ -26,6 +29,7 @@ export function fixture({ flags = {}, correlateReceipt } = {}) {
     immutableBaseRequired: false, writer: { appId: '12', installationId: '22', actorId: '32' } };
   s.pr = { number: 4, base: { repo: { id: 110 }, ref: 'main', sha: BASE }, head: { sha: HEAD },
     user: { id: 410 }, state: 'open', merged: false, draft: false, mergeable: true };
+  s.reviews = [approvedReview()];
   s.runs = [{ name: 'ci', app: { id: 900 }, id: 888, head_sha: HEAD, status: 'completed', conclusion: 'success' }];
   s.branch = { name: 'main', protected: true, commit: { sha: BASE } };
   s.rulesets = [];
@@ -82,6 +86,12 @@ export function fixture({ flags = {}, correlateReceipt } = {}) {
       repositories: [{ id: flags.wrongRepo ? 999 : 110, full_name: s.fullName }] });
     const repo = `/repos/${s.fullName}`;
     if (path === `${repo}/pulls/4`) return json(s.pr);
+    if (path === `${repo}/pulls/4/reviews`) {
+      assert.equal(mode, 'policy');
+      assert.equal(verb, 'GET');
+      assert.equal(search, '?per_page=100');
+      return json(s.reviews, 200, s.reviewHeaders);
+    }
     if (path === repo || [`${repo}/branches/main`, `${repo}/branches/main/protection`, `${repo}/rulesets`,
       `${repo}/rules/branches/main`, `${repo}/commits/${s.pr.head.sha}/check-suites`].includes(path)) {
       assert.equal(mode, 'policy');

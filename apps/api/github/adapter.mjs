@@ -1,4 +1,4 @@
-import { classicRequirements, producerRoster, verifyRequiredRuns } from './rules.mjs';
+import { classicRequirements, producerRoster, verifyRequiredRuns, verifyReviewSet } from './rules.mjs';
 import { baseRef, checkName, decimal, method, positiveInt, providerId, sha, tokenId, utc } from './values.mjs';
 
 export const GITHUB_API_VERSION = '2026-03-10';
@@ -139,6 +139,20 @@ export function createGitHubAdapter({ fetch: send, loadMapping, getAppJwt, clock
     });
   }
 
+  async function readReviews(session, pull) {
+    const response = await request(`${session.pullPath}/reviews?per_page=100`, session.token);
+    const reviews = await read(response, 200);
+    // Unlike check runs, this endpoint returns a bare array without a total.
+    // Accept only a short, unlinked page; never follow pagination or truncate evidence.
+    if (!Array.isArray(reviews) || reviews.length >= 100 || response.headers.has('link')) deny('reviews_incomplete');
+    const evidence = verifyReviewSet(reviews.map(review => ({ reviewId: providerId(review?.id),
+      reviewerProviderId: providerId(review?.user?.id), reviewerType: review?.user?.type,
+      commitSha: review?.commit_id, state: review?.state, submittedAt: review?.submitted_at,
+    })), pull.headSha, pull.authorId);
+    if (!evidence) deny('provider_review_not_verified');
+    return evidence;
+  }
+
   async function readPolicy(session, pull) {
     const { path, token, target, fullName, trustedAppIds } = session;
     const get = async suffix => read(await request(`${path}${suffix}`, token), 200);
@@ -180,6 +194,7 @@ export function createGitHubAdapter({ fetch: send, loadMapping, getAppJwt, clock
     const runs = await readChecks(session, pull.headSha, true);
     const requiredChecks = verifyRequiredRuns(classic.requirements, runs, pull.headSha);
     if (!requiredChecks) deny('check_not_verified');
+    const reviews = await readReviews(session, pull);
     await confirmBranch();
     const confirmed = await readPull(session);
     if (confirmed.targetRef !== pull.targetRef) deny('pull_scope_changed');
@@ -190,7 +205,7 @@ export function createGitHubAdapter({ fetch: send, loadMapping, getAppJwt, clock
     return { checks: runs.map(({ appSlug, ...run }) => run), policy: Object.freeze({
       profile: 'classic_strict_v1', repositoryId: pull.repositoryId, pullNumber: pull.pullNumber,
       targetRef: pull.targetRef, headSha: pull.headSha, baseSha: pull.baseSha, requiredChecks,
-      requiredApprovingReviewCount: classic.requiredApprovingReviewCount,
+      requiredApprovingReviewCount: classic.requiredApprovingReviewCount, reviews,
     }) };
   }
 

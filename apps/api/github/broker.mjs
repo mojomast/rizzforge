@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { GitHubError } from './adapter.mjs';
+import { verifyReviewSet } from './rules.mjs';
 import { baseRef, checkName, decimal, digest, method, positiveInt, sha, tokenId, utc } from './values.mjs';
 
 const deny = code => { throw new GitHubError(code); };
@@ -55,6 +56,11 @@ function sameChecks(a, b) {
     ['name', 'appId', 'runId'].every(key => check[key] === b[i][key]));
 }
 
+function sameReviews(a, b) {
+  return a.length === b.length && a.every((review, i) =>
+    Object.keys(review).every(key => review[key] === b[i][key]));
+}
+
 function attest(t, observation) {
   matchPull(t, observation?.pull);
   const { pull, policy, observer } = observation;
@@ -66,20 +72,27 @@ function attest(t, observation) {
       observer.purpose !== 'poll' || !['shared', 'dedicated'].includes(observer.attribution)) deny('provider_policy_incompatible');
   const checks = checkSet(policy.requiredChecks, 'provider_policy_incompatible');
   if (checks.some(check => check.appId === observer.appId)) deny('provider_policy_incompatible');
+  const reviews = verifyReviewSet(policy.reviews, t.headSha, pull.authorId);
+  if (!reviews) deny('provider_review_not_verified');
   // Snapshot provider-derived values before exposing the observation to local authorization.
-  return { checks, reviewCount: policy.requiredApprovingReviewCount, authorId: pull.authorId,
+  return { checks, reviews, reviewCount: policy.requiredApprovingReviewCount, authorId: pull.authorId,
     observer: Object.fromEntries(identityKeys.map(key => [key, observer[key]])) };
 }
 
-function checkEvidence(t, gate, attestation) {
+function checkEvidence(t, gate, attestation, writer) {
   const { review, requiredChecks } = gate;
   if (review?.independent !== true || review.verdict !== 'approve' || review.active !== true ||
       ![review.id, review.submitterId, review.reviewerId].every(tokenId) || !positiveInt(review.revision) ||
       review.submitterId === review.reviewerId || review.headSha !== t.headSha || !digest(review.artifactDigest) ||
-      (review.reviewerProviderId != null && (!decimal(review.reviewerProviderId) ||
-        review.reviewerProviderId === attestation.authorId))) deny('review_not_eligible');
+      !decimal(review.reviewerProviderId) || [attestation.authorId, attestation.observer.actorId, writer.actorId]
+        .includes(review.reviewerProviderId)) deny('review_not_eligible');
+  // The signed worker grant binds one provider account to its local review.
+  // An unbound GitHub approval cannot fill a higher review minimum.
+  const matched = attestation.reviews.filter(entry => entry.reviewerProviderId === review.reviewerProviderId);
+  if (matched.length < attestation.reviewCount) deny('provider_review_not_verified');
   if (!sameChecks(checkSet(requiredChecks, 'checks_missing'), attestation.checks)) deny('check_not_verified');
   if (mergeEvidenceDigest(t, review, attestation.checks) !== t.evidenceDigest) deny('evidence_changed');
+  return matched[0];
 }
 
 export function createMergeBroker({ provider, store, loadGate, clock = Date.now, correlateReceipt }) {
@@ -135,7 +148,7 @@ export function createMergeBroker({ provider, store, loadGate, clock = Date.now,
         const expectedWriter = Object.fromEntries(actorKeys.map(key => [key, preflight.writer[key]]));
         const observation = await provider.poll(ctx, intent.target, { policy: true });
         const initial = attest(intent.target, observation);
-        checkEvidence(intent.target, preflight, initial);
+        const initialReview = checkEvidence(intent.target, preflight, initial, expectedWriter);
         if (!isolated(expectedWriter, initial)) deny('writer_not_isolated');
         const result = await provider.merge(ctx, intent.target, async (pull, writer) => {
           if (armed || !isActor(writer) ||
@@ -148,10 +161,12 @@ export function createMergeBroker({ provider, store, loadGate, clock = Date.now,
           const current = attest(intent.target, fresh);
           if (!isolated(writer, current)) deny('writer_not_isolated');
           if (current.authorId !== initial.authorId || identityKeys.some(key => current.observer[key] !== initial.observer[key]) ||
-              current.reviewCount !== initial.reviewCount || !sameChecks(current.checks, initial.checks)) deny('observation_changed');
+              current.reviewCount !== initial.reviewCount || !sameChecks(current.checks, initial.checks) ||
+              !sameReviews(current.reviews, initial.reviews)) deny('observation_changed');
           const gate = await gateFor(intent, 'dispatch', fresh, writer);
           if(gate.authorityDigest!==preflight.authorityDigest)deny('approval_not_live');
-          checkEvidence(intent.target, gate, current);
+          const finalReview = checkEvidence(intent.target, gate, current, writer);
+          if (finalReview.reviewId !== initialReview.reviewId) deny('approval_not_live');
           // Atomically reauthorize against DB clock, bind the mapping and persist the one-shot send marker.
           writerIdentity = { actorId: writer.actorId, appId: writer.appId, installationId: writer.installationId };
           markerUncertain = true;
