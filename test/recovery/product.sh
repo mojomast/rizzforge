@@ -54,7 +54,7 @@ helper=(docker run --rm "${options[@]}")
 start() {
     local network
     docker run -d --name "$1" "${options[@]}" --stop-timeout 60 \
-        --mount "type=volume,src=$2,dst=/data" -e RIZZFORGE_ORIGIN=http://127.0.0.1:7410 "$image" >/dev/null
+        --mount "type=volume,src=$2,dst=/data" -e RIZZFORGE_ORIGIN=http://127.0.0.1:7410 "${3:-$image}" >/dev/null
     network=$(docker inspect -f '{{.HostConfig.NetworkMode}}/{{json .HostConfig.PortBindings}}' "$1")
     [[ $network == none/null || $network == 'none/{}' ]] || fail 'product container is not quarantined'
     wait_for_health "$1"
@@ -70,7 +70,7 @@ probe() {
 
 docker volume create "$source_volume" >/dev/null
 started=$(now)
-start "$name-source" "$source_volume"
+start "$name-source" "$source_volume" "${RIZZFORGE_UPGRADE_FROM:-$image}"
 phase 'production cold start to Docker readiness'
 docker exec "$name-source" node --version
 docker exec "$name-source" postgres --version
@@ -114,6 +114,7 @@ rm -f -- "$work/restore.tar"
 start "$name-restored" "$restore_volume"
 probe "$name-restored" verify <"$work/baseline.json"
 phase 'fresh-volume restore to verified quarantined product state'
+if [[ -n ${RIZZFORGE_UPGRADE_FROM:-} ]];then echo 'PASS: matching-PostgreSQL-major application upgrade on quarantined backup copy';fi
 
 stop "$name-restored"
 docker logs "$name-source" >"$work/source.log" 2>&1

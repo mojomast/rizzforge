@@ -20,3 +20,4 @@ export SYNC_TEST_DATABASE_URL="postgresql://app:$POSTGRES_PASSWORD@$(docker port
 unset POSTGRES_PASSWORD
 node --test test/sync/*.test.mjs
 node test/worker/intent.mjs
+RF_DECISIONS_TEST_DB="$SYNC_TEST_DATABASE_URL" node --test test/decisions/*.test.mjs

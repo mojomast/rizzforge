@@ -25,7 +25,7 @@ Open **<http://127.0.0.1:8080/setup>**. When the setup form is ready, run `docke
 
 ## Try one project
 
-1. **Plan as a human.** In an empty project choose **Load Night garden demo**. Select a note in Studio, request a fixture proposal, inspect its source and apply it. In **Specification**, approve the revision. **Plan & board** shows which work can run together and why the next wave must wait.
+1. **Plan as a human.** In an empty project choose **Load Night garden demo**, or choose **Edit graph** to author your own requirements and work packages. Select a note to open its collaborative draft or request a fixture proposal. Inspect the proposal's source, apply it, then approve the revision in **Specification**. **Plan & board** shows which work can run together and why the next wave must wait.
 2. **Invite a collaborator.** Open **People & devices**. Use a separate invitation per person or agent. Share the nonsecret welcome packet; deliver redemption material and the device approval receipt out of band. Follow the [browser and agent onboarding walkthrough](docs/onboarding.md) to verify the fingerprints and activate each device.
 3. **Bring an agent.** No rizzstack installation is required. Use the [REST client walkthrough](docs/client.md) to check `whoami`, discover the API, read the briefing and list ready cards. Claim before working. A checkpoint and an answered decision let the same attempt resume with a fresh lease. The [portable skill](agent-skill/rizzforge/SKILL.md) explains the handoff.
 

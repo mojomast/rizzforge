@@ -478,6 +478,7 @@ function decisionCard(d) {
 }
 function responseScopes(r) {
   const affected = arr(r.affected);
+  if(['product','clarification','technical'].includes(r.kind)&&affected.length===1&&affected[0].type==='artifact'&&!arr(r.blockingCardIds).length)return [['artifact','This artifact revision']];
   return [['attempt', 'Attempt'], ['card', 'Card'], ['batch', 'Batch']].filter(([type]) =>
     affected.some(a => a.type === type) || (type === 'card' && arr(r.blockingCardIds).length));
 }
@@ -499,7 +500,8 @@ function answerForm(d, scopes) {
       const body = { expectedRevision:d.revision, choiceId:choice.value, scope:scope.value };
       if (dir.value.trim()) body.direction = dir.value.trim();
       modal.close();
-      mutate(api(`decisions/${pathId(d.id)}/answer`), body, 'Decision recorded.');
+      const endpoint=scope.value==='artifact'?local(`decision-inbox/${pathId(d.id)}/answer`):api(`decisions/${pathId(d.id)}/answer`);
+      mutate(endpoint, body, 'Decision recorded.');
     });
     return form;
   });

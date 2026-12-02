@@ -101,7 +101,9 @@ async function capture(projectId, approvedDigest, cardIds) {
 
   step = 'replay committed SSE sequence up to the project watermark';
   const events = await replay(api, view.watermark, actor);
-  return { identity: hash({ actor, me, projects, instanceFingerprint }), snapshot: hash(snapshot), cards: hash(cards),
+  // Compare durable authority, not additive presentation fields in the internal session view.
+  const {actorId,workspaceId,deviceId,role,actorType,scopes}=actor;
+  return { identity: hash({actorId,workspaceId,deviceId,projectId,role,actorType,scopes,me,projects,instanceFingerprint}), snapshot: hash(snapshot), cards: hash(cards),
     events: hash(events), watermark: view.watermark };
 }
 

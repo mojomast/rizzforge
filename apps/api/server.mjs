@@ -10,6 +10,7 @@ import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
 import {graph,authorizeGraph} from './graph.mjs';
 import {mission} from './mission.mjs';
+import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
 import {stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
@@ -38,9 +39,9 @@ async function dispatch(c){
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
     verifyRelease(ctx);
-    const result=await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
+    const result=await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);});return {status,body:value};
+  },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
 const server=http.createServer(async(req,res)=>{
   const requestId=randomUUID();
@@ -53,7 +54,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,origin),path=url.pathname;
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
     if(await staticPage(req,res,path))return;
-    const matched=resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
+    const matched=resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
     if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
     const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);

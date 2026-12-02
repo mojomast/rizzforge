@@ -36,3 +36,18 @@ The history keeps the original lane commits and affected paths. For each SHA, `g
 | Local owner recovery | `a0e5691` → `9d48b2d` | `ses_dc72e1c50ffepnmf6p09qXq6AR` | [recovery](proofs/owner-recovery.md) |
 | Graph authorship | `a0e5691` → `6a7fde1` | `ses_dc72d2ac3ffep2MoqrTXFRnry4` | [graph](proofs/graph.md) |
 | Independent screenshots | `dbc7315` → `04f7406` | `ses_dc72d4aceffeVYqD2L236BJGW0` | [screenshots](proofs/screenshots.md) |
+| Browser collaboration | `659ed4c` → `544c7d6` | `ses_dc72c513cffeVMwK0D0ueL8jaK` | [two-client browser](proofs/draft-browser.md) |
+| Quarantined restore | `d0b6b52` → `bd413fb` | `ses_dc72a00e5ffeMW8ojkYznAEHum` | [restore and upgrade](proofs/product-restore.md) |
+| Independent axe + README review | `26667f2` → `f7cc2fb` | `ses_dc726579bffetYllZDhXS2yn9q` | [screenshots](proofs/screenshots.md) |
+| Live local review surfaces | `26667f2` → `d78ab3e` | `ses_dc725c797ffeF1sd6ENvo2drTY` | [Mission Control](proofs/mission.md) |
+| Dependency inventory | `26667f2` → `9161dc2` | `ses_dc725c76affeJ4QOl62W0d1LPs` | [supply chain](proofs/supply-chain.md) |
+| Tailcat-to-API binding | `26667f2` → `0b3dfd1` | `ses_dc725c766ffe1ZOtpW8N6W7dBi` | [direct and private relay](proofs/t02.md) |
+| CLI live local journey | `3e32608` → `1b12b58` | `ses_dc71f3667ffeXCHxnThHquZFD9` | [interop](proofs/interop.md) |
+| Decision routing | `3e32608` → `2f1f595` | `ses_dc71f359fffenNGeglvfokHjT3` | [inbox](proofs/decision-inbox.md) |
+| Independent final trust review | `88210e7` → `cde1df0` | `ses_dc71c149effeRpD2E8xDDiyNP6` | [findings](proofs/trust-final.md) |
+
+## Delivery checks
+
+The development branch is submitted for review in [mojomast/rizzforge#1](https://github.com/mojomast/rizzforge/pull/1). The repository About text was read through the GitHub API and matched the requested baseline exactly. The branch README was rendered on github.com in headless Chromium: all three screenshot images decoded at 1600 × 1100 and had descriptive alt text. None is a design mockup. The first CI run exposed a fixture that assumed `/tmp/opencode`; replacing the path with the OS temp directory fixed it. GitHub Actions passed both push and PR checks at `f7bfc78`.
+
+Clean local release-profile runs at `26667f2` and `88210e7` passed; the latter includes real owner recovery, scoped PostgreSQL marker tests, live window claim/pause/handover, encrypted product restore, and crash recovery. A separate clean-checkout Chromium run at `e15613f` passed two-client draft editing and revocation. The [upgrade drill](proofs/product-restore.md) records a successful upgrade from `19fccc7` with both databases on 17.12. An inventory rerun at `88210e7` counted 426 records, 387 with collected notices; manifest checksum verification and four inventory tests passed. Missing notices and advisory dispositions remain open. CI/test runs establish development behavior, not provider authorization or release signatures.
