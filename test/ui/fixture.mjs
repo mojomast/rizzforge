@@ -53,7 +53,11 @@ createServer(async (req, res) => {
     if (post) assert.equal(req.headers['x-csrf-token'], csrf);
     if (!post && path === '/internal/session') return reply({actor, csrf});
     if (!post && path === '/api/v1/projects') return reply({items:[project],nextCursor:null});
-    if (!post && path === studio + 'view') return reply({project, revision, artifacts, edges, proposals, specification:spec(), plans, cards, decisions, mergeReviews:reviews, fixture});
+    if (!post && path === studio + 'view') return reply({
+      project, revision, artifacts, edges, proposals, specification:spec(), plans, cards, decisions, mergeReviews:reviews, fixture,
+      capabilities:{workspace:'live',pi:'fixture',githubMergeBroker:'disabled',tailcat:'disabled'},
+      authority:{role:'owner',actorType:'human',actorId:'fixture-owner',canEditNotes:true,canEditGraph:false,canApplyProposal:true,canApproveSpec:true,canCompilePlan:true,canReleaseBatch:true,canRetireWork:true,canReview:true,canAuthorizeWindow:true,canManagePeople:true},
+    });
     if (!post && path === studio + `snapshots/${approved}` && snapshot) return reply(snapshot);
     if (post && path === studio + 'sample') {
       assert.deepEqual(body, {});

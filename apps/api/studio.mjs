@@ -58,7 +58,18 @@ export function studio(ctx){
   case 'listSpecifications':return {items:[currentSpec(s)],nextCursor:null};
   case 'studioView':{
     const list=(op)=>board({...ctx,op,params:{projectId:actor.projectId}})?.items||[];
-    return {project:project(ctx),revision:s.revision,watermark:ctx.watermark,artifacts:vals(s.artifacts),edges:s.edges,proposals:vals(s.proposals),specification:currentSpec(s),plans:list('listPlans'),cards:boardCards(ctx),decisions:list('listDecisions'),mergeReviews:s.fixture?[mergeExample]:[],fixture:!!s.fixture};
+    const plans=list('listPlans'), cards=boardCards(ctx);
+    return {
+      project:project(ctx),revision:s.revision,watermark:ctx.watermark,
+      artifacts:vals(s.artifacts),edges:s.edges,proposals:vals(s.proposals),
+      specification:currentSpec(s),plans,cards,decisions:list('listDecisions'),
+      mergeReviews:s.fixture?[mergeExample]:[],fixture:!!s.fixture,
+      capabilities:{workspace:'live',pi:'fixture',githubMergeBroker:'disabled',tailcat:'disabled'},
+      authority:actorAuthority(actor),
+      snapshots:snapshotSummaries(s),
+      cardMeta:projectCardMeta(ctx),
+      planEligibility:projectPlanEligibility(ctx,plans),
+    };
   }
   case 'studioSample':return sample(ctx);
   case 'studioNote':{
@@ -98,4 +109,131 @@ export function studio(ctx){
 function boardCards(ctx){
   // A view never returns lease material or internal attempt state.
   return Object.keys(ctx.state.board?.cards||{}).map(cardId=>board({...ctx,op:'getCard',params:{projectId:ctx.actor.projectId,cardId}}));
+}
+function actorAuthority(actor){
+  const human=actor.actorType==='human';
+  const scopes=Array.isArray(actor.scopes)?actor.scopes:[];
+  const has=s=>scopes.includes(s);
+  const canLead=human&&['owner','director'].includes(actor.role);
+  return {
+    role:actor.role,actorType:actor.actorType,actorId:actor.actorId,
+    canEditNotes:human&&['owner','contributor','director'].includes(actor.role),
+    canEditGraph:canLead&&has('plan:edit'),
+    canApplyProposal:has('proposal:apply'),
+    canApproveSpec:has('spec:approve'),
+    canCompilePlan:has('plan:edit'),
+    canReleaseBatch:canLead&&has('batch:release'),
+    canRetireWork:canLead&&has('batch:release'),
+    canReview:human&&['owner','director','reviewer'].includes(actor.role)&&has('card:review'),
+    canAuthorizeWindow:canLead&&has('window:authorize')&&has('batch:release'),
+    canManagePeople:human&&actor.role==='owner',
+  };
+}
+function snapshotSummaries(s){
+  return Object.entries(s.snapshots||{}).map(([hash,snap])=>({
+    digest:hash,revision:snap.revision,approver:snap.approver,approvedAt:snap.approvedAt,
+    artifactCount:Array.isArray(snap.artifacts)?snap.artifacts.length:0,isCurrent:hash===s.approvedDigest,
+  })).sort((a,b)=>b.revision-a.revision||a.digest.localeCompare(b.digest,'en'));
+}
+function projectCardMeta(ctx){
+  const {actor,state:s,now}=ctx, store=s.board, auth=actorAuthority(actor);
+  if(!store?.cards) return {};
+  const blockersByCard=new Map();
+  for(const d of vals(store.decisions)){
+    if(d.view?.state==='answered') continue;
+    for(const cid of d.view?.request?.blockingCardIds||[]){
+      if(!blockersByCard.has(cid)) blockersByCard.set(cid,[]);
+      blockersByCard.get(cid).push(d.view.id);
+    }
+  }
+  const out={};
+  for(const [cardId,card] of Object.entries(store.cards)){
+    if(card.view?.projectId!==actor.projectId) continue;
+    const plan=store.plans?.[card.view.planDigest];
+    const superseded=Boolean(s.approvedDigest&&plan&&plan.view.specificationDigest!==s.approvedDigest);
+    const attempt=card.view.activeAttemptId?store.attempts?.[card.view.activeAttemptId]:null;
+    const isOpenReservation=Boolean(attempt&&['active','parked'].includes(card.view.state)&&attempt.status===card.view.state);
+    const expired=Boolean(attempt&&attempt.status==='active'&&attempt.expiresAt<=now);
+    const attemptState=!attempt?'none':expired?'expired':attempt.status;
+    let retireBlockReason=null;
+    if(!superseded) retireBlockReason='current_plan';
+    else if(!isOpenReservation) retireBlockReason='no_open_reservation';
+    else if(!auth.canRetireWork) retireBlockReason='authority_required';
+    out[cardId]={
+      superseded,canRetire:superseded&&isOpenReservation&&auth.canRetireWork,retireBlockReason,
+      attemptState,attemptActorId:attempt?.actorId??null,
+      attemptExpiresAt:attempt?.expiresAt?new Date(attempt.expiresAt).toISOString():null,
+      blockingDecisionIds:blockersByCard.get(cardId)||[],
+      retired:card.retirement?{actorId:card.retirement.actorId,reason:card.retirement.reason,at:new Date(card.retirement.at).toISOString()}:null,
+      batchId:card.batchId??null,
+    };
+  }
+  return out;
+}
+function projectPlanEligibility(ctx,plans){
+  const {actor,state:s,now}=ctx, store=s.board, auth=actorAuthority(actor);
+  const terminal=card=>card?.view?.state==='integrated'||card?.view?.state==='accepted';
+  const out={};
+  for(const p of plans){
+    const planDigest=p.manifest?.planDigest;
+    const raw=store?.plans?.[planDigest];
+    if(!planDigest||!raw) continue;
+    const isCurrentBaseline=Boolean(s.approvedDigest&&p.specificationDigest===s.approvedDigest);
+    const selected=store.approvedPlans?.[s.approvedDigest];
+    const planAlreadySelected=Boolean(selected&&selected!==planDigest);
+    const priorReservedCardIds=[];
+    for(const a of vals(store.attempts)){
+      const card=store.cards?.[a.cardId];
+      if(!card||card.view.planDigest===planDigest) continue;
+      if(a.status==='parked'||(a.status==='active'&&a.expiresAt>now)) priorReservedCardIds.push(card.view.id);
+    }
+    const cardsByPkg=new Map(vals(store.cards).filter(c=>c.view.planDigest===planDigest).map(c=>[c.view.packageId,c]));
+    const pkgInput=new Map((raw.input?.packages||[]).map(pkg=>[pkg.id,pkg]));
+    const waves={};
+    for(const wave of p.manifest?.waves||[]){
+      const batchId=raw.batches?.[wave.index]??null;
+      const released=Boolean(batchId);
+      const reasons=[], unblockedBy=[], unsettledPrerequisites=[], pendingGateIds=[];
+      if(!released){
+        if(!auth.canReleaseBatch){reasons.push('missing_authority');unblockedBy.push('Owner or director with batch:release authority');}
+        if(!isCurrentBaseline){reasons.push('not_current_baseline');unblockedBy.push('Approve the specification revision matching this plan');}
+        if(planAlreadySelected){reasons.push('plan_already_selected');unblockedBy.push('Another plan is already released for this specification');}
+        if(priorReservedCardIds.length){reasons.push('prior_work_reserved');unblockedBy.push('Retire or settle active/parked work from the superseded plan');}
+        if(wave.index>1){
+          const prevBatchId=raw.batches?.[wave.index-1];
+          const prevBatch=prevBatchId?store.batches?.[prevBatchId]:null;
+          if(!prevBatch){
+            reasons.push('previous_wave_unreleased');
+            unblockedBy.push(`Release and settle Wave ${wave.index-1} first`);
+          }else{
+            const unfinished=prevBatch.receipt.cardIds.filter(cid=>!terminal(store.cards?.[cid]));
+            if(unfinished.length){
+              reasons.push('previous_wave_unsettled');
+              unblockedBy.push(`Complete and accept ${unfinished.length} Wave ${wave.index-1} card${unfinished.length===1?'':'s'}`);
+            }
+            for(const gid of prevBatch.gates||[]){
+              if(store.decisions?.[gid]?.answer?.choiceId!=='pass') pendingGateIds.push(gid);
+            }
+            if(pendingGateIds.length){
+              reasons.push('previous_wave_gate_pending');
+              unblockedBy.push('Owner must pass pending Wave gate decision in Mission Control');
+            }
+          }
+        }
+        for(const pkgId of wave.packages||[]){
+          for(const dep of pkgInput.get(pkgId)?.dependsOn||[]){
+            const depCard=cardsByPkg.get(dep);
+            if(!terminal(depCard)) unsettledPrerequisites.push({packageId:dep,cardId:depCard?.view?.id??null,state:depCard?.view?.state??'unreleased'});
+          }
+        }
+        if(unsettledPrerequisites.length&&!reasons.includes('previous_wave_unsettled')){
+          reasons.push('prerequisite_unsettled');
+          unblockedBy.push(`Settle prerequisite packages: ${[...new Set(unsettledPrerequisites.map(u=>u.packageId))].join(', ')}`);
+        }
+      }
+      waves[wave.index]={released,batchId,canRelease:!released&&reasons.length===0,reasons,unsettledPrerequisites,pendingGateIds,unblockedBy};
+    }
+    out[planDigest]={isCurrentBaseline,hasPriorReservedWork:priorReservedCardIds.length>0,priorReservedCardIds,maxParallel:raw.input?.maxParallel??2,waves};
+  }
+  return out;
 }

@@ -1,0 +1,630 @@
+// Comprehensive end-to-end browser, accessibility, and screenshot proof against the shipped Docker app.
+// Never prints setup tokens, invite proofs, receipts, or bearer tokens.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const {
+  REDESIGN_PLAYWRIGHT,
+  REDESIGN_CHROMIUM,
+  REDESIGN_AXE_JS,
+  REDESIGN_IMAGE = 'rizzforge-redesign:local',
+  REDESIGN_CAPTURE_SCREENSHOTS = '0',
+} = process.env;
+
+const configured = Boolean(REDESIGN_PLAYWRIGHT && REDESIGN_CHROMIUM && REDESIGN_AXE_JS);
+
+async function waitReady(origin) {
+  for (let i = 0; i < 60; i++) {
+    const res = await fetch(`${origin}/readyz`).catch(() => null);
+    if (res?.ok) return;
+    await delay(400);
+  }
+  throw new Error(`Container did not become ready at ${origin}`);
+}
+
+function startContainer(name, vol, port) {
+  try { execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' }); } catch {}
+  try { execFileSync('docker', ['volume', 'rm', vol], { stdio: 'ignore' }); } catch {}
+  execFileSync('docker', [
+    'run', '-d', '--name', name, '--stop-timeout', '60',
+    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    '-e', `RIZZFORGE_ORIGIN=http://127.0.0.1:${port}`,
+    '--mount', `type=volume,src=${vol},dst=/data`,
+    '-p', `127.0.0.1:${port}:7410`,
+    REDESIGN_IMAGE,
+  ], { stdio: 'ignore' });
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    secret: () => execFileSync('docker', ['exec', name, 'cat', '/data/setup-token'], { encoding: 'utf8' }).trim(),
+    cleanup: () => {
+      try { execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' }); } catch {}
+      try { execFileSync('docker', ['volume', 'rm', vol], { stdio: 'ignore' }); } catch {}
+    },
+  };
+}
+
+async function apiReq(origin, path, { body, bearer, cookie, csrf } = {}) {
+  const headers = { Accept: 'application/json', Origin: origin };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    headers['Idempotency-Key'] = randomUUID();
+  }
+  if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  if (cookie) headers.Cookie = cookie;
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  const res = await fetch(`${origin}${path}`, {
+    method: body !== undefined ? 'POST' : 'GET',
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    redirect: 'error',
+  });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, ok: res.ok, data };
+}
+
+async function runAxe(context, page, axeSource, label) {
+  const cdp = await context.newCDPSession(page);
+  try {
+    await cdp.send('Runtime.evaluate', { expression: axeSource });
+    const evalRes = await cdp.send('Runtime.evaluate', {
+      expression: `axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } }).then(r => {
+        const lum = rgb => {
+          const m = rgb.match(/\\d+/g).map(Number).slice(0, 3).map(v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+          return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
+        };
+        const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+        return {
+          violations: r.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help, targets: v.nodes.map(n => n.target) })),
+          incomplete: r.incomplete.map(v => ({
+            id: v.id, impact: v.impact, help: v.help,
+            nodes: v.nodes.map(n => {
+              const el = document.querySelector(n.target[0]);
+              const st = el ? getComputedStyle(el) : null;
+              return {
+                target: n.target, tag: el?.tagName, messageKey: n.any?.[0]?.data?.messageKey,
+                computedContrast: st ? Number(ratio(st.color, st.backgroundColor).toFixed(2)) : null,
+                summary: n.failureSummary || n.any?.map(a => a.message).join('; '),
+              };
+            }),
+          })),
+        };
+      })`,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    const res = evalRes.result.value;
+    assert.deepEqual(res.violations, [], `${label}: axe violations: ${JSON.stringify(res.violations)}`);
+    const unexpectedIncomplete = res.incomplete.filter(item => {
+      if (item.id !== 'color-contrast') return true;
+      // Chromium 145+ UA shadow-DOM triggers elmPartiallyObscured on native <textarea> even on flat solid backgrounds.
+      // Verify computed contrast directly (>= 7:1) and reject any other incomplete node.
+      return !item.nodes.every(n => n.tag === 'TEXTAREA' && n.messageKey === 'elmPartiallyObscured' && n.computedContrast >= 7.0);
+    });
+    assert.deepEqual(unexpectedIncomplete, [], `${label}: unexpected axe incomplete checks: ${JSON.stringify(unexpectedIncomplete)}`);
+    return res;
+  } finally {
+    await cdp.detach();
+  }
+}
+
+async function checkAXAndFocus(context, page, label) {
+  const cdp = await context.newCDPSession(page);
+  try {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    const unnamedButtons = nodes.filter(n => n.role?.value === 'button' && !n.name?.value && !n.ignored);
+    assert.equal(unnamedButtons.length, 0, `${label}: found unnamed buttons in AX tree`);
+    assert.ok(nodes.some(n => n.role?.value === 'main'), `${label}: missing main landmark`);
+    assert.ok(nodes.some(n => n.role?.value === 'status'), `${label}: missing status live region`);
+  } finally {
+    await cdp.detach();
+  }
+}
+
+async function checkVisibleFocusAndNoObscure(page, label) {
+  await page.keyboard.press('Tab');
+  const focusInfo = await page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return null;
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const topbar = document.querySelector('.topbar')?.getBoundingClientRect();
+    const obscuredByTopbar = Boolean(topbar && getComputedStyle(document.querySelector('.topbar')).position === 'sticky'
+      && rect.top < topbar.bottom && rect.bottom > topbar.top && !el.closest('.topbar') && !el.closest('.rail'));
+    return { tag: el.tagName, outlineStyle: style.outlineStyle, outlineWidth: parseFloat(style.outlineWidth), obscuredByTopbar };
+  });
+  assert.ok(focusInfo, `${label}: Tab did not focus an element`);
+  assert.ok(focusInfo.outlineStyle !== 'none' && focusInfo.outlineWidth >= 2, `${label}: focus outline too weak: ${JSON.stringify(focusInfo)}`);
+  assert.equal(focusInfo.obscuredByTopbar, false, `${label}: focused element obscured by sticky topbar`);
+}
+
+test('Flow A: new project from scratch (create artifacts & edges in Studio, approve, compile, release)', {
+  skip: !configured && 'Set REDESIGN_PLAYWRIGHT, REDESIGN_CHROMIUM, REDESIGN_AXE_JS',
+  timeout: 120_000,
+}, async t => {
+  const { chromium } = await import(pathToFileURL(REDESIGN_PLAYWRIGHT).href);
+  const axeSource = await readFile(REDESIGN_AXE_JS, 'utf8');
+  const box = startContainer('rf-e2e-scratch', 'rf-e2e-scratch-vol', 8081);
+  t.after(() => box.cleanup());
+  await waitReady(box.origin);
+
+  const browser = await chromium.launch({ executablePath: REDESIGN_CHROMIUM, headless: true });
+  t.after(() => browser.close());
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1100 } });
+  const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', e => pageErrors.push(e.message));
+
+  await page.goto(`${box.origin}/setup`);
+  await page.getByRole('heading', { name: 'Create your workspace' }).waitFor();
+  await runAxe(ctx, page, axeSource, 'setup');
+
+  // Skip link keyboard check
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Skip to main content');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'main');
+
+  await page.locator('[name=setupSecret]').fill(box.secret());
+  await page.locator('[name=displayName]').fill('Alex Rivera');
+  await page.locator('[name=projectName]').fill('Trail beacons');
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await page.getByRole('heading', { name: 'Start from scratch' }).waitFor();
+  await runAxe(ctx, page, axeSource, 'studio-empty');
+
+  // Create Requirement, Acceptance, and Work Package directly in Studio
+  await page.getByRole('button', { name: 'Create first artifact' }).click();
+  await page.locator('dialog input').first().fill('Solar trail beacon visibility');
+  await page.locator('dialog textarea').first().fill('Beacons remain visible from 30 meters at dusk without glare.');
+  await page.locator('dialog').getByRole('button', { name: 'Create artifact' }).click();
+  await page.getByText('Artifact created.').waitFor();
+
+  await page.getByRole('button', { name: 'New artifact' }).click();
+  await page.locator('dialog select').first().selectOption('acceptance');
+  await page.locator('dialog input').first().fill('Field dusk visibility check');
+  await page.locator('dialog textarea').first().fill('Walkers identify every trail beacon from 30m after sunset.');
+  await page.locator('dialog').getByRole('button', { name: 'Create artifact' }).click();
+  await page.getByText('Field dusk visibility check').first().waitFor();
+
+  await page.getByRole('button', { name: 'New artifact' }).click();
+  await page.locator('dialog select').first().selectOption('work_package');
+  await page.locator('dialog input').first().fill('Build beacon lens');
+  await page.locator('dialog textarea').nth(0).fill('Manufacture diffused polycarbonate lens housing.');
+  await page.locator('dialog textarea').nth(1).fill('Run photometric glare test in dark room.');
+  await page.locator('dialog textarea').nth(2).fill('Attach glare measurements and CAD rev.');
+  await page.locator('dialog textarea').nth(3).fill('hardware/lens/');
+  await page.locator('dialog').getByRole('button', { name: 'Create artifact' }).click();
+  await page.getByText('Build beacon lens').first().waitFor();
+
+  // Add verifies & implements typed relationships in Studio
+  await page.getByRole('button', { name: 'Add relationship' }).first().click();
+  await page.locator('dialog select').nth(0).selectOption('verifies');
+  await page.locator('dialog select').nth(1).selectOption({ index: 1 });
+  await page.locator('dialog select').nth(2).selectOption({ index: 1 });
+  await page.locator('dialog').getByRole('button', { name: 'Add relationship' }).click();
+  await page.getByText('Relationship added.').waitFor();
+
+  await page.getByRole('button', { name: 'Add relationship' }).first().click();
+  await page.locator('dialog select').nth(0).selectOption('implements');
+  await page.locator('dialog select').nth(1).selectOption({ index: 1 });
+  await page.locator('dialog select').nth(2).selectOption({ index: 1 });
+  await page.locator('dialog').getByRole('button', { name: 'Add relationship' }).click();
+  await page.getByText('Recorded relationships (2)').waitFor();
+
+  await runAxe(ctx, page, axeSource, 'studio-from-scratch');
+
+  // Approve specification & verify unambiguous approved banner + snapshot history
+  await page.getByRole('link', { name: 'Specification' }).click();
+  await page.getByRole('button', { name: 'Approve specification' }).click();
+  await page.getByRole('button', { name: 'Approve revision' }).click();
+  await page.getByText('Specification approved.').waitFor();
+  await page.getByText('Approved baseline · Revision').waitFor();
+  await runAxe(ctx, page, axeSource, 'specification-approved');
+
+  // Compile plan & release Wave 1
+  await page.getByRole('link', { name: 'Plan & board', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview plan' }).click();
+  await page.getByRole('button', { name: 'Release wave 1' }).click();
+  await page.getByRole('button', { name: 'Release wave', exact: true }).click();
+  await page.getByText('Wave 1 released.').waitFor();
+  await runAxe(ctx, page, axeSource, 'plan-from-scratch');
+
+  assert.deepEqual(pageErrors, []);
+});
+
+test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, stale review, pause & handover, retirement, a11y & zoom)', {
+  skip: !configured && 'Set REDESIGN_PLAYWRIGHT, REDESIGN_CHROMIUM, REDESIGN_AXE_JS',
+  timeout: 180_000,
+}, async t => {
+  const { chromium } = await import(pathToFileURL(REDESIGN_PLAYWRIGHT).href);
+  const axeSource = await readFile(REDESIGN_AXE_JS, 'utf8');
+  const box = startContainer('rf-e2e-full', 'rf-e2e-full-vol', 8082);
+  t.after(() => box.cleanup());
+  await waitReady(box.origin);
+
+  const browser = await chromium.launch({ executablePath: REDESIGN_CHROMIUM, headless: true });
+  t.after(() => browser.close());
+  const ownerCtx = await browser.newContext({ viewport: { width: 1600, height: 1100 } });
+  const reviewerCtx = await browser.newContext({ viewport: { width: 1600, height: 1100 } });
+  const ownerPage = await ownerCtx.newPage();
+  const reviewerPage = await reviewerCtx.newPage();
+  const errors = [];
+  for (const p of [ownerPage, reviewerPage]) p.on('pageerror', e => errors.push(e.message));
+
+  const maybeShot = async (page, filename) => {
+    if (REDESIGN_CAPTURE_SCREENSHOTS === '1') {
+      await delay(250);
+      await page.screenshot({ path: `docs/screenshots/${filename}`, fullPage: false });
+    }
+  };
+
+  // 1. Owner Setup
+  await ownerPage.goto(`${box.origin}/setup`);
+  await ownerPage.locator('[name=setupSecret]').fill(box.secret());
+  await ownerPage.locator('[name=displayName]').fill('Garden director');
+  await ownerPage.locator('[name=projectName]').fill('Night garden');
+  await ownerPage.getByRole('button', { name: 'Create workspace' }).click();
+  await ownerPage.getByRole('heading', { name: 'Start from scratch' }).waitFor();
+
+  // 2. Separate Human Browser Enrollment + Agent Enrollment via People & Devices
+  await ownerPage.getByRole('link', { name: 'People & devices' }).click();
+  await ownerPage.getByRole('heading', { name: 'Non-secret welcome packet' }).waitFor();
+  const instanceFp = await ownerPage.locator('.copy-row code').first().textContent();
+  assert.match(instanceFp, /^[a-f0-9]{64}$/);
+
+  // Create human reviewer invitation
+  await ownerPage.locator('input[placeholder*="Maya"]').fill('Maya Chen');
+  await ownerPage.getByRole('button', { name: 'Create browser invitation' }).click();
+  await ownerPage.locator('.delivery-drawer textarea').waitFor();
+  const humanMat = /^Invitation ID: ([\w-]+)\nInvitation proof: ([\w-]+)$/.exec(await ownerPage.locator('.delivery-drawer textarea').inputValue());
+  assert.ok(humanMat, 'expected human invitation material');
+  const [, humanInvId, humanInvProof] = humanMat;
+  await ownerPage.getByRole('button', { name: 'Clear now' }).click();
+  // Ensure credential is NOT leaked in page DOM
+  assert.equal((await ownerPage.locator('body').innerText()).includes(humanInvProof), false);
+
+  // Reviewer enrolls in separate browser context on /connect.html
+  await reviewerPage.goto(`${box.origin}/connect.html`);
+  await reviewerPage.locator('#instance').fill(instanceFp);
+  await reviewerPage.locator('#invite').fill(humanInvId);
+  await reviewerPage.locator('#proof').fill(humanInvProof);
+  await reviewerPage.getByRole('button', { name: 'Start browser enrollment' }).click();
+  await reviewerPage.locator('#confirm').waitFor({ state: 'visible' });
+  await runAxe(reviewerCtx, reviewerPage, axeSource, 'connect-confirm');
+  const humanDevFp = await reviewerPage.locator('#fingerprint').textContent();
+
+  // Owner approves human reviewer fingerprint in #people
+  await ownerPage.getByRole('button', { name: 'Refresh lists' }).click();
+  const attemptInput = ownerPage.getByLabel('Independently verified fingerprint').first();
+  await attemptInput.fill(humanDevFp);
+  await ownerPage.getByRole('button', { name: 'Approve fingerprint' }).first().click();
+  await ownerPage.locator('.delivery-drawer textarea').waitFor();
+  const humanReceipt = await ownerPage.locator('.delivery-drawer textarea').inputValue();
+  await ownerPage.getByRole('button', { name: 'Clear now' }).click();
+
+  await reviewerPage.locator('#receipt').fill(humanReceipt);
+  await reviewerPage.getByRole('button', { name: 'Activate and pair' }).click();
+  await reviewerPage.getByText('Signed in as reviewer.').waitFor();
+
+  // Create separate agent invitation (implementer)
+  await ownerPage.getByRole('button', { name: 'Invite agent (CLI)' }).click();
+  await ownerPage.locator('input[placeholder*="implementer"]').fill('Dusk builder agent');
+  await ownerPage.getByRole('button', { name: 'Create agent invitation' }).click();
+  await ownerPage.locator('.delivery-drawer textarea').waitFor();
+  const agentMat = /^Invitation ID: ([\w-]+)\nInvitation proof: ([\w-]+)$/.exec(await ownerPage.locator('.delivery-drawer textarea').inputValue());
+  assert.ok(agentMat, 'expected agent invitation material');
+  const [, agentInvId, agentInvProof] = agentMat;
+  await ownerPage.getByRole('button', { name: 'Clear now' }).click();
+
+  // Real Ed25519 agent enrollment via API
+  const agentKeys = generateKeyPairSync('ed25519');
+  const agentPub = agentKeys.publicKey.export({ format: 'der', type: 'spki' });
+  const agentFp = createHash('sha256').update(agentPub).digest('hex');
+  const signAgent = msg => sign(null, Buffer.from(msg), agentKeys.privateKey).toString('base64url');
+
+  const attemptRes = await apiReq(box.origin, '/enroll/v1/attempts', {
+    body: { inviteId: agentInvId, inviteProof: agentInvProof, transportPublicKey: 'local-dev', applicationPublicKey: agentPub.toString('base64url') },
+  });
+  assert.equal(attemptRes.status, 201);
+
+  await ownerPage.getByRole('button', { name: 'Refresh lists' }).click();
+  await ownerPage.getByLabel('Independently verified fingerprint').first().fill(agentFp);
+  await ownerPage.getByRole('button', { name: 'Approve fingerprint' }).first().click();
+  await ownerPage.locator('.delivery-drawer textarea').waitFor();
+  const agentReceipt = await ownerPage.locator('.delivery-drawer textarea').inputValue();
+  await ownerPage.getByRole('button', { name: 'Clear now' }).click();
+
+  const confirmRes = await apiReq(box.origin, `/enroll/v1/attempts/${attemptRes.data.attemptId}/confirm`, {
+    body: { possessionProof: signAgent(attemptRes.data.challenge), authorizationReceipt: agentReceipt },
+  });
+  assert.ok(confirmRes.ok, `confirm failed with ${confirmRes.status}`);
+  const activateRes = await apiReq(box.origin, '/api/v1/activation', {
+    body: {
+      activationGrant: confirmRes.data.activationGrant,
+      possessionProof: signAgent(JSON.stringify(['rizzforge-local-activation-v1', instanceFp, confirmRes.data.deviceId, confirmRes.data.activationGrant])),
+    },
+  });
+  assert.ok(activateRes.ok, `activate failed with ${activateRes.status}`);
+  const chalRes = await apiReq(box.origin, '/internal/device-challenges', { body: { deviceId: confirmRes.data.deviceId } });
+  const credRes = await apiReq(box.origin, '/internal/agent-credential', {
+    body: { deviceId: confirmRes.data.deviceId, possessionProof: signAgent(chalRes.data.challenge) },
+  });
+  assert.ok(credRes.ok, `agent-credential failed with ${credRes.status}`);
+  const agentToken = credRes.data.accessToken;
+  const agentMe = await apiReq(box.origin, '/api/v1/me', { bearer: agentToken });
+  assert.equal(agentMe.data.actorType, 'agent');
+
+  await ownerPage.getByRole('button', { name: 'Refresh lists' }).click();
+  await runAxe(ownerCtx, ownerPage, axeSource, 'people-and-devices');
+  await maybeShot(ownerPage, 'onboarding.png');
+
+  // 3. Studio + Night garden Demo + Pi Proposal
+  await ownerPage.getByRole('link', { name: 'Studio' }).click();
+  await ownerPage.getByRole('button', { name: 'Load Night garden demo' }).first().click();
+  // Verify Escape dismisses confirmation modal and restores focus
+  await ownerPage.keyboard.press('Escape');
+  await ownerPage.locator('dialog').waitFor({ state: 'detached' });
+
+  await ownerPage.getByRole('button', { name: 'Load Night garden demo' }).first().click();
+  await ownerPage.getByRole('button', { name: 'Load synthetic demo' }).click();
+  await ownerPage.getByText('Synthetic demo', { exact: true }).waitFor();
+
+  // Select field_note via keyboard & request Pi fixture proposal
+  await ownerPage.locator('[data-artifact-id="field_note"]').focus();
+  await ownerPage.keyboard.press('Enter');
+  assert.equal(await ownerPage.evaluate(() => document.activeElement?.id), 'inspector-heading');
+  await ownerPage.getByRole('button', { name: 'Request Pi fixture' }).click();
+  await ownerPage.getByRole('heading', { name: 'Clarify: A garden after dusk' }).waitFor();
+
+  // Verify ZERO axe violations AND ZERO axe incomplete checks on Studio (resolving prior incomplete check!)
+  await runAxe(ownerCtx, ownerPage, axeSource, 'studio-demo-with-pi');
+  await checkAXAndFocus(ownerCtx, ownerPage, 'studio');
+  await maybeShot(ownerPage, 'studio.png');
+
+  // Apply proposal & approve specification
+  await ownerPage.getByRole('button', { name: 'Apply proposal' }).click();
+  await ownerPage.locator('dialog').getByRole('button', { name: 'Apply proposal' }).click();
+  await ownerPage.getByText('Proposal applied to Studio draft.').waitFor();
+
+  await ownerPage.getByRole('link', { name: 'Specification' }).click();
+  await ownerPage.getByRole('button', { name: 'Approve specification' }).click();
+  await ownerPage.getByRole('button', { name: 'Approve revision' }).click();
+  await ownerPage.getByText('Specification approved.').waitFor();
+  await runAxe(ownerCtx, ownerPage, axeSource, 'specification');
+
+  // 4. Plan & Board (parallel Wave 1 + blocked Wave 2 explanation, NO enabled Release wave 2)
+  await ownerPage.getByRole('link', { name: 'Plan & board', exact: true }).click();
+  await ownerPage.getByRole('button', { name: 'Preview plan' }).click();
+  await ownerPage.getByText('Why this wave cannot release yet').waitFor();
+  assert.equal(await ownerPage.getByRole('button', { name: 'Release wave 2' }).count(), 0, 'Blocked Wave 2 must not render an enabled release button');
+  await runAxe(ownerCtx, ownerPage, axeSource, 'plan-preview');
+  await maybeShot(ownerPage, 'plan.png');
+
+  await ownerPage.getByRole('button', { name: 'Release wave 1' }).click();
+  await ownerPage.getByRole('button', { name: 'Release wave', exact: true }).click();
+  await ownerPage.getByText('Wave 1 released.').waitFor();
+
+  // 5. Parked-card decision + Draft preservation + Fresh review enforcement
+  const projRes = await apiReq(box.origin, '/api/v1/projects', { bearer: agentToken });
+  const projectId = projRes.data.items[0].id;
+  const readyRes = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/ready`, { bearer: agentToken });
+  const markerCard = readyRes.data.items.find(c => c.packageId === 'marker');
+  const guideCard = readyRes.data.items.find(c => c.packageId === 'guide');
+  assert.ok(markerCard && guideCard, 'Wave 1 cards should be ready for agent');
+
+  // Agent claims marker card, checkpoints, creates blocking decision, and parks
+  const claim1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/claim`, {
+    bearer: agentToken, body: { expectedRevision: markerCard.revision },
+  });
+  assert.ok(claim1.ok, `claim1 failed: ${claim1.status}`);
+  const cp1 = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${markerCard.id}/checkpoint`, {
+    bearer: agentToken, body: { attemptId: claim1.data.id, fence: claim1.data.fence, expectedRevision: claim1.data.cardRevision, text: 'Prototype housing cut; awaiting finish decision before coating.' },
+  });
+  assert.ok(cp1.ok, `cp1 failed: ${cp1.status}`);
+  const decCreate = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
+    bearer: agentToken,
+    body: {
+      kind: 'product',
+      title: 'Approve matte ceramic glaze for dusk path markers?',
+      context: 'The path marker prototype is ready for coating. Matte glaze preserves dark adaptation while reflective paint extends viewing distance.',
+      affected: [{ type: 'card', id: markerCard.id, revision: claim1.data.cardRevision }],
+      blockingCardIds: [markerCard.id],
+      evidenceIds: ['field_note'],
+      ownerRole: 'owner',
+      recommendationId: 'matte_glaze',
+      options: [
+        { id: 'matte_glaze', label: 'Matte ceramic glaze', consequence: 'Eliminates glare on the pollinator path; requires markers every 15m.' },
+        { id: 'reflective_band', label: 'Reflective top band', consequence: 'Visible at 30m; requires a night-vision glare test before pilot.' },
+      ],
+    },
+  });
+  assert.ok(decCreate.ok, `decCreate failed: ${decCreate.status}`);
+  const parkRes = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/park`, {
+    bearer: agentToken,
+    body: { attemptId: claim1.data.id, fence: claim1.data.fence, expectedRevision: claim1.data.cardRevision + 1, checkpointId: cp1.data.checkpointId, decisionId: decCreate.data.id },
+  });
+  assert.ok(parkRes.ok, `parkRes failed: ${parkRes.status}`);
+
+  // Owner opens Mission Control: verifies 5-stage decision order + parked card blocker!
+  await ownerPage.getByRole('link', { name: /Mission Control/ }).click();
+  const parkedDecisionCard = ownerPage.locator(`[data-decision-id="${decCreate.data.id}"]`);
+  await parkedDecisionCard.waitFor();
+  const stages = await parkedDecisionCard.locator('.stage-eyebrow').allTextContents();
+  assert.deepEqual(stages, ['1 · Decision', '2 · Affected work', '3 · Options', '4 · Evidence', '5 · Consequences & response']);
+  await runAxe(ownerCtx, ownerPage, axeSource, 'mission-control-inbox');
+  await checkAXAndFocus(ownerCtx, ownerPage, 'mission-control');
+  await maybeShot(ownerPage, 'mission-control.png');
+
+  // Test draft preservation across recoverable conflict:
+  // User drafts direction; meanwhile decision revision bumps via snooze; submit triggers 409; draft stays intact & requires fresh review!
+  await parkedDecisionCard.locator('textarea').fill('Use matte ceramic glaze and space markers 15m apart.');
+  const ownerCookies = await ownerCtx.cookies();
+  const ownerCookieHdr = `rizzforge_session=${ownerCookies.find(c => c.name === 'rizzforge_session').value}`;
+  const sessRes = await apiReq(box.origin, '/internal/session', { cookie: ownerCookieHdr });
+  const snoozeBump = await apiReq(box.origin, `/internal/projects/${projectId}/decision-inbox/${decCreate.data.id}/snooze`, {
+    cookie: ownerCookieHdr, csrf: sessRes.data.csrf,
+    body: { expectedRevision: decCreate.data.revision, until: new Date(Date.now() + 7200_000).toISOString() },
+  });
+  assert.ok(snoozeBump.ok, `snoozeBump failed: ${snoozeBump.status}`);
+
+  await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).click();
+  await parkedDecisionCard.getByText('Could not record decision — your draft is preserved').waitFor();
+  assert.equal(await parkedDecisionCard.locator('textarea').inputValue(), 'Use matte ceramic glaze and space markers 15m apart.');
+
+  // Refresh -> draft still preserved -> fresh review checkbox required before submit!
+  await ownerPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await parkedDecisionCard.getByText('Fresh review required before submitting').waitFor();
+  assert.equal(await parkedDecisionCard.locator('textarea').inputValue(), 'Use matte ceramic glaze and space markers 15m apart.');
+  assert.equal(await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).isDisabled(), true);
+  await parkedDecisionCard.getByLabel(/I reviewed the updated decision revision/).check();
+  await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).click();
+  await ownerPage.getByText('Decision recorded.').waitFor();
+
+  // 6. Stale Review Recovery (agent resumes & submits exact head -> reviewer drafts -> head changes -> preserves draft & requires fresh review -> accepts)
+  const cardNow = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}`, { bearer: agentToken });
+  const resumeClaim = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/claim`, {
+    bearer: agentToken, body: { expectedRevision: cardNow.data.revision, resumeAttemptId: claim1.data.id },
+  });
+  assert.ok(resumeClaim.ok, `resumeClaim failed: ${resumeClaim.status}`);
+  const head1 = 'a'.repeat(40);
+  const sub1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/submit`, {
+    bearer: agentToken,
+    body: {
+      attemptId: resumeClaim.data.id, fence: resumeClaim.data.fence, expectedRevision: resumeClaim.data.cardRevision,
+      evidence: {
+        headSha: head1, requirements: ['quiet_path'], artifactIds: ['field_note'],
+        tests: [{ command: 'npm run test:glare', outcome: 'passed', artifactId: 'field_note' }],
+        risks: ['Wet stone reflection at rain'],
+      },
+    },
+  });
+  assert.ok(sub1.ok, `sub1 failed: ${sub1.status}`);
+
+  // Owner assigns Maya Chen (distinct enrolled human reviewer) in Mission Control -> Reviews
+  await ownerPage.getByRole('link', { name: /Reviews/ }).click();
+  const revCardOwner = ownerPage.locator(`[data-review-card-id="${markerCard.id}"]`);
+  await revCardOwner.waitFor();
+  const mayaValue = await revCardOwner.locator('select option').evaluateAll(opts => opts.find(o => o.textContent.includes('Maya Chen'))?.value);
+  assert.ok(mayaValue, 'Maya Chen should appear in eligible reviewers list');
+  await revCardOwner.getByLabel('Assign distinct human reviewer').selectOption(mayaValue);
+  await revCardOwner.getByRole('button', { name: 'Assign reviewer' }).click();
+  await ownerPage.getByText('Reviewer assigned.').waitFor();
+
+  // Reviewer opens Mission Control -> Reviews, writes findings draft
+  await reviewerPage.goto(`${box.origin}/#mission/reviews`);
+  const revCardMaya = reviewerPage.locator(`[data-review-card-id="${markerCard.id}"]`);
+  await revCardMaya.getByText(head1).waitFor();
+  await runAxe(reviewerCtx, reviewerPage, axeSource, 'mission-reviews-reviewer');
+  await revCardMaya.getByLabel('Verdict').selectOption('accept');
+  await revCardMaya.getByLabel('Review findings').fill('Verified glare threshold against field_note criteria.');
+
+  // Simulate stale revision before Maya clicks submit: another review/resubmit moves card to head2!
+  const revCookies = await reviewerCtx.cookies();
+  const revCookieHdr = `rizzforge_session=${revCookies.find(c => c.name === 'rizzforge_session').value}`;
+  const revSess = await apiReq(box.origin, '/internal/session', { cookie: revCookieHdr });
+  const projTuple = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${markerCard.id}/review`, { cookie: revCookieHdr });
+  const reworkRes = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/reviews`, {
+    cookie: revCookieHdr, csrf: revSess.data.csrf,
+    body: { headSha: projTuple.data.headSha, evidenceDigest: projTuple.data.evidenceDigest, expectedRevision: projTuple.data.expectedRevision, verdict: 'rework', findings: ['Needs second pass'] },
+  });
+  assert.ok(reworkRes.ok, `reworkRes failed: ${reworkRes.status}`);
+  const reClaim = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/claim`, {
+    bearer: agentToken, body: { expectedRevision: projTuple.data.expectedRevision + 1 },
+  });
+  assert.ok(reClaim.ok, `reClaim failed: ${reClaim.status}`);
+  const head2 = 'b'.repeat(40);
+  const sub2 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/submit`, {
+    bearer: agentToken,
+    body: {
+      attemptId: reClaim.data.id, fence: reClaim.data.fence, expectedRevision: reClaim.data.cardRevision,
+      evidence: {
+        headSha: head2, requirements: ['quiet_path'], artifactIds: ['field_note'],
+        tests: [{ command: 'npm run test:glare', outcome: 'passed', artifactId: 'field_note' }],
+        risks: [],
+      },
+    },
+  });
+  assert.ok(sub2.ok, `sub2 failed: ${sub2.status}`);
+
+  // Maya clicks submit on her stale rendered head1 -> 409 error preserves findings draft & requires fresh review!
+  await revCardMaya.getByRole('button', { name: 'Record local review' }).click();
+  await revCardMaya.getByText('Review not recorded — your findings draft is preserved').waitFor();
+  assert.equal(await revCardMaya.getByLabel('Review findings').inputValue(), 'Verified glare threshold against field_note criteria.');
+
+  // Maya refreshes -> findings preserved -> fresh review checkbox required -> checks & accepts!
+  await reviewerPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await revCardMaya.getByText('Submission or authorization changed — fresh review required').waitFor();
+  assert.equal(await revCardMaya.getByLabel('Review findings').inputValue(), 'Verified glare threshold against field_note criteria.');
+  await revCardMaya.getByLabel(/I reviewed the updated submission head/).check();
+  await revCardMaya.getByRole('button', { name: 'Record local review' }).click();
+  await reviewerPage.getByText('Local human review recorded.').waitFor();
+
+  // 7. Pause & Handover in Mission Control -> Work windows & handover
+  await ownerPage.getByRole('link', { name: 'Work windows & handover' }).click();
+  await ownerPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await ownerPage.getByLabel(/Dusk builder agent/).check();
+  await ownerPage.getByRole('button', { name: 'Open local window' }).click();
+  await ownerPage.getByText('Local authorization window opened.').waitFor();
+
+  // Agent claims guide card under the active window
+  const guideClaim = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${guideCard.id}/claim`, {
+    bearer: agentToken, body: { expectedRevision: guideCard.revision },
+  });
+  assert.ok(guideClaim.ok, `guideClaim failed: ${guideClaim.status}`);
+
+  await ownerPage.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await ownerPage.getByText('1 / 2').waitFor();
+  await ownerPage.getByRole('button', { name: 'Pause new claims' }).first().click();
+  await ownerPage.locator('dialog').getByRole('button', { name: 'Pause new claims' }).click();
+  await ownerPage.getByText('Paused — new claims blocked').waitFor();
+
+  await ownerPage.getByRole('button', { name: 'Handover report' }).first().click();
+  await ownerPage.getByRole('heading', { name: 'Window handover report' }).waitFor();
+  await ownerPage.getByText('New claims are paused. Active claims listed below were already in flight').waitFor();
+  await runAxe(ownerCtx, ownerPage, axeSource, 'mission-windows-handover');
+
+  // 8. Superseded Work Retirement (edit spec -> approve new rev -> retire active superseded guide card on Board!)
+  await ownerPage.getByRole('link', { name: 'Studio' }).click();
+  await ownerPage.getByRole('button', { name: 'New artifact' }).click();
+  await ownerPage.locator('dialog select').first().selectOption('note');
+  await ownerPage.locator('dialog input').first().fill('Rain contingency note');
+  await ownerPage.locator('dialog textarea').first().fill('Add reflective gravel on wet bends.');
+  await ownerPage.locator('dialog').getByRole('button', { name: 'Create artifact' }).click();
+  await ownerPage.getByText('Artifact created.').waitFor();
+
+  await ownerPage.getByRole('link', { name: 'Specification' }).click();
+  await ownerPage.getByRole('button', { name: 'Approve specification' }).click();
+  await ownerPage.getByRole('button', { name: 'Approve revision' }).click();
+  await ownerPage.getByText('Specification approved.').waitFor();
+
+  await ownerPage.getByRole('link', { name: 'Plan & board', exact: true }).click();
+  await ownerPage.getByRole('button', { name: 'Retire superseded reservation' }).waitFor();
+  await runAxe(ownerCtx, ownerPage, axeSource, 'board-with-superseded');
+  await ownerPage.getByRole('button', { name: 'Retire superseded reservation' }).click();
+  await ownerPage.locator('dialog textarea').fill('Superseded by updated specification baseline with rain contingency.');
+  await ownerPage.locator('dialog').getByRole('button', { name: 'Retire reservation' }).click();
+  await ownerPage.getByText('Superseded reservation retired.').waitFor();
+
+  // 9. Responsive Matrix: Narrow (360px), 200% Zoom (640px CSS width), Focus Visibility, Reduced Motion
+  await checkVisibleFocusAndNoObscure(ownerPage, 'desktop-focus');
+  for (const [label, size] of [['narrow-360', { width: 360, height: 800 }], ['zoom-200pct-640', { width: 640, height: 360 }]]) {
+    await ownerPage.setViewportSize(size);
+    for (const hash of ['#mission/inbox', '#studio', '#specification', '#plan', '#people']) {
+      await ownerPage.goto(`${box.origin}/${hash}`);
+      await delay(150);
+      const overflow = await ownerPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(overflow <= 1, `${label} ${hash}: horizontal overflow of ${overflow}px`);
+    }
+  }
+
+  // Reduced motion check
+  await ownerPage.emulateMedia({ reducedMotion: 'reduce' });
+  const dur = await ownerPage.evaluate(() => getComputedStyle(document.querySelector('.btn') || document.body).transitionDuration);
+  assert.ok(dur === '0s' || dur === '0.00001s' || parseFloat(dur) <= 0.001, `Expected reduced motion duration, got ${dur}`);
+
+  assert.deepEqual(errors, [], `Page runtime errors: ${errors.join('; ')}`);
+});

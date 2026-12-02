@@ -3,37 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>Reviews and windows · rizzforge</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/review.js"></script>
 </head>
 <body>
-  <main class="panel-pad stack">
-    <nav class="row-wrap" aria-label="Studio navigation"><a href="/#mission">Back to Mission Control</a><a href="/#plan">Work board</a></nav>
-    <header>
-      <h1>Reviews and authorization windows</h1>
-      <p>Review the exact revision submitted to the board. An acceptance here records a human review, not a provider approval or merge.</p>
-      <p id="context">Loading your project…</p>
-      <button id="reload" type="button">Refresh from project</button>
-      <p id="status" role="status"></p>
-      <p id="error" role="alert"></p>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <main id="main" tabindex="-1" class="standalone-shell">
+    <header class="view-header">
+      <div class="view-header-title">
+        <h1>Reviews and authorization windows</h1>
+        <p>Review the exact revision submitted to the board. An acceptance here records a human review, not a provider approval or merge.</p>
+        <p id="context" class="muted">Loading your project…</p>
+      </div>
+      <div class="row">
+        <nav class="row" aria-label="Studio navigation">
+          <a class="btn btn-sm" href="/#mission">Back to Mission Control</a>
+          <a class="btn btn-sm" href="/#plan">Work board</a>
+        </nav>
+        <button id="reload" class="btn btn-sm" type="button">Refresh from project</button>
+      </div>
     </header>
-    <section class="panel panel-pad stack" aria-labelledby="awaiting-title">
-      <h2 id="awaiting-title">Awaiting review</h2>
-      <div class="stack" id="awaiting"></div>
+    <p id="status" class="state-banner info" role="status" aria-live="polite"></p>
+    <p id="error" class="state-banner danger" role="alert" aria-live="assertive"></p>
+
+    <section class="sheet" aria-labelledby="awaiting-title">
+      <div class="sheet-head"><h2 id="awaiting-title">Awaiting review</h2></div>
+      <div class="sheet-body stack" id="awaiting"></div>
     </section>
-    <section class="panel panel-pad stack" aria-labelledby="reviewed-title">
-      <h2 id="reviewed-title">Reviewed work</h2>
-      <div class="stack" id="reviewed"></div>
+
+    <section class="sheet" aria-labelledby="reviewed-title">
+      <div class="sheet-head"><h2 id="reviewed-title">Reviewed work</h2></div>
+      <div class="sheet-body stack" id="reviewed"></div>
     </section>
-    <section class="panel panel-pad" id="windows" aria-labelledby="windows-title" hidden>
-      <h2 id="windows-title">Local authorization windows</h2>
-      <p>Only selected agents can start selected released work during an implementation window. Review stays human and no external repository or merge is authorized. Pausing blocks new claims; it does not cancel work already in flight.</p>
-      <div id="window-controls"></div>
-      <div class="stack" id="window-list"></div>
-      <div id="window-report" tabindex="-1"></div>
+
+    <section class="sheet" id="windows" aria-labelledby="windows-title" hidden>
+      <div class="sheet-head">
+        <div class="stack-xs">
+          <h2 id="windows-title">Local authorization windows</h2>
+          <p class="muted">Only selected agents can start selected released work during an implementation window. Review stays human and no external repository or merge is authorized. Pausing blocks new claims; it does not cancel work already in flight.</p>
+        </div>
+      </div>
+      <div class="sheet-body stack">
+        <div id="window-controls"></div>
+        <div class="stack" id="window-list"></div>
+        <div id="window-report" tabindex="-1"></div>
+      </div>
     </section>
-    <noscript><p>Enable JavaScript to load your project reviews and windows.</p></noscript>
+    <noscript><p class="state-banner danger">Enable JavaScript to load your project reviews and windows.</p></noscript>
   </main>
 </body>
 </html>

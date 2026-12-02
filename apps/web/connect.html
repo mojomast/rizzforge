@@ -3,79 +3,126 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <meta name="referrer" content="no-referrer">
   <title>Connect to rizzforge</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/connect.js"></script>
 </head>
-<body class="workspace">
-  <a class="skip" href="#main">Skip to main content</a>
-  <main id="main" tabindex="-1">
-    <header class="page-head stack">
-      <h1>Connect to rizzforge</h1>
-      <p class="muted">Local development connection · Tailcat disabled</p>
-      <p><a class="inline-link" href="/">Workspace</a> · <a class="inline-link" href="/setup">First-time owner setup</a></p>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <main id="main" tabindex="-1" class="standalone-shell">
+    <header class="view-header">
+      <div class="view-header-title">
+        <div class="row">
+          <span class="brand"><span class="brand-mark" aria-hidden="true">R</span>rizzforge</span>
+          <span class="badge badge-neutral">Local loopback · Tailcat disabled</span>
+        </div>
+        <h1>Connect to rizzforge</h1>
+        <p>Enroll a separate browser profile with an Ed25519 key, pair a saved device, or manage workspace invitations and devices.</p>
+      </div>
+      <nav class="row" aria-label="Workspace links">
+        <a class="btn btn-sm" href="/">Workspace</a>
+        <a class="btn btn-sm" href="/setup">First-time owner setup</a>
+      </nav>
     </header>
-    <p id="status" role="status" aria-live="polite">Checking local identity…</p>
-    <noscript>JavaScript is required for browser device pairing.</noscript>
 
-    <section id="join" class="panel" hidden>
-      <h2>Enroll this browser</h2>
-      <p>Get the instance fingerprint and invitation separately from the owner, through a trusted channel. Use a separate browser profile from the owner.</p>
-      <form id="start" method="post" autocomplete="off">
-        <label class="field">Verified instance fingerprint <input id="instance" required maxlength="64" spellcheck="false"></label>
-        <label class="field">Invitation ID <input id="invite" required maxlength="96" spellcheck="false"></label>
-        <label class="field">Invitation proof <input id="proof" type="password" required maxlength="43" autocomplete="off"></label>
-        <button class="btn primary">Start browser enrollment</button>
-      </form>
-      <form id="confirm" method="post" autocomplete="off" hidden>
-        <p>Ask the owner to verify this device fingerprint through your trusted channel:</p>
-        <p><code id="fingerprint"></code></p>
-        <p>Enrollment expires at <time id="attemptExpiry"></time>. Enter the separate, one-use authorization receipt from the owner.</p>
-        <label class="field">Authorization receipt <input id="receipt" type="password" required maxlength="43" autocomplete="off"></label>
-        <button class="btn primary">Activate and pair</button>
-        <button class="btn" id="cancel" type="button">Cancel enrollment</button>
-      </form>
+    <div id="status" class="state-banner info" role="status" aria-live="polite">Checking local identity…</div>
+    <noscript><div class="state-banner danger">JavaScript is required for browser device pairing.</div></noscript>
+
+    <section id="join" class="sheet" hidden>
+      <div class="sheet-head">
+        <div class="stack-xs">
+          <h2>Enroll this browser</h2>
+          <p class="muted">Get the instance fingerprint and invitation separately from the owner through a trusted channel. Use a separate browser profile from the owner.</p>
+        </div>
+      </div>
+      <div class="sheet-body stack">
+        <form id="start" class="form-stack" method="post" autocomplete="off">
+          <label class="field">Verified instance fingerprint <input id="instance" required maxlength="64" spellcheck="false"></label>
+          <label class="field">Invitation ID <input id="invite" required maxlength="96" spellcheck="false"></label>
+          <label class="field">Invitation proof <input id="proof" type="password" required maxlength="43" autocomplete="off"></label>
+          <div class="row"><button class="btn btn-primary">Start browser enrollment</button></div>
+        </form>
+        <form id="confirm" class="form-stack" method="post" autocomplete="off" hidden>
+          <p>Ask the owner to verify this device fingerprint through your trusted channel:</p>
+          <div class="copy-row"><code id="fingerprint" class="mono"></code></div>
+          <p class="muted">Enrollment expires at <time id="attemptExpiry"></time>. Enter the separate, one-use authorization receipt from the owner.</p>
+          <label class="field">Authorization receipt <input id="receipt" type="password" required maxlength="43" autocomplete="off"></label>
+          <div class="row">
+            <button class="btn btn-primary">Activate and pair</button>
+            <button class="btn" id="cancel" type="button">Cancel enrollment</button>
+          </div>
+        </form>
+      </div>
     </section>
 
-    <section id="saved" class="panel" hidden>
-      <h2>Saved browser device</h2>
-      <p>Pair again with the key stored in this browser profile. Use the same local origin.</p>
-      <button class="btn primary" id="pair" type="button">Pair again</button>
-      <form id="forget" method="post" autocomplete="off">
-        <label><input type="checkbox" required> I understand forgetting the key may require a new invitation and does not revoke the device on the server.</label>
-        <button class="btn">Forget saved key</button>
-      </form>
+    <section id="saved" class="sheet" hidden>
+      <div class="sheet-head">
+        <div class="stack-xs">
+          <h2>Saved browser device</h2>
+          <p class="muted">Pair again with the nonextractable Ed25519 key stored in this browser profile on this local origin.</p>
+        </div>
+      </div>
+      <div class="sheet-body stack">
+        <div class="row"><button class="btn btn-primary" id="pair" type="button">Pair again</button></div>
+        <form id="forget" class="form-stack" method="post" autocomplete="off">
+          <label class="check-label"><input type="checkbox" required> I understand forgetting the key may require a new invitation and does not revoke the device on the server.</label>
+          <div class="row"><button class="btn btn-danger">Forget saved key</button></div>
+        </form>
+      </div>
     </section>
 
-    <section id="owner" class="panel" hidden>
-      <h2>Manage users and devices</h2>
-      <button class="btn" id="refresh" type="button">Refresh lists</button>
-      <details>
-        <summary>Nonsecret welcome packet</summary>
-        <pre class="data" id="packet"></pre>
-      </details>
-      <h3>Create invitation</h3>
-      <form id="create" method="post" autocomplete="off">
-        <label class="field">Display name <input id="displayName" required maxlength="256"></label>
-        <label class="field">Device type <select id="purpose"><option value="human_device">Browser</option><option value="agent_device">Agent</option></select></label>
-        <label class="field">Role <select id="role" required></select></label>
-        <label class="field">Lifetime in hours <input id="hours" type="number" min="1" max="23" value="1" required></label>
-        <button class="btn primary">Create invitation</button>
-      </form>
-      <section id="delivery" hidden>
-        <h3>Deliver once, through a trusted channel</h3>
-        <p id="deliveryNote"></p>
-        <label class="field">One-time material <textarea id="deliveryValue" rows="4" readonly autocomplete="off" spellcheck="false"></textarea></label>
-        <button class="btn" id="clear" type="button">Clear one-time material</button>
-      </section>
-      <h3>Pending enrollment attempts</h3>
-      <p>Enter the full fingerprint received independently from the intended participant. Do not approve based on the listed fingerprint alone.</p>
-      <ul id="attempts"></ul>
-      <h3>Invitations</h3>
-      <ul id="invitations"></ul>
-      <h3>Devices</h3>
-      <ul id="devices"></ul>
+    <section id="owner" class="sheet" hidden>
+      <div class="sheet-head">
+        <div class="stack-xs">
+          <h2>Manage users and devices</h2>
+          <p class="muted">You can also manage invitations and devices inside <a href="/#people">Workspace → People &amp; devices</a>.</p>
+        </div>
+        <button class="btn btn-sm" id="refresh" type="button">Refresh lists</button>
+      </div>
+      <div class="sheet-body stack">
+        <details class="disclosure">
+          <summary>Nonsecret welcome packet</summary>
+          <pre class="code-block mono" id="packet"></pre>
+        </details>
+
+        <div class="stack-sm">
+          <h3>Create invitation</h3>
+          <form id="create" class="form-stack" method="post" autocomplete="off">
+            <div class="form-grid-2">
+              <label class="field">Display name <input id="displayName" required maxlength="256"></label>
+              <label class="field">Device type <select id="purpose"><option value="human_device">Browser</option><option value="agent_device">Agent</option></select></label>
+              <label class="field">Role <select id="role" required></select></label>
+              <label class="field">Lifetime in hours <input id="hours" type="number" min="1" max="23" value="1" required></label>
+            </div>
+            <div class="row"><button class="btn btn-primary">Create invitation</button></div>
+          </form>
+        </div>
+
+        <section id="delivery" class="delivery-drawer" hidden>
+          <h3>Deliver once, through a trusted channel</h3>
+          <p id="deliveryNote" class="muted"></p>
+          <label class="field">One-time material <textarea id="deliveryValue" rows="4" readonly autocomplete="off" spellcheck="false"></textarea></label>
+          <div class="row"><button class="btn btn-danger btn-sm" id="clear" type="button">Clear one-time material</button></div>
+        </section>
+
+        <div class="stack-sm">
+          <h3>Pending enrollment attempts</h3>
+          <p class="muted">Enter the full fingerprint received independently from the intended participant. Do not approve based on the listed fingerprint alone.</p>
+          <ul id="attempts" class="plain-list"></ul>
+        </div>
+
+        <div class="stack-sm">
+          <h3>Invitations</h3>
+          <ul id="invitations" class="plain-list"></ul>
+        </div>
+
+        <div class="stack-sm">
+          <h3>Devices</h3>
+          <ul id="devices" class="plain-list"></ul>
+        </div>
+      </div>
     </section>
   </main>
 </body>

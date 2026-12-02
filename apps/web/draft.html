@@ -3,20 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
   <title>Collaborative draft · rizzforge</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/draft.js"></script>
 </head>
 <body>
-  <main id="main" class="gate panel">
-    <p><a id="studio" href="/">Back to Studio</a></p>
-    <h1>Collaborative draft</h1>
-    <p id="draft-scope"></p>
-    <p id="draft-help">This plain-text draft is separate from the source artifact and approved specification. Edits sync automatically. Keep this page open while offline: closing or reloading it discards edits that have not reached the server.</p>
-    <p id="draft-status" role="status" aria-live="polite" aria-atomic="true">Connecting to the draft…</p>
-    <p><label for="draft-text">Draft text</label></p>
-    <textarea id="draft-text" rows="14" maxlength="65536" autocomplete="off" aria-describedby="draft-help" readonly disabled></textarea>
-    <p><button id="draft-retry" type="button" disabled>Sync now</button></p>
+  <main id="main" class="standalone-shell">
+    <section class="sheet">
+      <div class="sheet-head">
+        <div class="stack-xs">
+          <div class="row">
+            <a id="studio" class="btn btn-sm" href="/">Back to Studio</a>
+            <span class="badge badge-info">Yjs live sync</span>
+          </div>
+          <h1>Collaborative draft</h1>
+          <p id="draft-scope" class="muted mono"></p>
+        </div>
+      </div>
+      <div class="sheet-body stack">
+        <p id="draft-help" class="muted">This plain-text draft is separate from the source artifact and approved specification. Edits sync automatically. Keep this page open while offline: closing or reloading it discards edits that have not reached the server.</p>
+        <p id="draft-status" class="state-banner info" role="status" aria-live="polite" aria-atomic="true">Connecting to the draft…</p>
+        <div class="field">
+          <label for="draft-text">Draft text</label>
+          <textarea id="draft-text" rows="14" maxlength="65536" autocomplete="off" aria-describedby="draft-help" readonly disabled></textarea>
+        </div>
+        <div class="row">
+          <button id="draft-retry" class="btn" type="button" disabled>Sync now</button>
+        </div>
+      </div>
+    </section>
   </main>
 </body>
 </html>
