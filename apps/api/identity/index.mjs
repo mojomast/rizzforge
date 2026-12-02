@@ -1,14 +1,20 @@
-import { setup } from './bootstrap.mjs';
+import { initIdentity as initBootstrap, setup } from './bootstrap.mjs';
 import { fail, instanceFingerprint, json, one } from './common.mjs';
 import { activateEnrollment, approveAttempt, confirmEnrollment, createInvitation, deviceChallenge, exchangeCredential, listAttempts,
   listDevices, listInvitations, protocol, revokeDevice, revokeInvitation, startEnrollment } from './enrollment.mjs';
 import { authenticate, humanOwner, sessionView } from './session.mjs';
+import { initRecovery, recover } from './recovery.mjs';
 
-export { initIdentity } from './bootstrap.mjs';
 export { authenticate } from './session.mjs';
+
+export async function initIdentity(pool, migrationPool = pool) {
+  await initBootstrap(pool, migrationPool);
+  await initRecovery(pool, migrationPool);
+}
 
 const routes = new Map([
   ['POST /internal/setup', setup],
+  ['POST /internal/recover', recover],
   ['GET /internal/session', async (ctx) => sessionView(ctx, await authenticate(ctx))],
   ['GET /internal/welcome-packet', welcomePacket],
   ['GET /internal/invitations', listInvitations],
