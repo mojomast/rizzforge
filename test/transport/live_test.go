@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -80,6 +82,7 @@ func relayAt(t *testing.T, ip string) (*tailcfg.DERPRegion, func(bool)) {
 			t.Fatal("fixture relay listener failed")
 		}
 	}
+	h.Config.ErrorLog = log.New(io.Discard, "", 0)
 	h.StartTLS()
 	t.Cleanup(h.Close)
 	t.Cleanup(func() { up(false) })
@@ -191,15 +194,23 @@ func deniedTransport(t *testing.T, c *tc.Client) {
 
 func streams(t *testing.T, u string) (*bufio.Reader, *websocket.Conn) {
 	t.Helper()
-	r := get(t, u+"/f1/events")
-	r.Header.Set("Last-Event-ID", "20")
-	res, err := local.Do(r)
+	return resumeStreams(t, u, 20)
+}
+
+func resumeStreams(t *testing.T, u string, cursor int) (*bufio.Reader, *websocket.Conn) {
+	t.Helper()
+	r := get(t, u+"/f1/events").WithContext(t.Context())
+	r.Header.Set("Last-Event-ID", fmt.Sprint(cursor))
+	// Bound startup separately so a client-wide timeout can't masquerade as
+	// the gateway closing the stream on revocation or relay loss.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 6 * time.Second}}
+	res, err := client.Do(r)
 	if err != nil {
 		t.Fatal("SSE connection failed")
 	}
 	t.Cleanup(func() { res.Body.Close() })
 	b := bufio.NewReader(res.Body)
-	if line, err := b.ReadString('\n'); err != nil || res.StatusCode != 200 || line != "id: 21\n" {
+	if line, err := b.ReadString('\n'); err != nil || res.StatusCode != 200 || line != fmt.Sprintf("id: %d\n", cursor+1) {
 		t.Fatal("SSE fixture failed to advance cursor")
 	}
 	ws := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
@@ -212,6 +223,7 @@ func streams(t *testing.T, u string) (*bufio.Reader, *websocket.Conn) {
 	if _, msg, err := s.ReadMessage(); err != nil || !bytes.Equal(msg, []byte("synthetic")) {
 		t.Fatal("WebSocket fixture message failed")
 	}
+	s.SetReadDeadline(time.Time{})
 	return b, s
 }
 
