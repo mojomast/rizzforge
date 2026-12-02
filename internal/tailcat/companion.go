@@ -20,11 +20,12 @@ import (
 )
 
 type CompanionConfig struct {
-	Mode      string
-	Workspace string
-	Identity  Identity
-	Address   tc.Addr
-	Gateway   key.NodePublic // Obtain independently via trusted configuration.
+	Mode         string
+	Workspace    string
+	Identity     Identity
+	Address      tc.Addr
+	Gateway      key.NodePublic // Obtain independently via trusted configuration.
+	LocalIngress bool           // T02 native client, no loopback browser listener.
 }
 
 type Companion struct {
@@ -42,6 +43,9 @@ func NewCompanion(cfg CompanionConfig) (*Companion, error) {
 	if err != nil || len(ci.Region) == 0 || ci.PresharedKey.IsZero() || cfg.Gateway.IsZero() || ci.ServerPublic.NodePublic != cfg.Gateway || cfg.Identity.Node.IsZero() ||
 		len(cfg.Identity.AppSeed) != ed25519.SeedSize || cfg.Workspace == "" || (cfg.Mode != Work && cfg.Mode != Enroll) {
 		return nil, errors.New("invalid companion configuration or gateway pin")
+	}
+	if cfg.LocalIngress && (len(ci.Region) != 1 || !localRegion(ci.Region[0]) || !bindingID.MatchString(cfg.Workspace)) {
+		return nil, errors.New("local ingress requires a Linux loopback relay")
 	}
 	c := &Companion{cfg: cfg, client: &tc.Client{Key: cfg.Identity.Node, Server: cfg.Address, Logf: silent}}
 	c.transport = &http.Transport{
@@ -136,6 +140,9 @@ func (c *Companion) PathMode(ctx context.Context) string {
 }
 
 func (c *Companion) Listen() (string, error) {
+	if c.cfg.LocalIngress {
+		return "", errors.New("local ingress requires native reads")
+	}
 	if c.listener != nil {
 		return "", errors.New("companion already listening")
 	}
