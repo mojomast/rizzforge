@@ -17,14 +17,20 @@ test('worker CAS admits one concurrent dispatch and records one exact-head attri
   assert.deepEqual(f.s.updates, ['dispatching', 'merged']);
   assert.deepEqual(f.s.effects, [{ headSha: HEAD, method: 'squash' }]);
   assert.deepEqual(f.mergeCalls().map(x => x.body), [{ sha: HEAD, merge_method: 'squash' }]);
-  assert.deepEqual(f.mintCalls().find(x => x.body.permissions.contents).body, { repository_ids: [110],
+  assert.deepEqual(f.mintCalls().find(x => x.body.permissions.contents === 'write').body, { repository_ids: [110],
     permissions: { metadata: 'read', contents: 'write', pull_requests: 'read' } });
+  assert.equal(f.mintCalls().filter(x => x.body.permissions.administration === 'read').length, 2);
+  const calls = f.s.calls;
+  const [initial, fresh] = calls.map((x, i) => x.path.endsWith('/protection') ? i : -1).filter(i => i >= 0);
+  assert.ok(initial < calls.findIndex(x => x.body?.permissions?.contents === 'write'));
+  assert.ok(calls.findIndex(x => x.body?.permissions?.contents === 'write') < fresh);
+  assert.ok(fresh < calls.findIndex(x => x.verb === 'PUT'));
   assert.equal(await broker.dispatch(f.key), null);
   assert.equal(await broker.reconcile(f.key), null);
 });
 
 for (const [name, setup, reason] of [
-  ['stale head', s => { s.pr.head.sha = CHANGED; }, 'head_changed'],
+  ['stale head', s => { s.pr.head.sha = CHANGED; s.runs[0].head_sha = CHANGED; }, 'head_changed'],
   ['stale base', s => { s.pr.base.sha = CHANGED; }, 'stale_base'],
   ['retargeted PR', s => { s.pr.base.ref = 'other'; }, 'pull_scope_changed'],
   ['draft', s => { s.pr.draft = true; }, 'pull_not_eligible'],
@@ -43,13 +49,12 @@ for (const [name, setup, reason] of [
   ['expired approval', s => { s.now = Date.parse(s.record.target.expiresAt); }, 'approval_expired'],
   ['policy version change', s => { s.gate.policyVersion++; }, 'approval_not_live'],
   ['paused policy', s => { s.gate.pause = true; }, 'approval_not_live'],
-  ['non-strict rules', s => { s.gate.rules.strictChecks = false; }, 'provider_policy_incompatible'],
-  ['bypass actor', s => { s.gate.rules.noBypass = false; }, 'provider_policy_incompatible'],
-  ['required reviews unknown', s => { delete s.gate.rules.requiredIndependentReview; }, 'provider_policy_incompatible'],
-  ['retarget race unguarded', s => { s.gate.rules.targetPinned = false; }, 'provider_policy_incompatible'],
-  ['queue', s => { s.gate.rules.queueRequired = true; }, 'provider_policy_incompatible'],
-  ['immutable-base policy', s => { s.gate.rules.immutableBaseRequired = true; }, 'provider_policy_incompatible'],
-  ['wrong writer actor', s => { s.maps.merge.actorId = '33'; }, 'provider_policy_incompatible'],
+  ['non-strict rules', s => { s.protection.required_status_checks.strict = false; }, 'provider_policy_incompatible'],
+  ['bypass actor', s => { s.protection.enforce_admins.enabled = false; }, 'provider_policy_incompatible'],
+  ['required reviews unknown', s => { delete s.protection.required_pull_request_reviews; }, 'provider_policy_incompatible'],
+  ['queue', s => { s.rules.push({ type: 'merge_queue' }); }, 'provider_policy_incompatible'],
+  ['immutable-base policy', s => { s.gate.immutableBaseRequired = true; }, 'provider_policy_incompatible'],
+  ['wrong writer actor', s => { s.maps.merge.actorId = '33'; }, 'writer_not_isolated'],
   ['shared writer', s => { s.maps.merge.attribution = 'shared'; }, 'writer_not_isolated'],
 ]) {
   test(`${name}: no merge call`, async () => {
@@ -60,7 +65,7 @@ for (const [name, setup, reason] of [
     assert.equal(result.reason, reason);
     assert.equal(f.mergeCalls().length, 0);
     assert.equal(f.s.effects.length, 0);
-    if (!['wrong writer actor', 'shared writer'].includes(name)) assert.ok(f.mintCalls().every(x => !x.body.permissions.contents));
+    if (!['wrong writer actor', 'shared writer'].includes(name)) assert.ok(f.mintCalls().every(x => x.body.permissions.contents !== 'write'));
   });
 }
 
@@ -75,6 +80,66 @@ test('rechecks CI after write-token mint: a late failed rerun cannot dispatch', 
   const f = fixture();
   f.s.hooks.mint = mode => { if (mode === 'merge') f.s.runs.push({ ...f.s.runs[0], id: 889, conclusion: 'failure' }); };
   assert.equal((await f.newBroker().dispatch(f.key)).reason, 'check_not_verified');
+  assert.deepEqual(f.mergeCalls(), []);
+});
+
+for (const [phase, wanted] of [['preflight', 1], ['beforeSend', 2]]) {
+  test(`passing local rule assertions and plain poll checks cannot replace ${phase} policy`, async () => {
+    const f = fixture();
+    f.s.gate.rules = { strictChecks: true, noBypass: true, targetPinned: true, requiredIndependentReview: true };
+    let polls = 0;
+    const provider = { ...f.provider, poll: async (ctx, target, options) => {
+      assert.deepEqual(options, { policy: true });
+      if (++polls === wanted) return f.provider.poll(ctx, target);
+      return f.provider.poll(ctx, target, options);
+    } };
+    const result = await f.newBroker(provider).dispatch(f.key);
+    assert.equal(result.reason, 'provider_policy_incompatible');
+    assert.equal(polls, wanted);
+    assert.equal(f.s.record.sent, undefined);
+    assert.deepEqual(f.mergeCalls(), []);
+  });
+}
+
+test('approved CI evidence must cover the complete required set from GitHub', async () => {
+  const f = fixture();
+  const checks = f.s.protection.required_status_checks;
+  checks.contexts.push('additional-ci');
+  checks.checks.push({ context: 'additional-ci', app_id: 900 });
+  f.s.runs.push({ ...f.s.runs[0], name: 'additional-ci', id: 889 });
+  assert.equal((await f.newBroker().dispatch(f.key)).reason, 'check_not_verified');
+  assert.ok(f.mintCalls().every(x => x.body.permissions.contents !== 'write'));
+  assert.deepEqual(f.mergeCalls(), []);
+});
+
+for (const [name, change, reason] of [
+  ['strict enforcement removed', s => { s.protection.required_status_checks.strict = false; }, 'provider_policy_incompatible'],
+  ['rulesets introduced', s => { s.rulesets.push({ id: 11, enforcement: 'active' }); }, 'provider_policy_incompatible'],
+  ['review minimum changed', s => { s.protection.required_pull_request_reviews.required_approving_review_count = 2; }, 'observation_changed'],
+  ['successful CI run replaced', s => { s.runs[0].id = 889; }, 'observation_changed'],
+  ['observer mapping changed', s => { s.maps.poll.revision = 'map-2'; }, 'observation_changed'],
+  ['writer App became CI producer', s => {
+    s.maps.poll.trustedCheckAppIds.push('12');
+    s.runs[0].app.id = s.protection.required_status_checks.checks[0].app_id = 12;
+  }, 'writer_not_isolated'],
+]) test(`fresh provider policy rejects ${name} before the send marker`, async () => {
+  const f = fixture();
+  f.s.hooks.mint = mode => { if (mode === 'merge') change(f.s); };
+  const result = await f.newBroker().dispatch(f.key);
+  assert.equal(result.state, 'invalidated');
+  assert.equal(result.reason, reason);
+  assert.equal(f.s.record.sent, undefined);
+  assert.deepEqual(f.mergeCalls(), []);
+});
+
+test('even the dedicated authorized writer cannot be a required check producer', async () => {
+  const f = fixture();
+  f.s.maps.merge.appId = f.s.gate.writer.appId = '900';
+  const result = await f.newBroker().dispatch(f.key);
+  assert.equal(result.state, 'invalidated');
+  assert.equal(result.reason, 'writer_not_isolated');
+  assert.equal(f.s.record.sent, undefined);
+  assert.ok(f.mintCalls().every(x => x.body.permissions.contents !== 'write'));
   assert.deepEqual(f.mergeCalls(), []);
 });
 
