@@ -12,7 +12,7 @@ import {graph,authorizeGraph} from './graph.mjs';
 import {mission} from './mission.mjs';
 import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
-import {eventSnapshot,stream} from './events.mjs';
+import {eventHistory,eventSnapshot,stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 
 const port=Number(process.env.PORT||7410);
@@ -66,6 +66,7 @@ const server=http.createServer(async(req,res)=>{
       const code=reply.body?.code||'request_denied';
       return json(res,reply.status,{type:'about:blank',title:http.STATUS_CODES[reply.status],status:reply.status,code,requestId},{...reply.headers,'Content-Type':'application/problem+json'});
     }
+    if(ctx.op==='getEventSnapshot')res.setHeader('Rizzforge-Event-History',eventHistory);
     json(res,reply.status,reply.body,reply.headers);
   }catch(e){
     const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;

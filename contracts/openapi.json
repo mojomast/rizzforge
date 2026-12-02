@@ -2197,9 +2197,9 @@
         "operationId": "getEventSnapshot",
         "summary": "Read board state and its atomic event watermark",
         "x-required-scope": "workspace:read",
-        "parameters": [{"name":"projectId","in":"path","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}}],
+        "parameters": [{"name":"projectId","in":"path","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}},{"name":"Rizzforge-Event-History","in":"header","schema":{"type":"string","format":"uuid"}}],
         "responses": {
-          "200": {"description":"Current project board projections at sequence. Invalidate other cached resources on resync.","content":{"application/json":{"schema":{"$ref":"#/components/schemas/EventSnapshot"}}}},
+          "200": {"description":"Current project board projections at sequence. Invalidate other cached resources on resync.","headers":{"Rizzforge-Event-History":{"schema":{"type":"string","format":"uuid"}}},"content":{"application/json":{"schema":{"$ref":"#/components/schemas/EventSnapshot"}}}},
           "default": {"description":"Operation failed","content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/Problem"}}}}
         },
         "security": [{"agentBearer":[]},{"humanSession":[]}]
@@ -2221,6 +2221,9 @@
             }
           },
           {
+            "name":"Rizzforge-Event-History","in":"header","schema":{"type":"string","format":"uuid"}
+          },
+          {
             "name": "Last-Event-ID",
             "in": "header",
             "schema": {
@@ -2232,6 +2235,7 @@
         "responses": {
           "200": {
             "description": "Successful result",
+            "headers": {"Rizzforge-Event-History":{"schema":{"type":"string","format":"uuid"}}},
             "content": {
               "text/event-stream": {
                 "schema": {
