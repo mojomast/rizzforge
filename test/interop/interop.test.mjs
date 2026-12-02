@@ -1,0 +1,234 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { chmod, lstat, readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { check, expectReply, fixtureClients } from '../e2e/device-helper.mjs';
+
+const exec = promisify(execFile);
+const enrollEntry = 'packages/enroll/agent.mjs';
+const cliEntry = 'packages/client/rizzforge.mjs';
+
+// Do not attach execFile errors, output, HTTP bodies or credential contents to TAP.
+async function child(step, program, args, expected = 0) {
+  let result;
+  try {
+    result = await exec(program, args, { timeout: 20000, maxBuffer: 2 * 1024 * 1024, killSignal: 'SIGKILL' });
+  } catch (err) {
+    const status = Number.isInteger(err.code) ? `exit ${err.code}` : 'child failed or timed out';
+    check(expected !== 0 && err.code === expected && typeof err.stdout === 'string' && typeof err.stderr === 'string',
+      `${step}: expected exit ${expected}; got ${status}`);
+    return { stdout: err.stdout, stderr: err.stderr };
+  }
+  check(expected === 0, `${step}: unexpectedly succeeded`);
+  return result;
+}
+
+const json = (text, step) => {
+  try { return JSON.parse(text); } catch { throw new Error(`${step}: invalid JSON`); }
+};
+
+test('A08: source enrollment and REST CLI on the production image', { timeout: 100000 }, async () => {
+  const { RIZZFORGE_ORIGIN: origin, RIZZFORGE_INTEROP_DIR: dir, RIZZFORGE_INTEROP_CONTAINER: container } = process.env;
+  check(dir && /^rizzforge-interop-[a-f0-9-]{36}$/.test(container), 'use bash test/interop/run.sh for a disposable fixture');
+  const clients = fixtureClients(origin);
+  const { anonymous, remember } = clients;
+  const privateFile = async (name, text) => {
+    const file = join(dir, name);
+    await writeFile(file, text, { mode: 0o600, flag: 'wx' });
+    return file;
+  };
+  const setupSecret = remember((await readFile(join(dir, 'setup-token'), 'utf8')).trim());
+  const projectName = 'Synthetic interop garden';
+  const setup = await anonymous.send('bootstrap owner', '/internal/setup', { setupSecret, displayName: 'Fixture owner', projectName });
+  expectReply(setup, 201, 'bootstrap owner');
+  const owner = clients.human(setup);
+  const ownerMe = await owner.expect('identify fixture owner', 200, '/api/v1/me');
+  const [project] = (await owner.expect('find owner project', 200, '/api/v1/projects')).items;
+  check(project?.id, 'expected one fixture project');
+  const api = `/api/v1/projects/${project.id}`, internal = `/internal/projects/${project.id}`;
+  const view = () => owner.expect('owner Studio snapshot', 200, internal + '/view');
+  await owner.expect('seed Studio sample', 201, internal + '/sample', {});
+  const { specification: spec } = await view();
+  await owner.expect('approve sample spec', 201, `${api}/specifications/${spec.id}/approve`, {
+    expectedRevision: spec.revision, snapshotDigest: spec.digest,
+  });
+  const manifest = await owner.expect('compile approved sample', 201, internal + '/plan', {});
+  const [plan] = (await owner.expect('list plans', 200, api + '/plans')).items;
+  const batch = await owner.expect('release wave one', 201, `${api}/plans/${plan.id}/batches/wave_1/release`, {
+    expectedRevision: plan.revision, planDigest: manifest.planDigest, wave: 1,
+  });
+  const { instanceFingerprint } = await anonymous.expect('read fixture enrollment protocol', 200, '/enroll/v1/protocol');
+  check(/^[a-f0-9]{64}$/.test(instanceFingerprint), 'invalid fixture instance fingerprint');
+
+  const invoke = (step, entry, args, exit) => child(step, process.execPath, [entry, ...args], exit);
+  async function enroll(role) {
+    const invited = await owner.expect(`invite ${role}`, 201, '/api/v1/invitations', {
+      displayName: `Fixture ${role}`, role, purpose: 'agent_device', expiresAt: new Date(Date.now() + 1800000).toISOString(),
+    });
+    const inviteFile = await privateFile(`${role}.invite`, JSON.stringify({
+      inviteId: invited.invitation.id, inviteProof: remember(invited.redeemMaterial),
+    }));
+    const pending = join(dir, `${role}.pending`), bearer = join(dir, `${role}.bearer`);
+    const started = await invoke(`source enrollment start (${role})`, enrollEntry, ['start', origin, instanceFingerprint, inviteFile, pending]);
+    const fingerprint = /^Device fingerprint: ([a-f0-9]{64})$/m.exec(started.stdout)?.[1];
+    check(fingerprint && !started.stderr, `source enrollment start (${role}): expected public fingerprint`);
+    const pendingState = json(await readFile(pending, 'utf8'), 'private pending state');
+    remember(pendingState.key);
+    remember(pendingState.challenge);
+    const { items } = await owner.expect('list pending agent enrollment', 200, '/internal/enrollment-attempts');
+    const match = items.find(a => a.attemptId === pendingState.attemptId && a.deviceFingerprint === fingerprint);
+    check(match?.role === role && match.purpose === 'agent_device', 'approval must bind the intended fingerprint and role');
+    const approval = await owner.expect(`approve ${role}`, 200, `/internal/enrollment-attempts/${match.attemptId}/approve`, { deviceFingerprint: fingerprint });
+    const receipt = await privateFile(`${role}.receipt`, `${remember(approval.authorizationReceipt)}\n`);
+    const confirmed = await invoke(`source enrollment confirm (${role})`, enrollEntry, ['confirm', pending, receipt, bearer]);
+    const file = await lstat(bearer);
+    check(file.isFile() && file.uid === process.geteuid() && file.nlink === 1 && (file.mode & 0o777) === 0o600,
+      'source enrollment must create an owned mode-0600 bearer file');
+    const token = (await readFile(bearer, 'utf8')).trim();
+    check(/^[A-Za-z0-9_-]{43}$/.test(token), 'source enrollment must write a bearer');
+    const agent = clients.agent(token);
+    clients.assertNoSecrets(started.stdout + started.stderr + confirmed.stdout + confirmed.stderr);
+    check(!confirmed.stderr && confirmed.stdout === 'Short-lived bearer written to the protected token file.\n', 'safe enrollment acknowledgement');
+    return { bearer, agent };
+  }
+
+  const worker = await enroll('implementer');
+  const reader = await enroll('observer');
+  const cli = async (step, args, { bearer = worker.bearer, exit = 0, diagnostic } = {}) => {
+    const { stdout, stderr } = await invoke(step, cliEntry, ['--origin', origin, '--token-file', bearer, '--json', ...args], exit);
+    clients.assertNoSecrets(stdout + stderr);
+    if (exit) {
+      check(!stdout && diagnostic?.test(stderr), `${step}: expected empty stdout and the documented diagnostic`);
+      return;
+    }
+    check(!stderr, `${step}: unexpected stderr`);
+    return json(stdout, step); // --limit 1 must yield exactly one JSON event.
+  };
+
+  const me = await cli('whoami', ['whoami']);
+  check(me.actorType === 'agent' && me.actorId !== ownerMe.actorId && me.deviceId && me.workspaceId === ownerMe.workspaceId &&
+    me.protocolVersion === '1' && ['workspace:read', 'card:claim', 'card:comment'].every(s => me.scopes.includes(s)) &&
+    !me.scopes.includes('tenant:invite'), 'CLI identity must have the enrolled device and implementer scopes');
+  const observer = await cli('observer whoami', ['whoami'], { bearer: reader.bearer });
+  check(observer.actorType === 'agent' && observer.actorId !== me.actorId && observer.deviceId !== me.deviceId &&
+    observer.workspaceId === me.workspaceId && isDeepStrictEqual(observer.scopes, ['workspace:read']), 'distinct read-only agent');
+  await chmod(worker.bearer, 0o644);
+  try { await cli('unsafe bearer file refused', ['whoami'], { exit: 3, diagnostic: /private, owned token file/ }); }
+  finally { await chmod(worker.bearer, 0o600); }
+
+  await anonymous.expect('deny anonymous OpenAPI', 401, '/api/v1/openapi.json', undefined, { code: 'authentication_required' });
+  const openapi = await cli('authenticated OpenAPI', ['openapi']);
+  const c0 = json(await readFile('contracts/openapi.json', 'utf8'), 'tracked C0 contract');
+  const refs = new Map();
+  for (const [file, name] of [['compiler-input', 'CompilerInput'], ['compiler-output', 'CompilerOutput'], ['event', 'ProjectEvent']]) {
+    c0.components.schemas[name] = json(await readFile(`contracts/${file}.schema.json`, 'utf8'), `tracked ${name} schema`);
+    refs.set(`./${file}.schema.json`, `#/components/schemas/${name}`);
+  }
+  // The HTTP contract is self-contained; resolve only these tracked external refs.
+  const bundled = JSON.parse(JSON.stringify(c0), (key, value) => key === '$ref' ? refs.get(value) ?? value : value);
+  check(openapi.openapi === '3.1.1' && isDeepStrictEqual(openapi, bundled), 'live OpenAPI must match the bundled C0 document');
+  const projects = await cli('projects', ['projects', '--limit', '1']);
+  check(projects.items.length === 1 && projects.items[0].id === project.id && projects.nextCursor === null, 'project discovery must stay scoped');
+  const projectArgs = ['--project', projects.items[0].id];
+  const brief = await cli('briefing current', ['briefing', 'current', ...projectArgs]);
+  check(brief.projectId === project.id && brief.kind === 'project' && brief.subjectId === project.id &&
+    brief.markdown.includes(projectName) && brief.artifactIds.includes('quiet_path'), 'briefing must describe the attached fixture project');
+  const ready = await cli('cards ready', ['cards', 'ready', ...projectArgs]);
+  check(ready.items.length === 2 && batch.cardIds.every(id => ready.items.some(card => card.id === id)), 'ready list must match the release');
+  const [card] = ready.items;
+  const cardArgs = [...projectArgs, '--card', card.id];
+  const { watermark: baseline } = await view();
+  const claimBody = await privateFile('claim.json', JSON.stringify({ expectedRevision: card.revision }));
+  const writeArgs = (body, key) => ['--body', body, '--idempotency-key', key];
+  const claimCmd = ['card', 'claim', ...cardArgs, ...writeArgs(claimBody, randomUUID())];
+  const commentText = 'Fixture: marker review pending.';
+  const commentBody = await privateFile('comment.json', JSON.stringify({ body: commentText }));
+  const commentKey = randomUUID();
+  const commentCmd = ['card', 'comment', ...cardArgs, ...writeArgs(commentBody, commentKey)];
+  for (const args of [claimCmd, commentCmd]) {
+    await cli(`observer denied ${args[1]}`, args, { bearer: reader.bearer, exit: 3, diagnostic: /HTTP 403/ });
+  }
+  const attempt = await cli('claim', claimCmd);
+  check(attempt.cardId === card.id && attempt.cardRevision === card.revision + 1 &&
+    /^[1-9][0-9]*$/.test(attempt.fence), 'claim must issue a fenced attempt to the CLI principal');
+  const claimSnapshot = await view();
+  check(BigInt(claimSnapshot.watermark) === BigInt(baseline) + 1n, 'claim must emit one event');
+
+  const cursorDir = join(dir, 'cursors');
+  const watch = ['events', 'watch', ...projectArgs, '--cursor-dir', cursorDir, '--limit', '1'];
+  function checkCardEvent(event, sequence) {
+    check(event.schemaVersion === 1 && event.sequence === sequence && event.workspaceId === me.workspaceId &&
+      event.projectId === project.id && event.actorId === me.actorId && event.subjectId === card.id &&
+      event.subjectRevision === attempt.cardRevision && event.type === 'card.changed', 'expected scoped card.changed event');
+  }
+  const claimEvent = await cli('watch claim after fixture baseline', [...watch, '--after', baseline]);
+  checkCardEvent(claimEvent, claimSnapshot.watermark);
+  const cursorNames = await readdir(cursorDir);
+  check(cursorNames.length === 1 && /^[a-f0-9]{64}\.cursor$/.test(cursorNames[0]), 'expected one scoped cursor');
+  const cursor = join(cursorDir, cursorNames[0]);
+  const stored = () => readFile(cursor, 'utf8');
+  check(((await lstat(cursorDir)).mode & 0o777) === 0o700 && ((await lstat(cursor)).mode & 0o777) === 0o600 &&
+    await stored() === `${claimEvent.sequence}\n`, 'watch must save its delivered cursor privately');
+
+  const comment = await cli('comment', commentCmd);
+  check(comment.id && comment.actorId === me.actorId && comment.body === commentText, 'comment must be attributed to the CLI principal');
+  const commentSnapshot = await view();
+  check(BigInt(commentSnapshot.watermark) === BigInt(claimEvent.sequence) + 1n, 'comment must emit one event');
+  check(isDeepStrictEqual(await cli('replay claim after comment', claimCmd), attempt), 'claim replay must return its original result');
+  check(isDeepStrictEqual(await cli('replay comment', commentCmd), comment), 'comment replay must return its original result');
+  const changed = await privateFile('changed-comment.json', JSON.stringify({ body: 'Changed fixture input.' }));
+  await cli('reject a changed body under the same key', ['card', 'comment', ...cardArgs, ...writeArgs(changed, commentKey)],
+    { exit: 4, diagnostic: /HTTP 409/ });
+  check((await view()).watermark === commentSnapshot.watermark, 'replay and input conflict must not emit extra events');
+  const claimed = await cli('card show after replay', ['card', 'show', ...cardArgs]);
+  check(claimed.state === 'active' && claimed.activeAttemptId === attempt.id && claimed.revision === attempt.cardRevision,
+    'claim replay must leave the original attempt on the card');
+
+  const event = await cli('reconnect using stored cursor', watch);
+  checkCardEvent(event, commentSnapshot.watermark);
+  check(event.eventId !== claimEvent.eventId && await stored() === `${event.sequence}\n`, 'reconnect must advance to the next event');
+  const observerEvent = await cli('observer cursor is independent', [...watch, '--after', baseline], { bearer: reader.bearer });
+  check(isDeepStrictEqual(observerEvent, claimEvent) && (await readdir(cursorDir)).length === 2 && await stored() === `${event.sequence}\n`,
+    'a second principal sharing the private directory must not overwrite the implementer cursor');
+
+  const path = api + '/events';
+  const badCursor = await worker.agent.request('reject malformed Last-Event-ID', path, undefined, { headers: { 'last-event-id': 'not-a-sequence' } });
+  check(badCursor.status === 400 && (await badCursor.json().catch(() => null))?.code === 'invalid_parameter',
+    'malformed SSE cursor must be rejected by C0 parameter validation');
+  for (const [after, exit, diagnostic] of [
+    ['nope', 2, /Invalid command/],
+    ['9223372036854775808', 4, /HTTP 400/],
+    ['9223372036854775807', 4, /HTTP 410.*Cursor unchanged/],
+  ]) {
+    await cli('reject bad cursor override', [...watch, '--after', after], { exit, diagnostic });
+    check(await stored() === `${event.sequence}\n`, 'cursor errors must leave the stored cursor intact');
+  }
+  // Move beyond the stored cursor before taking the authorized fixture snapshot.
+  // Resync must skip that intervening event and print only the event after the snapshot.
+  await cli('intervening comment before snapshot', ['card', 'comment', ...cardArgs, ...writeArgs(commentBody, randomUUID())]);
+  const snapshot = await view();
+  check(BigInt(snapshot.watermark) === BigInt(event.sequence) + 1n && snapshot.cards.some(c => c.id === card.id), 'owner fixture snapshot and watermark');
+  await cli('new comment after snapshot', ['card', 'comment', ...cardArgs, ...writeArgs(commentBody, randomUUID())]);
+  const recovered = await cli('resume from fixture snapshot watermark', [...watch, '--after', snapshot.watermark]);
+  checkCardEvent(recovered, String(BigInt(snapshot.watermark) + 1n));
+  check(await stored() === `${recovered.sequence}\n`, 'resync advances the cursor after delivery');
+
+  const foreign = `not-${project.id}`;
+  const deniedDir = join(dir, 'denied-cursors');
+  await anonymous.expect('deny anonymous SSE', 401, path, undefined, { code: 'authentication_required' });
+  await cli('deny SSE on a different project path', ['events', 'watch', '--project', foreign, '--cursor-dir', deniedDir, '--limit', '1'],
+    { exit: 3, diagnostic: /HTTP 404/ });
+  check((await readdir(deniedDir)).length === 0, 'denied SSE must not create a cursor');
+  await owner.expect('revoke implementer device', 200, `/internal/devices/${me.deviceId}/revoke`, {});
+  await worker.agent.expect('deny revoked bearer at SSE endpoint', 401, path, undefined, { code: 'invalid_or_revoked_credential' });
+  await cli('deny revoked CLI reconnect', watch, { exit: 3, diagnostic: /HTTP 401/ });
+  await cli('deny access to a receipt after revocation', commentCmd, { exit: 3, diagnostic: /HTTP 401/ });
+  check(await stored() === `${recovered.sequence}\n`, 'credential denial must not alter cursor');
+  check((await cli('observer survives sibling revocation', ['whoami'], { bearer: reader.bearer })).actorId === observer.actorId,
+    'revocation must not affect the other principal');
+
+  const logs = await child('read disposable container logs', 'docker', ['logs', container]);
+  clients.assertNoSecrets(logs.stdout + logs.stderr);
+});
