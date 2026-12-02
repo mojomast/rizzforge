@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ClientError, hasToken, id, identity, object, readPrivate, sequence } from './io.mjs';
+import { ClientError, hasToken, id, identity, object, readPrivate, sequence, watermark } from './io.mjs';
+
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 async function cursorFile(dir, scope) {
   try {
     try { await mkdir(dir, { mode: 0o700 }); } catch (err) { if (err.code !== 'EEXIST') throw err; }
     const stat = await lstat(dir);
     if (!stat.isDirectory() || stat.uid !== process.geteuid() || (stat.mode & 0o077)) throw new Error();
-    return join(dir, `${createHash('sha256').update(JSON.stringify(scope)).digest('hex')}.cursor`);
+    return join(dir, `${hash(scope)}.cursor`);
   } catch {
     throw new ClientError(5, 'Cannot use the private cursor directory.');
   }
@@ -17,7 +19,7 @@ async function cursorFile(dir, scope) {
 async function loadCursor(file) {
   try {
     const after = (await readPrivate(file, 4096)).replace(/\n$/, '');
-    if (!sequence.test(after)) throw new Error();
+    if (!watermark.test(after)) throw new Error();
     return after;
   } catch (err) {
     if (err.code === 'ENOENT') return undefined;
@@ -25,15 +27,108 @@ async function loadCursor(file) {
   }
 }
 
-async function saveCursor(file, after) {
+async function putPrivate(file, text) {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, `${after}\n`, { flag: 'wx', mode: 0o600 });
+    await writeFile(tmp, text, { flag: 'wx', mode: 0o600 });
     await rename(tmp, file);
-  } catch {
+  } catch (err) {
     await unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+async function saveCursor(file, after) {
+  try {
+    await putPrivate(file, `${after}\n`);
+  } catch {
     throw new ClientError(5, 'Cannot save the event cursor; a delivered event may be replayed.');
   }
+}
+
+const isId = value => typeof value === 'string' && id.test(value);
+const revision = value => Number.isSafeInteger(value) && value > 0;
+const isWatermark = value => typeof value === 'string' && value.length <= 19 && watermark.test(value) && BigInt(value) <= 9223372036854775807n;
+const text = (value, max) => typeof value === 'string' && value.length > 0 && [...value].length <= max;
+const cardStates = ['draft', 'waiting', 'ready', 'active', 'parked', 'review', 'merge_eligible', 'integrated', 'accepted', 'canceled'];
+const decisionStates = ['open', 'snoozed', 'answered', 'superseded', 'expired', 'canceled'];
+const decisionKinds = ['clarification', 'product', 'technical', 'resource', 'access', 'scope', 'intervention', 'acceptance', 'batch_release', 'merge', 'external_action'];
+const arrayOf = (value, check) => Array.isArray(value) && value.every(check);
+const uniqueIds = entries => new Set(entries.map(entry => entry.id)).size === entries.length;
+const only = (value, fields) => object(value) && Object.keys(value).every(key => fields.includes(key));
+
+function validDecision(entry) {
+  if (!only(entry, ['id', 'revision', 'state', 'request']) || !isId(entry.id) || !revision(entry.revision) || !decisionStates.includes(entry.state)) return false;
+  const request = entry.request;
+  return only(request, ['kind', 'title', 'context', 'affected', 'blockingCardIds', 'options', 'evidenceIds', 'ownerRole', 'deadline', 'recommendationId']) &&
+    decisionKinds.includes(request.kind) && text(request.title, 256) && text(request.context, 16000) &&
+    isId(request.ownerRole) && arrayOf(request.affected, x => only(x, ['type', 'id', 'revision']) && isId(x.type) && isId(x.id) && revision(x.revision)) &&
+    arrayOf(request.options, x => only(x, ['id', 'label', 'consequence']) && isId(x.id) && text(x.label, 256) && text(x.consequence, 16000)) &&
+    arrayOf(request.blockingCardIds, isId) && arrayOf(request.evidenceIds, isId) &&
+    (request.recommendationId == null || isId(request.recommendationId)) &&
+    (request.deadline == null || (typeof request.deadline === 'string' && Number.isFinite(Date.parse(request.deadline))));
+}
+
+function checkedSnapshot(snapshot, workspaceId, projectId) {
+  if (!only(snapshot, ['workspaceId', 'projectId', 'sequence', 'cards', 'decisions']) ||
+      snapshot.workspaceId !== workspaceId || snapshot.projectId !== projectId ||
+      !isWatermark(snapshot.sequence) ||
+      !arrayOf(snapshot.cards, c => only(c, ['id', 'projectId', 'packageId', 'revision', 'state', 'title', 'planDigest', 'activeAttemptId']) &&
+        c.projectId === projectId && isId(c.id) && isId(c.packageId) &&
+        revision(c.revision) && cardStates.includes(c.state) && text(c.title, 256) &&
+        typeof c.planDigest === 'string' && /^[a-f0-9]{64}$/.test(c.planDigest) && (c.activeAttemptId === null || isId(c.activeAttemptId))) ||
+      !arrayOf(snapshot.decisions, validDecision) || !uniqueIds(snapshot.cards) || !uniqueIds(snapshot.decisions)) {
+    throw new ClientError(5, 'Invalid event snapshot or watermark; cursor unchanged.');
+  }
+  return snapshot;
+}
+
+const digestPattern = /^[a-f0-9]{64}$/;
+const rejected = () => new ClientError(4, 'No matching snapshot for the current cursor; fetch and apply a new snapshot. Cursor unchanged.');
+
+export async function resync({ call, origin, projectId, dir, accept, write }) {
+  const { workspaceId, actorId, actorType } = await identity(call);
+  const scope = [origin, workspaceId, actorType, actorId, projectId];
+  const scopeDigest = hash(scope);
+  const file = await cursorFile(dir, scope);
+  const pendingFile = `${file}.resync`;
+  const previous = (await loadCursor(file)) ?? null;
+  const fetchSnapshot = async () => checkedSnapshot(await call('getEventSnapshot', { params: { projectId } }), workspaceId, projectId);
+
+  if (!accept) {
+    const snapshot = await fetchSnapshot();
+    const acceptanceDigest = hash([scope, previous, randomUUID(), snapshot]);
+    // Do not stage a receipt for a snapshot we could not deliver. The receipt
+    // stores only enough information to commit the watermark, not project data.
+    await write({ snapshot, acceptanceDigest });
+    try {
+      await putPrivate(pendingFile, JSON.stringify({ acceptanceDigest, scopeDigest, previous, sequence: snapshot.sequence }));
+    } catch {
+      throw new ClientError(5, 'Cannot stage the snapshot acknowledgement; cursor unchanged.');
+    }
+    return;
+  }
+
+  const readPending = async () => {
+    try { return await readPrivate(pendingFile, 8192); }
+    catch (err) {
+      if (err.code === 'ENOENT') throw rejected();
+      throw new ClientError(5, 'Cannot read the private snapshot acknowledgement; cursor unchanged.');
+    }
+  };
+  const staged = await readPending();
+  let receipt;
+  try { receipt = JSON.parse(staged); } catch { throw rejected(); }
+  if (!object(receipt) || receipt.acceptanceDigest !== accept || !digestPattern.test(receipt.acceptanceDigest) ||
+      receipt.scopeDigest !== scopeDigest || receipt.previous !== previous ||
+      !isWatermark(receipt.sequence)) throw rejected();
+  // Check live project authorization again; a newer snapshot does not replace
+  // what the caller applied. A lower watermark can indicate a restored project.
+  if (later(receipt.sequence, (await fetchSnapshot()).sequence)) throw rejected();
+  await write({ workspaceId, projectId, sequence: receipt.sequence });
+  if ((await loadCursor(file) ?? null) !== previous || await readPending() !== staged) throw rejected();
+  await saveCursor(file, receipt.sequence);
+  await unlink(pendingFile).catch(() => {});
 }
 
 // Handle UTF-8, LF, CR and CRLF across arbitrary chunk boundaries. Ignore

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { join } from 'node:path';
@@ -195,6 +195,108 @@ function event(sequence, projectId = 'garden', workspaceId = me.workspaceId) {
 }
 const frame = e => `id: ${e.sequence}\r\nevent: ${e.type}\r\ndata: ${JSON.stringify(e)}\r\n\r\n`;
 const eventArgs = (dir, project = 'garden', ...rest) => ['events', 'watch', '--project', project, '--cursor-dir', dir, ...rest];
+const resyncArgs = (dir, project = 'garden', ...rest) => ['events', 'resync', '--project', project, '--cursor-dir', dir, ...rest];
+const snapshotPath = '/api/v1/projects/garden/event-snapshot';
+const sampleSnapshot = {
+  workspaceId: me.workspaceId, projectId: 'garden', sequence: '8',
+  cards: [{ id: 'mark', projectId: 'garden', packageId: 'shed', revision: 4, state: 'active', title: 'Check the marker',
+    planDigest: 'a'.repeat(64), activeAttemptId: 'try_1' }],
+  decisions: [{ id: 'd1', revision: 1, state: 'open', request: { kind: 'technical', title: 'Marker', context: 'Check marker placement.',
+    affected: [{ type: 'card', id: 'mark', revision: 4 }], blockingCardIds: ['mark'], options: [], evidenceIds: [], ownerRole: 'owner' } }],
+};
+
+test('410 requires explicit snapshot application and acknowledgement before watch resumes', async t => {
+  let current = me, watermark = '8', deny = false;
+  const calls = [];
+  const fx = await fixture(t, (req, res) => {
+    calls.push([req.method, req.url, req.headers['last-event-id']]);
+    if (req.url === '/api/v1/me') return json(res, current);
+    if (req.url === snapshotPath) return deny ? json(res, {}, 403) : json(res, { ...sampleSnapshot, sequence: watermark });
+    const after = req.headers['last-event-id'];
+    if (after === '1') return json(res, { code: 'resync_required' }, 410);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    return res.end(after === '8' ? frame(event('8')) + frame(event('9')) : frame(event('1')));
+  });
+  const dir = join(fx.dir, 'cursors');
+  const watch = eventArgs(dir, 'garden', '--limit', '1');
+  const resync = resyncArgs(dir);
+  assert.equal(success(await fx.run(watch)).sequence, '1');
+  const [file] = await readdir(dir);
+  const stored = () => readFile(join(dir, file), 'utf8');
+  failure(await fx.run(watch), 4, /410.*events resync.*Cursor unchanged/);
+  assert.equal(await stored(), '1\n');
+  assert.equal(calls.filter(([, url]) => url === snapshotPath).length, 0);
+
+  failure(await fx.run(resync, { closeOutput: true }), 5, /Could not write to stdout/);
+  assert.deepEqual(await readdir(dir), [file]);
+  const { snapshot, acceptanceDigest } = success(await fx.run(resync));
+  assert.deepEqual(snapshot, sampleSnapshot);
+  assert.match(acceptanceDigest, /^[a-f0-9]{64}$/);
+  const accept = [...resync, '--accept', acceptanceDigest];
+  assert.equal((await lstat(join(dir, `${file}.resync`))).mode & 0o777, 0o600);
+  assert.equal(await stored(), '1\n'); // Caller applies the snapshot before accepting.
+  failure(await fx.run(watch), 4, /410/);
+
+  current = { ...me, actorId: 'other' };
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  current = me;
+  failure(await fx.run(resyncArgs(dir, 'other', '--accept', acceptanceDigest)), 4, /No matching snapshot/);
+  deny = true;
+  failure(await fx.run(accept), 3, /HTTP 403/);
+  deny = false;
+  watermark = '7';
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  watermark = '10'; // decimal comparison, not lexicographic
+  failure(await fx.run(accept, { closeOutput: true }), 5, /Could not write to stdout/);
+  assert.equal(await stored(), '1\n');
+  await writeFile(join(dir, file), '2\n');
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  assert.equal(await stored(), '2\n');
+  await writeFile(join(dir, file), '1\n');
+  assert.deepEqual(success(await fx.run(accept)), { workspaceId: me.workspaceId, projectId: 'garden', sequence: '8' });
+  assert.equal(await stored(), '8\n');
+  assert.deepEqual(await readdir(dir), [file]);
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  assert.equal(success(await fx.run(watch)).sequence, '9');
+  assert.deepEqual(calls.at(-1), ['GET', '/api/v1/projects/garden/events', '8']);
+  assert.equal(await stored(), '9\n');
+  assert.ok(calls.filter(([, url]) => url === snapshotPath).every(([method, , header]) => method === 'GET' && header === undefined));
+});
+
+test('bad snapshot responses leave no acknowledgement; zero watermark resumes exactly', async t => {
+  let i = 0;
+  const replies = [null, { workspaceId: 'other' }, { projectId: 'other' }, { sequence: '-1' }, { sequence: 8 },
+    { sequence: '01' }, { sequence: '9223372036854775808' }, { cards: null }, { cards: [{ ...sampleSnapshot.cards[0], projectId: 'other' }] },
+    { decisions: [{ id: 'incomplete' }] }, { cards: [...sampleSnapshot.cards, ...sampleSnapshot.cards] }, { unexpected: true }];
+  const fx = await fixture(t, (req, res, token) => {
+    if (req.url === '/api/v1/me') return json(res, me);
+    if (req.url !== snapshotPath) {
+      if (req.headers['last-event-id'] !== '0') return json(res, {}, 400);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.end(frame(event('1')));
+    }
+    const at = i++;
+    if (at === 0) return json(res, { detail: token }, 404);
+    if (at < replies.length) return json(res, { ...sampleSnapshot, ...replies[at] });
+    if (at === replies.length) return json(res, { ...sampleSnapshot, cards: [{ ...sampleSnapshot.cards[0], title: token }] });
+    if (at === replies.length + 1) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end('{"sequence":');
+    }
+    json(res, { ...sampleSnapshot, sequence: '0', cards: [], decisions: [] });
+  });
+  const dir = join(fx.dir, 'cursors');
+  const resync = resyncArgs(dir);
+  failure(await fx.run(resync), 3, /HTTP 404/);
+  for (let j = 1; j < replies.length; j++) failure(await fx.run(resync), 5, /Invalid event snapshot/);
+  for (let j = 0; j < 2; j++) failure(await fx.run(resync), 5, /invalid response/);
+  assert.deepEqual(await readdir(dir), []);
+  const { acceptanceDigest } = success(await fx.run(resync));
+  assert.equal(success(await fx.run([...resync, '--accept', acceptanceDigest])).sequence, '0');
+  const [file] = await readdir(dir);
+  assert.equal(await readFile(join(dir, file), 'utf8'), '0\n');
+  assert.equal(success(await fx.run(eventArgs(dir, 'garden', '--limit', '1'))).sequence, '1');
+});
 
 test('watch reconnects on next invocation with exact cursor, filters duplicates, and isolates identity and project', async t => {
   let current = me;
