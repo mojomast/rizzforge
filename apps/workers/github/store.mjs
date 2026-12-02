@@ -24,7 +24,7 @@ export async function migrateBroker(pool){
 }
 const identifier=s=>typeof s==='string'&&/^[A-Za-z0-9][\w-]{0,95}$/.test(s);
 const key=k=>[k.workspaceId,k.projectId,k.id];
-function record(r){return r&&{id:r.id,workspaceId:r.w,projectId:r.p,state:r.state,revision:r.revision,target:r.target,workerPrincipalId:r.worker,approverId:r.approver,writer:r.writer,outcome:r.outcome};}
+function record(r){return r&&{id:r.id,workspaceId:r.w,projectId:r.p,state:r.state,revision:r.revision,target:r.target,workerPrincipalId:r.worker,approverId:r.approver,stamp:r.stamp,writer:r.writer,outcome:r.outcome};}
 export function createIntentStore(pool,{authorizeLocked,publishLocked}){
   if(typeof authorizeLocked!=='function'||typeof publishLocked!=='function')throw TypeError('Trusted authorization and event transactions required');
   const scoped=(k,fn)=>transaction(pool,async c=>{
@@ -62,6 +62,7 @@ export function createIntentStore(pool,{authorizeLocked,publishLocked}){
       if(!['merged','failed','invalidated','reconciling'].includes(outcome.state))fail(422,'invalid_outcome');
       if(outcome.state==='merged'&&(!r.send_at||!/^[0-9a-f]{40}$/.test(outcome.mergeSha)||outcome.source!==(r.state==='reconciling'?'correlated_receipt':'direct_response')))fail(409,'receipt_required');
       if(r.state==='reconciling'&&!['reconciling','merged'].includes(outcome.state))fail(409,'outcome_uncertain');
+      if(r.send_at&&['failed','invalidated'].includes(outcome.state)&&!(outcome.state==='invalidated'&&outcome.reason==='head_changed_at_provider'))fail(409,'outcome_uncertain');
       if(r.state===outcome.state&&r.outcome&&canonical(r.outcome)===canonical(outcome))return record(r);
       const next=(await c.query('UPDATE rf_merge_intent SET revision=revision+1,state=$4,outcome=$5 WHERE w=$1 AND p=$2 AND id=$3 RETURNING *',[...key(k),outcome.state,outcome])).rows[0];return emit(c,next);
     });},
