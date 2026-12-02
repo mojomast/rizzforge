@@ -18,7 +18,7 @@ const usage = `Usage: rizzforge --origin URL --token-file PATH [--json] COMMAND 
 
 Results are JSON (one JSON object per event when watching). Origin must be
 literal loopback HTTP. Mutations are not automatically retried.
-After HTTP 410, run events resync to retrieve a snapshot. Apply the snapshot
+After a resync-required error, run events resync to retrieve a snapshot. Apply it
 before passing its acceptanceDigest to events resync --accept, then watch again.
 `;
 
