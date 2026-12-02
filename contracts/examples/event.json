@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "eventId": "ev_019",
+  "workspaceId": "demo_workspace",
+  "projectId": "demo",
+  "sequence": "19",
+  "type": "card.changed",
+  "occurredAt": "2026-12-02T12:00:00Z",
+  "actorId": "synthetic_agent",
+  "subjectId": "card_2",
+  "subjectRevision": 3,
+  "correlationId": "request_09"
+}

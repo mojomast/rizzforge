@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rizzforge project event envelope v1",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "eventId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "workspaceId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "sequence": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "artifact.updated",
+        "spec.approved",
+        "batch.released",
+        "card.changed",
+        "decision.changed",
+        "authorization.changed",
+        "merge.changed"
+      ]
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "actorId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "subjectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    },
+    "subjectRevision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "workspaceId",
+    "projectId",
+    "sequence",
+    "type",
+    "occurredAt",
+    "actorId",
+    "subjectId",
+    "subjectRevision",
+    "correlationId"
+  ],
+  "additionalProperties": false
+}

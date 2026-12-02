@@ -1,0 +1,11 @@
+# Building rizzforge
+
+Use lowercase rizzforge for the product, CLI, repository and image name. Keep rizzstack optional. The build implements software collaboration only within explicitly registered workspaces and repositories. Use [the product specification](docs/product.md) for intent and [the tracked contracts](contracts/README.md) for interchange behavior. Record discrepancies as a decision and change the contract and acceptance case together.
+
+1. Start with F0, F1, F2 and F3 in [the implementation plan](docs/build.md). Record pinned upstream versions, exact test environment and evidence for each finding. Keep failed or untested capability claims visible. The integrator owns shared contracts and enables dependent tickets only when their required artifacts exist.
+2. Give each subagent a bounded ticket, immutable base commit, owned paths, requirement IDs, fixtures and acceptance IDs. Use one branch or worktree per ticket. Coordinate migrations, dependency manifests, CI, global styles and contract files through the integrator. If the harness cannot spawn subagents, use distinct implementation and review passes and record the reviewer arrangement.
+3. Make the thin self-hosted vertical slice work before expanding surfaces. Each handoff records base/head SHAs, changed paths, requirements satisfied, verification commands and results, evidence links and blockers. Review integration and security-critical changes independently. Keep private evidence in the workspace or authorized repository.
+4. Register any real test GitHub repositories explicitly. Respect repository rules and exact-head review gates. Stop a ticket when credentials, contract changes or policy choices are needed. Continue independent tickets. Use synthetic data in fixtures. Never put setup, invite, provider, App, Tailcat or session credentials in source, examples, screenshots, tool output or planning prompts.
+5. The integrator runs the release gates in [acceptance.md](docs/acceptance.md). An implementation status requires evidence from the shipped entry point. Mock tests, unit tests and upstream documentation prove different things. Mark missing real-provider evidence blocked or not run.
+
+Start with [F0](docs/build.md#feasibility-and-foundation) and assign parallel feasibility work. The project has no product runtime yet.

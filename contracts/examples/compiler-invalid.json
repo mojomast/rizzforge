@@ -1,0 +1,44 @@
+[
+  {
+    "name": "unknown dependency",
+    "changes": [
+      {
+        "packageId": "docs",
+        "dependsOn": [
+          "missing"
+        ]
+      }
+    ],
+    "expectedCode": "unknown_dependency"
+  },
+  {
+    "name": "cycle",
+    "changes": [
+      {
+        "packageId": "core_a",
+        "dependsOn": [
+          "app"
+        ]
+      }
+    ],
+    "expectedCode": "cycle",
+    "expectedCycle": [
+      "app",
+      "core_a",
+      "app"
+    ]
+  },
+  {
+    "name": "duplicate prerequisite",
+    "changes": [
+      {
+        "packageId": "app",
+        "dependsOn": [
+          "docs",
+          "docs"
+        ]
+      }
+    ],
+    "expectedCode": "invalid_input"
+  }
+]

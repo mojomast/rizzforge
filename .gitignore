@@ -1,0 +1,13 @@
+# Local credentials and working data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+secrets/
+data/
+node_modules/
+coverage/
+dist/
+.tmp/

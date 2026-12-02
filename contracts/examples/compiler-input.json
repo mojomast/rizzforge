@@ -1,0 +1,108 @@
+{
+  "compilerVersion": "1",
+  "projectId": "demo",
+  "specificationDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "maxParallel": 2,
+  "packages": [
+    {
+      "id": "docs",
+      "priority": 2,
+      "title": "Implement docs",
+      "dependsOn": [],
+      "resources": [],
+      "ownedPaths": [
+        "docs/"
+      ],
+      "requirements": [
+        "REQ-1"
+      ],
+      "acceptance": [
+        "ACT-1"
+      ],
+      "capabilities": [
+        "implement"
+      ],
+      "effortMinutes": 20,
+      "gate": null,
+      "verification": "Run the synthetic fixture.",
+      "handoff": "Attach the synthetic result."
+    },
+    {
+      "id": "core_a",
+      "priority": 1,
+      "title": "Implement core_a",
+      "dependsOn": [],
+      "resources": [
+        "schema"
+      ],
+      "ownedPaths": [
+        "db/"
+      ],
+      "requirements": [
+        "REQ-1"
+      ],
+      "acceptance": [
+        "ACT-1"
+      ],
+      "capabilities": [
+        "implement"
+      ],
+      "effortMinutes": 20,
+      "gate": null,
+      "verification": "Run the synthetic fixture.",
+      "handoff": "Attach the synthetic result."
+    },
+    {
+      "id": "core_b",
+      "priority": 1,
+      "title": "Implement core_b",
+      "dependsOn": [],
+      "resources": [
+        "schema"
+      ],
+      "ownedPaths": [
+        "db/"
+      ],
+      "requirements": [
+        "REQ-1"
+      ],
+      "acceptance": [
+        "ACT-1"
+      ],
+      "capabilities": [
+        "implement"
+      ],
+      "effortMinutes": 20,
+      "gate": "owner_review",
+      "verification": "Run the synthetic fixture.",
+      "handoff": "Attach the synthetic result."
+    },
+    {
+      "id": "app",
+      "priority": 0,
+      "title": "Implement app",
+      "dependsOn": [
+        "core_b",
+        "docs",
+        "core_a"
+      ],
+      "resources": [],
+      "ownedPaths": [
+        "apps/"
+      ],
+      "requirements": [
+        "REQ-1"
+      ],
+      "acceptance": [
+        "ACT-1"
+      ],
+      "capabilities": [
+        "implement"
+      ],
+      "effortMinutes": 20,
+      "gate": null,
+      "verification": "Run the synthetic fixture.",
+      "handoff": "Attach the synthetic result."
+    }
+  ]
+}

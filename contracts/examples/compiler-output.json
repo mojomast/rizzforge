@@ -1,0 +1,30 @@
+{
+  "compilerVersion": "1",
+  "planDigest": "bce4e87836153d7e310a6c5d5b600c46ff73fa87affd379ea6b9a00d2f586df9",
+  "waves": [
+    {
+      "index": 1,
+      "packages": [
+        "core_a",
+        "docs"
+      ],
+      "gates": []
+    },
+    {
+      "index": 2,
+      "packages": [
+        "core_b"
+      ],
+      "gates": [
+        "owner_review"
+      ]
+    },
+    {
+      "index": 3,
+      "packages": [
+        "app"
+      ],
+      "gates": []
+    }
+  ]
+}
