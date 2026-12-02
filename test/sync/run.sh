@@ -19,3 +19,4 @@ SQL
 export SYNC_TEST_DATABASE_URL="postgresql://app:$POSTGRES_PASSWORD@$(docker port "$cid" 5432/tcp)/forge"
 unset POSTGRES_PASSWORD
 node --test test/sync/*.test.mjs
+node test/worker/intent.mjs
