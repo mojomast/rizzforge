@@ -1,0 +1,60 @@
+import http from 'node:http';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {document} from '../../packages/contracts/index.mjs';
+import {body,resolve,staticPage,json} from './http.mjs';
+import {transaction,initStore,runDomain,fail} from './store.mjs';
+import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
+import {studio} from './studio.mjs';
+import {board} from './board/index.mjs';
+import {stream} from './events.mjs';
+
+const port=Number(process.env.PORT||7410);
+const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
+if(!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))throw Error('Development profile requires an explicit loopback origin');
+const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:12,connectionTimeoutMillis:4000});
+pool.on('error',()=>console.error('database connection lost'));
+await initIdentity(pool);await initStore(pool);
+async function dispatch(c){
+  const r=await handleIdentity(c);if(r)return r;
+  if(!c.op)fail(404,'not_found');
+  c.actor=await authenticate(c);
+  if(c.params.projectId&&c.params.projectId!==c.actor.projectId)fail(404,'not_found');
+  if(!c.actor.scopes.includes(c.route.scope))fail(403,'scope_required');
+  const status=c.route.status||200;
+  if(c.op==='getOpenApi')return {status,body:document};
+  if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
+  const value=await runDomain(c,async ctx=>{
+    const result=await studio(ctx)??await board(ctx);
+    if(result===undefined)fail(501,'capability_unavailable');return result;
+  });return {status,body:value};
+}
+const server=http.createServer(async(req,res)=>{
+  const requestId=randomUUID();
+  try{
+    res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    if(req.headers.host!==new URL(origin).host)fail(403,'host_mismatch');
+    if(req.headers.origin&&req.headers.origin!==origin)fail(403,'origin_mismatch');
+    if(!req.url.startsWith('/')||req.url.startsWith('//'))fail(400,'invalid_url');
+    const url=new URL(req.url,origin),path=url.pathname;
+    if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
+    if(await staticPage(req,res,path))return;
+    const matched=resolve(req,url),payload=await body(req);
+    if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
+    const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
+    if(ctx.op==='streamEvents')return await stream(ctx,res);
+    const reply=await transaction(pool,async client=>{
+      const r=await dispatch({...ctx,client});
+      if(matched.route.output&&!matched.route.output(r.body))throw Error('Response violates contract');return r;
+    });json(res,reply.status,reply.body,reply.headers);
+  }catch(e){
+    const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;
+    const code=status!==500&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(e.code)?e.code:'service_error';
+    if(status===500)console.error(`request ${requestId}: internal error`);
+    if(!res.headersSent)json(res,status,{type:'about:blank',title:http.STATUS_CODES[status]||'Error',status,code,requestId},{'Content-Type':'application/problem+json'});else res.end();
+  }
+});
+server.requestTimeout=15000;server.headersTimeout=10000;
+server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup`));
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{server.closeAllConnections();server.close(()=>pool.end());});
