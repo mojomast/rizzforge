@@ -12,6 +12,7 @@ const PRIMARY_VIEWS = [
   { id: 'specification', label: 'Specification', glyph: 'file' },
   { id: 'plan', label: 'Plan & board', glyph: 'layers' },
   { id: 'people', label: 'People & devices', glyph: 'users' },
+  { id: 'settings', label: 'Workspace settings', glyph: 'shield' },
 ];
 
 const MISSION_TABS = [
@@ -157,6 +158,7 @@ let offline = typeof navigator !== 'undefined' && navigator.onLine === false;
 let graphObserver = null;
 let snapshotCache = new Map();
 let navEpoch = 0;
+let pi = newPiState();
 
 // Resilient authenticated event sync (snapshot + cursor + Rizzforge-Event-History)
 const EVENT_BACKOFF_MS = [500, 1000, 2000, 4000, 8000, 10000];
@@ -286,7 +288,7 @@ function errorTag(code, requestId) {
   return parts.length ? ` (${parts.join(' · ')})` : '';
 }
 
-async function request(path, body, { idempotencyKey } = {}) {
+async function request(path, body, { idempotencyKey, sanitized = false } = {}) {
   const epoch = eventSync.epoch;
   const headers = { Accept: 'application/json' };
   const opts = { headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error' };
@@ -296,10 +298,13 @@ async function request(path, body, { idempotencyKey } = {}) {
     headers['Idempotency-Key'] = idempotencyKey || crypto.randomUUID();
     if (session?.csrf) headers['x-csrf-token'] = session.csrf;
     opts.body = JSON.stringify(body);
+    if (sanitized) body = undefined;
   }
   let res;
   try {
-    res = await fetch(path, opts);
+    const pending = fetch(path, opts);
+    if (sanitized) delete opts.body;
+    res = await pending;
   } catch {
     const err = new Error('Network connection failed. Your draft is preserved; retry when online.');
     err.status = 0;
@@ -309,9 +314,9 @@ async function request(path, body, { idempotencyKey } = {}) {
   const data = await res.json().catch(() => null);
   if (epoch !== eventSync.epoch) throw new Error('Workspace changed during the request.');
   if (!res.ok) {
-    const code = typeof data?.code === 'string' ? data.code : '';
-    const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
-    const err = new Error(friendlyError(res.status, code, data));
+    const code = typeof data?.code === 'string' && (!sanitized || PI_ERROR_MESSAGES.has(data.code)) ? data.code : '';
+    const requestId = typeof data?.requestId === 'string' && (!sanitized || /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(data.requestId)) ? data.requestId : null;
+    const err = new Error(sanitized ? piHttpError(res.status, code) : friendlyError(res.status, code, data));
     err.status = res.status;
     err.code = code;
     err.requestId = requestId;
@@ -338,6 +343,7 @@ async function readProjections({ includePeople = false, refreshOpenReport = true
     throw new Error('Workspace identity changed. Reopen the workspace.');
   }
   model = nextModel;
+  if (!canManagePi()) clearPiSecret();
   needsRefresh = false;
   remoteUpdateNotice = false;
   if (!arr(model.artifacts).some(a => a.id === selectedId)) {
@@ -536,7 +542,12 @@ function reconcileDrafts() {
 
 // ---------- RESILIENT EVENT SNAPSHOT, CURSOR & STREAM ENGINE ----------
 
-function stopEventSync() {
+function stopEventSync({ resetPi = true } = {}) {
+  if (resetPi) {
+    clearPiSecret();
+    clearTimeout(pi.timer);
+    pi = newPiState();
+  }
   eventSync.epoch++;
   pendingIntents.clear();
   pendingEvent = null;
@@ -661,11 +672,19 @@ function restoreDraftFocus(saved) {
   }
 }
 
-function renderPreservingDraftFocus() {
+function renderPreservingDraftFocus({ forcePiStudio = false } = {}) {
   if (document.querySelector('dialog[open]')) {
     eventSync.pendingLiveRender = true;
     renderTopBanner();
     updateConnectionChip();
+    return;
+  }
+  // Background projections must not tear down the settings editor or an in-use Pi form.
+  if (canManagePi() && ((currentRoute().view === 'settings' && document.querySelector('#pi-settings')) ||
+      (!forcePiStudio && (document.activeElement?.closest('#pi-studio') || document.querySelector('#pi-studio form[data-edited]'))))) {
+    renderTopBanner();
+    updateConnectionChip();
+    updatePiStudio();
     return;
   }
   eventSync.pendingLiveRender = false;
@@ -1034,7 +1053,7 @@ async function openEventStream(epoch) {
 }
 
 async function startEventSync() {
-  stopEventSync();
+  stopEventSync({ resetPi: false });
   if (!projectId) return;
   const epoch = eventSync.epoch;
   eventSync.status = 'connecting';
@@ -1137,7 +1156,7 @@ function mutate(path, body, successMsg, opts = {}) {
     announce('', 'Refresh and review the latest project revision before making another change.');
     return Promise.resolve(false);
   }
-  return act(() => request(path, body), successMsg, opts);
+  return act(() => request(path, body, { sanitized: opts.sanitized }), successMsg, opts);
 }
 
 // Routing
@@ -1145,7 +1164,9 @@ function currentRoute() {
   const raw = (location.hash || '').replace(/^#/, '');
   const [seg1, seg2] = raw.split('/');
   if (PRIMARY_VIEWS.some(v => v.id === seg1)) {
-    return { view: seg1, sub: seg2 ? decodeURIComponent(seg2) : '' };
+    let sub = '';
+    try { sub = seg2 ? decodeURIComponent(seg2) : ''; } catch { /* invalid deep link */ }
+    return { view: seg1, sub };
   }
   // Empty project starts in Studio; active project with decisions/cards/windows defaults to Mission Control
   const hasOperationalWork = arr(model?.decisions).length > 0 || arr(model?.cards).length > 0 || arr(missionData?.cards).length > 0;
@@ -1459,7 +1480,8 @@ async function refreshWorkspace() {
     if (mergeIntents.size) {
       await Promise.all([...mergeIntents.keys()].map(id => fetchAuthoritativeMergeIntent(id, eventSync.cursor)));
     }
-    renderPreservingDraftFocus();
+    renderPreservingDraftFocus({ forcePiStudio: true });
+    if (currentRoute().view === 'settings' && canManagePi()) await loadPiSettings({ explicit: true });
     if (eventSync.status === 'reconnecting' || eventSync.status === 'unavailable') {
       reconnectEventSyncNow({ forceResync: false });
     }
@@ -1470,6 +1492,7 @@ async function refreshWorkspace() {
 }
 
 function render() {
+  clearPiSecret();
   graphObserver?.disconnect();
   graphObserver = null;
   if (!model) return;
@@ -1508,18 +1531,21 @@ function render() {
   const nav = el('nav', 'rail-nav');
   nav.setAttribute('aria-label', 'Workspace');
   for (const item of PRIMARY_VIEWS) {
+    if (item.id === 'settings' && !canManagePi()) continue;
     const link = el('a', 'nav-link',
       el('span', 'nav-link-main', icon(item.glyph), item.label),
       item.id === 'mission' && counts.total > 0 && el('span', 'nav-count', String(counts.total)));
-    link.href = `#${item.id}`;
+    link.href = item.id === 'settings' ? '#settings/pi' : `#${item.id}`;
     if (route.view === item.id) link.setAttribute('aria-current', 'page');
     nav.append(link);
   }
 
+  const piCapability = el('span', 'cap-state fixture', model.pi ? piModeLabel() : caps.pi);
+  piCapability.id = 'pi-capability';
   const capStrip = el('div', 'capability-strip',
     el('span', 'label-caps', 'Capabilities'),
     el('div', 'cap-row', el('span', '', 'Local board'), el('span', 'cap-state live', caps.workspace)),
-    el('div', 'cap-row', el('span', '', 'Pi planner'), el('span', 'cap-state fixture', caps.pi)),
+    el('div', 'cap-row', el('span', '', 'Pi planner'), piCapability),
     el('div', 'cap-row', el('span', '', 'GitHub merge'), el('span', 'cap-state unavailable', caps.githubMergeBroker)),
     el('div', 'cap-row', el('span', '', 'Tailcat'), el('span', 'cap-state unavailable', caps.tailcat)));
 
@@ -1554,6 +1580,7 @@ function render() {
     specification: () => renderSpecification(),
     plan: () => renderPlanAndBoard(),
     people: () => renderPeopleAndDevices(),
+    settings: () => renderPiSettings(),
   }[route.view]();
 
   const mainNode = el('main', 'workspace-main', banners, ...content);
@@ -1562,6 +1589,7 @@ function render() {
 
   app.replaceChildren(el('div', 'shell', rail, el('div', 'workspace-col', topbar, feedback, mainNode)));
   renderTopBanner();
+  schedulePiJobs();
   document.title = `rizzforge — ${viewMeta.label}`;
 }
 
@@ -2815,6 +2843,284 @@ function renderMissionMergesView() {
 }
 
 // ============================================================================
+// WORKSPACE SETTINGS: PI TEST PLANNER
+// ============================================================================
+
+const PI_ERROR_MESSAGES = new Map([
+  ['stale_revision', 'The revision changed. Reload and review the latest state.'],
+  ['pi_config_changed', 'The planner configuration changed. Reload and review the latest state.'],
+  ['pi_live_not_approved', 'The planner is disabled or its active profile is not usable. Review Pi settings.'],
+  ['pi_model_unavailable', 'The exact provider and model are not available in the test catalog.'],
+  ['invalid_selection', 'Select one requirement, 1–8 acceptance criteria, and at most 16 total sources at their current revisions.'],
+  ['pi_budget_exceeded', 'The test planner budget is exhausted. No real spend occurred.'],
+  ['rate_limited', 'Too many requests. Review current state before trying again.'],
+  ['pi_credential_unavailable', 'The test credential is unavailable. Review Pi settings.'],
+  ['pi_worker_unavailable', 'The isolated test worker is unavailable.'],
+]);
+
+function piHttpError(status, code) {
+  if (status === 401) return 'Your session expired. Pair again to open the workspace.';
+  if (status === 403) return 'This action requires the current human workspace owner.';
+  if (status === 404) return 'The requested Pi record or project is unavailable.';
+  return PI_ERROR_MESSAGES.get(code) || `The Pi request failed (HTTP ${status}).`;
+}
+
+function piMessage(err) {
+  return err.status ? `${piHttpError(err.status, err.code)}${errorTag(err.code, err.requestId)}`
+    : 'No confirmed response from the Pi service.';
+}
+
+function newPiState() {
+  return { settings: null, profileId: '', settingsRead: false, settingsWrite: false, settingsBlocked: false,
+    settingsMessage: '', jobs: null, jobsRead: false, jobsWrite: false, jobsBlocked: false,
+    uncertainQueue: null, uncertainCancels: new Set(), jobsGeneration: 0, jobsMessage: '', timer: null };
+}
+
+function canManagePi() {
+  const auth = getAuthority();
+  return auth.role === 'owner' && auth.actorType === 'human';
+}
+
+function clearPiSecret() {
+  const secret = document.querySelector('#pi-replacement');
+  if (secret) secret.value = '';
+}
+
+function piModeLabel(mode = model?.pi?.mode) {
+  return { demo: 'Deterministic demo', test: 'Configured test', disabled: 'Disabled' }[mode] || 'Unavailable';
+}
+
+const piPath = suffix => localPath(`pi/${suffix}`);
+const piOptions = { sanitized: true };
+const piRevision = n => Number.isSafeInteger(n) && n > 0;
+const ambiguousPiWrite = err => !err.status || (err.status >= 500 &&
+  !['pi_worker_unavailable', 'pi_credential_unavailable'].includes(err.code));
+
+function acceptPiSettings(data) {
+  if (!piRevision(data?.revision) || !['demo', 'test', 'disabled'].includes(data.mode) ||
+      !Array.isArray(data.catalog) || !Array.isArray(data.profiles)) throw new Error('No settings received');
+  // Retain only the documented safe Settings projection, never request material.
+  pi.settings = {
+    revision: data.revision, mode: data.mode, activeProfileId: data.activeProfileId,
+    catalog: data.catalog.map(({ providerId, label, modelIds, endpoint, checkSupported }) =>
+      ({ providerId, label, modelIds, endpoint, checkSupported })),
+    profiles: data.profiles.map(({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState }) =>
+      ({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState })),
+  };
+  const active = pi.settings.profiles.find(p => p.id === pi.settings.activeProfileId);
+  model.pi = { mode: data.mode, revision: data.revision,
+    providerId: active?.providerId ?? null, modelId: active?.modelId ?? null };
+  const railStatus = document.querySelector('#pi-capability');
+  if (railStatus) railStatus.textContent = piModeLabel();
+}
+
+async function loadPiSettings({ explicit = false } = {}) {
+  if (!canManagePi() || pi.settingsRead || pi.settingsWrite || offline) return;
+  const scope = pi;
+  scope.settingsRead = true;
+  clearPiSecret();
+  updatePiSettingsControls();
+  try {
+    const data = await request(piPath('settings'), undefined, piOptions);
+    if (scope !== pi || !canManagePi()) return;
+    acceptPiSettings(data);
+    if (explicit || !scope.settingsBlocked) scope.settingsMessage = 'Pi settings reloaded.';
+    if (explicit) scope.settingsBlocked = false;
+    if (!scope.settings.profiles.some(p => p.id === scope.profileId)) scope.profileId = '';
+  } catch (err) {
+    if (scope !== pi) return;
+    if (err.status === 403 || err.status === 404) { scope.settings = null; clearPiSecret(); }
+    scope.settingsMessage = piMessage(err);
+    scope.settingsBlocked = true;
+  } finally {
+    scope.settingsRead = false;
+    if (scope === pi) paintPiSettings({ focus: explicit ? '#pi-reload-settings' : null });
+  }
+}
+
+async function writePiSettings(suffix, body, message, completed) {
+  if (!canManagePi() || pi.settingsRead || pi.settingsWrite || pi.settingsBlocked || offline) return;
+  const scope = pi;
+  const previousIds = new Set(arr(scope.settings?.profiles).map(p => p.id));
+  const savingProfileId = body.profileId;
+  scope.settingsWrite = true;
+  try {
+    const pending = request(piPath(suffix), body, piOptions);
+    if (body.credential?.action === 'replace') body.credential.value = '';
+    body = null;
+    clearPiSecret();
+    updatePiSettingsControls();
+    const data = await pending;
+    if (scope !== pi || !canManagePi()) return;
+    acceptPiSettings(data);
+    if (suffix === 'profiles') {
+      scope.profileId = savingProfileId ?? scope.settings.profiles.find(p => !previousIds.has(p.id))?.id ?? '';
+    }
+    scope.settingsMessage = message;
+    announce(message);
+  } catch (err) {
+    if (scope !== pi) return;
+    const uncertain = ambiguousPiWrite(err);
+    scope.settingsBlocked = uncertain || [403, 404, 409, 412].includes(err.status);
+    if (err.status === 403 || err.status === 404) scope.settings = null;
+    scope.settingsMessage = `${piMessage(err)}${uncertain ? ' Outcome unknown. Reload Pi settings and review the saved records before making another change.' : ''}`;
+    announce('', scope.settingsMessage);
+  } finally {
+    scope.settingsWrite = false;
+    if (scope === pi) paintPiSettings({ focus: scope.settingsBlocked ? '#pi-reload-settings' : completed });
+  }
+}
+
+function updatePiSettingsControls() {
+  const root = document.querySelector('#pi-settings');
+  if (!root) return;
+  const locked = pi.settingsRead || pi.settingsWrite || offline;
+  const reload = root.querySelector('#pi-reload-settings');
+  if (reload) reload.disabled = locked;
+  for (const group of root.querySelectorAll('fieldset')) group.disabled = locked || pi.settingsBlocked;
+}
+
+function renderPiSettings() {
+  const header = el('div', 'view-header', el('div', 'view-header-title',
+    el('h1', '', 'Workspace settings'), el('p', '', 'Manage the workspace planner.')));
+  const root = el('section', 'sheet');
+  root.id = 'pi-settings';
+  drawPiSettings(root);
+  if (canManagePi()) queueMicrotask(() => { if (root.isConnected) loadPiSettings(); });
+  return [header, root];
+}
+
+function paintPiSettings({ focus } = {}) {
+  if (currentRoute().view !== 'settings') return;
+  const root = document.querySelector('#pi-settings');
+  if (!root) return;
+  clearPiSecret();
+  drawPiSettings(root);
+  if (focus) root.querySelector(focus)?.focus({ preventScroll: true });
+}
+
+function drawPiSettings(root) {
+  const reload = btn('Reload Pi settings', () => loadPiSettings({ explicit: true }), 'btn-sm', 'refresh');
+  reload.id = 'pi-reload-settings';
+  reload.disabled = offline || pi.settingsRead || pi.settingsWrite;
+  root.replaceChildren(el('div', 'sheet-head', el('h2', '', 'Pi planner'), canManagePi() && reload));
+  if (!canManagePi()) { root.append(el('div', 'sheet-body', muted('Only the current human workspace owner can manage Pi settings.'))); return; }
+  const settings = pi.settings;
+  const body = el('div', 'sheet-body stack',
+    el('div', 'state-banner info', el('div', 'stack-xs',
+      el('strong', '', 'Local, deterministic test transport'),
+      el('span', '', 'No live providers, provider requests, or real spend. Saving and checking a profile do not activate it. Selection changes affect later jobs only.'))),
+    pi.settingsMessage && muted(pi.settingsMessage));
+  root.append(body);
+  if (!settings) { if (!pi.settingsMessage) body.append(muted('Loading Pi settings…')); return; }
+
+  const active = settings.profiles.find(p => p.id === settings.activeProfileId);
+  const locked = pi.settingsRead || pi.settingsWrite || pi.settingsBlocked || offline;
+  const mode = el('fieldset', 'stack-sm', el('legend', '', 'Planner mode'),
+    summaryList([['Current mode', piModeLabel(settings.mode)], ['Configuration revision', String(settings.revision)],
+      active && ['Active profile', mono(`${active.providerId} / ${active.modelId} · ${active.id}`)]]),
+    el('div', 'row', ...[['demo', 'Use demo planner'], ['disabled', 'Disable planner']].map(([value, label]) => {
+      const control = btn(label, () => writePiSettings('selection', { expectedRevision: settings.revision, mode: value },
+        `${piModeLabel(value)} selected.`, '#pi-profile'), 'btn-sm');
+      control.disabled = settings.mode === value;
+      return control;
+    })));
+  mode.disabled = locked;
+  body.append(mode);
+
+  const picker = el('select');
+  picker.id = 'pi-profile';
+  picker.append(new Option('New profile', ''), ...settings.profiles.map(p =>
+    new Option(`${p.providerId} / ${p.modelId} · ${p.id}`, p.id)));
+  picker.value = pi.profileId;
+  picker.addEventListener('change', () => {
+    pi.profileId = picker.value;
+    pi.settingsMessage = '';
+    paintPiSettings({ focus: '#pi-profile' });
+  });
+  const profile = settings.profiles.find(p => p.id === pi.profileId);
+  const provider = el('select');
+  provider.required = true;
+  provider.append(new Option('Select a provider', ''), ...settings.catalog.map(c => new Option(c.label, c.providerId)));
+  provider.value = profile?.providerId ?? '';
+  const modelPicker = el('select');
+  modelPicker.required = true;
+  const endpoint = el('p', 'muted');
+  function refreshModels(value) {
+    const catalogProvider = settings.catalog.find(c => c.providerId === provider.value);
+    modelPicker.replaceChildren(new Option('Select an exact model', ''), ...arr(catalogProvider?.modelIds).map(id => new Option(id, id)));
+    modelPicker.value = arr(catalogProvider?.modelIds).includes(value) ? value : '';
+    modelPicker.disabled = !catalogProvider;
+    endpoint.textContent = catalogProvider ? `Endpoint: ${catalogProvider.endpoint}` : '';
+  }
+  refreshModels(profile?.modelId);
+  provider.addEventListener('change', () => refreshModels());
+
+  const action = el('select');
+  action.setAttribute('aria-label', 'Credential action');
+  action.append(new Option('Leave unchanged', 'unchanged'), new Option('Replace credential', 'replace'));
+  if (profile) action.append(new Option('Unlink credential', 'unlink'));
+  const secret = el('input');
+  secret.id = 'pi-replacement';
+  secret.type = 'password';
+  secret.autocomplete = 'new-password';
+  secret.spellcheck = false;
+  const secretSlot = el('div');
+  action.addEventListener('change', () => {
+    clearPiSecret();
+    secretSlot.replaceChildren();
+    if (action.value === 'replace') {
+      secret.required = true;
+      secretSlot.append(field('Replacement credential', secret));
+    }
+  });
+
+  const save = el('button', 'btn btn-primary btn-sm', 'Save profile');
+  save.type = 'submit';
+  const savedCatalogProvider = settings.catalog.find(c => c.providerId === profile?.providerId && arr(c.modelIds).includes(profile.modelId));
+  const checked = profile?.checkState === 'test_ok' && profile.credentialState !== 'missing';
+  const check = btn('Check profile', () => writePiSettings(`profiles/${pathId(profile.id)}/check`,
+    { expectedRevision: settings.revision, profileRevision: profile.revision }, 'Profile check completed locally.', '#pi-activate'), 'btn-sm');
+  check.id = 'pi-check';
+  check.disabled = !savedCatalogProvider?.checkSupported;
+  const activate = btn('Activate profile', () => writePiSettings('selection', { expectedRevision: settings.revision,
+    mode: 'test', profileId: profile.id, profileRevision: profile.revision }, 'Checked test profile activated.', '#pi-profile'), 'btn-sm');
+  activate.id = 'pi-activate';
+  activate.disabled = !savedCatalogProvider || !checked || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
+  function reflectEdits() {
+    const dirty = provider.value !== profile?.providerId || modelPicker.value !== profile?.modelId || action.value !== 'unchanged';
+    check.disabled = dirty || !savedCatalogProvider?.checkSupported;
+    activate.disabled = dirty || !savedCatalogProvider || !checked || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
+  }
+  for (const control of [provider, modelPicker, action]) control.addEventListener('change', reflectEdits);
+
+  const fields = el('fieldset', 'stack-sm', el('legend', '', 'Profiles'), field('Saved profile', picker),
+    profile && summaryList([['Profile revision', String(profile.revision)],
+      ['Credential', `${{ stored: 'Stored', missing: 'Missing', none: 'None (keyless test)' }[profile.credentialState]} · version ${profile.credentialVersion}`],
+      ['Local check', { unchecked: 'Not checked', test_ok: 'Test check passed', missing: 'Credential missing' }[profile.checkState]]]),
+    profile && !savedCatalogProvider && muted('The saved identity is not in the current catalog. Choose an exact catalog model and save before checking.'),
+    el('div', 'form-grid-2', field('Provider', provider), field('Model', modelPicker)), endpoint,
+    field('Credential action', action, 'The credential value is never displayed or reused by this form.'), secretSlot,
+    el('div', 'row', save, profile && check, profile && activate),
+    profile && muted('Check and activate apply only to the saved identity. Save any edits first.'));
+  fields.disabled = locked;
+  const form = el('form', '', fields);
+  form.autocomplete = 'off';
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (fields.disabled || !form.reportValidity() || !settings.catalog.some(c => c.providerId === provider.value && arr(c.modelIds).includes(modelPicker.value))) {
+      clearPiSecret();
+      return;
+    }
+    const credential = action.value === 'replace' ? { action: 'replace', value: secret.value } : { action: action.value };
+    clearPiSecret();
+    writePiSettings('profiles', { expectedRevision: settings.revision, ...(profile && { profileId: profile.id }),
+      providerId: provider.value, modelId: modelPicker.value, credential }, 'Profile saved. Check it before activating.', '#pi-check');
+  });
+  body.append(form);
+}
+
+// ============================================================================
 // VIEW 2: STUDIO (Create from scratch + Sample + Canvas + Relationships + Pi)
 // ============================================================================
 
@@ -2834,11 +3140,297 @@ function artifactLink(id) {
   return a;
 }
 
+function schedulePiJobs(delay = pi.jobs === null ? 0 : 2500) {
+  clearTimeout(pi.timer);
+  if (!model?.pi || !canManagePi() || currentRoute().view !== 'studio' || offline || document.hidden) return;
+  pi.timer = setTimeout(async () => {
+    const scope = pi;
+    await loadPiJobs();
+    if (scope === pi) schedulePiJobs(2500);
+  }, delay);
+}
+
+async function loadPiJobs({ explicit = false } = {}) {
+  if (!model?.pi || !canManagePi() || pi.jobsWrite || offline) return;
+  if (pi.jobsRead) {
+    if (explicit) pi.jobsExplicitRead = true;
+    return;
+  }
+  const scope = pi;
+  const generation = scope.jobsGeneration;
+  scope.jobsRead = true;
+  updatePiStudio();
+  try {
+    const data = await request(piPath('invocations'), undefined, piOptions);
+    if (scope !== pi || generation !== scope.jobsGeneration || !canManagePi()) return;
+    if (!Array.isArray(data?.items)) throw new Error('No invocation list received');
+    scope.jobs = data.items;
+    explicit ||= scope.jobsExplicitRead;
+    if (explicit) scope.jobsBlocked = false;
+    const uncertain = scope.uncertainQueue;
+    if (uncertain && scope.jobs.some(job => !uncertain.prior.has(job.id) && job.configRevision === uncertain.configRevision &&
+        piSelectionKey(job.selected) === uncertain.sources)) {
+      scope.uncertainQueue = null;
+      scope.jobsMessage = 'A matching invocation was found. Review its status before submitting another.';
+    } else if (explicit && !uncertain) {
+      scope.jobsMessage = 'Job status reloaded.';
+    } else if (scope.jobsMessage.startsWith('Could not read')) {
+      scope.jobsMessage = '';
+    }
+
+    const projected = model;
+    if (scope.jobs.some(job => job.proposalId && !arr(projected.proposals).some(proposal => proposal.id === job.proposalId))) {
+      const view = await request(localPath('view'), undefined, piOptions);
+      if (scope === pi && generation === scope.jobsGeneration && model === projected && view?.project?.id === projectId &&
+          view.authority?.actorId === projected.authority?.actorId && Array.isArray(view.proposals)) {
+        model.proposals = view.proposals;
+      }
+    }
+  } catch (err) {
+    if (scope !== pi || generation !== scope.jobsGeneration) return;
+    if ([403, 404].includes(err.status)) { scope.jobs = null; scope.jobsBlocked = true; }
+    if (!scope.uncertainQueue && (explicit || !scope.jobsBlocked || !scope.jobsMessage)) scope.jobsMessage = `Could not read current job status. ${piMessage(err)}`;
+  } finally {
+    scope.jobsExplicitRead = false;
+    scope.jobsRead = false;
+    if (scope === pi) updatePiStudio();
+  }
+}
+
+const piSelectionKey = refs => JSON.stringify(arr(refs).map(ref => [ref.id, ref.revision]).sort(([a], [b]) => a.localeCompare(b)));
+const piPendingJob = job => ['queued', 'running'].includes(job.state);
+
+async function writePiJob(body, job = null) {
+  if (!canManagePi() || pi.jobsWrite || pi.jobsBlocked || offline || (job && pi.uncertainCancels.has(job.id)) ||
+      (!job && (!pi.jobs || pi.uncertainQueue || needsRefresh))) return false;
+  const scope = pi;
+  const prior = new Set(arr(scope.jobs).map(item => item.id));
+  const configRevision = body.expectedRevision;
+  const sources = job ? null : piSelectionKey(body.selected);
+  scope.jobsGeneration++;
+  scope.jobsWrite = true;
+  scope.jobsMessage = job ? 'Canceling invocation…' : 'Queueing invocation…';
+  updatePiStudio();
+  try {
+    const pending = request(piPath(job ? `invocations/${pathId(job.id)}/cancel` : 'invocations'), body, piOptions);
+    body = null;
+    const result = await pending;
+    if (scope !== pi || !canManagePi()) return false;
+    if (typeof result?.id !== 'string' || !piRevision(result.revision) || (job && job.id !== result.id)) throw new Error('No invocation receipt');
+    if (!scope.jobs?.some(item => item.id === result.id && item.revision > result.revision)) {
+      scope.jobs = scope.jobs?.some(item => item.id === result.id)
+        ? scope.jobs.map(item => item.id === result.id ? result : item)
+        : [result, ...arr(scope.jobs)].slice(0, 20);
+    }
+    scope.jobsMessage = job ? 'Cancellation recorded. Review the resulting status.' : 'Invocation queued for the test worker.';
+    announce(scope.jobsMessage);
+    return true;
+  } catch (err) {
+    if (scope !== pi) return false;
+    const uncertain = ambiguousPiWrite(err);
+    if (uncertain && !job) scope.uncertainQueue = { prior, configRevision, sources };
+    if (uncertain && job) scope.uncertainCancels.add(job.id);
+    scope.jobsBlocked = uncertain || [403, 404, 409, 412].includes(err.status);
+    if (err.status === 409 || err.status === 412) {
+      needsRefresh = true;
+      renderTopBanner();
+    }
+    scope.jobsMessage = `${piMessage(err)}${uncertain ? (job ? ' Cancellation outcome unknown. Reload job status before making another change.' :
+      ' Queue outcome unknown. Reload job status to look for the invocation. Queueing stays locked here until a matching record appears; do not submit the same request again.') : ''}`;
+    announce('', scope.jobsMessage);
+    return false;
+  } finally {
+    scope.jobsWrite = false;
+    if (scope === pi) { updatePiStudio(); schedulePiJobs(); }
+  }
+}
+
+function renderPiStudio(artifacts) {
+  const root = el('section', 'sheet');
+  root.id = 'pi-studio';
+  const body = el('div', 'sheet-body stack');
+  root.append(el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Pi invocation status'),
+    muted('Configured invocations run locally with selected revisions only. No data is sent to a live provider.'))), body);
+  if (model.pi.mode === 'test') {
+    const summary = model.pi;
+    body.append(muted(`Active test model: ${summary.providerId ?? 'unavailable'} / ${summary.modelId ?? 'unavailable'} · configuration rev ${summary.revision}.`));
+    if (summary.providerId && summary.modelId) body.append(renderPiInvocationForm(artifacts, summary));
+    else body.append(muted('No usable model is shown. Review the active profile in Workspace settings.'));
+  } else if (model.pi.mode === 'disabled') {
+    body.append(muted('New Pi requests are disabled. Existing jobs remain available for review.'));
+  } else {
+    body.append(muted('Use Request Pi fixture on a source note for the deterministic demo.'));
+  }
+  const reload = btn('Reload job status', () => loadPiJobs({ explicit: true }), 'btn-sm', 'refresh');
+  reload.id = 'pi-reload-jobs';
+  const message = el('p', 'muted');
+  message.id = 'pi-jobs-message';
+  const list = el('div', 'stack-sm');
+  list.id = 'pi-job-list';
+  body.append(el('div', 'row', reload, navAnchor('#settings/pi', 'Pi planner settings')), message, list);
+  queueMicrotask(() => { if (root.isConnected) updatePiStudio(); });
+  return root;
+}
+
+function renderPiInvocationForm(artifacts, summary) {
+  const requirements = artifacts.filter(a => a.type === 'requirement');
+  const acceptance = artifacts.filter(a => a.type === 'acceptance');
+  if (!requirements.length || !acceptance.length) return muted('Create at least one requirement and one acceptance criterion before queueing a test invocation.');
+
+  const requirement = el('select');
+  requirement.required = true;
+  requirement.append(new Option('Choose a requirement', ''), ...requirements.map(a => new Option(`${a.title} · rev ${a.revision}`, a.id)));
+  const sources = [];
+  function group(name, choices) {
+    const box = el('fieldset', 'stack-xs', el('legend', '', name));
+    for (const a of choices) {
+      const input = el('input');
+      input.type = 'checkbox';
+      sources.push({ artifact: a, input });
+      box.append(el('label', 'check-label', input, el('span', '', a.title, el('span', 'muted', ` · rev ${a.revision}`))));
+    }
+    if (!choices.length) box.append(muted('No source notes in this draft.'));
+    return box;
+  }
+  const prompt = el('textarea');
+  prompt.setAttribute('aria-label', 'Planner prompt');
+  prompt.required = true;
+  prompt.maxLength = 2048;
+  prompt.rows = 3;
+  const submit = el('button', 'btn btn-primary', 'Queue invocation');
+  submit.id = 'pi-queue-invocation';
+  submit.type = 'submit';
+  const inputMessage = el('p', 'muted');
+  inputMessage.setAttribute('role', 'status');
+  const form = el('form', 'stack-sm', el('h3', '', 'Queue Pi invocation'),
+    field('Requirement', requirement), el('div', 'form-grid-2', group('Acceptance criteria', acceptance),
+      group('Source notes (optional)', artifacts.filter(a => a.type === 'note'))),
+    field('Planner prompt', prompt, 'Up to 2,048 UTF-8 bytes. Include only instructions for the selected artifacts.'),
+    el('div', 'row', submit), inputMessage);
+  form.setAttribute('aria-label', 'Queue Pi invocation');
+  const markEdited = () => { form.dataset.edited = ''; };
+  form.addEventListener('input', markEdited);
+  form.addEventListener('change', markEdited);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.getAttribute('aria-disabled') === 'true') return;
+    const primary = requirements.find(a => a.id === requirement.value);
+    const picked = sources.filter(source => source.input.checked).map(source => source.artifact);
+    const checks = picked.filter(a => a.type === 'acceptance').length;
+    if (!primary || checks < 1 || checks > 8 || picked.length > 15) {
+      inputMessage.textContent = 'Choose one requirement, 1–8 acceptance criteria, and at most 16 total sources.';
+      return;
+    }
+    if (!prompt.value.trim() || new TextEncoder().encode(prompt.value).length > 2048) {
+      inputMessage.textContent = 'Enter a nonblank planner prompt of at most 2,048 UTF-8 bytes.';
+      prompt.focus();
+      return;
+    }
+    if (model.pi?.mode !== 'test' || model.pi.revision !== summary.revision) {
+      inputMessage.textContent = 'The planner configuration changed. Refresh Studio before submitting.';
+      return;
+    }
+    inputMessage.textContent = '';
+    if (await writePiJob({ expectedRevision: summary.revision, selected: [primary, ...picked].map(({ id, revision }) => ({ id, revision })), prompt: prompt.value })) {
+      form.reset();
+      delete form.dataset.edited;
+    }
+  });
+  return form;
+}
+
+function updatePiStudio() {
+  if (currentRoute().view !== 'studio' || !canManagePi()) return;
+  const root = document.querySelector('#pi-studio');
+  if (!root) return;
+  const list = root.querySelector('#pi-job-list');
+  const message = root.querySelector('#pi-jobs-message');
+  const text = pi.jobsMessage || (!pi.jobs ? 'Loading job status…' : (!pi.jobs.length ? 'No configured invocations yet.' : ''));
+  if (message.textContent !== text) message.textContent = text;
+  const reload = root.querySelector('#pi-reload-jobs');
+  reload.setAttribute('aria-disabled', String(pi.jobsWrite || offline));
+  const queue = root.querySelector('#pi-queue-invocation');
+  if (queue) queue.setAttribute('aria-disabled', String(!pi.jobs || pi.jobsWrite || pi.jobsBlocked || !!pi.uncertainQueue || offline || needsRefresh));
+  const previous = new Map([...list.children].map(node => [node.dataset.piJobId, node]));
+  for (const [index, job] of arr(pi.jobs).entries()) {
+    let row = previous.get(job.id);
+    if (!row) {
+      row = el('article', 'package-item stack-xs');
+      row.dataset.piJobId = job.id;
+      const heading = el('h3', '', `Invocation ${job.id}`);
+      const status = el('p');
+      status.setAttribute('role', 'status');
+      row.append(heading, status, el('div', 'pi-job-information'), el('div', 'row pi-job-actions'));
+      list.insertBefore(row, list.children[index] ?? null);
+    }
+    previous.delete(job.id);
+    const status = row.querySelector('[role=status]');
+    const statusText = `${readable(job.state)} · ${readable(job.accounting)} · rev ${job.revision}`;
+    if (status.textContent !== statusText) status.textContent = statusText;
+    const information = row.querySelector('.pi-job-information');
+    if (information.dataset.revision !== String(job.revision)) {
+      information.dataset.revision = job.revision;
+      information.replaceChildren(summaryList([
+        ['Exact test model', mono(`${job.providerId} / ${job.modelId}`)],
+        ['Reserved configuration', `rev ${job.configRevision} · profile ${job.profileId} @ rev ${job.profileRevision} · credential version ${job.credentialVersion}`],
+        ['Selected source revisions', arr(job.selected).map(ref => `${ref.id} @ rev ${ref.revision}`).join(' · ')],
+        job.reason && ['Reason', readable(job.reason)],
+        job.proposalId && ['Proposal ID', mono(job.proposalId)],
+      ]));
+    }
+    const actions = row.querySelector('.pi-job-actions');
+    let cancel = actions.querySelector('button');
+    if (piPendingJob(job) && !cancel) {
+      cancel = btn('Cancel invocation', () => {
+        const current = pi.jobs?.find(item => item.id === job.id);
+        if (!current || !piPendingJob(current)) return;
+        writePiJob({ expectedRevision: current.revision }, current);
+      }, 'btn-sm');
+      actions.append(cancel);
+    }
+    if (cancel) {
+      cancel.setAttribute('aria-disabled', String(!piPendingJob(job) || pi.jobsWrite || pi.jobsBlocked || pi.uncertainCancels.has(job.id) || offline));
+      cancel.title = pi.uncertainCancels.has(job.id) ? 'Cancellation outcome unknown; this request will not be retried here.' : '';
+      if (!piPendingJob(job)) {
+        if (document.activeElement === cancel) cancel.onblur = () => cancel.remove();
+        else cancel.remove();
+      }
+    }
+  }
+  for (const node of previous.values()) {
+    if (node.contains(document.activeElement)) node.onfocusout = () => { if (!pi.jobs?.some(job => job.id === node.dataset.piJobId)) node.remove(); };
+    else node.remove();
+  }
+  const proposals = document.querySelector('#pi-proposals');
+  if (proposals && !proposals.contains(document.activeElement)) drawPiProposals(proposals);
+}
+
+function renderPiProposalQueue() {
+  const host = el('div', 'sheet-body stack');
+  host.id = 'pi-proposals';
+  drawPiProposals(host);
+  host.addEventListener('focusout', () => queueMicrotask(() => { if (!host.contains(document.activeElement)) drawPiProposals(host); }));
+  return el('section', 'sheet', el('div', 'sheet-head', el('div', 'stack-xs',
+    el('div', 'row', el('h2', '', 'Pi proposal queue'), badge(model.pi ? piModeLabel() : 'Pi · Deterministic local fixture', 'warn', 'spark')),
+    muted('Inspect cited sources, base revisions, and exact proposed operations before applying. Applying updates the working draft; it does not approve the specification.'))), host);
+}
+
+function drawPiProposals(host) {
+  const proposals = arr(model?.proposals);
+  const signature = JSON.stringify([model?.revision, model?.pi, proposals.map(({ id, revision, state }) => [id, revision, state])]);
+  if (host.dataset.signature === signature) return;
+  host.dataset.signature = signature;
+  host.replaceChildren(...(proposals.length ? proposals.map(renderProposalCard) : [el('div', 'empty-state',
+    el('h3', '', 'No proposals in queue'), muted(model?.pi?.mode === 'test'
+      ? 'A completed configured invocation appears here for human review.'
+      : model?.pi?.mode === 'disabled' ? 'New planner requests are disabled.'
+        : 'Select any source note in Studio and choose Request Pi fixture to generate a deterministic local requirement proposal.'))]));
+}
+
 function renderStudio(sub) {
   if (sub && arr(model.artifacts).some(a => a.id === sub)) selectedId = sub;
   const artifacts = arr(model.artifacts);
   const edges = arr(model.edges);
-  const proposals = arr(model.proposals);
   const auth = getAuthority();
 
   const headerActions = el('div', 'row');
@@ -2883,7 +3475,7 @@ function renderStudio(sub) {
           auth.role === 'owner'
             ? btn('Load Night garden demo', () => confirmLoadSample(), '', 'spark')
             : muted('Only the workspace owner can load the synthetic demo.'))));
-    return [header, emptyGuide];
+    return [header, emptyGuide, model.pi && canManagePi() && renderPiStudio(artifacts), renderPiProposalQueue()].filter(Boolean);
   }
 
   // Canvas & Keyboard-operable Relationships switchable + accessible
@@ -2917,17 +3509,8 @@ function renderStudio(sub) {
   const inspectorSheet = el('section', 'sheet inspector-pane', ...buildInspector());
   inspectorSheet.id = 'inspector';
 
-  const proposalSheet = el('section', 'sheet',
-    el('div', 'sheet-head',
-      el('div', 'stack-xs',
-        el('div', 'row', el('h2', '', 'Pi proposal queue'), badge('Pi · Deterministic local fixture', 'warn', 'spark')),
-        muted('Inspect cited sources, base revisions, and exact proposed operations before applying. Applying updates the working draft; it does not approve the specification.'))),
-    el('div', 'sheet-body stack',
-      proposals.length
-        ? proposals.map(renderProposalCard)
-        : el('div', 'empty-state', el('h3', '', 'No proposals in queue'), muted('Select any source note in Studio and choose Request Pi fixture to generate a deterministic local requirement proposal.'))));
-
-  return [header, el('div', 'studio-layout', canvasSheet, inspectorSheet), proposalSheet];
+  return [header, el('div', 'studio-layout', canvasSheet, inspectorSheet),
+    model.pi && canManagePi() && renderPiStudio(artifacts), renderPiProposalQueue()].filter(Boolean);
 }
 
 function confirmLoadSample() {
@@ -3141,7 +3724,7 @@ function buildInspector() {
     actionRow.append(btn('Edit artifact', () => openArtifactModal(a), 'btn-sm', 'edit'));
   }
   actionRow.append(navAnchor(`/draft?projectId=${pathId(projectId)}&artifactId=${pathId(a.id)}`, 'Collaborative draft', 'btn btn-sm'));
-  if (a.type === 'note' && auth.canEditNotes) {
+  if (a.type === 'note' && auth.canEditNotes && (!model.pi || model.pi.mode === 'demo')) {
     actionRow.append(btn('Request Pi fixture', () => mutate(localPath('propose'), { artifactId: a.id, expectedRevision: model.revision }, 'Pi fixture proposal added to queue.'), 'btn-sm btn-primary', 'spark'));
   }
 
@@ -3223,6 +3806,7 @@ function renderProposalCard(p) {
     ? model.specification?.revision === ref.revision
     : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
   const change = arr(p.changes)[0] || {};
+  if (change.type === 'set_requirement') return renderConfiguredProposal(p, change, baseMatches);
   const sourceArt = arr(model.artifacts).find(a => a.id === (change.sourceId || sources[0]));
 
   const card = el('article', 'package-item stack-sm',
@@ -3250,6 +3834,7 @@ function renderProposalCard(p) {
       ['Effect if applied', 'Creates a new requirement artifact with a derived_from edge. Does not approve the specification.'],
     ]),
     disclosure('Exact proposal operations JSON', codeBlock(p.changes)));
+  card.dataset.piProposalId = p.id;
 
   if (p.state === 'open') {
     if (!baseMatches) {
@@ -3268,6 +3853,67 @@ function renderProposalCard(p) {
         ],
         confirmLabel: 'Apply proposal',
         run: () => mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions }, 'Proposal applied to Studio draft.'),
+      }), 'btn-primary btn-sm', 'check')));
+    }
+  }
+  return card;
+}
+
+function renderConfiguredProposal(p, change, baseMatches) {
+  const provenance = change.provenance || {};
+  const base = arr(p.baseRevisions);
+  const sourceIds = arr(p.sourceIds);
+  const target = arr(model.artifacts).find(a => a.id === change.id);
+  const baseTarget = base.find(ref => ref.id === change.id);
+  const exactTarget = target?.revision === baseTarget?.revision ? target : null;
+  const configMatches = model.pi?.mode === 'test' && model.pi.revision === provenance.configRevision &&
+    model.pi.providerId === provenance.providerId && model.pi.modelId === provenance.modelId;
+  const card = el('article', 'package-item stack-sm',
+    el('div', 'row', badge(readable(p.state), p.state === 'open' ? 'warn' : 'ok'), badge(`Proposal rev ${p.revision}`, 'neutral'),
+      badge('Configured Pi test', 'info', 'spark')),
+    el('h3', '', `Update requirement: ${target?.title ?? change.id}`),
+    el('div', 'form-grid-2',
+      el('div', 'sheet', el('div', 'sheet-body stack-xs', el('h4', '', 'Reviewed base requirement'),
+        exactTarget ? el('p', 'prose', artifactText(exactTarget)) : muted('The cited requirement revision is not the current draft.'),
+        exactTarget && muted(`Acceptance IDs: ${arr(exactTarget.content?.acceptanceIds).join(', ') || 'None recorded on this artifact'}`))),
+      el('div', 'sheet', el('div', 'sheet-body stack-xs', el('h4', '', 'Proposed requirement'),
+        el('p', 'prose', change.value?.statement), el('span', 'label-caps', 'Proposed acceptance criteria'),
+        el('ul', 'plain-list', arr(change.value?.acceptanceIds).map(id => el('li', '', artifactLink(id), ' ', mono(id))))))),
+    el('div', 'stack-xs', el('h4', '', 'Selected sources and revisions'),
+      el('ul', 'plain-list stack-xs', base.map(ref => {
+        const { id } = ref;
+        const artifact = arr(model.artifacts).find(a => a.id === id);
+        const matches = artifact && artifact.revision === ref.revision;
+        return el('li', 'package-item stack-xs', el('div', 'row', artifactLink(id), mono(`${id} @ rev ${ref.revision}`),
+          sourceIds.includes(id) && badge('Cited source', 'neutral')),
+          matches ? muted(artifactText(artifact)) : muted('The selected revision is no longer in the current canvas.'));
+      }))),
+    summaryList([
+      ['Invocation', mono(provenance.invocationId)],
+      ['Exact test model', mono(`${provenance.providerId} / ${provenance.modelId}`)],
+      ['Configuration', `rev ${provenance.configRevision} · profile ${provenance.profileId} @ rev ${provenance.profileRevision} · credential version ${provenance.credentialVersion}`],
+      ['Base revisions checked', base.map(ref => `${ref.id} @ rev ${ref.revision}`).join(' · ')],
+      ['Effect if applied', 'Updates the existing requirement in the working draft. Does not approve the specification.'],
+    ]),
+    disclosure('Exact proposal operations JSON', codeBlock(p.changes)));
+  card.dataset.piProposalId = p.id;
+  if (p.state === 'open') {
+    if (!baseMatches || !configMatches) {
+      card.append(el('div', 'state-banner danger', !baseMatches
+        ? 'A selected source or base revision changed. Queue a fresh invocation against the current draft.'
+        : 'The planner configuration changed. Queue a fresh invocation against an active checked profile.'));
+    } else if (!getAuthority().canApplyProposal) {
+      card.append(muted('Applying proposals requires proposal:apply authority.'));
+    } else {
+      card.append(el('div', 'row', btn('Apply proposal', () => confirmAction({
+        title: 'Apply this Pi proposal?',
+        description: 'Updates the existing requirement only if the job, configuration, and selected revisions still match. Approval remains a separate human action.',
+        summaryRows: [['Proposal ID', mono(p.id)], ['Requirement', target?.title ?? change.id],
+          ['Statement', change.value?.statement], ['Acceptance criteria', arr(change.value?.acceptanceIds).join(', ')],
+          ['Selected sources', sourceIds.join(', ')]],
+        confirmLabel: 'Apply proposal',
+        run: () => mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions },
+          'Proposal applied to Studio draft.', { preserveOnError: true, sanitized: true }),
       }), 'btn-primary btn-sm', 'check')));
     }
   }
@@ -3434,6 +4080,19 @@ async function loadSnapshotIntoCache(digest) {
   return snapshotCache.get(digest);
 }
 
+function downloadSnapshot(digest) {
+  return act(async () => {
+    const snapshot = await loadSnapshotIntoCache(digest);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2) + '\n'], { type: 'application/json' }));
+    const link = navAnchor(url, 'Download snapshot JSON');
+    link.download = `rizzforge-snapshot-${digest}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, 'Approved snapshot JSON downloaded.', { refresh: false });
+}
+
 function openSnapshotDialog(snapshotDigest) {
   return act(async () => {
     const snap = await loadSnapshotIntoCache(snapshotDigest);
@@ -3541,12 +4200,16 @@ function renderSpecification() {
     el('div', 'sheet-head', el('h2', '', `Approved snapshot history (${historyList.length})`), muted('Frozen immutable baselines.')),
     el('div', 'sheet-body stack-sm',
       historyList.length
-        ? historyList.map(s => el('div', 'package-item',
-          el('div', 'row-between',
+        ? historyList.map(s => {
+          const row = el('div', 'package-item stack-xs', el('div', 'row-between',
             el('div', 'row', el('strong', '', `Revision ${s.revision}`), badge(s.isCurrent ? 'Current approved' : 'Historical', s.isCurrent ? 'ok' : 'neutral')),
-            btn('Inspect snapshot', () => openSnapshotDialog(s.digest), 'btn-sm', 'file')),
+            el('div', 'row', btn('Inspect snapshot', () => openSnapshotDialog(s.digest), 'btn-sm', 'file'),
+              btn('Download snapshot JSON', () => downloadSnapshot(s.digest), 'btn-sm'))),
           s.approvedAt && el('span', 'muted', `Approved ${stamp(s.approvedAt)} by ${s.approver}${s.artifactCount != null ? ` · ${s.artifactCount} artifacts` : ''}`),
-          copyRow('Snapshot digest', s.digest)))
+          copyRow('Snapshot digest', s.digest));
+          row.dataset.snapshotDigest = s.digest;
+          return row;
+        })
         : muted('No snapshots approved yet.')));
 
   return [header, statusBanner, baselineSheet, artifactsSheet, historySheet];
@@ -4165,6 +4828,7 @@ async function initialize() {
 }
 
 window.addEventListener('hashchange', () => {
+  clearPiSecret();
   if (location.hash === '#main') return;
   clearOneTimeDelivery();
   if (!model) return;
@@ -4180,7 +4844,7 @@ window.addEventListener('hashchange', () => {
   }
   render();
   document.querySelector('#main')?.focus();
-  if (!busy && !needsRefresh && route.view !== 'people') {
+  if (!busy && !needsRefresh && !['people', 'settings'].includes(route.view)) {
     loadAllData().then(() => {
       if (!busy && epoch === navEpoch && !document.activeElement?.closest('form')) renderPreservingDraftFocus();
     }).catch(() => {});
@@ -4189,6 +4853,9 @@ window.addEventListener('hashchange', () => {
 
 window.addEventListener('online', () => {
   offline = false;
+  updatePiSettingsControls();
+  updatePiStudio();
+  schedulePiJobs(0);
   renderTopBanner();
   updateConnectionChip();
   announce('Connection restored. Reconnecting live updates…', '');
@@ -4198,6 +4865,10 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   offline = true;
+  clearPiSecret();
+  updatePiSettingsControls();
+  updatePiStudio();
+  schedulePiJobs();
   if (eventSync.controller) {
     try { eventSync.controller.abort(); } catch { /* ignore */ }
     eventSync.controller = null;
@@ -4207,6 +4878,12 @@ window.addEventListener('offline', () => {
   updateConnectionChip();
   announce('', 'Browser is offline. Live updates stopped; unsent drafts stay in memory on this page.');
 });
+window.addEventListener('blur', clearPiSecret);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearPiSecret();
+  schedulePiJobs(0);
+});
 window.addEventListener('pagehide', () => { clearOneTimeDelivery(); stopEventSync(); });
+window.addEventListener('pageshow', event => { if (event.persisted) initialize(); });
 
 initialize();
