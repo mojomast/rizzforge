@@ -1,10 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {fail} from '../store.mjs';
 import {admitChat, cancelChat} from '../pi/chat-turns.mjs';
+import {graphPlanProposal, graphPlanRejectionReason, isGraphPlanInput} from '../pi/graph-plan-context.mjs';
 
 const shapes = new Map(Object.entries({
   post: ['text'], ask: ['text'], cancel: ['turnId'], start: ['template', 'topic'],
   plan: ['requirement', 'acceptance'],
+  rejectGraphPlan: ['proposalId', 'expectedRevision', 'reason'],
   answer: ['questionId', 'expectedRevision', 'text'], advance: ['expectedRevision', 'questionId', 'answerIds'],
   correct: ['expectedRevision', 'text'], stage: ['expectedRevision'],
 }));
@@ -43,7 +45,7 @@ export function authorizeConversation(ctx) {
   if (actor.actorType !== 'human' || !actor.actorId || !readers.has(actor.role)) fail(403, 'human_session_required');
   if (!Array.isArray(actor.scopes) || !actor.scopes.includes('workspace:read')) fail(403, 'scope_required');
   if (method === 'POST') {
-    if (body?.kind === 'plan' && actor.role !== 'owner') fail(403, 'owner_required');
+    if (['plan', 'rejectGraphPlan'].includes(body?.kind) && actor.role !== 'owner') fail(403, 'owner_required');
     if (!posters.has(actor.role)) fail(403, 'editor_required');
     if (facilitated.has(body?.kind) && !facilitators.has(actor.role)) fail(403, 'facilitator_required');
   }
@@ -61,6 +63,9 @@ function identifier(value) {
 }
 function parse(body) {
   let fields = shapes.get(body?.kind);
+  if (body?.kind === 'plan' && isGraphPlanInput(body)) {
+    fields = ['text', 'artifactIds', 'expectedGraphRevision', ...(Object.hasOwn(body, 'repairProposalId') ? ['repairProposalId'] : [])];
+  }
   if (['ask','plan'].includes(body?.kind) && Object.hasOwn(body,'expectedConfigRevision')) {
     if (!Number.isSafeInteger(body.expectedConfigRevision) || body.expectedConfigRevision < 1) invalid();
     fields = [...fields, 'expectedConfigRevision'];
@@ -74,6 +79,7 @@ function parse(body) {
     case 'post': return {kind, text: text(body.text, 4000)};
     case 'ask': return {kind, text: text(body.text, 2048)};
     case 'plan': return {...body}; // strict source ref validation happens at admission
+    case 'rejectGraphPlan': return {...body, proposalId: identifier(body.proposalId), reason: graphPlanRejectionReason(body.reason)};
     case 'cancel': return {kind, turnId: identifier(body.turnId)};
     case 'start':
       if (!templates.has(body.template)) invalid();
@@ -118,7 +124,8 @@ export function readConversation(ctx) {
   authorizeConversation(ctx);
   const c = ctx.state.conversation ?? empty();
   const turn = c.turn ? {id: c.turn.id, state: c.turn.state, reason: c.turn.reason ?? null, modelId: c.turn.modelId ?? null,
-    ...(c.turn.kind === 'plan' ? {kind: 'plan', proposalId: c.turn.proposalId ?? null} : {})} : null;
+    ...(c.turn.kind === 'plan' ? {kind: 'plan', proposalId: c.turn.proposalId ?? null} : {}),
+    ...(Number.isSafeInteger(c.turn.opIndex) ? {opIndex: c.turn.opIndex} : {})} : null;
   return {revision: c.revision, messages: c.messages.slice(-threadLimit), interview: interviewView(c.interview), turn,
     capabilities: {post: posters.has(ctx.actor.role), facilitate: facilitators.has(ctx.actor.role)}};
 }
@@ -191,10 +198,18 @@ export async function mutateConversation(ctx) {
       break;
     }
     case 'plan': {
-      const turn = await admitChat(ctx, action);
-      append(ctx, c, 'team', 'Requested an OpenCode Go plan for the selected requirement and acceptance sources.',
-        [action.requirement.id, ...action.acceptance.map(row => row.id)]);
+      const turn = await admitChat(ctx, action, ({paragraphText, sourceIds}) => append(ctx, c, 'team', paragraphText ??
+        'Requested an OpenCode Go plan for the selected requirement and acceptance sources.', sourceIds));
       c.turn = turn;
+      break;
+    }
+    case 'rejectGraphPlan': {
+      const proposal = graphPlanProposal(ctx.state, action.proposalId);
+      if (proposal?.state !== 'open') fail(409, 'stale_proposal');
+      checkRevision(proposal.revision, action.expectedRevision);
+      ctx.state.proposals[proposal.id] = {...proposal, state: 'rejected', revision: proposal.revision + 1,
+        rejection: {reason: action.reason, actorId: ctx.actor.actorId, at: time(ctx)}};
+      ctx.emit('artifact.updated', proposal.id, proposal.revision + 1);
       break;
     }
     case 'cancel':
