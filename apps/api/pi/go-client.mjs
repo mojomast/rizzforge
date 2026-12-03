@@ -3,10 +3,11 @@ import { chatText } from '../../planner/test-worker/chat-protocol.mjs';
 import { suggestCanvasRequest } from '../../planner/test-worker/chat-canvas.mjs';
 import { isWorkerError } from '../../planner/test-worker/protocol.mjs';
 import { exchangeChat } from './chat-client.mjs';
-import { GO_INPUT, GO_OUTPUT, GO_PROVIDER, GO_MODEL } from './go-allowance.mjs';
+import { GO_INPUT, GO_OUTPUT } from './go-allowance.mjs';
+import { isGoModel } from '../../planner/opencode-go/models.mjs';
 
 const SOCKET = '/run/rizzforge-go/worker.sock';
-const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_consumed', 'go_entitlement',
+const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_binding_stale', 'go_grant_consumed', 'go_entitlement',
   'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout', 'go_credential_missing', 'go_invalid_key', 'go_rate_limited']);
 export const isGoError = code => errors.has(code);
 
@@ -35,7 +36,7 @@ export function runGoChat({ row, text, signal, beforeTurn }) {
   const { w: workspaceId, p: projectId, actor: actorId, id: turnId, go_grant_id: grantId } = row;
   const configRevision = Number(row.config_revision);
   if (![workspaceId, projectId, actorId, turnId, profileId, grantId].every(isId) ||
-      ![configRevision, profileRevision].every(isRevision) || providerId !== GO_PROVIDER || modelId !== GO_MODEL || !goText(text)) fail('invalid_invocation');
+      ![configRevision, profileRevision].every(isRevision) || !isGoModel(providerId, modelId) || !goText(text)) fail('invalid_invocation');
   return exchangeChat({ path: SOCKET, invocation: { type: 'go_chat', providerId, modelId, text, workspaceId, projectId,
     actorId, turnId, configRevision, profileId, profileRevision, grantId }, signal, beforeTurn,
     result: frame => goResult(frame, text), isError: code => isGoError(code) || isWorkerError(code) });

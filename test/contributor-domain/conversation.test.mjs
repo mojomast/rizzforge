@@ -16,6 +16,7 @@ const hooks = registerHooks({
     if (url !== turnModule) return next(url, context);
     return {format: 'module', shortCircuit: true, source: `
       export const admitChat = (ctx, input) => ctx.testPi.admit(input, ctx.state.conversation.turn);
+      export const admitGoPlan = () => { throw new Error('unexpected plan admission in interview fixture'); };
       export const cancelChat = (ctx, id) => ctx.testPi.cancel(id);
     `};
   },

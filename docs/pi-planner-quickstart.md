@@ -22,9 +22,12 @@ The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Def
 
 **Browser evidence:** [active Go settings](screenshots/go-preview-settings.png) · [Go unavailable without a grant](screenshots/go-preview-missing-grant.png) · [test model settings](screenshots/pi-settings.png) · [source-linked proposal](screenshots/pi-proposal.png) · [owner and contributor Chromium runs](proofs/go-preview-browser.md).
 
-### Connect OpenCode Go for chat
+### Plan and chat with OpenCode Go
 
-In **Workspace settings → Pi planner**, select **New profile → OpenCode Go → kimi-k3 → Save profile → Activate profile**. The picker and local check do not transmit the prompt, verify entitlement, or consume allowance. The selection survives restart. Go runs only when an authorized human explicitly sends **Ask Pi** outside an interview. Specification proposals continue to use the demo or an active deterministic test profile. To prepare a dedicated installation and provision the one-use grant and key privately, see [the broker operator walkthrough](../infra/opencode-go/README.md). Check the [verification status](status.md) before enabling it.
+1. Follow the [operator walkthrough](../infra/opencode-go/README.md) for the dedicated installation and protected grant. In **Workspace settings → Pi planner**, select **OpenCode Go** and `deepseek-v4.1-flash` or `kimi-k3`, then save and activate. The picker and check are local. They do not establish subscription entitlement.
+2. In **Studio**, choose a requirement and 1–8 acceptance criteria. **Preview provider input locally** shows the exact generated prompt and its SHA-256 for an exact grant. Only bounded excerpts of the selected artifacts go to the model. No chat history, unrelated notes, or other project files are included. Previewing never queues a request.
+3. Request the live plan explicitly. Review the staged statement, its source revisions and the `verifies` relationships before applying. **Apply proposal** changes the draft. **Approve specification** freezes a revision; compilation operates on the approved snapshot. If the selected source or configuration changed, refresh and review a new proposal.
+4. Use **Chat with Pi → Ask Pi** without switching profiles. A canvas suggestion opens a local preview; **Authorize and send via Pi** uses your own permissions and the reviewed revision. If a send fails, reload its status before deliberately sending again.
 
 ### Historical Anthropic A04 proposal (not selectable)
 

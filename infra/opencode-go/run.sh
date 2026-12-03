@@ -8,6 +8,7 @@ usage() {
 Usage: run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE GRANT_ID
        run.sh preflight NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh attach NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
+       run.sh renew NAME NEW_GRANT_ID /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh stop NAME | resume NAME
 Keyless Pi without Go: infra/pi-test/run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE
 USAGE
@@ -17,15 +18,24 @@ fail(){ printf 'rizzforge Go: %s\n' "$1" >&2; exit 1; }
 [[ $# -ge 2 ]] || usage
 action=$1 name=$2
 [[ $name =~ ^[a-z][a-z0-9-]{2,48}$ ]] || usage
+[[ $EUID == 0 ]] || fail 'Run as root on the local Docker host.'
+lock_dir=/run/rizzforge-go-launcher-locks
+mkdir -m 0700 "$lock_dir" 2>/dev/null || :
+[[ -d $lock_dir && ! -L $lock_dir && $(stat -c '%u:%g:%a' "$lock_dir") == 0:0:700 ]] || fail 'Unsafe launcher lock directory.'
+exec 9>"$lock_dir/$name"
+flock -n 9 || fail 'An operator command is already running for this installation.'
 label=org.rizzforge.go.installation
 alloc_label=org.rizzforge.go.allocation
 role_label=org.rizzforge.go.role
 api=$name pi="$name-worker" worker="$name-go-worker" broker="$name-go-broker"
 data="$name-data" pi_sock="$name-socket" pi_key="$name-key"
 go_sock="$name-go-socket" broker_sock="$name-go-broker-socket" receipt="$name-go-receipts" egress="$name-go-egress"
+selector="$name-go-selector" generations="$name-go-generations"
 api_path=/run/rizzforge-go
 broker_path=/run/rizzforge-go-broker
 state_path=/var/lib/rizzforge-go
+selector_path=/run/rizzforge-go-selector
+generations_path=/run/rizzforge-go-generations
 key_path=/run/secrets/opencode-go-key
 grant_path=/run/secrets/opencode-go-grant
 safe=(--pull never --cap-drop ALL --security-opt no-new-privileges)
@@ -64,9 +74,30 @@ init_volume() {
         chmod 0400 /init/rizzforge-pi-key
         chown 999:999 /init/rizzforge-pi-key
       fi
-      chmod 0700 /init
-      chown 999:999 /init
+      case "$1" in
+        selector) chmod 0755 /init; chown 0:0 /init ;;
+        generations) chmod 0710 /init; chown 0:999 /init ;;
+        *) chmod 0700 /init; chown 999:999 /init ;;
+      esac
     ' init "${3:-dir}"
+}
+manage() {
+  local op=$1
+  shift
+  local inputs=()
+  if [[ $op == stage ]]; then inputs=("${secret_mounts[@]}"); fi
+  docker run --rm "${safe[@]}" --cap-add CHOWN --cap-add DAC_OVERRIDE --network none --read-only --user 0:0 \
+    "${no_proxy[@]}" "${inputs[@]}" --mount "$(vol "$selector" "$selector_path")" \
+    --mount "$(vol "$generations" "$generations_path")" --entrypoint node "$broker_image" \
+    /app/apps/planner/opencode-go/manage-generations.mjs "$op" "$@"
+}
+offline_preflight() {
+  local candidate=$1 source=$2
+  local inputs=()
+  if [[ $source == input ]]; then inputs=("${secret_mounts[@]}"); fi
+  docker run --rm "${sidecar[@]}" --network none "${no_proxy[@]}" "${inputs[@]}" \
+    --mount "$(vol "$generations" "$generations_path" ,readonly)" --mount "$(vol "$receipt" "$state_path")" \
+    --entrypoint node "$broker_image" /app/apps/planner/opencode-go/offline-preflight.mjs "$candidate" "$source"
 }
 # Build from the exact installed image, not whatever a mutable input tag now
 # resolves to. Classic local builder avoids BuildKit registry resolution of
@@ -128,7 +159,7 @@ new_names() {
   for c in "$api" "$pi" "$worker" "$broker"; do
     if exists container "$c"; then fail "Container exists: $c. Use a fresh name or resume the original deployment."; fi
   done
-  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt" "$selector" "$generations"; do
     if exists volume "$v"; then fail "Volume exists: $v. No existing volume is adopted."; fi
   done
   if exists network "$egress"; then fail "Network exists: $egress. Use a fresh name."; fi
@@ -139,9 +170,12 @@ load_installation() {
   port=$(docker container inspect -f '{{with (index .HostConfig.PortBindings "7410/tcp")}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$api")
   [[ $port =~ ^127\.0\.0\.1:([0-9]+)$ ]] || fail 'Unexpected API port mapping.'
   port=${BASH_REMATCH[1]}
-  grant_id=$(clabel "$api" org.rizzforge.go.grant-id)
+  selector_version=$(clabel "$api" org.rizzforge.go.selector)
+  [[ $selector_version == managed-v1 || $selector_version == managed-v2 ]] || fail 'This installation predates the managed selector. Do not discard its receipts.'
+  worker_image=$(clabel "$api" org.rizzforge.go.worker-image)
+  broker_image=$(clabel "$api" org.rizzforge.go.broker-image)
   image=$(docker container inspect -f '{{.Image}}' "$api")
-  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do check_volume "$v"; done
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt" "$selector" "$generations"; do check_volume "$v"; done
   check_network
   have_worker=0 have_broker=0
   if exists container "$worker"; then
@@ -174,9 +208,12 @@ start)
   worker_image=$(build infra/opencode-go go-worker) || fail 'Go worker image build failed.'
   broker_image=$(build infra/opencode-go broker) || fail 'Go broker image build failed.'
   allocation=$(cat /proc/sys/kernel/random/uuid)
-  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do create_volume "$v"; done
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt" "$selector" "$generations"; do create_volume "$v"; done
   for v in "$pi_sock" "$go_sock" "$broker_sock" "$receipt"; do init_volume "$v" "$pi_image"; done
   init_volume "$pi_key" "$pi_image" key
+  init_volume "$selector" "$pi_image" selector
+  init_volume "$generations" "$pi_image" generations
+  manage init "$grant_id"
   docker network create --driver bridge --label "$label=$name" --label "$alloc_label=$allocation" "$egress" >/dev/null
   check_network
   mark pi
@@ -184,11 +221,12 @@ start)
     --mount "$(vol "$pi_sock" /run/rizzforge-pi)" "$pi_image" >/dev/null
   mark api
   docker create "${safe[@]}" "${role[@]}" --name "$api" --stop-timeout 60 \
-    --label "org.rizzforge.go.grant-id=$grant_id" --label "org.rizzforge.go.worker-image=$worker_image" --label "org.rizzforge.go.broker-image=$broker_image" \
+    --label org.rizzforge.go.selector=managed-v2 --label "org.rizzforge.go.worker-image=$worker_image" --label "org.rizzforge.go.broker-image=$broker_image" \
     -p "127.0.0.1:$port:7410" -e "RIZZFORGE_ORIGIN=http://127.0.0.1:$port" \
-    -e RIZZFORGE_PI_WORKER=socket -e "RIZZFORGE_GO_GRANT_ID=$grant_id" \
+    -e RIZZFORGE_PI_WORKER=socket -e RIZZFORGE_GO_SELECTOR=managed \
     --mount "type=volume,src=$data,dst=/data" --mount "$(vol "$pi_sock" /run/rizzforge-pi ,readonly)" \
-    --mount "$(vol "$pi_key" /run/secrets ,readonly)" --mount "$(vol "$go_sock" "$api_path" ,readonly)" "$image" >/dev/null
+    --mount "$(vol "$pi_key" /run/secrets ,readonly)" --mount "$(vol "$go_sock" "$api_path" ,readonly)" \
+    --mount "$(vol "$selector" "$selector_path" ,readonly)" "$image" >/dev/null
   start_one "$pi"
   wait_socket "$pi" /run/rizzforge-pi/worker.sock
   start_one "$api"
@@ -205,7 +243,9 @@ stop|resume)
     stop_one "$pi"
   else
     [[ $have_worker == "$have_broker" ]] || fail 'Incomplete attachment. Inspect and remove only the partial Go containers before attaching again.'
+    grant_id=$(manage current)
     if ((have_broker)); then
+      manage check "$grant_id"
       start_broker
       wait_socket "$broker" "$broker_path/broker.sock"
       start_one "$worker"
@@ -224,16 +264,17 @@ preflight|attach)
   load_installation
   ((have_worker == 0 && have_broker == 0)) || fail 'Go containers already exist. Use resume; attach never replaces a grant or removes receipts.'
   prepare_secrets "$3" "$4"
-  worker_image=$(clabel "$api" org.rizzforge.go.worker-image)
-  broker_image=$(clabel "$api" org.rizzforge.go.broker-image)
   docker image inspect "$worker_image" "$broker_image" >/dev/null
-  docker run --rm "${sidecar[@]}" --network none "${no_proxy[@]}" "${secret_mounts[@]}" \
-    --mount "$(vol "$receipt" "$state_path" ,readonly)" --entrypoint node "$broker_image" \
-    /app/apps/planner/opencode-go/offline-preflight.mjs "$grant_id"
+  grant_id=$(manage current)
+  offline_preflight "$grant_id" input
   if [[ $action == preflight ]]; then exit 0; fi
+  manage stage "$grant_id"
+  offline_preflight "$grant_id" staged
   mark broker
   docker create "${sidecar[@]}" "${role[@]}" "${no_proxy[@]}" --network "$egress" --name "$broker" \
-    --mount "$(vol "$broker_sock" "$broker_path")" --mount "$(vol "$receipt" "$state_path")" "${secret_mounts[@]}" "$broker_image" >/dev/null
+    -e RIZZFORGE_GO_SELECTOR=managed --mount "$(vol "$selector" "$selector_path" ,readonly)" \
+    --mount "$(vol "$generations" "$generations_path" ,readonly)" \
+    --mount "$(vol "$broker_sock" "$broker_path")" --mount "$(vol "$receipt" "$state_path")" "$broker_image" >/dev/null
   mark worker
   docker create "${sidecar[@]}" "${role[@]}" --network none --name "$worker" \
     --mount "$(vol "$go_sock" "$api_path")" --mount "$(vol "$broker_sock" "$broker_path" ,readonly)" "$worker_image" >/dev/null
@@ -244,6 +285,24 @@ preflight|attach)
   wait_socket "$worker" "$broker_path/broker.sock"
   if running "$api"; then wait_socket "$api" "$api_path/worker.sock"; fi
   printf 'Go worker and broker attached to %s. No Ask was sent.\n' "$name"
+  ;;
+renew)
+  [[ $# == 5 && $3 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || usage
+  candidate=$3
+  load_installation
+  [[ $have_worker == "$have_broker" ]] || fail 'Incomplete attachment; recover the pair before renewal.'
+  if [[ $selector_version == managed-v1 ]]; then
+    for c in "$api" "$pi"; do if running "$c"; then fail 'This older installation must be stopped before renewal.'; fi; done
+    if ((have_broker)) && { running "$broker" || running "$worker"; }; then fail 'This older installation must be stopped before renewal.'; fi
+  fi
+  grant_id=$(manage current)
+  [[ $candidate != "$grant_id" ]] || fail 'Renewal requires a new grant ID. This ID is already selected; inspect and resume, do not retry an Ask.'
+  prepare_secrets "$4" "$5"
+  offline_preflight "$candidate" input
+  manage stage "$candidate"
+  offline_preflight "$candidate" staged
+  manage publish "$candidate" "$grant_id"
+  printf 'New grant selected for %s. Container state was not changed. No provider request was sent by renewal.\n' "$name"
   ;;
 *) usage ;;
 esac

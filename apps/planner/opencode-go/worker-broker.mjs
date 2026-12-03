@@ -1,6 +1,6 @@
 import { request } from 'node:http';
 import { exact, fail } from '../domain.mjs';
-import { GO_MODEL_ID, GO_OUTPUT_TOKENS } from './models.mjs';
+import { GO_OUTPUT_TOKENS, getGoModel } from './models.mjs';
 
 export const BROKER_SOCKET_PATH = '/run/rizzforge-go-broker/broker.sock';
 const REQUEST_BYTES = 12 * 1024;
@@ -10,7 +10,7 @@ const RESPONSE_BYTES = 256 * 1024;
 const HEADER_BYTES = 4096;
 const ERROR_BYTES = 1024;
 const receiptHeader = key => `x-rizzforge-go-${key}`;
-const brokerErrors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_consumed',
+const brokerErrors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_binding_stale', 'go_grant_consumed',
   'go_entitlement', 'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout',
   'go_credential_missing', 'go_invalid_key', 'go_rate_limited']);
 export const isBrokerError = code => brokerErrors.has(code);
@@ -38,28 +38,44 @@ function readReceipt(response) {
 }
 
 const within = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
-function checkFinalUsage(bytes, receipt) {
+function checkFinalUsage(bytes, receipt, modelId) {
   // The broker emits compact canonical SSE; also verify the terminal usage
   // ourselves, not just the headers or the SDK's normalized output count.
   let events;
   try { events = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).split('\n\n'); }
   catch { fail('go_invalid_usage'); }
-  if (events.length < 4 || events.length > 4098 || events.pop() !== '' || events.pop() !== 'data: [DONE]') fail('go_invalid_usage');
-  let usage;
+  if (events.length < 3 || events.length > 4098 || events.pop() !== '' || events.pop() !== 'data: [DONE]') fail('go_invalid_usage');
+  let usage, finished = false;
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
     if (!event.startsWith('data: ') || /[\r\n]/.test(event)) fail('go_invalid_usage');
     let item;
     try { item = JSON.parse(event.slice(6)); } catch { fail('go_invalid_usage'); }
-    if (item?.model !== GO_MODEL_ID || Object.hasOwn(item, 'error') || !Array.isArray(item.choices) ||
+    if (item?.model !== modelId || Object.hasOwn(item, 'error') || !Array.isArray(item.choices) ||
         JSON.stringify(item) !== event.slice(6)) fail('go_invalid_usage');
-    if (i === events.length - 1) {
-      if (item.choices.length !== 0) fail('go_invalid_usage');
+    // Usage is terminal: it may ride on its own empty-choices frame or on the
+    // same frame as the final choice (the Go relay's inline `include_usage`).
+    if (item.usage != null) {
+      if (i !== events.length - 1) fail('go_invalid_usage');
       usage = item.usage;
-    } else if (item.usage != null || item.choices.length !== 1) fail('go_invalid_usage');
+    }
+    if (item.choices.length === 0) {
+      if (item.usage == null || !finished) fail('go_invalid_usage');
+    } else if (item.choices.length === 1) {
+      if (finished) fail('go_invalid_usage');
+      const choice = item.choices[0];
+      if (choice?.index !== 0 || !choice.delta || typeof choice.delta !== 'object' || Array.isArray(choice.delta) ||
+          choice.usage != null) fail('go_invalid_usage');
+      if (choice.finish_reason != null) {
+        if (!['stop', 'tool_calls', 'length', 'content_filter'].includes(choice.finish_reason)) fail('go_invalid_usage');
+        finished = true;
+      }
+    } else fail('go_invalid_usage');
   }
+  if (usage === undefined || !finished) fail('go_invalid_usage');
   const op = usage?.opencode;
   const tokens = op?.tokens;
+  const badDetails = value => value != null && (typeof value !== 'object' || Array.isArray(value));
   const inputFields = ['input', 'cache_read', 'cache_write_5m', 'cache_write_1h'];
   if (usage?.cost !== 0 || op?.billing_source !== receipt.billingSource || op.allowance !== receipt.allowance ||
       Object.hasOwn(op, 'estimated') || !(typeof op.list_cost === 'number' && op.list_cost > 0 && op.list_cost <= 1) ||
@@ -68,6 +84,7 @@ function checkFinalUsage(bytes, receipt) {
       tokens.output !== receipt.outputTokens || !within(tokens.reasoning, 0, tokens.output) ||
       ![tokens.input, receipt.inputTokens].includes(usage.prompt_tokens) || usage.completion_tokens !== receipt.outputTokens ||
       usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens ||
+      badDetails(usage.prompt_tokens_details) || badDetails(usage.completion_tokens_details) ||
       (usage.prompt_tokens_details?.cached_tokens !== undefined && usage.prompt_tokens_details.cached_tokens !== tokens.cache_read) ||
       (usage.completion_tokens_details?.reasoning_tokens !== undefined && usage.completion_tokens_details.reasoning_tokens !== tokens.reasoning)) fail('go_invalid_usage');
 }
@@ -76,7 +93,9 @@ function checkFinalUsage(bytes, receipt) {
 // redirects, reused connections, environment proxy or SDK headers.
 export function postBroker({ binding, body, signal, socketPath = BROKER_SOCKET_PATH }) {
   signal.throwIfAborted();
-  if (Buffer.byteLength(JSON.stringify(body)) + FRAMING_RESERVE > INPUT_TOKENS) fail('go_invalid_request');
+  const { modelId } = binding;
+  if (!getGoModel(modelId) || body?.model !== modelId ||
+      Buffer.byteLength(JSON.stringify(body)) + FRAMING_RESERVE > INPUT_TOKENS) fail('go_invalid_request');
   const payload = Buffer.from(JSON.stringify({ binding, body }));
   if (payload.length > REQUEST_BYTES) fail('go_invalid_request');
   return new Promise((resolve, reject) => {
@@ -117,7 +136,7 @@ export function postBroker({ binding, body, signal, socketPath = BROKER_SOCKET_P
           catch { fail('go_unavailable'); }
           fail(exact(error, ['code']) && isBrokerError(error.code) ? error.code : 'go_unavailable');
         }
-        checkFinalUsage(bytes, receipt);
+        checkFinalUsage(bytes, receipt, modelId);
         signal.throwIfAborted();
         return { response: new Response(bytes, { headers: { 'content-type': 'text/event-stream' } }), receipt };
       })().then(resolve, error => { reject(error); response.destroy(); req.destroy(); });

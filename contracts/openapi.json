@@ -543,6 +543,10 @@
                     "type": "integer",
                     "minimum": 1
                   },
+                  "expectedGraphRevision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
                   "baseRevisions": {
                     "type": "array",
                     "items": {
@@ -1349,6 +1353,26 @@
         }
       }
     },
+    "/api/v1/projects/{projectId}/cards/{cardId}/checkpoint": {
+      "post": {
+        "operationId": "checkpointCard",
+        "summary": "Save a checkpoint under the current card lease",
+        "x-required-scope": "card:claim",
+        "parameters": [
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}},
+          {"name":"cardId","in":"path","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}},
+          {"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":16,"maxLength":128}}
+        ],
+        "responses": {
+          "201": {
+            "description": "Checkpoint saved; card revision and lease are unchanged",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/CheckpointReceipt"}}}
+          },
+          "default": {"description":"Operation failed","content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/Problem"}}}}
+        },
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CheckpointCreate"}}}}
+      }
+    },
     "/api/v1/projects/{projectId}/cards/{cardId}/submit": {
       "post": {
         "operationId": "submitCard",
@@ -1427,7 +1451,9 @@
                   },
                   "evidence": {
                     "type": "object",
+                    "description": "Use an exact commit head by default. Explicit local-only evidence has no commit or repository tuple and cannot enter review, acceptance or merge.",
                     "properties": {
+                      "mode": {"type":"string","enum":["local-only"]},
                       "artifactIds": {
                         "type": "array",
                         "items": {
@@ -1506,7 +1532,10 @@
                       "tests",
                       "risks"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "if": {"required":["mode"]},
+                    "then": {"properties":{"headSha":false,"repositoryId":false,"baseRef":false,"pullNumber":false}},
+                    "else": {"required":["headSha"]}
                   }
                 },
                 "required": [
@@ -1775,6 +1804,21 @@
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/decisions/{decisionId}": {
+      "get": {
+        "operationId": "getDecision",
+        "summary": "Read a decision and its recorded answer summary",
+        "x-required-scope": "workspace:read",
+        "parameters": [
+          {"name":"projectId","in":"path","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}},
+          {"name":"decisionId","in":"path","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}}
+        ],
+        "responses": {
+          "200": {"description":"Project-visible decision; answer omitted until recorded","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Decision"}}}},
+          "default": {"description":"Operation failed","content":{"application/problem+json":{"schema":{"$ref":"#/components/schemas/Problem"}}}}
         }
       }
     },
@@ -2737,7 +2781,8 @@
                 "code": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"
-                }
+                },
+                "hint": {"type":"string","minLength":1,"maxLength":256}
               },
               "required": [
                 "path",
@@ -2996,6 +3041,23 @@
           "decisions":{"type":"array","items":{"$ref":"#/components/schemas/Decision"}}
         }
       },
+      "CheckpointCreate": {
+        "type":"object",
+        "properties": {
+          "expectedRevision":{"type":"integer","minimum":1,"maximum":9007199254740991},
+          "attemptId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"},
+          "fence":{"type":"string","pattern":"^[1-9][0-9]*$"},
+          "text":{"type":"string","minLength":1,"maxLength":12000}
+        },
+        "required":["expectedRevision","attemptId","fence","text"],
+        "additionalProperties":false
+      },
+      "CheckpointReceipt": {
+        "type":"object",
+        "properties":{"checkpointId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}},
+        "required":["checkpointId"],
+        "additionalProperties":false
+      },
       "Card": {
         "type": "object",
         "properties": {
@@ -3024,6 +3086,7 @@
               "active",
               "parked",
               "review",
+              "local_submitted",
               "merge_eligible",
               "integrated",
               "accepted",
@@ -3038,6 +3101,11 @@
           "planDigest": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "requirementIds": {
+            "description":"Frozen package requirement IDs, returned on the card detail read.",
+            "type":"array",
+            "items":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}
           },
           "activeAttemptId": {
             "anyOf": [
@@ -3285,6 +3353,17 @@
           },
           "request": {
             "$ref": "#/components/schemas/DecisionCreate"
+          },
+          "answer": {
+            "type":"object",
+            "description":"Public answer summary on the decision detail read. The selected option is identified by choiceId in request.options.",
+            "properties": {
+              "choiceId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"},
+              "actorId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"},
+              "answeredAt":{"type":"string","format":"date-time"}
+            },
+            "required":["choiceId","actorId","answeredAt"],
+            "additionalProperties":false
           }
         },
         "required": [

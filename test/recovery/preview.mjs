@@ -74,7 +74,13 @@ async function capture(owner, fixture) {
     }));
     const card = await ok(owner, `${api}/cards/${cardId}`);
     need(card.state === 'parked' && card.activeAttemptId === attempt.id && decision.request.evidenceIds.includes(checkpointId));
-    cards.push(card);
+    // The old GET had no requirementIds field; the current GET exposes the
+    // frozen package requirements. Compare both against the approved source,
+    // while still hashing every historical field and checking the new value.
+    const requirementIds = content.artifacts.find(a => a.id === card.packageId)?.content.work?.requirements;
+    need(Array.isArray(requirementIds));
+    if (Object.hasOwn(card, 'requirementIds')) need(equal(card.requirementIds, requirementIds));
+    cards.push({ ...card, requirementIds });
   }
   const decisions = (await ok(owner, `${api}/decisions`)).items;
   need(fixture.reservations.every(r => decisions.some(d => equal(d, r.decision))));
@@ -275,7 +281,10 @@ async function advance(fixture, clients, recoveryGrant) {
   const replacement = await ok(owner, next.release, next.wave);
   need(replacement.cardIds.length > 0 && replacement.cardIds.every(id => !fixture.reservations.some(r => r.cardId === id)));
   const readyAfter = (await ready(rival)).items.map(c => c.id).sort();
-  need(equal(readyAfter, [...replacement.cardIds].sort()) && equal(await ok(owner, `${api}/cards/${retire.cardId}`), retired));
+  const {requirementIds, ...retiredDetail} = await ok(owner, `${api}/cards/${retire.cardId}`);
+  const original = await ok(owner, `${base}/snapshots/${fixture.digest}`);
+  need(equal(requirementIds,original.artifacts.find(a=>a.id===retired.packageId).content.work.requirements));
+  need(equal(readyAfter, [...replacement.cardIds].sort()) && equal(retiredDetail, retired));
 
   step = 'compare historical snapshot and both original checkpoints after candidate mutations';
   const { canonical } = await import('./packages/contracts/index.mjs');

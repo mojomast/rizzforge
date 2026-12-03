@@ -102,6 +102,12 @@ export const operations = {
     "scope": "card:comment",
     "status": 201
   },
+  "checkpointCard": {
+    "method": "POST",
+    "path": "/api/v1/projects/{projectId}/cards/{cardId}/checkpoint",
+    "scope": "card:claim",
+    "status": 201
+  },
   "submitCard": {
     "method": "POST",
     "path": "/api/v1/projects/{projectId}/cards/{cardId}/submit",
@@ -125,6 +131,12 @@ export const operations = {
     "path": "/api/v1/projects/{projectId}/decisions",
     "scope": "decision:request",
     "status": 201
+  },
+  "getDecision": {
+    "method": "GET",
+    "path": "/api/v1/projects/{projectId}/decisions/{decisionId}",
+    "scope": "workspace:read",
+    "status": 200
   },
   "answerDecision": {
     "method": "POST",

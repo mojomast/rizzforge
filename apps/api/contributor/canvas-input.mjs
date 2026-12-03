@@ -8,6 +8,7 @@ export const MAX_ELEMENTS = 256;
 export const MAX_POSITIONS = 4096;
 export const MAX_HISTORY = 100;
 export const MAX_HISTORY_BYTES = 1_500_000;
+export const MAX_UNDO_PREVIEW_BYTES = 2_000_000;
 const types = new Set(['note', 'rectangle', 'ellipse', 'arrow']);
 const properties = ['text', 'x', 'y', 'width', 'height', 'group'];
 const invalid = () => fail(422, 'invalid_canvas_command');
@@ -53,7 +54,8 @@ export function graphAction(value) {
 }
 
 export function parseCanvas(body) {
-  fields(body, ['expectedRevision', 'via', 'command']);
+  const graphBound = record(body) && Object.hasOwn(body, 'expectedGraphRevision');
+  fields(body, ['expectedRevision', 'via', 'command', ...(graphBound ? ['expectedGraphRevision'] : [])]);
   const {via, command: c} = body;
   if (!['human', 'pi'].includes(via) || !record(c) || !Object.hasOwn(c, 'kind')) invalid();
   const {kind} = c;
@@ -99,8 +101,12 @@ export function parseCanvas(body) {
       break;
     }
     case 'undo':
-      fields(c, ['kind', 'historyId']);
+      fields(c, ['kind', 'historyId', ...(via === 'pi' ? ['inverseDigest'] : [])]);
       data = {historyId: id(c.historyId)};
+      if (via === 'pi') {
+        if (!graphBound || typeof c.inverseDigest !== 'string' || !/^[0-9a-f]{64}$/.test(c.inverseDigest)) invalid();
+        data.inverseDigest = c.inverseDigest;
+      }
       break;
     case 'proposeEdge':
       fields(c, ['kind', 'from', 'to', 'type', 'graphRevision']);
@@ -112,5 +118,5 @@ export function parseCanvas(body) {
       break;
     default: invalid();
   }
-  return {expectedRevision, via, command: {kind, ...data}};
+  return {expectedRevision, ...(graphBound ? {expectedGraphRevision: revision(body.expectedGraphRevision)} : {}), via, command: {kind, ...data}};
 }

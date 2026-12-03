@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -55,7 +56,9 @@ async function base(t, f = fixture()) {
     const transport = {
       usage: async ({ key, sessionId }) => {
         assert(key === f.key && /^[a-f0-9]{64}$/.test(sessionId));
-        assert.equal(JSON.parse(await readFile(join(ledger, f.grant.grantId), 'utf8')).v, 1);
+        const db = new DatabaseSync(join(ledger, '.grant-ledger.sqlite3'), {readOnly:true});
+        try { assert.equal(db.prepare('SELECT count(*) AS n FROM attempts WHERE grant_id=? AND turn_id=?').get(f.grant.grantId,f.payload.binding.turnId).n,1); }
+        finally { db.close(); }
         events.push('GET');
         return JSON.stringify(f.meters);
       },
@@ -127,7 +130,7 @@ test('Unix HTTP: one authenticated GET and one POST; persist receipt before both
   await b.start();
   denied(await ask(b.socket, { ...b.payload, binding: { ...b.payload.binding, turnId: 'turn-B' } }), 'go_grant_consumed', 409);
   assert.deepEqual(b.events, ['GET', 'POST']);
-  assert.deepEqual(await readdir(b.ledger), ['grant-A']);
+  assert.deepEqual(await readdir(b.ledger), ['.grant-ledger.sqlite3']);
 });
 
 test('all exact scope, prompt hash, original body, and budget checks precede any network', async t => {
@@ -136,7 +139,8 @@ test('all exact scope, prompt hash, original body, and budget checks precede any
   for (const field of ['grantId', 'workspaceId', 'projectId', 'actorId', 'profileId', 'profileRevision', 'configRevision', 'promptSha256']) {
     const p = clone(b.payload);
     p.binding[field] = typeof p.binding[field] === 'number' ? 33 : field === 'promptSha256' ? hash('other') : 'other';
-    denied(await ask(b.socket, p), 'go_grant_denied', 403);
+    const stale = ['grantId','profileRevision','configRevision'].includes(field);
+    denied(await ask(b.socket, p), stale ? 'go_grant_binding_stale' : 'go_grant_denied', stale ? 409 : 403);
   }
   for (const mutate of [p => { p.binding.turnId = '../ledger'; }, p => { p.binding.modelId = 'other'; },
     p => { p.body.messages[1].content += ' '; }, p => { p.body.messages[0].content = 'untrusted'; },

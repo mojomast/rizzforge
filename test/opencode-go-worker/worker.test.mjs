@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createGoWorker } from '../../apps/planner/opencode-go/worker-server.mjs';
-import { GO_SYSTEM_PROMPT } from '../../apps/planner/opencode-go/models.mjs';
+import { GO_MODEL_IDS, GO_SYSTEM_PROMPT } from '../../apps/planner/opencode-go/models.mjs';
 
 const chat = { type: 'go_chat', providerId: 'opencode-go', modelId: 'kimi-k3', text: '  Check "criteria": café 🧪.  ',
   workspaceId: 'workspace1', projectId: 'project1', actorId: 'actor1', turnId: 'turn1', grantId: 'grant1',
@@ -19,11 +19,16 @@ const usage = () => ({ prompt_tokens: 100, completion_tokens: 24, total_tokens: 
     tokens: { input: 100, output: 24, reasoning: 5, cache_read: 20, cache_write_5m: 0, cache_write_1h: 0 } } });
 const chunk = (choices, extra) => ({ id: 'fixture', model: 'kimi-k3', object: 'chat.completion.chunk', choices, ...extra });
 const delta = (value, finish_reason = null) => chunk([{ index: 0, delta: value, finish_reason }]);
-function eventStream({ final = usage(), text = 'Check the acceptance criterion.', preview } = {}) {
-  const contents = preview ? { tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
-    function: { name: 'suggest_canvas_request', arguments: JSON.stringify({ request: preview }) } }] } : { content: text };
-  return [delta({ reasoning_content: 'Must not leave the worker.' }), delta(contents),
-    delta({}, preview ? 'tool_calls' : 'stop'), chunk([], { usage: final })].map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
+function eventStream({ final = usage(), text = 'Check the acceptance criterion.', preview, modelId = chat.modelId, inline = false,
+  amend = events => events } = {}) {
+  const args = JSON.stringify({ request: preview });
+  const contents = preview ? [delta({ tool_calls: [{ index: 0, id: 'call_fixture', type: 'function',
+    function: { name: 'suggest_canvas_request', arguments: args.slice(0, 12) } }] }),
+  delta({ tool_calls: [{ index: 0, function: { arguments: args.slice(12) } }] })] : [delta({ content: text })];
+  const finish = delta({}, preview ? 'tool_calls' : 'stop');
+  const terminal = inline ? [{ ...finish, usage: final }] : [finish, chunk([], { usage: final })];
+  return amend([delta({ reasoning_content: 'Must not leave the worker.' }), ...contents, ...terminal]
+    .map(e => ({ ...e, model: modelId }))).map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
 const headers = { 'content-type': 'text/event-stream', 'x-rizzforge-go-input-tokens': '120', 'x-rizzforge-go-output-tokens': '24',
   'x-rizzforge-go-billing-source': 'go', 'x-rizzforge-go-allowance': '0.00072' };
@@ -116,6 +121,57 @@ test('only the exact sealed canvas preview can leave the worker', async t => {
   const bad = await open(frame({ ...chat, text: 'remove card1' }));
   await bad.permit();
   assert.deepEqual(await bad.read(), error('go_upstream'));
+});
+
+test('pinned Pi over real worker IPC: each bound model handles both layouts, for text and fragmented preview', async t => {
+  const preview = 'move node card1 to 10, 20';
+  const cases = GO_MODEL_IDS.flatMap(modelId => [true, false].flatMap(inline => [undefined, preview]
+    .map(candidate => ({ modelId, inline, preview: candidate }))));
+  let next = 0;
+  const { open, seen } = await fixture(t, res => success(res, eventStream(cases[next++])));
+  for (const [i, scenario] of cases.entries()) {
+    const { modelId } = scenario;
+    const turn = { ...chat, modelId, turnId: `turn${i}`, text: scenario.preview ? `  ${preview}  ` : chat.text };
+    const peer = await open(frame(turn));
+    await peer.permit();
+    assert.deepEqual(await peer.read(), { type: 'go_result', outputTokens: 24, inputTokens: 120, billingSource: 'go', allowance: 0.00072,
+      ...(scenario.preview ? { text: 'Review this canvas suggestion before making any shared change.', canvasRequest: preview }
+        : { text: 'Check the acceptance criterion.' }) });
+    assert.equal(await peer.read(), undefined);
+    const { type: _, providerId: _2, text, ...binding } = turn;
+    assert.deepEqual(seen[i].body.binding, { ...binding, promptSha256: createHash('sha256').update(text).digest('hex') });
+    assert.equal(seen[i].body.body.model, modelId);
+  }
+  assert.equal(seen.length, cases.length);
+});
+
+test('worker rejects the other allowed model and ambiguous usage, even with matching receipt headers', async t => {
+  const modelId = 'deepseek-v4.1-flash';
+  const cases = [
+    { modelId: 'kimi-k3' },
+    { modelId, inline: true, amend: events => [...events, { ...events.at(-1), choices: [] }] },
+    { modelId, inline: true, amend: events => {
+      events[0].usage = events.at(-1).usage;
+      return events;
+    } },
+    { modelId, inline: true, amend: events => {
+      events.at(-1).choices[0].usage = events.at(-1).usage;
+      return events;
+    } },
+    { modelId, inline: true, final: null },
+    { modelId, amend: events => {
+      events.at(-1).model = 'kimi-k3';
+      return events;
+    } },
+  ];
+  let next = 0;
+  const { open } = await fixture(t, res => success(res, eventStream(cases[next++])));
+  for (const _ of cases) {
+    const peer = await open(frame({ ...chat, modelId }));
+    await peer.permit();
+    assert.deepEqual(await peer.read(), error('go_invalid_usage'));
+    assert.equal(await peer.read(), undefined);
+  }
 });
 
 test('bad bindings, framing, nonce and pipelining cannot dispatch', async t => {

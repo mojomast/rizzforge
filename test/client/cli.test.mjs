@@ -280,7 +280,8 @@ test('bad snapshot responses leave no acknowledgement; zero watermark resumes ex
   let i = 0;
   const replies = [null, { workspaceId: 'other' }, { projectId: 'other' }, { sequence: '-1' }, { sequence: 8 },
     { sequence: '01' }, { sequence: '9223372036854775808' }, { cards: null }, { cards: [{ ...sampleSnapshot.cards[0], projectId: 'other' }] },
-    { decisions: [{ id: 'incomplete' }] }, { cards: [...sampleSnapshot.cards, ...sampleSnapshot.cards] }, { unexpected: true }];
+    { decisions: [{ id: 'incomplete' }] }, { cards: [...sampleSnapshot.cards, ...sampleSnapshot.cards] },
+    { cards: [{ ...sampleSnapshot.cards[0], requirementIds: [{}] }] }, { unexpected: true }];
   const fx = await fixture(t, (req, res, token) => {
     if (req.url === '/api/v1/me') return json(res, me);
     if (req.url !== snapshotPath) {
@@ -297,7 +298,7 @@ test('bad snapshot responses leave no acknowledgement; zero watermark resumes ex
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end('{"sequence":');
     }
-    json(res, { ...sampleSnapshot, sequence: '0', cards: [], decisions: [] });
+    json(res, { ...sampleSnapshot, sequence: '0', cards: [{...sampleSnapshot.cards[0], state:'local_submitted', requirementIds:['garden-visibility']}], decisions: [] });
   });
   const dir = join(fx.dir, 'cursors');
   const resync = resyncArgs(dir);

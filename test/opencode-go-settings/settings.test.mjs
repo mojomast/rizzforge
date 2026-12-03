@@ -6,16 +6,17 @@ import { authenticate, initIdentity } from '../../apps/api/identity/index.mjs';
 import { hash, secret, transcript } from '../../apps/api/identity/common.mjs';
 import { initStore, runDomain, scope, transaction } from '../../apps/api/store.mjs';
 import { initPiJobs, piJobs } from '../../apps/api/pi/jobs.mjs';
-import { initPiSettings, piSettings, PI_GO_MODEL_ID, PI_GO_PROVIDER_ID, readPiGoSelection, readPiSummary } from '../../apps/api/pi/settings.mjs';
+import { initPiSettings, piSettings, PI_GO_PROVIDER_ID, readPiGoSelection, readPiSummary } from '../../apps/api/pi/settings.mjs';
 import { piSettingsWire } from '../../apps/api/pi/settings-wire.mjs';
+import { GO_MODEL_IDS } from '../../apps/planner/opencode-go/models.mjs';
 
-const pair = { providerId: PI_GO_PROVIDER_ID, modelId: PI_GO_MODEL_ID };
+const pair = { providerId: PI_GO_PROVIDER_ID, modelId: 'kimi-k3' };
 const goInput = { expectedRevision: 1, ...pair };
 const testInput = { expectedRevision: 1, providerId: 'atlas-test', modelId: 'atlas-small-v1', credential: { action: 'unchanged' } };
 
 test('Go wire accepts profile identity only; test credential management remains separate', () => {
   const { validateBody } = piSettingsWire.piSaveProfile;
-  assert(validateBody(goInput));
+  for (const modelId of GO_MODEL_IDS) assert(validateBody({ ...goInput, modelId }));
   assert(validateBody(testInput));
   assert(validateBody({ ...testInput, credential: { action: 'replace', value: 'synthetic-test-only' } }));
   for (const unknown of [{ key: 'synthetic' }, { credential: { action: 'replace', value: 'synthetic' } },
@@ -83,7 +84,7 @@ test('old selection upgrades unchanged; Go save, local check, select, restart, a
   });
   const original = await invoke('piGetSettings');
   assert.deepEqual([original.mode, original.revision, original.activeProfileId], ['test', 5, 'old-profile']);
-  assert.deepEqual(original.catalog.find(p => p.providerId === pair.providerId)?.modelIds, [pair.modelId]);
+  assert.deepEqual(original.catalog.find(p => p.providerId === pair.providerId)?.modelIds, GO_MODEL_IDS);
   assert.equal(await scoped(readPiGoSelection), null);
   await assert.rejects(invoke('piSaveProfile', { ...goInput, expectedRevision: 5, modelId: 'not-supported' }), { code: 'pi_model_unavailable' });
   await assert.rejects(invoke('piSaveProfile', { ...goInput, expectedRevision: 5, credential: { action: 'replace', value: 'synthetic' } }),
@@ -120,5 +121,12 @@ test('old selection upgrades unchanged; Go save, local check, select, restart, a
   const restored = await invoke('piSelect', { expectedRevision: 7, mode: 'test', profileId: 'old-profile', profileRevision: 3 });
   assert.deepEqual(restored.profiles.find(p => p.id === 'old-profile'), original.profiles[0]);
   assert.equal(await scoped(readPiGoSelection), null);
+  const flash = { ...pair, modelId: 'deepseek-v4.1-flash' };
+  const savedFlash = await invoke('piSaveProfile', { ...flash, expectedRevision: 8 });
+  const flashProfile = savedFlash.profiles.find(p => p.modelId === flash.modelId);
+  await invoke('piSelect', { expectedRevision: 9, mode: 'go', profileId: flashProfile.id, profileRevision: 1 });
+  assert.deepEqual(await scoped(readPiGoSelection),
+    { mode: 'go', configRevision: 10, profileId: flashProfile.id, profileRevision: 1, ...flash });
+  assert.deepEqual(savedFlash.profiles.find(p => p.id === profile.id), { ...profile, checkState: 'local_only' });
   assert.equal(fetch.mock.callCount(), 0);
 });

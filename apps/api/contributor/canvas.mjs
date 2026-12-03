@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {fail} from '../store.mjs';
-import {byId, compare, MAX_ELEMENTS, MAX_HISTORY, MAX_HISTORY_BYTES, MAX_POSITIONS, own, parseCanvas, values} from './canvas-input.mjs';
+import {digest, fail} from '../store.mjs';
+import {byId, compare, MAX_ELEMENTS, MAX_HISTORY, MAX_HISTORY_BYTES, MAX_POSITIONS, MAX_UNDO_PREVIEW_BYTES, own, parseCanvas, values} from './canvas-input.mjs';
 import {baselinePosition, projectCanvasGraph} from './canvas-projection.mjs';
 import {stageCanvasProposal} from './canvas-proposal.mjs';
 export {applyCanvasProposal, authorizeCanvasProposal, validateContributorProposal} from './canvas-proposal.mjs';
@@ -60,19 +60,46 @@ function latestUndo(canvas, nodeIds, actor, caps) {
   }
 }
 
-function projection(ctx, caps, canvas, semantic, watermark = ctx.watermark ?? '0') {
+function undoChanges(canvas, nodes, target) {
+  return target.delta.map(({map, id, before: prior}) => {
+    const before = own(canvas[map], id) ?? null;
+    // A restore has a newer source revision so it cannot make an old
+    // proposal current again, even when all other fields match.
+    const after = map === 'elements' && prior ? {...prior, revision: canvas.revision + 1} : prior;
+    return {map, id, before, after, ...(map === 'positions' && (!before || !after) ?
+      {defaultPosition: baselinePosition(id, nodes.get(id).type)} : {})};
+  });
+}
+
+function reviewUndo(ctx, canvas, graphRevision, target, changes) {
+  const {workspaceId, projectId, actorId, deviceId} = ctx.actor;
+  const body = {historyId: target.id, changes};
+  // Leave room for the digest and response field. Never serve a partial
+  // inverse: an oversized review is unavailable rather than truncated.
+  if (Buffer.byteLength(JSON.stringify(body)) + 128 > MAX_UNDO_PREVIEW_BYTES) return undefined;
+  const inverseDigest = digest([workspaceId, projectId, actorId, deviceId, canvas.revision, graphRevision, body]);
+  return {...body, inverseDigest};
+}
+
+function projection(ctx, caps, canvas, semantic, watermark = ctx.watermark ?? '0', includeUndoPreview = false) {
   const {nodes, edges, graphRevision} = semantic;
-  const eligible = latestUndo(canvas, new Set(nodes.map(n => n.id)), ctx.actor, caps);
+  const nodesById = new Map(nodes.map(n => [n.id, n]));
+  const eligible = latestUndo(canvas, nodesById, ctx.actor, caps);
+  // GET only: write responses are stored as receipts and could otherwise
+  // replay old private history after a facilitator loses that permission.
+  const undoPreview = includeUndoPreview && eligible &&
+    reviewUndo(ctx, canvas, graphRevision, eligible, undoChanges(canvas, nodesById, eligible));
   return structuredClone({version: 1, projectId: ctx.actor.projectId, workspaceId: ctx.actor.workspaceId,
     revision: canvas.revision, graphRevision, approvedDigest: ctx.state.approvedDigest ?? null, watermark: String(watermark),
     nodes, edges, elements: values(canvas.elements).sort((a, b) => compare(a.id, b.id)),
     positions: nodes.map(n => own(canvas.positions, n.id) ?? baselinePosition(n.id, n.type)),
-    history: canvas.history.map(({id, kind, actorId, via}) => ({id, kind, actorId, via, undoable: eligible?.id === id})), capabilities: caps});
+    history: canvas.history.map(({id, kind, actorId, via}) => ({id, kind, actorId, via, undoable: eligible?.id === id})), capabilities: caps,
+    ...(undoPreview ? {undoPreview} : {})});
 }
 
 export function readCanvas(ctx) {
   const caps = authorizeCanvas(ctx, false);
-  return projection(ctx, caps, ctx.state.canvas ?? empty(), projectCanvasGraph(ctx));
+  return projection(ctx, caps, ctx.state.canvas ?? empty(), projectCanvasGraph(ctx), ctx.watermark, true);
 }
 
 function removing(canvas, initialId, write) {
@@ -90,11 +117,12 @@ function removing(canvas, initialId, write) {
 
 export function mutateCanvas(ctx) {
   const caps = capabilities(ctx);
-  const {expectedRevision, via, command} = parseCanvas(ctx.body);
+  const {expectedRevision, expectedGraphRevision, via, command} = parseCanvas(ctx.body);
   authorizeCommand(ctx, caps, command);
   const canvas = structuredClone(ctx.state.canvas ?? empty());
   if (expectedRevision !== canvas.revision) fail(409, 'stale_revision');
   const semantic = projectCanvasGraph(ctx);
+  if (expectedGraphRevision !== undefined && expectedGraphRevision !== semantic.graphRevision) fail(409, 'stale_revision');
   const nodesById = new Map(semantic.nodes.map(n => [n.id, n]));
   const needNode = id => nodesById.get(id) ?? fail(404, 'not_found');
   const next = canvas.revision + 1;
@@ -140,11 +168,10 @@ export function mutateCanvas(ctx) {
     case 'undo': {
       const target = latestUndo(canvas, nodesById, ctx.actor, caps);
       if (!target || target.id !== command.historyId) fail(409, 'stale_undo');
-      for (const {map, id, before} of target.delta) {
-        // A restore has a higher source revision, even if all fields besides
-        // revision match, so it cannot make an old proposal current again.
-        write(map, id, map === 'elements' && before ? {...before, revision: next} : before);
-      }
+      const changes = undoChanges(canvas, nodesById, target);
+      if (via === 'pi' && reviewUndo(ctx, canvas, semantic.graphRevision, target, changes)?.inverseDigest !== command.inverseDigest)
+        fail(409, 'stale_undo');
+      for (const {map, id, after} of changes) write(map, id, after);
       target.undoneBy = entry.id;
       entry.historyId = target.id;
       break;

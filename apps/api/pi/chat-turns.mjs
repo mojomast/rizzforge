@@ -12,6 +12,7 @@ import { readPiGoSelection, readPiSettings } from './settings.mjs';
 import { runChatWorker } from './chat-client.mjs';
 import { goText, isGoError, runGoChat } from './go-client.mjs';
 import { GO_MS, goGrant, permitGo, reserveGo, settleGo } from './go-allowance.mjs';
+import { buildGoProposal, prepareGoPlan, verifyGoPlanSources } from './go-plan.mjs';
 
 const DEMO_MODEL = 'local-demo';
 const DEMO_REPLY = 'Local demo (no provider): Pick one question the team can answer together, then write down what would count as a good answer.';
@@ -26,7 +27,8 @@ const jobKey = 'w=$1 AND p=$2 AND id=$3';
 const keyOf = ({ w, p, id }) => [w, p, id];
 const activeInterview = interview => interview && interview.state !== 'complete';
 const interviewBinding = interview => [interview?.id ?? null, interview?.revision ?? null];
-const turnView = (row, state = 'queued', reason = null) => ({ id: row.id, state, reason, modelId: row.model_id });
+const turnView = (row, state = 'queued', reason = null, proposalId = null) => ({ id: row.id, state, reason, modelId: row.model_id,
+  ...(row.plan_binding ? { kind: 'plan', proposalId } : {}) });
 const wallet = (c, w) => one(c, 'SELECT remaining,pending FROM rf_pi_test_wallet WHERE w=$1 FOR UPDATE', [w]);
 const findTurn = (c, key) => one(c, `SELECT * FROM rf_pi_chat_turn WHERE ${jobKey}`, key);
 const candidates = async c => (await c.query('SELECT * FROM rf_pi_chat_candidates()')).rows;
@@ -84,26 +86,36 @@ function profileBinding(settings) {
   return [p.id, p.revision, p.credentialVersion, p.providerId, p.modelId];
 }
 
-async function selectedBinding(ctx) {
+async function selectedBinding(ctx, goOnly = false) {
   const selected = await readPiGoSelection(ctx, { lock: true });
   if (selected) {
     const { profileId, profileRevision, providerId, modelId, configRevision } = selected;
     if (!isId(profileId) || !isRevision(profileRevision) || !isRevision(configRevision)) fail(422, 'pi_model_unavailable');
     return { go: true, revision: configRevision, profile: [profileId, profileRevision, null, providerId, modelId] };
   }
+  if (goOnly) return { go: false };
   const settings = await readPiSettings(ctx); // workspace settings row already locked
   return { go: false, revision: settings.revision, settings };
 }
 
-// Both public functions run only in an authenticated, scoped runDomain POST.
+// Public admission runs only in an authenticated, scoped runDomain POST.
 // Its caller publishes the returned projection and appends the initiating human
 // message in the same commit; the queue is never visible before that commit.
 export async function admitChat(ctx, input) {
-  const [w, p] = poster(ctx);
+  if (ctx.body?.kind === 'plan') {
+    if (ctx.actor?.actorType !== 'human' || ctx.actor.role !== 'owner') fail(403, 'owner_required');
+    if (ctx.method !== 'POST') fail(422, 'invalid_fields');
+    return admitTurn(ctx, prepareGoPlan(ctx.state, ctx.actor, input), true);
+  }
   if (!exact(input, ['text', 'sourceIds']) || !chatText(input.text, CHAT_INPUT_BYTES) || !Array.isArray(input.sourceIds) ||
       input.sourceIds.length > 16 || !Array.from(input.sourceIds).every(isId) || new Set(input.sourceIds).size !== input.sourceIds.length) {
     fail(422, 'invalid_fields');
   }
+  return admitTurn(ctx, input);
+}
+
+async function admitTurn(ctx, input, plan = false) {
+  const [w, p] = poster(ctx);
   const { client, actor, state } = ctx;
   const { conversation } = state;
   if (activeInterview(conversation?.interview)) fail(409, 'interview_active');
@@ -115,15 +127,16 @@ export async function admitChat(ctx, input) {
   const owner = actor.role === 'owner' ? await installation(client, false) : null;
   if (binding?.role !== actor.role || (owner && owner.owner_id !== actor.actorId) ||
       (actor.role === 'owner' && !owner)) fail(403, 'authority_changed');
-  const selection = await selectedBinding(ctx);
+  const selection = await selectedBinding(ctx, plan);
   const { go, revision } = selection;
+  if (ctx.body?.expectedConfigRevision !== undefined && revision !== ctx.body.expectedConfigRevision) fail(409, 'pi_config_changed');
+  if (plan && !go) fail(409, 'pi_go_required');
   const profile = go ? selection.profile : profileBinding(selection.settings);
   let grant;
   if (go) {
     const source = conversation?.messages?.at(-1);
-    if (ctx.method !== 'POST' || ctx.body?.kind !== 'ask' || input.sourceIds.length !== 1 ||
-        source?.id !== input.sourceIds[0] || source.kind !== 'ask' || source.authorId !== actor.actorId || source.text !== input.text ||
-        ![w, p, actor.actorId].every(isId)) fail(422, 'invalid_fields');
+    if (![w, p, actor.actorId].every(isId) || (!plan && (ctx.method !== 'POST' || ctx.body?.kind !== 'ask' || input.sourceIds.length !== 1 ||
+        source?.id !== input.sourceIds[0] || source.kind !== 'ask' || source.authorId !== actor.actorId || source.text !== input.text))) fail(422, 'invalid_fields');
     if (!goText(input.text)) fail(422, 'pi_budget_exceeded');
     grant = goGrant();
     if (!grant) fail(503, 'pi_go_grant_unavailable');
@@ -137,12 +150,13 @@ export async function admitChat(ctx, input) {
   await client.query('SELECT pg_advisory_xact_lock($1)', [admissionLock]);
   if ((await candidates(client)).length >= 64) fail(429, 'rate_limited');
   const row = await one(client, `INSERT INTO rf_pi_chat_turn(w,p,id,actor,device,role,session_hash,owner_generation,
-      actor_generation,device_generation,correlation_id,deadline,config_revision,model_id,profile,interview_binding,source_ids,prompt,demo_canvas_request,go_grant_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1ms',$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
+      actor_generation,device_generation,correlation_id,deadline,config_revision,model_id,profile,interview_binding,source_ids,prompt,demo_canvas_request,go_grant_id,plan_binding)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1ms',$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
   [w, p, randomUUID(), actor.actorId, actor.deviceId, actor.role, digest, owner?.owner_generation ?? null,
     binding.actor_generation, binding.device_generation, ctx.requestId, go ? GO_MS : QUEUE_MS, revision, profile?.[4] ?? DEMO_MODEL,
     profile && JSON.stringify(profile), JSON.stringify(interviewBinding(conversation?.interview)), JSON.stringify(input.sourceIds),
-    profile ? input.text : null, profile ? null : suggestCanvasRequest(input.text) ?? null, grant ?? null]);
+    profile ? input.text : null, profile ? null : suggestCanvasRequest(input.text) ?? null, grant ?? null,
+    plan ? JSON.stringify(input.binding) : null]);
   await client.query('INSERT INTO rf_pi_chat_locator(w,p,id) VALUES($1,$2,$3)', keyOf(row));
   if (go) await reserveGo(client, row);
   else if (profile) await client.query('UPDATE rf_pi_test_wallet SET remaining=remaining-$2,pending=pending+1 WHERE w=$1', [w, RESERVATION]);
@@ -210,7 +224,7 @@ function withTurn(c, target, signal, work) {
     const project = await one(c, 'SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 FOR UPDATE', [w, p]);
     const row = await findTurn(c, key);
     if (!row) return;
-    const selected = await selectedBinding(ctx);
+    const selected = await selectedBinding(ctx, !!row.plan_binding);
     if (row.profile && !row.go_grant_id) await wallet(c, w);
     const now = (await one(c, 'SELECT clock_timestamp() AS now')).now;
     const convo = project.value.conversation;
@@ -228,6 +242,7 @@ function withTurn(c, target, signal, work) {
         if (!same(profile, row.profile)) reason = 'pi_config_changed';
         else if (selected.go && goGrant() !== row.go_grant_id) reason = 'pi_go_grant_unavailable';
         else if (!selected.go && row.profile && !enabled()) reason = 'pi_worker_unavailable';
+        else if (row.plan_binding) verifyGoPlanSources(project.value, ctx.actor, row.plan_binding);
       } catch (err) {
         if (!err.status) throw err;
         reason = err.code;
@@ -244,31 +259,49 @@ async function publish(c, job, reason, outcome, signal) {
   if (matches(convo?.turn, row)) {
     const revision = convo.revision + 1;
     const conversation = { ...convo, revision };
+    let proposal;
+    if (!reason && outcome && row.plan_binding) {
+      try { proposal = buildGoProposal(project.value, row, outcome); }
+      catch (err) {
+        if (err.code !== 'invalid_output' && err.code !== 'proposal_capacity') throw err;
+        reason = err.code;
+      }
+    }
+    let next = { ...project.value, conversation };
     if (!reason && outcome) {
       const message = { id: randomUUID(), seq: (convo.messages.at(-1)?.seq ?? 0) + 1,
         authorId: 'pi', authorName: row.go_grant_id ? 'Pi · OpenCode Go' : row.profile ? 'Pi sandbox' : 'Pi local demo', kind: 'pi',
-        text: outcome.text, at: now.toISOString(), sourceIds: row.source_ids,
+        text: proposal?.changes[0].value.statement ?? outcome.text, at: now.toISOString(), sourceIds: row.source_ids,
         ...(outcome.canvasRequest ? { canvasRequest: outcome.canvasRequest } : {}) };
       conversation.messages = [...convo.messages, message].slice(-100);
-      if (Buffer.byteLength(JSON.stringify({ ...project.value, conversation })) > 8_000_000) {
+      if (proposal) next.proposals = { ...next.proposals, [proposal.id]: proposal };
+      conversation.turn = turnView(row, 'completed', null, proposal?.id);
+      if (Buffer.byteLength(JSON.stringify(next)) > 8_000_000) {
         conversation.messages = convo.messages;
         reason = 'project_capacity';
+        proposal = undefined;
+        next = { ...project.value, conversation };
       }
     }
-    conversation.turn = reason ? turnView(row, 'failed', reason) : turnView(row, 'completed');
-    const seq = BigInt(project.seq) + 1n;
-    const event = { schemaVersion: 1, eventId: randomUUID(), workspaceId: row.w, projectId: row.p,
-      sequence: String(seq), type: 'artifact.updated', occurredAt: now.toISOString(), actorId: row.actor,
-      subjectId: 'conversation', subjectRevision: revision, correlationId: row.correlation_id };
-    if (!schemas.ProjectEvent(event)) throw Error('Internal event violates contract');
-    await c.query('UPDATE rf_project SET value=$3,seq=$4 WHERE w=$1 AND p=$2', [row.w, row.p, { ...project.value, conversation }, event.sequence]);
-    await c.query('INSERT INTO rf_event VALUES($1,$2,$3,$4)', [row.w, row.p, event.sequence, event]);
+    conversation.turn = reason ? turnView(row, 'failed', reason) : turnView(row, 'completed', null, proposal?.id);
+    let seq = BigInt(project.seq);
+    const updated = (subjectId, subjectRevision) => {
+      const event = { schemaVersion: 1, eventId: randomUUID(), workspaceId: row.w, projectId: row.p,
+        sequence: String(++seq), type: 'artifact.updated', occurredAt: now.toISOString(), actorId: row.actor,
+        subjectId, subjectRevision, correlationId: row.correlation_id };
+      if (!schemas.ProjectEvent(event)) throw Error('Internal event violates contract');
+      return event;
+    };
+    const events = [updated('conversation', revision)];
+    if (proposal) events.push(updated(proposal.id, proposal.revision));
+    await c.query('UPDATE rf_project SET value=$3,seq=$4 WHERE w=$1 AND p=$2', [row.w, row.p, next, String(seq)]);
+    for (const event of events) await c.query('INSERT INTO rf_event VALUES($1,$2,$3,$4)', [row.w, row.p, event.sequence, event]);
     await c.query('DELETE FROM rf_event WHERE w=$1 AND p=$2 AND seq<=$3', [row.w, row.p, String(seq - 1000n)]);
   }
   await settle(c, row, outcome);
   if (!reason && outcome) {
     const { live } = await one(c, 'SELECT LEAST($1::timestamptz,$2::timestamptz)>clock_timestamp() AS live', [row.deadline, expiresAt]);
-    if (!live) throw error('publication_expired'); // atomic rollback, including the appended message
+    if (!live) throw error('publication_expired'); // atomic rollback of message, proposal and settlement
   }
   signal.throwIfAborted();
 }

@@ -40,6 +40,60 @@ export async function body(req){
   const stack=[[value,0]];while(stack.length){const [n,depth]=stack.pop();if(depth>48)fail(422,'json_depth_limit');if(n&&typeof n==='object')for(const x of Object.values(n))stack.push([x,depth+1]);}
   return value;
 }
+
+export const workflowInput = new Set(['checkpointCard','createDecision','answerDecision','submitCard']);
+const fieldHints = new Map(Object.entries({
+  expectedRevision: 'Read the object again and use its current integer revision.',
+  attemptId: 'Use the ID returned by claim or resume.',
+  fence: 'Copy the exact decimal fence as a JSON string from the latest lease response.',
+  text: 'Supply nonsecret checkpoint text (1–12000 characters).',
+  kind: 'Choose a DecisionCreate kind, such as clarification or technical.',
+  title: 'Supply a short decision title (1–256 characters).',
+  context: 'Explain what needs a human decision and why (1–16000 characters).',
+  affected: 'Use a list of objects with type, id and current revision; [] if only using blockingCardIds.',
+  blockingCardIds: 'List the cards that must wait; use [] for a non-blocking request.',
+  options: 'Supply a list of choices with distinct id, label and consequence.',
+  evidenceIds: 'List related evidence artifact IDs, or use [].',
+  ownerRole: 'Choose the eligible human role that owns this decision, such as owner.',
+  deadline: 'Omit this field, use null, or supply an RFC 3339 timestamp.',
+  recommendationId: 'Use an option ID, null, or omit this field.',
+  choiceId: 'Use an ID from request.options on the decision.',
+  scope: 'Match the affected card, attempt or batch; broader policy requires separate authorization.',
+  direction: 'Omit this field or supply nonempty direction (at most 16000 characters).',
+  evidence: 'Supply an evidence object with artifactIds, requirements, tests and risks.',
+  artifactIds: 'Attach distinct evidence artifact IDs, such as a verification checkpoint.',
+  requirements: 'Copy requirementIds from card show; include each exactly once.',
+  tests: 'Supply test objects with command, outcome and artifactId.',
+  risks: 'List remaining risks as strings, or use [].',
+  headSha: 'Supply the exact lowercase 40-hex commit SHA, or choose local-only without repository fields.',
+  mode: 'Omit mode for commit evidence, or use local-only without commit or repository fields.',
+  repositoryId: 'Supply the registered repository ID as a decimal string.',
+  baseRef: 'Supply the target base ref (1–256 characters).',
+  pullNumber: 'Supply the pull request number as a positive integer.',
+  outcome: 'Use passed, failed, blocked or not_run to report what actually happened.',
+  command: 'Supply the actual check command or nonsecret check description.',
+  artifactId: 'Reference an ID included in evidence.artifactIds.',
+  revision: 'Read the affected object again and use its current integer revision.',
+  type: 'Use a target type: card, attempt, batch or artifact.',
+  id: 'Use an opaque ID without whitespace or punctuation other than hyphen and underscore.',
+  label: 'Supply a short option label (1–256 characters).',
+  consequence: 'Explain the effect of choosing this option (1–16000 characters).',
+}));
+
+export function rejectWorkflowInput(issue) {
+  // AJV paths traverse declared properties and array offsets only. Never include
+  // additionalProperty, received values, enum values, or the validator message.
+  const key = issue.keyword === 'required' ? issue.params.missingProperty : undefined;
+  const path = `$${issue.instancePath}${key ? `/${key}` : ''}`;
+  const parts = path.split('/').slice(1);
+  const safePath = path.length <= 256 && parts.every(part => fieldHints.has(part) || /^[0-9]{1,6}$/.test(part)) ? path : '$';
+  const code = ({ required: 'required', additionalProperties: 'unknown_field', 'false schema': 'local_evidence_only' })[issue.keyword] ?? 'invalid_value';
+  const field = [...parts].reverse().find(part => fieldHints.has(part));
+  const hint = code === 'unknown_field' ? 'Remove unrecognized keys; consult the request schema.'
+    : code === 'local_evidence_only' ? 'Remove this field from local-only evidence.'
+    : fieldHints.get(field) ?? 'Use a JSON object matching the request schema.';
+  throw Object.assign(new Error('Invalid request body.'), { status: 422, code: 'invalid_input', fields: [{ path: safePath, code, hint }] });
+}
 export function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));}
 export async function staticPage(req,res,path){
   if(req.method!=='GET')return false;

@@ -11,6 +11,7 @@ const goErrors = new Map([
   ['go_unavailable', 'OpenCode Go is unavailable. Ask your server operator to check the broker.'],
   ['go_invalid_request', 'The broker rejected this OpenCode Go request. Ask your server operator to review the configuration.'],
   ['go_grant_denied', 'This question was not covered by the OpenCode Go authorization. Ask your server operator to review access.'],
+  ['go_grant_binding_stale', 'The Go grant no longer matches the selected profile or configuration revision. Ask the operator to rotate the grant for the current selection.'],
   ['go_grant_consumed', 'This OpenCode Go authorization has already been used. Ask your server operator for a new one.'],
   ['go_entitlement', 'OpenCode Go subscription access could not be verified. Ask your server operator to check the subscription.'],
   ['go_credential_missing', 'The broker has no OpenCode Go key. Ask your server operator to provision it privately.'],
@@ -190,9 +191,12 @@ function AskOption({mode, select, blocked}) {
 function Chat({state, refresh, send, bridge, drafts}) {
   const {snapshot, error, denied, busy, stale, loading} = state;
   const [mode,setMode] = useState('post');
+  const [askBase,setAskBase] = useState(null);
   const runtimeRef = useRef(null);
   const studio = bridge.model();
   const model = studio?.pi;
+  const configKey = JSON.stringify([model?.mode,model?.revision,model?.providerId,model?.modelId]);
+  const configChanged = mode === 'ask' && askBase !== configKey;
   const actorId = bridge.actor?.actorId;
   const source = snapshot?.messages;
   const messages = useMemo(() => new Map(source?.map(m => [m.id,m])),[source]);
@@ -200,14 +204,16 @@ function Chat({state, refresh, send, bridge, drafts}) {
   const turn = snapshot?.turn;
   const interviewActive = snapshot?.interview && snapshot.interview.state !== 'complete';
   const canPost = Boolean(snapshot?.capabilities.post);
-  const askBlock = interviewActive ? 'Ask Pi is unavailable while an interview is active.'
+  const askBlock = configChanged ? 'The Ask Pi configuration changed. Review the active model before sending your saved question.' : interviewActive ? 'Ask Pi is unavailable while an interview is active.'
     : running(turn) ? 'A Pi turn is already in progress.'
       : model?.mode === 'disabled' ? 'Ask Pi is disabled in workspace settings.' : '';
-  const lock = Boolean(busy || stale);
+  const lock = Boolean(busy || stale || loading);
   const runtime = useExternalStoreRuntime({messages:rows, convertMessage:identity, isDisabled:!canPost,
     isSendDisabled:lock || (mode === 'ask' && Boolean(askBlock)), onNew:async append => {
       const text = append.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
-      const accepted = text.trim() && (!askBlock || mode === 'post') && await send({kind:mode,text:text.trim()});
+      if (text.trim() && !drafts.get(draftKeys.compose)) drafts.set(draftKeys.compose,{text,mode,askBase});
+      const accepted = !lock && text.trim() && (!askBlock || mode === 'post') && await send({kind:mode,text:text.trim(),
+        ...(mode === 'ask' && Number.isSafeInteger(model?.revision) ? {expectedConfigRevision:model.revision} : {})});
       const composer = runtimeRef.current?.thread.composer;
       const draft = drafts.get(draftKeys.compose);
       if (!accepted && composer && draft && !composer.getState().text) composer.setText(draft.text);
@@ -217,6 +223,7 @@ function Chat({state, refresh, send, bridge, drafts}) {
     const draft = canPost ? drafts.get(draftKeys.compose) : null;
     runtime.thread.composer.setText(draft?.text ?? '');
     setMode(draft?.mode ?? 'post');
+    setAskBase(draft?.askBase ?? null);
   },[canPost,drafts,runtime]);
   const nextQuestion = snapshot?.interview?.question;
   useEffect(() => {
@@ -230,7 +237,8 @@ function Chat({state, refresh, send, bridge, drafts}) {
   const selectMode = next => {
     const text = runtime.thread.composer.getState().text;
     if (text.length <= limits[next]) {
-      if (text) drafts.set(draftKeys.compose,{text,mode:next});
+      if (text) drafts.set(draftKeys.compose,{text,mode:next,askBase:configKey});
+      setAskBase(configKey);
       setMode(next);
     }
   };
@@ -253,26 +261,29 @@ function Chat({state, refresh, send, bridge, drafts}) {
               <ThreadPrimitive.Messages>{() => <Message messages={messages} bridge={bridge} />}</ThreadPrimitive.Messages>
             </ThreadPrimitive.Viewport>
             {turn && <div className="rf-chat-turn">
-              <p role="status"><strong>Pi turn:</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}</p>
+              <p role="status"><strong>{turn.kind === 'plan' ? 'Live planning turn:' : turn.modelId === 'local-demo' ? 'Deterministic demo turn:' : 'Pi turn:'}</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}</p>
               {running(turn) && canPost && <button type="button" disabled={lock} onClick={() => void send({kind:'cancel',turnId:turn.id})}>Cancel Pi turn</button>}
             </div>}
+            {turn?.kind === 'plan' && turn.proposalId && <p>Live planning staged a proposal. <a href="#studio">Review it in the Studio proposal queue</a>; apply and approval are separate actions.</p>}
             {canPost ? <ComposerPrimitive.Root className="rf-chat-controls" aria-label="Project message composer">
-              <fieldset className="rf-chat-mode">
+              <fieldset className="rf-chat-mode" disabled={busy || stale}>
                 <legend>Send to</legend>
                 <label><input type="radio" name="rf-chat-mode" checked={mode === 'post'} onChange={() => selectMode('post')} /> Team</label>
                 <AskOption mode={mode} select={selectMode} blocked={Boolean(askBlock)} />
               </fieldset>
-              <p id="rf-chat-pi-mode" className="rf-chat-help">{askBlock || (model?.mode === 'demo' ? 'Ask Pi uses a deterministic local demo, not a live model.'
+              <p id="rf-chat-pi-mode" className="rf-chat-help">{model?.mode === 'demo' ? 'Ask Pi uses a deterministic local demo, not a live model.'
                 : model?.mode === 'test' ? `Ask Pi uses the configured test sandbox${model.modelId ? ` (${model.modelId})` : ''}.`
-                  : model?.mode === 'go' ? `Ask Pi sends your question to OpenCode Go${model.modelId ? ` (${model.modelId})` : ''}. It requires operator-provisioned access and never falls back to a different model.`
-                  : 'Ask Pi uses the workspace configuration. It never falls back from an unavailable configuration.')}</p>
+                  : model?.mode === 'go' ? `Ask Pi is live: it sends your question to OpenCode Go${model.modelId ? ` (${model.modelId})` : ''}, not the project history. It requires operator-provisioned access and never falls back to another model. Ordinary Ask Pi does not stage a proposal.`
+                  : 'Ask Pi uses the workspace configuration. It never falls back from an unavailable configuration.'}</p>
+              {askBlock && <p role="status">{askBlock}</p>}
+              {configChanged && <button type="button" disabled={lock} onClick={() => selectMode('ask')}>Review current Ask Pi mode</button>}
               <label htmlFor="rf-chat-compose">{mode === 'ask' ? 'Question for Pi' : 'Team message'}</label>
               <ComposerPrimitive.Input asChild id="rf-chat-compose" maxLength={limits[mode]} aria-describedby="rf-chat-keys"
                 onChange={e => {
-                  if (e.target.value) drafts.set(draftKeys.compose,{text:e.target.value,mode});
+                  if (e.target.value) drafts.set(draftKeys.compose,{text:e.target.value,mode,askBase});
                   else drafts.delete(draftKeys.compose);
                 }}
-                autoFocus={false} unstable_focusOnRunStart={false} unstable_focusOnScrollToBottom={false} unstable_focusOnThreadSwitched={false}>
+                disabled={busy || stale} autoFocus={false} unstable_focusOnRunStart={false} unstable_focusOnScrollToBottom={false} unstable_focusOnThreadSwitched={false}>
                 <textarea rows={3} />
               </ComposerPrimitive.Input>
               <div className="rf-chat-buttons">
@@ -323,7 +334,7 @@ export function mount(host, bridge) {
       state.error = goError;
       return;
     } else if (status === 409) {
-      state.error = 'Conversation changed or this action is no longer available. Review the latest conversation before retrying.';
+      state.error = 'Conversation changed. Your unsent message is preserved. Refresh chat, review the latest conversation, then send explicitly if still appropriate. Nothing was retried.';
     } else if (status === 403) {
       clearDrafts();
       state.snapshot = null;
@@ -347,6 +358,7 @@ export function mount(host, bridge) {
       if (destroyed || id !== generation) return;
       project(result);
       state.stale = state.denied = false;
+      state.error = null;
     } catch (error) {
       if (destroyed || id !== generation) return;
       failure(error,false);
@@ -355,7 +367,7 @@ export function mount(host, bridge) {
     }
   }
   async function send(body) {
-    if (destroyed || state.busy || state.stale || !state.snapshot) return null;
+    if (destroyed || state.busy || state.stale || state.loading || !state.snapshot) return null;
     const c = state.snapshot.capabilities;
     if ((['post','ask','answer','cancel'].includes(body.kind) && !c.post) || (['start','advance','correct','stage'].includes(body.kind) && !c.facilitate)) return null;
     ++generation;
@@ -374,18 +386,19 @@ export function mount(host, bridge) {
     } catch (error) {
       if (!destroyed) {
         failure(error,true);
-        if ([403,409].includes(errorStatus(error))) queued = true;
+        if (errorStatus(error) === 403) { state.stale = false; queued = true; }
       }
       return null;
     } finally {
       if (!destroyed) {
         state.busy = false;
         draw();
-        if (queued) {queued = false; void update();} else schedule();
+        if (queued && !state.stale) {queued = false; void update();}
+        else {queued = false; if (!state.stale) schedule();}
       }
     }
   }
-  const unsubscribe = bridge.subscribe(update);
+  const unsubscribe = bridge.subscribe(() => { if (!state.stale) void update(); });
   void update();
   return {update, destroy() {
     if (destroyed) return;

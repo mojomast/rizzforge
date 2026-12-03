@@ -32,12 +32,13 @@ test('exact closed command payloads for shape, connector, group, remove, map, un
     ['move node task-a to 10 20', {kind: 'position', id: 'task-a', x: 10, y: 20, pinned: true}],
     ['pin task-a', {kind: 'position', id: 'task-a', x: 64, y: -160, pinned: true}],
     ['unpin task-a', {kind: 'position', id: 'task-a', x: 64, y: -160, pinned: false}],
-    ['undo', {kind: 'undo', historyId: 'previous'}],
+    ['undo', {kind: 'undo', historyId: 'previous', inverseDigest: p.undoPreview.inverseDigest}],
     ['promote note-a', {kind: 'promote', id: 'note-a'}],
     ...[['task-a', 'depends_on', 'task-b'], ['task-b', 'implements', 'req'], ['criterion', 'verifies', 'req'], ['req', 'derived_from', 'source'],
       ['source', 'decorative', 'criterion']].map(([from, type, to]) => [`propose ${from} ${type} ${to}`, {kind: 'proposeEdge', from, to, type, graphRevision: 3}]),
   ];
-  for (const [text, command] of rows) assert.deepEqual(JSON.parse(request(text).json), {expectedRevision: 7, via: 'pi', command}, text);
+  for (const [text, command] of rows) assert.deepEqual(JSON.parse(request(text).json), {expectedRevision: 7,
+    ...(['position','promote','undo'].includes(command.kind) ? {expectedGraphRevision: 3} : {}), via: 'pi', command}, text);
   assert.deepEqual(request('remove note-a').sources.map(s => s.id), ['note-a', 'arrow-a', 'arrow-b']);
   assert.equal(request('promote note-a').sources[0].text, 'Review keyboard navigation');
   assert.deepEqual(JSON.parse(prepare('update', {id: 'note-a', text: ' A\nB ', x: '3', width: '4096', group: 'g'}, p, actor).json).command.patch,
@@ -52,6 +53,17 @@ test('arrange preview has canonical bytes and preserves pins regardless of sourc
   const {positions} = JSON.parse(original.json).command;
   assert.deepEqual(positions.map(n => n.id), ['criterion', 'req', 'source', 'task-b']);
   for (const pos of positions) { assert.equal(pos.x % 4, 0); assert.equal(pos.y % 4, 0); }
+});
+
+test('Undo confirms the exact reviewed changes, or fails closed if they are missing or altered', () => {
+  const preview = request('undo');
+  assert.deepEqual(JSON.parse(preview.undoChanges), p.undoPreview.changes);
+  assert.equal(canConfirm(preview, p, actor), true);
+  const receipt = {...p, undoPreview: undefined};
+  assert.equal(canConfirm(preview, receipt, actor), false);
+  assert.throws(() => request('undo', receipt), /undoable/);
+  for (const changed of [{inverseDigest: '2'.repeat(64)}, {changes: [{...p.undoPreview.changes[0], after: {id: 'different'}}]}])
+    assert.equal(canConfirm(preview, {...p, undoPreview: {...p.undoPreview, ...changed}}, actor), false);
 });
 
 test('preview rejects scope, role, graph revision, presentation revision and undo eligibility changes', () => {

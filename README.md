@@ -5,7 +5,7 @@ rizzforge is for teams that plan software with people and coding agents. Start w
 ![Studio displaying the Night garden semantic canvas, gap-routed dependency edges, keyboard-operable relationship table, artifact inspector and Pi proposal queue](docs/screenshots/studio.png)
 *Studio in the running self-hosted app: semantic canvas, recorded relationships, contextual inspector with history and collaborative draft links, and the deterministic Pi fixture queue. Night garden is an opt-in synthetic project.*
 
-**Status: self-hosted development preview, built from source.** The workspace, database, authorization, specification approval and board are local software. Pi proposals use a deterministic fixture; the GitHub review shown below is illustrative. The GitHub merge broker is disabled for real repositories. There is no published release image or hosted service. [Test results, external gates and pending license decision →](docs/status.md)
+**Status: self-hosted development preview, built from source.** The workspace, database, authorization, specification approval and board run locally. Try Pi proposals with a deterministic fixture or connect OpenCode Go for a source-linked draft. The GitHub review shown below is illustrative; real GitHub merge dispatch is disabled. There is no published release image or hosted service. [Test results and release gates →](docs/status.md)
 
 ## Try it without a key
 
@@ -26,11 +26,11 @@ Leave the default **Local demo** selected. Open **Chat with Pi → Ask Pi**, ent
 
 ## Connect OpenCode Go
 
-Open **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and **`kimi-k3`**, then **Save profile → Activate profile**. Saving, activating and checking the profile make no provider calls. You can try these steps on the keyless installation above; selecting Go without operator provisioning makes Ask unavailable. Select the local demo again to continue without a key.
+In **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and a model your subscription serves: `deepseek-v4.1-flash` or `kimi-k3`. **Save profile → Activate profile**. Saving, checking and activating make no provider calls. You can try these steps on the keyless installation; select **Local demo** again to continue without a key.
 
-To authorize an actual **Ask Pi**, follow the [Go installation and protected grant walkthrough](infra/opencode-go/README.md) on a fresh name and port. Only the broker receives the key. Before provisioning it, verify the dedicated account’s billing controls, including **Extra Usage off**. The grant covers one exact prompt and at most one inference POST. A returned canvas suggestion still requires human confirmation.
+Follow the [operator walkthrough](infra/opencode-go/README.md) to provision the broker privately. The default grant covers one exact prompt; choosing a broader grant also requires an explicit cumulative allowance. Verify the dedicated account’s billing controls, including **Extra Usage off**.
 
-**Verification:** [Chromium exercised profile selection and restart](docs/proofs/go-preview-browser.md). The [production worker and pinned Pi adapter passed against a synthetic Go upstream](docs/proofs/opencode-go-integrated.md). A live OpenCode Go account has not been exercised.
+Use **Ask Pi** for chat. To **plan with the same model**, open **Studio**, select one requirement and its acceptance criteria, and choose **Preview provider input locally** to inspect the exact prompt. Request the plan, review its proposed statement and relationships, then choose **Apply proposal**. Approve the revised specification separately to compile it. A chat response or a canvas preview does not authorize an edit. [Planning walkthrough](docs/pi-planner-quickstart.md#plan-and-chat-with-opencode-go) · [offline integration test](docs/proofs/loop-preview.md) · [earlier operator-reported live chat](docs/proofs/live-go-and-pi-planning-2026-12-03.md).
 
 ## Invite a remote contributor
 

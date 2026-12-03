@@ -30,6 +30,11 @@ const plain = value => {
 };
 const eligibleUndo = (projection, actor) => projection.history.findLast(h => h.undoable &&
   (h.actorId === idOf(actor) || projection.capabilities.facilitate));
+const reviewableUndo = (projection, actor) => {
+  const entry = eligibleUndo(projection, actor), inverse = projection.undoPreview;
+  return entry && inverse?.historyId === entry.id && /^[0-9a-f]{64}$/.test(inverse.inverseDigest) &&
+    Array.isArray(inverse.changes) && inverse.changes.length ? entry : undefined;
+};
 
 // An action picker is the complete surface; the text path only recognizes
 // these explicit, finite patterns. Neither path consumes conversation output.
@@ -89,7 +94,7 @@ export function prepare(action, fields, projection, actor) {
   if ((action === 'promote' || action === 'proposeEdge') && !projection.capabilities.facilitate)
     error('Only a facilitator can stage a semantic proposal.');
 
-  let command;
+  let command, undoChanges;
   const {id} = fields;
   switch (action) {
     case 'add': case 'arrow': {
@@ -148,10 +153,12 @@ export function prepare(action, fields, projection, actor) {
       break;
     }
     case 'undo': {
-      const entry = eligibleUndo(projection, actor);
+      const entry = reviewableUndo(projection, actor);
       if (!entry || (fields.historyId && fields.historyId !== entry.id)) error('There is no matching latest undoable change for your role.');
       sources.push({...entry, kind: 'history', operation: entry.kind});
-      command = {kind: 'undo', historyId: entry.id};
+      const {inverseDigest, changes} = projection.undoPreview;
+      undoChanges = JSON.stringify(changes, null, 2);
+      command = {kind: 'undo', historyId: entry.id, inverseDigest};
       break;
     }
     case 'proposeEdge': {
@@ -163,7 +170,9 @@ export function prepare(action, fields, projection, actor) {
     }
     default: error('Choose an action.');
   }
-  return {json: JSON.stringify({expectedRevision: projection.revision, via: 'pi', command}, null, 2), sources,
+  const graphBinding = ['arrange','position','promote','undo'].includes(command.kind) ? {expectedGraphRevision: projection.graphRevision} : {};
+  return {json: JSON.stringify({expectedRevision: projection.revision, ...graphBinding, via: 'pi', command}, null, 2), sources,
+    ...(undoChanges ? {undoChanges} : {}),
     scope: scope(actor), projectId: projection.projectId, workspaceId: projection.workspaceId, graphRevision: projection.graphRevision};
 }
 
@@ -174,7 +183,9 @@ export function canConfirm(preview, projection, actor) {
   const {expectedRevision, command} = JSON.parse(preview.json);
   return expectedRevision === projection.revision &&
     (!['promote', 'proposeEdge'].includes(command.kind) || projection.capabilities.facilitate) &&
-    (command.kind !== 'undo' || command.historyId === eligibleUndo(projection, actor)?.id);
+    (command.kind !== 'undo' || (command.historyId === reviewableUndo(projection, actor)?.id &&
+      command.inverseDigest === projection.undoPreview.inverseDigest &&
+      preview.undoChanges === JSON.stringify(projection.undoPreview.changes, null, 2)));
 }
 
 const actions = [
@@ -337,6 +348,9 @@ export function mount(host, bridge) {
       if (facets.has(command.kind)) box.append(hint('This stages a proposal only. Review and approval remain separate.'));
       if (command.kind === 'remove' && preview.sources.length > 1) box.append(hint('Connected arrows listed below will also be removed.'));
       box.append(el('pre', preview.json, {tabindex: '0', 'aria-label': 'Exact request body'}));
+      if (command.kind === 'undo') box.append(el('h5', 'Undo changes · before and after'),
+        hint('Includes every affected ID, including dependent arrows. Null means absent; an unsaved map position uses the listed default position.'),
+        el('pre', preview.undoChanges, {tabindex: '0', 'aria-label': 'Exact undo changes'}));
       if (command.kind === 'promote') {
         const text = preview.sources[0].text.trim();
         const title = Array.from(text.split(/\r?\n/, 1)[0]).slice(0, 128).join('').trim();
@@ -364,7 +378,7 @@ export function mount(host, bridge) {
       box.append(el('h4', 'Recorded by canvas service'), hint(`Canvas revision ${outcome.revision} · ${outcome.kind}`));
       if (outcome.entries.length) box.append(refsList(outcome.entries));
       if (outcome.sources.length) box.append(el('h5', 'Reviewed sources'), refsList(outcome.sources));
-      const undo = projection && eligibleUndo(projection, bridge.actor);
+      const undo = projection && reviewableUndo(projection, bridge.actor);
       if (undo && outcome.entries.some(h => h.id === undo.id)) {
         const next = button('Preview undo', () => stage('undo', {historyId: undo.id}));
         next.setAttribute('data-parity-undo', '');
@@ -381,7 +395,8 @@ export function mount(host, bridge) {
     try {
       const next = prepare(kind, values, projection, bridge.actor);
       if (next.local === 'export') {
-        const url = URL.createObjectURL(new Blob([`${JSON.stringify(projection, null, 2)}\n`], {type: 'application/json'}));
+        const {undoPreview, ...canvas} = projection;
+        const url = URL.createObjectURL(new Blob([`${JSON.stringify(canvas, null, 2)}\n`], {type: 'application/json'}));
         const link = el('a', undefined, {href: url, download: 'rizzforge-canvas.json'});
         root.append(link); link.click(); link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -448,7 +463,8 @@ export function mount(host, bridge) {
         refreshing = false;
         if (!projection || !prev || preview !== staged || inspection !== viewed || projection.revision !== prev.revision ||
             projection.graphRevision !== prev.graphRevision || projection.capabilities.edit !== prev.capabilities.edit ||
-            projection.capabilities.facilitate !== prev.capabilities.facilitate) renderResult();
+            projection.capabilities.facilitate !== prev.capabilities.facilitate ||
+            projection.undoPreview?.inverseDigest !== prev.undoPreview?.inverseDigest) renderResult();
         else controls();
       }
     }

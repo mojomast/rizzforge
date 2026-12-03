@@ -4,6 +4,7 @@ import {admitChat, cancelChat} from '../pi/chat-turns.mjs';
 
 const shapes = new Map(Object.entries({
   post: ['text'], ask: ['text'], cancel: ['turnId'], start: ['template', 'topic'],
+  plan: ['requirement', 'acceptance'],
   answer: ['questionId', 'expectedRevision', 'text'], advance: ['expectedRevision', 'questionId', 'answerIds'],
   correct: ['expectedRevision', 'text'], stage: ['expectedRevision'],
 }));
@@ -42,6 +43,7 @@ export function authorizeConversation(ctx) {
   if (actor.actorType !== 'human' || !actor.actorId || !readers.has(actor.role)) fail(403, 'human_session_required');
   if (!Array.isArray(actor.scopes) || !actor.scopes.includes('workspace:read')) fail(403, 'scope_required');
   if (method === 'POST') {
+    if (body?.kind === 'plan' && actor.role !== 'owner') fail(403, 'owner_required');
     if (!posters.has(actor.role)) fail(403, 'editor_required');
     if (facilitated.has(body?.kind) && !facilitators.has(actor.role)) fail(403, 'facilitator_required');
   }
@@ -58,7 +60,11 @@ function identifier(value) {
   return value;
 }
 function parse(body) {
-  const fields = shapes.get(body?.kind);
+  let fields = shapes.get(body?.kind);
+  if (['ask','plan'].includes(body?.kind) && Object.hasOwn(body,'expectedConfigRevision')) {
+    if (!Number.isSafeInteger(body.expectedConfigRevision) || body.expectedConfigRevision < 1) invalid();
+    fields = [...fields, 'expectedConfigRevision'];
+  }
   if (!fields || typeof body !== 'object' || Array.isArray(body) || !Object.hasOwn(body, 'kind') ||
       Object.keys(body).length !== fields.length + 1 || !fields.every(key => Object.hasOwn(body, key))) invalid();
   const {kind} = body;
@@ -67,6 +73,7 @@ function parse(body) {
   switch (kind) {
     case 'post': return {kind, text: text(body.text, 4000)};
     case 'ask': return {kind, text: text(body.text, 2048)};
+    case 'plan': return {...body}; // strict source ref validation happens at admission
     case 'cancel': return {kind, turnId: identifier(body.turnId)};
     case 'start':
       if (!templates.has(body.template)) invalid();
@@ -110,7 +117,8 @@ function interviewView(i) {
 export function readConversation(ctx) {
   authorizeConversation(ctx);
   const c = ctx.state.conversation ?? empty();
-  const turn = c.turn ? {id: c.turn.id, state: c.turn.state, reason: c.turn.reason ?? null, modelId: c.turn.modelId ?? null} : null;
+  const turn = c.turn ? {id: c.turn.id, state: c.turn.state, reason: c.turn.reason ?? null, modelId: c.turn.modelId ?? null,
+    ...(c.turn.kind === 'plan' ? {kind: 'plan', proposalId: c.turn.proposalId ?? null} : {})} : null;
   return {revision: c.revision, messages: c.messages.slice(-threadLimit), interview: interviewView(c.interview), turn,
     capabilities: {post: posters.has(ctx.actor.role), facilitate: facilitators.has(ctx.actor.role)}};
 }
@@ -180,6 +188,13 @@ export async function mutateConversation(ctx) {
     case 'ask': {
       const message = append(ctx, c, 'ask', action.text);
       c.turn = await admitChat(ctx, {text: action.text, sourceIds: [message.id]});
+      break;
+    }
+    case 'plan': {
+      const turn = await admitChat(ctx, action);
+      append(ctx, c, 'team', 'Requested an OpenCode Go plan for the selected requirement and acceptance sources.',
+        [action.requirement.id, ...action.acceptance.map(row => row.id)]);
+      c.turn = turn;
       break;
     }
     case 'cancel':

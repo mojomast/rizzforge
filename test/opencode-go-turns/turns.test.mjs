@@ -76,6 +76,17 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     await initPiSettings(migrations);
     await initPiJobs(migrations);
     await initChatTurns(migrations);
+    // Simulate the unnamed historical checks on either supported upgrade
+    // path. CREATE TABLE / ADD COLUMN IF NOT EXISTS alone never replaces them.
+    await migrations.query(`ALTER TABLE rf_pi_chat_turn DROP CONSTRAINT rf_pi_chat_go_binding_v2`);
+    for (const model of ['kimi-k3','deepseek-v4.1-flash']) {
+      await migrations.query(`ALTER TABLE rf_pi_chat_turn ADD CHECK (go_grant_id IS NULL OR
+        (profile IS NOT NULL AND profile->>3='opencode-go' AND model_id='${model}'))`);
+    }
+    await initChatTurns(migrations);
+    const checks = await migrations.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
+      WHERE conrelid='rf_pi_chat_turn'::regclass AND contype='c'`);
+    assert.ok(checks.rows.every(r => !/kimi-k3|deepseek-v4/.test(r.rule)));
     await initChatTurns(migrations);
     const w = 'paper-workspace';
     const actors = { owner: ['first', secret()], peer: ['first', secret()], other: ['second', secret()] };
@@ -176,7 +187,9 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     assert.equal(settled.billing_source, 'go'); assert.equal(Number(settled.used_allowance_usd), 0.001);
     assert.deepEqual([settled.profile_id, settled.profile_revision, settled.config_revision, settled.model_id],
       [profile.id, String(profile.revision), String(active.revision), 'kimi-k3']);
-    await assert.rejects(submit(), { code: 'pi_go_grant_consumed' });
+    // API deduplicates the submitted turn. Broker policy owns the number
+    // of *new* turns admitted under this grant ID.
+    assert.deepEqual(await conv(ask, 'owner', key), first);
 
     grant('local-synthetic-c');
     const third = await submit();
@@ -190,7 +203,7 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     assert.equal((await terminal()).messages.filter(m => m.kind === 'pi').length, 1);
     const uncertain = await receipt('local-synthetic-c');
     assert.deepEqual([uncertain.phase, uncertain.charged_input, uncertain.charged_output], ['uncertain', 2048, 512]);
-    await assert.rejects(submit(), { code: 'pi_go_grant_consumed' });
+    await assert.rejects(submit(), { code: 'rate_limited' });
     grant('local-synthetic-d');
     await assert.rejects(conv(ask, 'other'), { code: 'rate_limited' });
     await scoped(c => c.query(`UPDATE rf_pi_go_allowance SET busy_until=clock_timestamp()-interval '1 second' WHERE phase='uncertain'`));

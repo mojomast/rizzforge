@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {graph} from '../graph.mjs';
 import {fail} from '../store.mjs';
 import {compare, fields, graphAction, id, label, own, relation, revision} from './canvas-input.mjs';
@@ -82,6 +83,12 @@ export function validateContributorProposal(ctx, change, proposal) {
     fields(change, ['type', 'graphRevision', 'action', 'affectedIds', 'before', 'after']);
     graphAction(change.action);
     if (change.graphRevision !== graphRevision || change.action.expectedRevision !== graphRevision) fail(409, 'stale_proposal');
+    // Recompute the human-reviewed diff under the project lock. Approval is
+    // for these exact source records and this effect, not just a revision.
+    const preview = previewGraphOperation(ctx, change.action);
+    if (!isDeepStrictEqual(change.before, preview.before) || !isDeepStrictEqual(change.after, preview.after) ||
+        !isDeepStrictEqual(change.affectedIds, preview.affectedIds) ||
+        (proposal && !isDeepStrictEqual(proposal.sourceIds, preview.affectedIds))) fail(409, 'stale_proposal');
     return;
   }
   if (change?.type === 'propose_edge') {

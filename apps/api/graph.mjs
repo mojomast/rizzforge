@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {fail} from './store.mjs';
 
 const types = new Set(['note', 'requirement', 'acceptance', 'work_package']);
+export const MAX_GRAPH_EDGES = 8000;
 const relations = new Map([
   ['depends_on', ['work_package', 'work_package']],
   ['implements', ['work_package', 'requirement']],
@@ -167,7 +168,7 @@ export function graph(ctx) {
         if (index !== -1) fail(409, 'duplicate_edge');
         if (edge.type === 'depends_on' && wouldCycle(edges, edge.from, edge.to)) fail(422, 'dependency_cycle');
         if (edge.from === edge.to) fail(422, 'invalid_edge_endpoints');
-        if (edges.length >= 8000) fail(422, 'graph_capacity');
+        if (edges.length >= MAX_GRAPH_EDGES) fail(422, 'graph_capacity');
         edges = [...edges, edge];
       } else {
         if (index === -1) fail(404, 'not_found');

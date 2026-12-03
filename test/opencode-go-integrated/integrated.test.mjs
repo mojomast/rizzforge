@@ -63,7 +63,7 @@ test('offline real API, Go worker and grant broker: explicit Ask and confirmatio
     if (!['queued', 'running'].includes(conversation.turn?.state)) break;
     await sleep(100);
   }
-  docker(['exec', `${name}-sidecar`, 'test', '-f', '/var/lib/rizzforge-go/synthetic-grant']);
+  docker(['exec', `${name}-sidecar`, 'test', '-f', '/var/lib/rizzforge-go/.grant-ledger.sqlite3']);
   if (process.env.RF_GO_SCENARIO === 'bad-billing') {
     assert.equal(conversation.turn.state, 'failed');
     assert.equal(conversation.turn.reason, 'go_invalid_usage');
@@ -112,8 +112,14 @@ test('offline real API, Go worker and grant broker: explicit Ask and confirmatio
   assert.equal(after.approvedDigest, approved.digest);
   assert.equal(await snapshot(), immutable, 'approved record remains byte-identical');
   const duplicate = await owner.send('second Ask', `${base}/conversation/action`, payload);
-  assert.equal(duplicate.status, 429);
-  assert.equal(duplicate.body.code, 'pi_go_grant_consumed');
+  assert.equal(duplicate.status, 200);
+  assert.notEqual(duplicate.body.turn.id,submitted.turn.id);
+  for (let i=0;i<150;i++) {
+    conversation=await call('read second turn',200,`${base}/conversation`);
+    if (conversation.turn?.state==='failed') break;
+    await sleep(100);
+  }
+  assert.equal(conversation.turn?.reason,'go_grant_consumed');
   assert.deepEqual(counts(), { usage: 1, chat: 1 }, 'duplicate cannot spend again');
-  assert.deepEqual(allowance(), receipts, 'duplicate cannot create or change a receipt');
+  assert.deepEqual(allowance().find(r=>r.turn_id===submitted.turn.id),receipt,'first settlement remains immutable');
 });
