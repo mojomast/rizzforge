@@ -481,6 +481,17 @@ function reconcileDrafts() {
   const reviewCards = arr(missionData?.cards);
   for (const [cardId, draft] of reviewDrafts.entries()) {
     const card = reviewCards.find(c => c.id === cardId);
+    if (!card && draft.dirty) {
+      // The authenticated project remains accessible, but a local assignment
+      // can disappear. Keep only the user's unsent response, never a usable
+      // authorization. A later assignment requires confirmation even at H.
+      draft.observedFingerprint = 'not-assigned';
+      draft.requiresFreshReview = true;
+      draft.freshConfirmed = false;
+      draft.acknowledgedFingerprint = null;
+      draft.changeSummary = 'Your review assignment changed.';
+      continue;
+    }
     if (!card || (!card.awaiting && !draft.dirty)) {
       reviewDrafts.delete(cardId);
       continue;
