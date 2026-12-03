@@ -39,6 +39,12 @@ test('C3 shipped: explicit demo ask and human interview through the production e
     assert.equal((await setupReply).status(),201);
   } catch { throw new Error('Disposable browser setup failed'); }
   assert.equal(assets.length,0,'chat assets must not load before opening chat');
+  await page.goto(`${origin}/#studio`);
+  await page.getByRole('button',{name:'Load Night garden demo'}).first().click();
+  const seeded = response('/sample');
+  const sampleConfirm = page.getByRole('dialog').getByRole('button',{name:/load.*demo/i});
+  if (await sampleConfirm.count()) await sampleConfirm.click();
+  assert.ok((await seeded).ok(),'seed the explicit local demo');
   await page.goto(`${origin}/#chat`);
   await page.getByRole('heading',{name:'Project chat'}).waitFor();
   assert.ok(assets.includes('/studio-ui/chat.js') && assets.includes('/studio-ui/chat.css'));

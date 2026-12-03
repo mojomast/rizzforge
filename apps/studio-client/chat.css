@@ -68,7 +68,7 @@
 .rf-chat button:not(:disabled):hover { background: var(--surface-alt, #f3f0e9); }
 .rf-chat button:disabled { opacity: .65; cursor: not-allowed; }
 .rf-chat .rf-chat-source-link { padding: .125rem; min-block-size: 1.5rem; border: 0; text-decoration: underline; color: var(--accent, #1d4ed8); }
-.rf-chat :is(:focus-visible, .rf-chat-entry:focus) { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; }
+.rf-chat :is(:focus-visible, .rf-chat-entry:focus, .rf-chat-question:focus, #rf-chat-interview-title:focus) { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; }
 .rf-chat-error { padding: .625rem; border: 1px solid var(--danger-border, #dc2626); border-radius: var(--radius-sm, 4px); color: var(--danger-ink, #991b1b); background: var(--danger-bg, #fef2f2); }
 @media (max-width: 56rem) {
   .rf-chat-layout { grid-template-columns: minmax(0, 1fr); }

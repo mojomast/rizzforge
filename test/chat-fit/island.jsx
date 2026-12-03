@@ -4,8 +4,9 @@ let seq = 0;
 const makeMessage = (kind,text) => ({id:`message-${++seq}`, seq, authorId:'fixture-owner', authorName:'Synthetic owner', at:'2026-12-01T00:00:00Z', kind,text,sourceIds:[]});
 const snapshot = {revision:1,messages:[],interview:null,turn:null,capabilities:{post:true,facilitate:true}};
 const listeners = new Set();
+const drafts = new Map();
 const requests = [];
-let failNext = false, heldRead = null;
+let failNext = false, heldRead = null, denied = false;
 window.chatFixture = {requests, failNext:() => {failNext = true;}, holdRead:() => {
   heldRead = {};
   heldRead.promise = new Promise(resolve => {heldRead.release = resolve;});
@@ -13,12 +14,17 @@ window.chatFixture = {requests, failNext:() => {failNext = true;}, holdRead:() =
 }, releaseRead:() => {heldRead.release(); heldRead = null;}, viewOnly:() => {
   snapshot.capabilities = {post:false,facilitate:false};
   for (const callback of listeners) callback();
-}};
+}, deny:() => {denied = true; for (const callback of listeners) callback();},
+  otherAnswer:() => {snapshot.interview.answers[0].revision++; snapshot.interview.answers[0].text = 'New server answer'; snapshot.interview.revision++;},
+  otherRecap:() => {snapshot.interview.revision++; snapshot.interview.recap = 'New server recap';},
+  draftCount:() => drafts.size,
+};
 const bridge = {
-  model:() => ({pi:{mode:'demo'}}), actor:{actorId:'fixture-owner'}, subscribe:fn => {listeners.add(fn); return () => listeners.delete(fn);},
+  model:() => ({fixture:true,pi:{mode:'demo'}}), actor:{actorId:'fixture-owner'}, drafts, subscribe:fn => {listeners.add(fn); return () => listeners.delete(fn);},
   async request(suffix,body) {
     requests.push({suffix,body});
     if (suffix === 'conversation') {
+      if (denied) throw Object.assign(new Error('Synthetic denial'),{status:403});
       const copy = structuredClone(snapshot);
       if (heldRead) await heldRead.promise;
       return copy;
@@ -55,5 +61,6 @@ const bridge = {
   },
 };
 const host = document.querySelector('main');
-const island = mount(host,bridge);
-window.chatFixture.destroy = island.destroy;
+let island = mount(host,bridge);
+window.chatFixture.destroy = () => island.destroy();
+window.chatFixture.remount = () => { island.destroy(); island = mount(host,bridge); };
