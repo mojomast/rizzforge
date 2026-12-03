@@ -30,3 +30,4 @@ jobs:
           test -x "$CONTRIBUTOR_CHROMIUM"
           CONSEQUENCE_PLAYWRIGHT="$CONTRIBUTOR_PLAYWRIGHT" CONSEQUENCE_CHROMIUM="$CONTRIBUTOR_CHROMIUM" node --test test/findings-consequence/browser.test.mjs
           RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/findings-shipped/run.sh
+          RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/loop-browser/run.sh graph-authoring
