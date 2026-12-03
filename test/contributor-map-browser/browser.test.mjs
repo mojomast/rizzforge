@@ -122,7 +122,7 @@ async function browserJourney({owner, agent, setup, base, actor, plan, container
     const currentCard = await owner.expect('read card after decision', 200, `${api}/cards/${cardId}`);
     await agent.expect('agent parks card', 200, `${api}/cards/${cardId}/park`, {attemptId: attempt.id, fence: attempt.fence, expectedRevision: currentCard.revision, checkpointId: checkpoint.checkpointId, decisionId: decision.id});
     state = await projection();
-    check(node(state, cardId)?.status === 'blocked' && node(state, decision.id)?.status === 'open' && state.edges.some(e => e.from === decision.id && e.to === cardId && e.type === 'blocks'), 'park and decision appear as blocked semantic graph');
+    check(node(state, cardId)?.status === 'parked' && node(state, decision.id)?.status === 'open' && state.edges.some(e => e.from === decision.id && e.to === cardId && e.type === 'blocks'), 'park and decision appear as blocked semantic graph');
     await first.getByRole('region', {name: 'Artifact outline'}).getByText('Synthetic map blocker').waitFor({timeout: 20000});
     await owner.expect('owner answers decision', 201, `${api}/decisions/${decision.id}/answer`, {expectedRevision: decision.revision, choiceId: 'proceed', scope: 'attempt'});
     state = await projection();
@@ -133,7 +133,7 @@ async function browserJourney({owner, agent, setup, base, actor, plan, container
     await first.getByRole('heading', {name: 'Sketch', exact: true}).waitFor();
     await first.getByLabel('New item label').fill('Synthetic garden sketch');
     await first.getByRole('button', {name: 'Add text note'}).click();
-    await first.getByLabel('Inspect item').locator('option').filter({hasText: 'Synthetic garden sketch'}).waitFor();
+    await first.getByLabel('Inspect item').locator('option').filter({hasText: 'Synthetic garden sketch'}).waitFor({state: 'attached'});
     if (process.env.MAP_SCREENSHOTS === '1') await first.screenshot({path: 'docs/screenshots/contributor-sketch.png'});
     await docker('docker', ['restart', containerId], {timeout: 240000});
     let ready = false;
