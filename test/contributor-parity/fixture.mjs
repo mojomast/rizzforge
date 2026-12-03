@@ -11,4 +11,7 @@ export const fixture = () => ({version: 1, projectId: actor.projectId, workspace
   positions: [{id: 'task-a', x: 64, y: -160, pinned: true}],
   elements: [shape('arrow-a', 'arrow', {from: 'note-a', to: 'rect-a'}), shape('arrow-b', 'arrow', {from: 'arrow-a', to: 'rect-a'}),
     shape('note-a', 'note', {text: 'Review keyboard navigation'}), shape('rect-a', 'rectangle')],
-  history: [{id: 'previous', kind: 'add', actorId: actor.actorId, via: 'human', undoable: true}], capabilities: {edit: true, facilitate: true}});
+  history: [{id: 'previous', kind: 'add', actorId: actor.actorId, via: 'human', undoable: true}], capabilities: {edit: true, facilitate: true},
+  undoPreview: {historyId: 'previous', inverseDigest: '1'.repeat(64), changes: [
+    {map: 'elements', id: 'arrow-b', before: shape('arrow-b', 'arrow', {from: 'arrow-a', to: 'rect-a'}), after: null},
+  ]}});

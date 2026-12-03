@@ -8,6 +8,7 @@ export const MAX_ELEMENTS = 256;
 export const MAX_POSITIONS = 4096;
 export const MAX_HISTORY = 100;
 export const MAX_HISTORY_BYTES = 1_500_000;
+export const MAX_UNDO_PREVIEW_BYTES = 2_000_000;
 const types = new Set(['note', 'rectangle', 'ellipse', 'arrow']);
 const properties = ['text', 'x', 'y', 'width', 'height', 'group'];
 const invalid = () => fail(422, 'invalid_canvas_command');
@@ -100,8 +101,12 @@ export function parseCanvas(body) {
       break;
     }
     case 'undo':
-      fields(c, ['kind', 'historyId']);
+      fields(c, ['kind', 'historyId', ...(via === 'pi' ? ['inverseDigest'] : [])]);
       data = {historyId: id(c.historyId)};
+      if (via === 'pi') {
+        if (!graphBound || typeof c.inverseDigest !== 'string' || !/^[0-9a-f]{64}$/.test(c.inverseDigest)) invalid();
+        data.inverseDigest = c.inverseDigest;
+      }
       break;
     case 'proposeEdge':
       fields(c, ['kind', 'from', 'to', 'type', 'graphRevision']);

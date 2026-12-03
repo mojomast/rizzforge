@@ -41,7 +41,15 @@ test('browser: exact consent, cancellation, conflict, undo, stale GET and local 
         snapshot.history.forEach(h => { h.undoable = false; });
         snapshot.history.push({id: 'accepted-' + snapshot.revision, actorId: actor.actorId, via: body.via, kind: body.command.kind,
           undoable: body.command.kind !== 'undo'});
-        return structuredClone(snapshot);
+        if (body.command.kind === 'add') {
+          const {kind, ...shape} = body.command;
+          const id = 'added-' + snapshot.revision;
+          snapshot.undoPreview = {historyId: snapshot.history.at(-1).id, inverseDigest: '2'.repeat(64), changes: [
+            {map: 'elements', id, before: {id, ...shape, group:null, from:null, to:null, revision:1}, after: null},
+          ]};
+        } else delete snapshot.undoPreview;
+        const {undoPreview, ...receipt} = snapshot;
+        return structuredClone(receipt);
       }};
     window.island = mount(document.querySelector('#tools'), bridge);`;
   const files = new Map([['/', ['text/html', html]], ['/harness.js', ['text/javascript', harness]],
@@ -89,10 +97,17 @@ test('browser: exact consent, cancellation, conflict, undo, stale GET and local 
   await page.getByRole('heading', {name: 'Recorded by canvas service'}).waitFor();
   assert.deepEqual(await page.evaluate(() => posts), [exact]);
   await page.getByRole('button', {name: 'Preview undo'}).click();
-  assert.equal(JSON.parse(await page.getByLabel('Exact request body').textContent()).command.historyId, 'accepted-8');
+  const undo = JSON.parse(await page.getByLabel('Exact request body').textContent());
+  assert.equal(undo.command.historyId, 'accepted-8');
+  assert.equal(undo.command.inverseDigest, '2'.repeat(64));
+  assert.deepEqual(JSON.parse(await page.getByLabel('Exact undo changes').textContent()), [{map: 'elements', id: 'added-8',
+    before: {id: 'added-8', type: 'ellipse', text: 'Picker outline', x: 0, y: 0, width: 160, height: 96,
+      group: null, from: null, to: null, revision: 1}, after: null}]);
+  assert.equal(await numPosts(), 1);
   await authorise.click();
   await status.getByText('Canvas command accepted.', {exact: true}).or(page.getByText('Canvas command accepted.', {exact: true})).first().waitFor();
   assert.equal(await numPosts(), 2);
+  assert.deepEqual(await page.evaluate(() => posts.at(-1)), undo);
 
   await prompt('focus task-a');
   await page.getByRole('heading', {name: 'Focused here · task-a'}).waitFor();

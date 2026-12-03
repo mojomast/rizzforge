@@ -3,6 +3,7 @@ import test from 'node:test';
 import {board} from '../../apps/api/board/index.mjs';
 import {studio} from '../../apps/api/studio.mjs';
 import {authorizeCanvas, applyCanvasProposal, mutateCanvas, readCanvas} from '../../apps/api/contributor/canvas.mjs';
+import {MAX_UNDO_PREVIEW_BYTES} from '../../apps/api/contributor/canvas-input.mjs';
 
 const scopes = ['workspace:read', 'spec:approve', 'plan:edit', 'proposal:apply', 'batch:release', 'card:claim', 'decision:request', 'decision:answer'];
 function context() {
@@ -17,6 +18,9 @@ const add = (text = 'Synthetic note', type = 'note') => ({kind: 'add', type, tex
 const actor = (ctx, role, actorId = role, permissions = ['workspace:read']) =>
   ({...ctx, actor: {...ctx.actor, role, actorId, scopes: permissions}});
 const spec = ctx => studio({...ctx, op: 'listSpecifications'}).items[0];
+const piUndo = ({revision, graphRevision, undoPreview: {historyId, inverseDigest}}) => ({
+  expectedRevision: revision, expectedGraphRevision: graphRevision, via: 'pi', command: {kind: 'undo', historyId, inverseDigest},
+});
 function approve(ctx) {
   const draft = spec(ctx);
   return studio({...ctx, op: 'approveSpecification', params: {...ctx.params, specificationId: 'brief'},
@@ -86,7 +90,8 @@ test('strict commands, scoped roles, pinned layout and independent positions', (
   for (const restricted of [actor(ctx, 'contributor'), actor(ctx, 'director', 'director', ['workspace:read', 'proposal:apply'])]) {
     assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, via: 'pi', command: {kind: 'promote', id: 'not_real'}}}, true), {status: 403});
     assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, via: 'pi', command: {kind: 'proposeEdge', from: a, to: b, type: 'decorative', graphRevision: 1}}}, true), {status: 403});
-    assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, via: 'pi', command: {kind: 'undo', historyId: result.history.at(-1).id}}}, true), {status: 403});
+    assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, expectedGraphRevision: initial.graphRevision,
+      via: 'pi', command: {kind: 'undo', historyId: result.history.at(-1).id, inverseDigest: '0'.repeat(64)}}}, true), {status: 403});
   }
 });
 
@@ -99,6 +104,76 @@ test('a graph edit between preview and send invalidates the reviewed promotion e
   const before = structuredClone(ctx.state);
   assert.throws(() => mutateCanvas({...ctx, body}), {status:409, code:'stale_revision'});
   assert.deepEqual(ctx.state, before);
+});
+
+test('Pi Undo previews exact transitive arrow restores and authorizes and binds the reviewed inverse independently', () => {
+  const ctx = context(), contributor = actor(ctx, 'contributor');
+  const [note] = command(ctx, add('Private historical label')).elements;
+  const rect = command(ctx, add('Other', 'rectangle')).elements.find(e => e.type === 'rectangle');
+  const link = command(ctx, {...add('Link', 'arrow'), from: note.id, to: rect.id}).elements.find(e => e.type === 'arrow');
+  const intact = command(ctx, {...add('Nested link', 'arrow'), from: link.id, to: rect.id});
+  const nested = intact.elements.find(e => e.from === link.id);
+  const removed = command(contributor, {kind: 'remove', id: note.id});
+  assert.equal(removed.undoPreview, undefined, 'private changes are never stored in command receipts');
+  const viewed = readCanvas(ctx), body = piUndo(viewed);
+  const expected = intact.elements.filter(e => [note.id, link.id, nested.id].includes(e.id)).map(e =>
+    ({map: 'elements', id: e.id, before: null, after: {...e, revision: removed.revision + 1}}));
+  assert.deepEqual(viewed.undoPreview.changes, expected);
+  for (const reader of [actor(ctx, 'observer', ctx.actor.actorId), actor(ctx, 'reviewer'), actor(ctx, 'contributor', 'unrelated')]) {
+    const scene = readCanvas(reader);
+    assert.equal(scene.undoPreview, undefined);
+    assert.ok(!JSON.stringify(scene).includes(note.text));
+    assert.throws(() => authorizeCanvas({...reader, body}, true), {status: 403});
+    assert.throws(() => mutateCanvas({...reader, body}), {status: 403});
+  }
+  assert.throws(() => mutateCanvas({...contributor, body}), {status: 409, code: 'stale_undo'}, 'a different actor needs their own review');
+  assert.throws(() => mutateCanvas({...ctx, body: {...body, expectedGraphRevision: body.expectedGraphRevision + 1}}), {status: 409, code: 'stale_revision'});
+  assert.throws(() => mutateCanvas({...ctx, body: {...body, expectedRevision: body.expectedRevision - 1}}), {status: 409, code: 'stale_revision'});
+  assert.throws(() => mutateCanvas({...ctx, body: {...body, command: {...body.command, inverseDigest: '0'.repeat(64)}}}), {status: 409, code: 'stale_undo'});
+  assert.throws(() => mutateCanvas({...ctx, body: {...body, command: {kind: 'undo', historyId: body.command.historyId}}}), {status: 422});
+  const restored = mutateCanvas({...ctx, body});
+  assert.deepEqual(ctx.state.canvas.history.at(-1).delta, expected);
+  assert.deepEqual(restored.elements.filter(e => e.id !== rect.id), expected.map(c => c.after));
+  assert.equal(restored.undoPreview, undefined);
+  const arrowUndo = readCanvas(ctx);
+  assert.deepEqual(arrowUndo.undoPreview.changes, [{map: 'elements', id: nested.id,
+    before: expected.find(c => c.id === nested.id).after, after: null}], 'shows actual current record, not the historical add revision');
+  assert.ok(!mutateCanvas({...ctx, body: piUndo(arrowUndo)}).elements.some(e => e.id === nested.id));
+});
+
+test('Pi Undo previews saved positions and fallback coordinates and rejects a concurrent graph revision', () => {
+  const ctx = context();
+  const baseline = readCanvas(ctx);
+  const [a, b] = baseline.positions;
+  command(ctx, {kind: 'position', id: a.id, x: 100, y: 150, pinned: false});
+  const before = readCanvas(ctx);
+  const arranged = command(ctx, {kind: 'arrange', positions: [{id: a.id, x: -10, y: 20}, {id: b.id, x: 3, y: 4}]});
+  const preview = readCanvas(ctx);
+  assert.deepEqual(preview.undoPreview.changes, [
+    {map: 'positions', id: a.id, before: arranged.positions[0], after: before.positions[0]},
+    {map: 'positions', id: b.id, before: arranged.positions[1], after: null, defaultPosition: b},
+  ]);
+  studio({...ctx, op: 'studioSample', body: {}});
+  assert.equal(readCanvas(ctx).revision, preview.revision);
+  assert.throws(() => mutateCanvas({...ctx, body: piUndo(preview)}), {status: 409, code: 'stale_revision'});
+  const current = readCanvas(ctx);
+  const inverse = mutateCanvas({...ctx, body: piUndo(current)});
+  assert.deepEqual(inverse.positions.filter(p => [a.id, b.id].includes(p.id)), before.positions);
+  assert.equal(Object.hasOwn(ctx.state.canvas.positions, b.id), false);
+});
+
+test('Undo exposes one bounded preview and refuses an oversized inverse without partially applying it', () => {
+  const ctx = context();
+  const p = command(ctx, add());
+  const candidate = ctx.state.canvas.history.at(-1);
+  assert.ok(Buffer.byteLength(JSON.stringify(readCanvas(ctx).undoPreview)) < MAX_UNDO_PREVIEW_BYTES);
+  // Simulate a historical oversized record (today's input/history limits make this unreachable).
+  candidate.delta[0].before = {...p.elements[0], text: 'x'.repeat(MAX_UNDO_PREVIEW_BYTES)};
+  assert.equal(readCanvas(ctx).undoPreview, undefined);
+  assert.throws(() => mutateCanvas({...ctx, body: {expectedRevision: p.revision, expectedGraphRevision: p.graphRevision,
+    via: 'pi', command: {kind: 'undo', historyId: candidate.id, inverseDigest: '0'.repeat(64)}}}), {status: 409, code: 'stale_undo'});
+  assert.equal(ctx.state.canvas.history.at(-1).id, candidate.id);
+  assert.equal(ctx.state.canvas.revision, p.revision);
 });
 
 test('real board, approval and decision states project coherently; membership and ordering never reflow old nodes', () => {

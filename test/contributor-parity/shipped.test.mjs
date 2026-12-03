@@ -35,6 +35,7 @@ test('G3 shipped image: human-authorized Pi commands converge with Map and Sketc
   const base = `/internal/projects/${actor.projectId}`;
   const endpoint = `${base}/canvas/command`;
   const read = (client = owner) => client.expect('read canvas', 200, `${base}/canvas`);
+  const withoutPrivateUndo = ({undoPreview, ...canvas}) => canvas;
   await owner.expect('seed sample graph', 201, `${base}/sample`, {});
   const {specification} = await owner.expect('baseline view', 200, `${base}/view`);
   const approved = await owner.expect('approve baseline', 201, `/api/v1/projects/${actor.projectId}/specifications/brief/approve`, {
@@ -130,7 +131,7 @@ test('G3 shipped image: human-authorized Pi commands converge with Map and Sketc
   check(/^[A-Za-z0-9-]{16,128}$/.test(key), 'browser sends idempotency key');
   const repeated = await owner.expect('replay accepted command with original browser key', 200, endpoint, reviewed, {key});
   assert.deepEqual(repeated, equalResult, 'accepted receipt replays the same result');
-  assert.deepEqual(await read(), equalResult, 'same-key replay does not duplicate the note');
+  assert.deepEqual(withoutPrivateUndo(await read()), equalResult, 'same-key replay does not duplicate the note');
 
   const rect = named(await run('add rectangle: Keyboard path'), 'Keyboard path');
   const oval = named(await run('add ellipse: Contrast check'), 'Contrast check');
@@ -206,7 +207,7 @@ test('G3 shipped image: human-authorized Pi commands converge with Map and Sketc
     await tools.screenshot({path: screenshotPath, animations: 'disabled'});
   }
   await tools.getByRole('button', {name: 'Cancel preview'}).click();
-  assert.deepEqual(await read(), proposed, 'inspect, focus, export and canceled preview are non-mutating');
+  assert.deepEqual(withoutPrivateUndo(await read()), proposed, 'inspect, focus, export and canceled preview are non-mutating');
 
   const conflicting = await stage(`label ${rect.id}: Owner draft should not win`);
   const handle = async route => {
