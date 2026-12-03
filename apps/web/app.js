@@ -2940,6 +2940,7 @@ function renderMissionMergesView() {
 
 const PI_ERROR_MESSAGES = new Map([
   ['stale_revision', 'The revision changed. Reload and review the latest state.'],
+  ['stale_graph_revision', 'The working graph changed after review. Reload the proposal queue and review the relationship changes before applying.'],
   ['pi_config_changed', 'The planner configuration changed. Reload and review the latest state.'],
   ['pi_live_not_approved', 'The planner is disabled or its active profile is not usable. Review Pi settings.'],
   ['pi_model_unavailable', 'That provider and model are not supported. Choose an exact model from the Pi settings catalog.'],
@@ -4100,7 +4101,7 @@ const proposalBaseMatches = p => arr(p.baseRevisions).every(ref => ref.id === (m
   : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
 const proposalConfigMatches = provenance => model.pi?.mode === (provenance.mode ?? 'test') && model.pi.revision === provenance.configRevision &&
   model.pi.providerId === provenance.providerId && model.pi.modelId === provenance.modelId;
-function applyReviewedProposal(p) {
+function applyReviewedProposal(p, expectedGraphRevision) {
   if (pendingEvent || eventSync.resyncInFlight !== null || (isValidWatermark(model?.watermark) && isValidWatermark(eventSync.cursor) && BigInt(model.watermark) < BigInt(eventSync.cursor))) {
     announce('', 'A workspace update is pending. Reload the proposal queue and review the latest state before applying.');
     return false;
@@ -4112,7 +4113,12 @@ function applyReviewedProposal(p) {
     announce('', 'This proposal, its sources, or your authorization changed after review. Reload the proposal queue before applying.');
     return false;
   }
-  return mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions },
+  if (expectedGraphRevision !== undefined && expectedGraphRevision !== model.revision) {
+    announce('', PI_ERROR_MESSAGES.get('stale_graph_revision'));
+    return false;
+  }
+  return mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions,
+    ...(expectedGraphRevision !== undefined && { expectedGraphRevision }) },
     'Proposal applied to Studio draft.', { preserveOnError: true, sanitized: true });
 }
 
@@ -4197,6 +4203,20 @@ function renderConfiguredProposal(p, change, baseMatches) {
   const exactTarget = target?.revision === baseTarget?.revision ? target : null;
   const live = provenance.mode === 'go';
   const configMatches = proposalConfigMatches(provenance);
+  const retained = [...new Set(arr(model.edges).filter(e => e.type === 'verifies' && e.to === change.id).map(e => e.from))];
+  const requested = arr(change.value?.acceptanceIds);
+  const retainedIds = new Set(retained);
+  const added = [...new Set(requested.filter(id => !retainedIds.has(id)))];
+  const graphRevision = model.revision;
+  const acceptanceNames = new Map(arr(model.artifacts).filter(a => a.type === 'acceptance').map(a => [a.id, a.title]));
+  const summarize = ids => ids.map(id => acceptanceNames.has(id) ? `${acceptanceNames.get(id)} (${id})` : id).join(', ') || 'None';
+  const relationshipRows = [
+    ['Retained verifies links', summarize(retained)],
+    ['New verifies links', summarize(added)],
+    ['Resulting verifies links', summarize([...retained, ...added])],
+    ['Removed verifies links', 'None'],
+  ];
+  const reviewRelationships = live && p.state === 'open';
   const card = el('article', 'package-item stack-sm',
     el('div', 'row', badge(readable(p.state), p.state === 'open' ? 'warn' : 'ok'), badge(`Proposal rev ${p.revision}`, 'neutral'),
       badge(live ? 'OpenCode Go · live' : 'Configured Pi test', 'info', 'spark')),
@@ -4204,10 +4224,11 @@ function renderConfiguredProposal(p, change, baseMatches) {
     el('div', 'form-grid-2',
       el('div', 'sheet', el('div', 'sheet-body stack-xs', el('h4', '', 'Reviewed base requirement'),
         exactTarget ? el('p', 'prose', artifactText(exactTarget)) : muted('The cited requirement revision is not the current draft.'),
-        exactTarget && muted(`Acceptance IDs: ${arr(exactTarget.content?.acceptanceIds).join(', ') || 'None recorded on this artifact'}`))),
+        muted(`Current verifies links: ${summarize(retained)}`))),
       el('div', 'sheet', el('div', 'sheet-body stack-xs', el('h4', '', 'Proposed requirement'),
-        el('p', 'prose', change.value?.statement), el('span', 'label-caps', 'Proposed acceptance criteria'),
-        el('ul', 'plain-list', arr(change.value?.acceptanceIds).map(id => el('li', '', artifactLink(id), ' ', mono(id))))))),
+        el('p', 'prose', change.value?.statement), el('span', 'label-caps', live ? 'Acceptance criteria selected in this proposal' : 'Proposed acceptance criteria'),
+        el('ul', 'plain-list', requested.map(id => el('li', '', artifactLink(id), ' ', mono(id))))))),
+    reviewRelationships && el('div', 'stack-xs', el('h4', '', `Relationship effect at working revision ${graphRevision}`), summaryList(relationshipRows)),
     el('div', 'stack-xs', el('h4', '', 'Selected sources and revisions'),
       el('ul', 'plain-list stack-xs', base.map(ref => {
         const { id } = ref;
@@ -4233,15 +4254,21 @@ function renderConfiguredProposal(p, change, baseMatches) {
         : 'The planner configuration changed. Queue a fresh invocation against an active checked profile.'));
     } else if (!getAuthority().canApplyProposal) {
       card.append(muted('Applying proposals requires proposal:apply authority.'));
+    } else if (live && (!Number.isSafeInteger(graphRevision) || graphRevision < 1)) {
+      card.append(muted('The working graph revision is unavailable. Reload the proposal queue before applying.'));
     } else {
       card.append(el('div', 'row', btn('Apply proposal', () => confirmAction({
         title: 'Apply this Pi proposal?',
-        description: 'Updates the existing requirement only if the job, configuration, and selected revisions still match. Approval remains a separate human action.',
-        summaryRows: [['Proposal ID', mono(p.id)], ['Requirement', target?.title ?? change.id],
-          ['Statement', change.value?.statement], ['Acceptance criteria', arr(change.value?.acceptanceIds).join(', ')],
-          ['Selected sources', sourceIds.join(', ')]],
+        description: live
+          ? 'Updates the existing requirement only if the working graph, planner configuration, and selected revisions still match. Approval remains a separate human action.'
+          : 'Updates the existing requirement only if the job, configuration, and selected revisions still match. Approval remains a separate human action.',
+        summaryRows: [
+          ['Proposal ID', mono(p.id)], ['Requirement', target?.title ?? change.id], ['Statement', change.value?.statement],
+          ...(live ? [['Working revision', String(graphRevision)], ...relationshipRows] : [['Acceptance criteria', requested.join(', ')]]),
+          ['Selected sources', sourceIds.join(', ')],
+        ],
         confirmLabel: 'Apply proposal',
-        run: () => applyReviewedProposal(p),
+        run: () => applyReviewedProposal(p, live ? graphRevision : undefined),
       }), 'btn-primary btn-sm', 'check')));
     }
   }
