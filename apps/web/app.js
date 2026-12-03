@@ -3042,7 +3042,10 @@ function renderPiSettings() {
   root.id = 'pi-settings';
   drawPiSettings(root);
   if (canManagePi()) queueMicrotask(() => { if (root.isConnected) loadPiSettings(); });
-  return [header, root];
+  const transport=el('section','sheet',el('div','sheet-head',el('h2','','Private contributor access')),el('div','sheet-body stack',
+    muted(getCapabilities().tailcat==='disabled'?'Local workspace. An operator can enable the private Tailcat profile for remote contributors.':'Private Tailcat profile is enabled. Use separate invites for each person and agent.'),
+    navAnchor('#people','Manage invitations and devices','btn btn-sm')));
+  return canManagePi()?[header,root,transport]:[header,root];
 }
 
 function paintPiSettings({ focus } = {}) {

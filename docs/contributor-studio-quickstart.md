@@ -26,4 +26,4 @@ bash infra/pi-test/run.sh stop rizzforge-contributor-preview
 bash infra/pi-test/run.sh resume rizzforge-contributor-preview
 ```
 
-Do not give a second machine the owner's localhost URL. Remote onboarding uses the opt-in Tailcat companion and its *own* loopback dashboard. See the [private contributor plan](tailcat-contributor-plan.md) and [transport evidence](proofs/contributor-transport.md) for the supported rehearsal and separate host requirements.
+Do not give a second machine the owner's localhost URL. Remote onboarding uses the opt-in Tailcat companion and its *own* loopback dashboard. See the [companion walkthrough](contributor-private-join.md), [private contributor plan](tailcat-contributor-plan.md), and [transport evidence](proofs/contributor-transport.md) for the supported rehearsal and separate host requirements.

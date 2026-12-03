@@ -54,7 +54,7 @@ async function dispatch(c){
   if(c.op==='studioSample'&&c.actor.role!=='owner')fail(403,'owner_required');
   if(['studioPropose','studioNote'].includes(c.op)&&(c.actor.actorType!=='human'||!['owner','contributor','director'].includes(c.actor.role)))fail(403,'editor_required');
   if(c.op==='studioPlan'&&!c.actor.scopes.includes('plan:edit'))fail(403,'scope_required');
-  if(c.op==='studioView'||c.op==='getBriefing')c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
+  if(['studioView','getBriefing','canvasRead','canvasCommand'].includes(c.op))c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
   const status=c.route.status||200;
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
@@ -70,6 +70,7 @@ async function dispatch(c){
     if(ctx.op==='studioView'){
       const view=studio(ctx);view.pi=await readPiSummary(ctx);
       view.capabilities.pi=view.pi.mode==='demo'?'fixture':view.pi.mode;
+      view.capabilities.tailcat=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?'private contributor profile':'disabled';
       return view;
     }
     if(ctx.op==='studioPropose'&&(await readPiSettings(ctx,{lock:true})).mode!=='demo')fail(409,'pi_config_changed');
