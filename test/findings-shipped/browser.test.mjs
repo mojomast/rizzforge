@@ -47,39 +47,106 @@ test('shipped browser: Studio readiness, exact plan completion and decision cons
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
   await context.addCookies([{name:'rizzforge_session',value:cookie,url:origin,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage(); page.setDefaultTimeout(20000);
-  const errors=[], foreign=[]; let navigations=0;
+  const cdp=await context.newCDPSession(page);
+  async function foreground() {
+    await cdp.send('Page.bringToFront');
+    assert.equal(await page.evaluate(()=>document.hidden),false,'Chromium tab is visible');
+  }
+  const errors=[], foreign=[]; let navigations=0, actions=0, statusReads=0;
   page.on('pageerror',()=>errors.push('page error'));
-  page.on('request',request=>{if(request.isNavigationRequest() && request.frame()===page.mainFrame())navigations++;});
+  page.on('request',request=>{
+    if (request.isNavigationRequest() && request.frame()===page.mainFrame()) navigations++;
+    const path=new URL(request.url()).pathname;
+    if (request.method()==='GET' && path===`${base}/conversation`) statusReads++;
+    if (request.method()==='POST' && path===`${base}/conversation/action`) actions++;
+  });
   await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(foreign.push('foreign request'),r.abort()));
   const response=(suffix,method='POST')=>page.waitForResponse(r=>new URL(r.url()).origin===origin && new URL(r.url()).pathname.endsWith(suffix) && r.request().method()===method);
   async function clickPost(suffix, fn, expected=200) {const wait=response(suffix); await fn(); const r=await wait; assert.equal(r.status(),expected,`${suffix} HTTP status`); return r.json();}
   const calls=()=>JSON.parse(docker(['exec',`${name}-sidecar`,'cat','/test-control/calls.json']));
-  let actions=0;
-  page.on('request',r=>{if (r.method()==='POST' && new URL(r.url()).pathname.endsWith('/conversation/action')) actions++;});
   const form=page.getByRole('form',{name:'Plan with OpenCode Go (live)'});
+  const planStatus=page.locator('#pi-planning-status');
+  const readyTimeout=2000;
   const choose=async()=>{
     await form.waitFor();
     await form.getByLabel('Requirement').selectOption('quiet_path');
     await form.getByLabel(/Synthetic dusk visibility/).check();
   };
-  const ready=async()=>page.waitForFunction(()=>document.querySelector('#pi-queue-invocation')?.getAttribute('aria-disabled') === 'false',null,{timeout:12000});
+  async function ready(start=performance.now()) {
+    const timeout=Math.ceil(readyTimeout-(performance.now()-start));
+    assert.ok(timeout>0,'visible readiness exceeded 2 seconds');
+    await page.waitForFunction(()=>document.hidden === false &&
+      document.querySelector('#pi-queue-invocation')?.getAttribute('aria-disabled') === 'false',null,{timeout});
+  }
+  const settled=async()=>assert.doesNotMatch(await planStatus.textContent(),/paused|checking|could not read/i,'status is settled and usable');
 
-  await t.test('direct Studio boot and three reloads become ready without manual status reload', async()=>{
-    await page.goto(`${origin}/#studio`);
+  await t.test('visible Studio boot and three reloads become ready without manual status reload', async t=>{
+    await foreground();
+    const timings=[];
     for(let i=0;i<4;i++) {
-      if(i) await page.reload();
+      const start=performance.now();
+      if(i) await page.reload({waitUntil:'domcontentloaded',timeout:readyTimeout});
+      else await page.goto(`${origin}/#studio`,{waitUntil:'domcontentloaded',timeout:readyTimeout});
+      await foreground();
+      await ready(start);
+      timings.push(Math.round(performance.now()-start));
+      await settled();
       await choose();
-      await ready();
       assert.equal(await form.getByRole('button',{name:'Send to OpenCode Go'}).getAttribute('aria-disabled'),'false');
-      assert.doesNotMatch(await page.locator('#pi-planning-status').textContent(),/checking|could not read/i,'status is settled and usable');
       assert.deepEqual(calls(),{usage:0,chat:0},`no provider call at boot ${i}`);
       assert.equal(actions,0,'no unsolicited plan action');
     }
+    t.diagnostic(`Navigation to visible readiness (ms): ${timings.join(', ')}`);
+  });
+
+  await t.test('hidden Studio explains the pause, then refreshes in the foreground without sending', async t=>{
+    // Headless Chromium can keep both automated tabs visible even after Page.bringToFront.
+    // Control only document.hidden and its event for this case; leave polling, HTTP and UI real.
+    await page.addInitScript(()=>{
+      if (!sessionStorage.getItem('fixture-hide-next-document')) return;
+      sessionStorage.removeItem('fixture-hide-next-document');
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    });
+    await page.evaluate(()=>sessionStorage.setItem('fixture-hide-next-document','1'));
+    const readsBeforeBoot=statusReads;
+    await page.reload();
+    assert.equal(await page.evaluate(()=>document.hidden),true);
+    const pause='Live planning status polling is paused. It resumes when this tab is visible.';
+    await planStatus.filter({hasText:pause}).waitFor({timeout:readyTimeout});
+    assert.equal(await planStatus.textContent(),pause,'unknown status shows the pause instead of checking');
+    assert.equal(await form.getByRole('button',{name:'Send to OpenCode Go'}).getAttribute('aria-disabled'),'true');
+    assert.equal(statusReads,readsBeforeBoot,'hidden boot does not read conversation status');
+    const loaded=navigations;
+    const timings=[];
+    async function resume() {
+      const read=response('/conversation','GET');
+      const start=performance.now();
+      await page.evaluate(()=>{
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await foreground();
+      await ready(start);
+      timings.push(Math.round(performance.now()-start));
+      assert.equal((await read).status(),200,'foreground refresh reads conversation status');
+      await settled();
+    }
+    await resume();
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await planStatus.textContent(),`${pause} No live planning request in progress.`,'known status remains readable');
+    await resume();
+    assert.equal(navigations,loaded,'visibility recovery needs no reload');
+    assert.equal(actions,0,'visibility changes do not send a plan');
+    assert.deepEqual(calls(),{usage:0,chat:0});
+    t.diagnostic(`Visibility recovery to ready (ms): ${timings.join(', ')}`);
   });
 
   await t.test('one explicit plan reaches completed with exact proposal ID', async()=>{
     await page.goto(`${origin}/#studio`);
-    await choose(); await ready();
+    await foreground(); await ready(); await choose();
     const preview=await clickPost('/conversation/plan-preview',()=>form.getByRole('button',{name:'Preview provider input locally'}).click());
     await form.getByText(new RegExp(preview.promptSha256)).waitFor();
     assert.deepEqual(calls(),{usage:0,chat:0});

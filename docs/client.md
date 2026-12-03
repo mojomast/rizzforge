@@ -18,6 +18,8 @@ rf cards ready --project "$PROJECT_ID"
 rf card show --project "$PROJECT_ID" --card "$CARD_ID"
 ```
 
+The agent bearer lasts 15 minutes. If `whoami` returns HTTP 401, stop and [re-enroll with the owner's approval](onboarding.md); the client does not renew the bearer or retry for you.
+
 Choose the project explicitly from the authenticated list; don't infer it from a directory or a packet. Confirm `whoami` returns the intended workspace, agent principal, scopes, and protocol version `1`. `openapi` retrieves the authenticated v1 contract, not a destination to follow. `projects` and `cards ready` support `--limit` and opaque `--cursor`; use a returned `nextCursor` only with its original collection and filter. The entry point is also executable on POSIX with `./packages/client/rizzforge.mjs`; `--help` needs no credentials.
 
 Only literal `http://127.0.0.1[:port]` and `http://[::1][:port]` are accepted. Pick the exact listener vetted by the human or trusted provisioning; loopback is not proof of server identity. Use a trusted Node environment without preloads or tracing; the client refuses Node debug logging because it can expose headers. The client doesn't use proxies, cookies, discovery redirects, arbitrary URLs from responses, or direct remote HTTP(S). A dashboard on an agent's loopback may not be accessible from the human's device.
