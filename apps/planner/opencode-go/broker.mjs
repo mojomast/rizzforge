@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { allowanceBound, BrokerError, exact, fail, LEDGER, loadSecrets, matchGrant, MAX_TIME, SOCKET,
-  consumeGrant, readSelector, validateBinding, validateEntitlement, session } from './broker-security.mjs';
+  consumeGrant, lockSelector, readSelector, validateBinding, validateEntitlement, session } from './broker-security.mjs';
 import { readBounded, upstream } from './broker-transport.mjs';
 import { prepareChat, strictJSON, validatedStream } from './broker-wire.mjs';
 
@@ -37,6 +37,7 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
     req.once('aborted', stop);
     const timeout = () => controller.abort(new BrokerError('go_timeout'));
     let timer = setTimeout(() => { timeout(); req.destroy(); }, MAX_TIME);
+    let unlock;
     res.setHeader('connection', 'close');
     res.setHeader('cache-control', 'no-store');
     res.setHeader('x-content-type-options', 'nosniff');
@@ -66,6 +67,14 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       const worstAllowance = allowanceBound(policy);
       if (worstAllowance > policy.maxAllowanceUSD) fail('go_allowance');
       assertLive(signal, deadline);
+      if (selected !== undefined) {
+        unlock = lockSelector();
+        if (!unlock) fail('go_grant_binding_stale');
+        // Read again under the lock: loading secrets or preparing this request
+        // may have overlapped a rotation. Release only after transport ends.
+        assertGrantLive();
+        assertLive(signal, deadline);
+      }
       // Consume even for a failed preflight: one authorized attempt, no retries.
       await consumeGrant(ledger, binding.grantId, binding.turnId, policy);
       assertLive(signal, deadline);
@@ -95,6 +104,7 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       res.writeHead(errors[code], { 'content-type': 'application/json' });
       res.end(JSON.stringify({ code }));
     } finally {
+      unlock?.();
       clearTimeout(timer);
       req.removeListener('aborted', stop);
       res.removeListener('close', stop);

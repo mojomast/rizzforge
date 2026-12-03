@@ -1,7 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { open, opendir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { GO_MODEL_ID, GO_PROVIDER_ID, isGoModel } from './models.mjs';
 
 export const SOCKET = '/run/rizzforge-go-broker/broker.sock';
@@ -148,6 +149,26 @@ export function readSelector(path = SELECTOR) {
     return text.slice(0, -1);
   } finally {
     closeSync(fd);
+  }
+}
+
+// Linux flock attaches to the open file description shared with the tiny
+// helper, not its PID. Closing our descriptor (including on process death)
+// releases it. Lock the stable mounted directory, not the replaceable file.
+export function lockSelector(exclusive = false, path = SELECTOR) {
+  const fd = openSync(dirname(path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
+  let retained = false;
+  try {
+    const s = fstatSync(fd);
+    if (s.uid !== 0 || s.gid !== 0 || (s.mode & 0o7777) !== 0o755) fail('go_unavailable');
+    const result = spawnSync('/usr/bin/flock', [exclusive ? '-x' : '-s', '-n', '-E', '75', '3'],
+      { stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 1000 });
+    if (result.status === 75) return null;
+    if (result.error || result.status !== 0) fail('go_unavailable');
+    retained = true;
+    return () => closeSync(fd);
+  } finally {
+    if (!retained) closeSync(fd);
   }
 }
 

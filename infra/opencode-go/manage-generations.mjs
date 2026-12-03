@@ -3,7 +3,7 @@
 import { constants } from 'node:fs';
 import { lstat, mkdtemp, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { GENERATIONS, GRANT_PATH, id, KEY_PATH, SELECTOR, generationPaths, readPrivate, readSelector } from './broker-security.mjs';
+import { GENERATIONS, GRANT_PATH, id, KEY_PATH, SELECTOR, generationPaths, lockSelector, readPrivate, readSelector } from './broker-security.mjs';
 
 const selectorDir = dirname(SELECTOR);
 const brokerUid = 999;
@@ -87,9 +87,17 @@ try {
       }
     }
   } else if (action === 'publish' && id(candidate) && id(previous) && candidate !== previous) {
-    if (readSelector() !== previous) throw new Error();
     await checkedGeneration(candidate);
-    await select(candidate);
+    const unlock = lockSelector(true);
+    if (!unlock) {
+      console.error('Go authorization is in use. Selector unchanged. Wait for existing work to finish, then rerun only the renewal.');
+      process.exitCode = 75;
+    } else {
+      try {
+        if (readSelector() !== previous) throw new Error();
+        await select(candidate);
+      } finally { unlock(); }
+    }
   } else if (action === 'check' && id(candidate) && previous === undefined) {
     if (readSelector() !== candidate) throw new Error();
     await checkedGeneration(candidate);

@@ -170,7 +170,8 @@ load_installation() {
   port=$(docker container inspect -f '{{with (index .HostConfig.PortBindings "7410/tcp")}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$api")
   [[ $port =~ ^127\.0\.0\.1:([0-9]+)$ ]] || fail 'Unexpected API port mapping.'
   port=${BASH_REMATCH[1]}
-  [[ $(clabel "$api" org.rizzforge.go.selector) == managed-v1 ]] || fail 'This installation predates the managed selector. Do not discard its receipts.'
+  selector_version=$(clabel "$api" org.rizzforge.go.selector)
+  [[ $selector_version == managed-v1 || $selector_version == managed-v2 ]] || fail 'This installation predates the managed selector. Do not discard its receipts.'
   worker_image=$(clabel "$api" org.rizzforge.go.worker-image)
   broker_image=$(clabel "$api" org.rizzforge.go.broker-image)
   image=$(docker container inspect -f '{{.Image}}' "$api")
@@ -220,7 +221,7 @@ start)
     --mount "$(vol "$pi_sock" /run/rizzforge-pi)" "$pi_image" >/dev/null
   mark api
   docker create "${safe[@]}" "${role[@]}" --name "$api" --stop-timeout 60 \
-    --label org.rizzforge.go.selector=managed-v1 --label "org.rizzforge.go.worker-image=$worker_image" --label "org.rizzforge.go.broker-image=$broker_image" \
+    --label org.rizzforge.go.selector=managed-v2 --label "org.rizzforge.go.worker-image=$worker_image" --label "org.rizzforge.go.broker-image=$broker_image" \
     -p "127.0.0.1:$port:7410" -e "RIZZFORGE_ORIGIN=http://127.0.0.1:$port" \
     -e RIZZFORGE_PI_WORKER=socket -e RIZZFORGE_GO_SELECTOR=managed \
     --mount "type=volume,src=$data,dst=/data" --mount "$(vol "$pi_sock" /run/rizzforge-pi ,readonly)" \
@@ -290,8 +291,10 @@ renew)
   candidate=$3
   load_installation
   [[ $have_worker == "$have_broker" ]] || fail 'Incomplete attachment; recover the pair before renewal.'
-  for c in "$api" "$pi"; do if running "$c"; then fail 'Stop the entire installation before renewing.'; fi; done
-  if ((have_broker)) && { running "$broker" || running "$worker"; }; then fail 'Stop the entire installation before renewing.'; fi
+  if [[ $selector_version == managed-v1 ]]; then
+    for c in "$api" "$pi"; do if running "$c"; then fail 'This older installation must be stopped before renewal.'; fi; done
+    if ((have_broker)) && { running "$broker" || running "$worker"; }; then fail 'This older installation must be stopped before renewal.'; fi
+  fi
   grant_id=$(manage current)
   [[ $candidate != "$grant_id" ]] || fail 'Renewal requires a new grant ID. This ID is already selected; inspect and resume, do not retry an Ask.'
   prepare_secrets "$4" "$5"
@@ -299,7 +302,7 @@ renew)
   manage stage "$candidate"
   offline_preflight "$candidate" staged
   manage publish "$candidate" "$grant_id"
-  printf 'New grant selected for %s. Containers remain stopped. No provider request was sent.\n' "$name"
+  printf 'New grant selected for %s. Container state was not changed. No provider request was sent by renewal.\n' "$name"
   ;;
 *) usage ;;
 esac

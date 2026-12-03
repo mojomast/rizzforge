@@ -104,21 +104,23 @@ Sockets and receipt directories are launcher-owned named volumes (UID/GID `999:9
 
 Use `promptScope: "any"` only after approving disclosure of **any prompt** from the exact bound actor/project/profile/model/revisions. Keep a valid 64-character `promptSha256` (e.g. all zeros); it is not an authorization check in this mode. Set integer `maxRequests` between 1 and 10,000, expiry within 30 days of a new key/account review, and an explicit `maxTotalAllowanceUSD`. `maxAllowanceUSD` remains a per-attempt ceiling of at most $1. The aggregate ceiling cannot exceed `maxRequests × maxAllowanceUSD`; choose the smallest viable value, normally far below that product. Use at most eight decimal places for ceilings. The broker debits the full configured input/output token bounds at the reviewed rates without a cache discount, rounded upward with a margin, **for each attempt**. Successful usage does not return unused local quota. Grants stop at whichever limit comes first: expiry, unique attempts, or remaining aggregate allowance. Operator ceilings bound reserved Go allowance, not possible Console charges on a misconfigured account. There is no automatic renewal, no automatic retry, and no refund for an uncertain attempt.
 
-### Offline rotation, stop and resume
+### Offline rotation without a restart
 
-`sudo infra/opencode-go/run.sh stop "$name"` stops all existing labelled containers without removing anything. For renewal, re-audit the account and prepare a fresh grant covering the exact intended bindings. Use a new random ID, even if the only change is a config/profile revision. Do not reuse an ID from an older or interrupted operation. Prepare both protected input files before stopping the installation. Then run:
+For renewal, re-audit the account and prepare a fresh grant covering the exact intended bindings. Use a new random ID, even if the only change is a config/profile revision. Do not reuse an ID from an older or interrupted publication. Once both protected inputs are ready, run:
 
 ```sh
 new_grant_id="go-$(cat /proc/sys/kernel/random/uuid)"
 # Set grantId to "$new_grant_id" in the newly reviewed grant before running renew.
-sudo infra/opencode-go/run.sh stop "$name"
 sudo infra/opencode-go/run.sh renew "$name" "$new_grant_id" "$secret_dir/opencode-go-key" "$secret_dir/opencode-go-grant"
-sudo infra/opencode-go/run.sh resume "$name"
 ```
 
-Renew refuses if any installation container is running. It validates and snapshots both protected files without network, then atomically replaces one selector used by the API and broker. Containers, mounts, saved settings and the receipt ledger stay in place. `renew` never starts the installation. `resume` is explicit; it does not re-attest an audit, replenish a grant, or send an Ask. After a crash, it removes only a verified stale broker socket, never a receipt. Do not use raw `docker start` as a recovery path.
+Renew validates and snapshots both protected files without network, then atomically replaces one selector used by the API and broker. For `managed-v2` installations this works while running; no container starts, stops or restarts. Mounts, settings and the receipt ledger stay in place. Older `managed-v1` installations lack the handoff lock and must be stopped before renewing.
+
+The broker holds a shared lock from its final authorization check until the attempt leaves the broker. Publication requires an exclusive lock; if an old attempt is already permitted and in progress, renewal exits with status `75`, leaves the old grant active, and does not burn the staged new ID. Wait for existing work to finish and retry **only the renewal command**, not the Ask. A request that loses the handoff race cannot start old-grant traffic. An upstream POST already sent before rotation can still be processed or billed, even if its result was lost or canceled; its worst-case receipt remains spent. Approval of a new grant does not authorize replay of any such attempt.
 
 If validation fails, the previous selector stays in place. If interrupted during publication, the selector may still point to the previous generation or already point to the complete new generation; no mixed key/grant pair is selectable. Inspect the nonsecret `current` inside the selector volume (API path `/run/rizzforge-go-selector/current`) offline before resuming or issuing another new ID. If publication was attempted but the selector did not change, abandon that ID and use a fresh one. If settings changed since approval, an Ask with stale revisions fails before external traffic or receipt consumption; re-approve the current binding offline. Other identities, models and exact prompts remain denied. Do not infer that an unrelated earlier ambiguous Ask is safe to retry.
+
+Use `sudo infra/opencode-go/run.sh stop "$name"` to stop the installation without removing anything, and `resume` to start it again explicitly. Resume does not re-attest an audit, replenish a grant, or send an Ask. After a crash, it removes only a verified stale broker socket, never a receipt. Do not use raw `docker start` as a recovery path.
 
 Launcher installations created before the managed selector are not adopted in place. Preserve the old receipt volume when upgrading; the new broker rejects prior flat one-use and per-turn receipt IDs if they are present in the ledger, even if their files are partial. Do not downgrade the broker against an upgraded ledger.
 
