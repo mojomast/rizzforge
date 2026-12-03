@@ -14,4 +14,6 @@ The runner uses the supplied image without source overmounts. The broker and wor
 
 ## Observed result
 
+[Shipped Chromium walkthrough and screenshot](../../test/loop-browser/README.md): a human selected sources, requested the plan, reviewed its effects, applied, approved, compiled and released wave 1 in the same document without stacked dialogs. The latest screenshot is from production image `643d72c29f74`, built at `56af809`.
+
 The original PR head `b8bb841` returned HTTP 422 at the plan action after passing chat and canvas. The integrated production image built from `e3acaaf` (local config ID `sha256:0d8a6cf7a1cc2c5e042b8d9d8f707afa4bfa4270af6b735ff8cac92d4d80a4a7`) passed all stages: three synthetic requests, exactly one authorized canvas addition, one staged proposal, explicit apply adding one `verifies` edge, a new approval, compilation and byte-identical earlier snapshot. The cancellation/restart suite (`test/loop-planning/shipped.sh`) also passed using that image without application code overmounts. `test/loop-ui/browser.test.mjs` separately passed in Chromium against synthetic HTTP fixtures. Live provider planning and any new deployment were not exercised.

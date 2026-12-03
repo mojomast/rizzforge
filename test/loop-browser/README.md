@@ -5,7 +5,7 @@ This is a synthetic offline acceptance run, not a live-provider test. It drives 
 Run from the repository root (Node 22 and a working Docker daemon required):
 
 ```sh
-RIZZFORGE_TEST_IMAGE=rizzforge:loop-integrated-e3acaaf \
+RIZZFORGE_TEST_IMAGE=rizzforge:loop-candidate \
 CONTRIBUTOR_PLAYWRIGHT=/absolute/path/to/playwright-core/index.mjs \
 CONTRIBUTOR_CHROMIUM=/absolute/path/to/chromium \
 LOOP_BROWSER_SCREENSHOT=/tmp/opencode/loop-browser.png \
@@ -18,4 +18,4 @@ bash test/loop-browser/run.sh
 
 On 2026-12-03, image `sha256:0d8a6cf7a1cc2c5e042b8d9d8f707afa4bfa4270af6b735ff8cac92d4d80a4a7`, Node 22.19.0, Docker server 26.1.5, Playwright 1.57.0, Chromium 138.0.7204.0, Linux x86-64: the command above **passed** (one test). `synthetic-proposal.png` is from that run, before applying the synthetic proposal; it contains no credentials. A prior attempt with full-page capture failed because Chromium could not capture the full page; the final run uses a viewport capture. A subsequent attempt without a screenshot also reached the end but initially counted same-document hash changes as document navigations; the final test counts document requests instead and passed.
 
-**Known review limitation on this image:** the synthetic sample already has the `field_check → quiet_path` verifies edge, and the test confirms it remains after adding the selected criterion. The proposal card nevertheless reads existing acceptance IDs from the artifact rather than the graph edges and displays “None recorded on this artifact.” The confirmation does not disclose that existing relationship. The screenshot records the reviewed synthetic state; this passing interaction test does **not** waive that exact-effects UI defect, prove real Go entitlement, or prove any later image.
+**Integrated rerun:** the earlier image did not show the retained `field_check → quiet_path` relationship in its confirmation. Production image `sha256:643d72c29f74b2269426eae3844b89477892b8f79fb318dbf6652797a09dd5a4`, built at `56af809`, fixed this. The walkthrough passed and the [current screenshot](synthetic-proposal.png) shows the reviewed working revision, retained link, newly added link, resulting links, and no removals. It contains only synthetic project data.

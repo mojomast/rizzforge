@@ -52,6 +52,9 @@ test('shipped browser: live synthetic plan, apply, approve and release without r
   await form.getByText(/sends a fixed planning instruction and short excerpts/).waitFor();
   await form.getByLabel('Requirement').selectOption('quiet_path');
   await form.getByLabel(/Synthetic dusk visibility/).check();
+  const preview=await clickPost('/conversation/plan-preview',()=>form.getByRole('button',{name:'Preview provider input locally'}).click());
+  await form.getByText(new RegExp(preview.promptSha256)).waitFor();
+  assert.deepEqual(JSON.parse(docker(['exec',`${name}-sidecar`,'cat','/test-control/calls.json'])),{usage:0,chat:0});
   const started=await clickPost('/conversation/action',()=>form.getByRole('button',{name:'Send to OpenCode Go'}).click());
   assert.equal(started.turn.kind,'plan');
   const card=page.locator('[data-pi-proposal-id]').filter({hasText:'The synthetic path must remain visible after dusk.'});
@@ -64,6 +67,10 @@ test('shipped browser: live synthetic plan, apply, approve and release without r
   assert.deepEqual(JSON.parse(docker(['exec',`${name}-sidecar`,'cat','/test-control/calls.json'])),{usage:1,chat:1});
   await card.getByRole('button',{name:'Apply proposal'}).click();
   const dialog=page.getByRole('dialog'); await dialog.getByText('The synthetic path must remain visible after dusk.').waitFor();
+  for(const label of ['Retained verifies links','New verifies links','Resulting verifies links','Removed verifies links']) {
+    await dialog.getByText(label,{exact:true}).waitFor();
+  }
+  assert.match(await dialog.innerText(), /Walk the route without a torch \(field_check\)/);
   assert.equal(await page.getByRole('dialog').count(),1);
   if (process.env.LOOP_BROWSER_SCREENSHOT) {
     assert.equal(await page.locator('input[type=password]:visible').count(),0);
