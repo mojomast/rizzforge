@@ -1,4 +1,4 @@
-# Launch the one-use OpenCode Go preview
+# Launch and renew scoped OpenCode Go grants
 
 **No Go key or no billing approval?** Run the existing keyless Pi preview as-is:
 
@@ -10,17 +10,17 @@ That path needs no OpenCode key, grant, worker or broker. It continues to use th
 
 ## 1. Start a fresh, Go-prepared installation without any Go key
 
-Run on a trusted Linux host using a local **rootful Docker Engine without UID remapping** (including the legacy local image builder), Bash and curl, from this checkout. Use a trusted production image built from the same integrated revision, not the old Pi image. For a fresh build, use `docker build --target production -t rizzforge:production .`. Before using the launcher, load or explicitly fetch the Node base pinned in [Dockerfile](Dockerfile). The launcher resolves the production image to its local image ID; its sidecar builds use the local builder and `--network none`. Serialize operator commands per installation name.
+Run as root on a trusted Linux host using a local **rootful Docker Engine without UID remapping** (including the legacy local image builder), Bash, `flock` and curl, from this checkout. Use a trusted production image built from the same integrated revision, not the old Pi image. For a fresh build, use `docker build --target production -t rizzforge:production .`. Before using the launcher, load or explicitly fetch the Node base pinned in [Dockerfile](Dockerfile). The launcher resolves the production image to its local image ID; its sidecar builds use the local builder and `--network none`. It locks operator commands per installation name on the Docker host. Do not run equivalent raw Docker commands concurrently.
 
 ```sh
 export TMPDIR="$HOME/.cache/rizzforge-go/tmp"
 name=go-preview
 port=17411
 grant_id="go-$(cat /proc/sys/kernel/random/uuid)"  # nonsecret; record it for step 3
-infra/opencode-go/run.sh start "$name" "$port" rizzforge:production "$grant_id"
+sudo infra/opencode-go/run.sh start "$name" "$port" rizzforge:production "$grant_id"
 ```
 
-Open `http://127.0.0.1:17411/setup`. Retrieve `/data/setup-token` privately (`docker exec "$name" cat /data/setup-token`), finish owner setup and select the project where the authorized Ask will happen. Under **Workspace settings → Pi planner**, save `opencode-go / kimi-k3`, optionally **Check local readiness**, then **Activate profile**. Do not enter a Go key into the UI. Save, check and activate are local; none proves subscription or makes a provider request. The grant ID and worker socket mount were set at container creation; there is no Go process yet.
+Open `http://127.0.0.1:17411/setup`. Retrieve `/data/setup-token` privately (`docker exec "$name" cat /data/setup-token`), finish owner setup and select the project where the authorized Ask will happen. Under **Workspace settings → Pi planner**, save `opencode-go / kimi-k3` or `opencode-go / deepseek-v4.1-flash`, optionally **Check local readiness**, then **Activate profile**. Do not enter a Go key into the UI. Save, check and activate are local; none proves subscription or makes a provider request. The initial grant ID is in a managed selector volume; there is no Go process yet.
 
 **Existing Pi preview:** Docker cannot add an environment variable or mount to a created container. This launcher does not re-create/adopt existing `pi-test` containers or volumes, labelled or otherwise. Use a fresh name/port and the above preparation **before** completing setup in the preview where you intend to use Go. Attaching below preserves that installation's containers, data, Pi socket/key volumes and saved Go profile. It does not migrate an earlier preview.
 
@@ -42,11 +42,7 @@ sudo install -d -o root -g root -m 0700 "$secret_dir"
 sudo install -o 999 -g 999 -m 0400 /absolute/path/to/protected-key-file "$secret_dir/opencode-go-key"
 ```
 
-Create `opencode-go-grant` in that directory as exact JSON. Every angle-bracket value below is a placeholder (revision fields must be JSON integers, not strings). Use UTC timestamps in `YYYY-MM-DDTHH:mm:ss.sssZ` format; make expiry short, within 24 hours of the actual account review and with more than 30 seconds remaining when approved. The `policy` Booleans attest to facts, not suggested defaults. The example allowance is USD (not a percentage) and covers the full reviewed rates of $3/M input and $15/M output plus rounding. If current rates exceed these, do not issue a grant using this example; re-review the price ceiling and the required buffer. `promptScope` is `exact` for the reviewed one-prompt grant and `any` for an
-operator-controlled install that wants to ask freely until expiry; `maxRequests`
-may be larger than 1, in which case receipts are keyed per `(grant, turn)`. The
-broker permits at most 2,048 total input tokens including message/tool overhead,
-512 output tokens and 30 seconds per request.
+Create `opencode-go-grant` in that directory as exact JSON. Every angle-bracket value below is a placeholder (revision fields must be JSON integers, not strings). Use UTC timestamps in `YYYY-MM-DDTHH:mm:ss.sssZ` format; make expiry short, within 24 hours of the actual account review and with more than 30 seconds remaining when approved. The `policy` Booleans attest to facts, not suggested defaults. The example allowance is USD (not a percentage) and covers the full reviewed rates of $3/M input and $15/M output plus rounding. If current rates exceed these, do not issue a grant using this example; re-review the price ceiling and the required buffer. The default `exact` grant authorizes one attempt at the reviewed prompt, even if a provider request fails. The broker permits at most 2,048 total input tokens including message/tool overhead, 512 output tokens and 30 seconds per request.
 
 ```json
 {
@@ -80,13 +76,13 @@ broker permits at most 2,048 total input tokens including message/tool overhead,
 }
 ```
 
-For local hashing, `sha256sum < /path/to/protected-exact-prompt-file` hashes exact bytes (no added newline). Obtain the key digest **in the private operator terminal** with `sudo python3 -c 'from hashlib import sha256; from pathlib import Path; import sys; print(sha256(Path(sys.argv[1]).read_text().strip().encode()).hexdigest())' "$secret_dir/opencode-go-key"`. Keep the grant, key digest and approved prompt private. Write the grant with `umask 077` using a trusted editor that will not copy it outside the protected directory; then run `sudo chown 999:999 "$secret_dir/opencode-go-grant"` and `sudo chmod 0400 "$secret_dir/opencode-go-grant"`. Both input files must be single-link regular files owned by UID/GID 999:999 and mode `0400`. Leave them in place, unchanged, until the broker is removed. Use a root shell (or `sudo` for the launcher) when the protected parent directory requires it.
+For local hashing, `sha256sum < /path/to/protected-exact-prompt-file` hashes exact bytes (no added newline). Obtain the key digest **in the private operator terminal** with `sudo python3 -c 'from hashlib import sha256; from pathlib import Path; import sys; print(sha256(Path(sys.argv[1]).read_text().strip().encode()).hexdigest())' "$secret_dir/opencode-go-key"`. Keep the grant, key digest and approved prompt private. Write the grant with `umask 077` using a trusted editor that will not copy it outside the protected directory; then run `sudo chown 999:999 "$secret_dir/opencode-go-grant"` and `sudo chmod 0400 "$secret_dir/opencode-go-grant"`. Both input files must be single-link regular files owned by UID/GID 999:999 and mode `0400`. Keep them unchanged while running a launcher operation. The broker uses its own protected snapshot, not the original paths; changing a source file after attachment cannot renew the grant.
 
 ```sh
 sudo infra/opencode-go/run.sh preflight "$name" "$secret_dir/opencode-go-key" "$secret_dir/opencode-go-grant"
 ```
 
-The disposable preflight container uses `--network none`, the broker's actual file/policy checks, and a **read-only** view of the receipt directory. It cannot make any external request, never starts a broker and never consumes the grant. It cannot tell if the browser bindings, billing audit, provider prices or entitlement are correct. With an absent file, expect nonzero status and no Go containers; there is nothing to retry on the provider. For local test-only operation, leave the installation here and do not click a Go Ask after attaching production credentials.
+The disposable preflight container uses `--network none` and the broker's file, policy and receipt checks. It never consumes a grant; SQLite can recover an incomplete local transaction from its journal. It prints the per-attempt reservation and both ceilings, but cannot tell whether the browser bindings, billing audit, provider prices or entitlement are correct. With an absent file, expect nonzero status and no Go containers; there is nothing to retry on the provider. For local test-only operation, leave the installation here and do not attach live credentials.
 
 ## 4. Attach once, and operate deliberately
 
@@ -94,18 +90,38 @@ The disposable preflight container uses `--network none`, the broker's actual fi
 sudo infra/opencode-go/run.sh attach "$name" "$secret_dir/opencode-go-key" "$secret_dir/opencode-go-grant"
 ```
 
-Attachment repeats offline preflight and probes only bare Unix socket connections; no inference/usage request is sent. After approval, the intended user can explicitly **Ask** the exact approved prompt in the bound project. No second POST or fallback is authorized. Treat an ambiguous attempt, rejected billing result, cancellation or loss of connection as spent: the durable receipt is created before upstream preflight. Do not erase receipts or reuse grant IDs. This launcher does not rotate a grant or grant ID in place.
+Attachment preflights the input and immutable snapshot offline, then probes only bare Unix socket connections; no inference/usage request is sent. After approval, the intended user can explicitly **Ask** the exact approved prompt in the bound project. An exact grant does not authorize a second attempt or fallback. Treat an ambiguous attempt, rejected billing result, cancellation or loss of connection as spent: the full reservation is committed before upstream entitlement or inference. Do not erase receipts or reuse grant IDs.
 
 | Process | Go mounts | Network |
 | --- | --- | --- |
-| API | Read-only worker socket volume at `/run/rizzforge-go`; only the nonsecret `RIZZFORGE_GO_GRANT_ID` | API published on host loopback |
+| API | Read-only worker socket volume at `/run/rizzforge-go` and read-only selector volume containing only nonsecret grant IDs | API published on host loopback |
 | Go worker | Own socket (RW), private broker socket (RO); no key, receipt, Pi key or app data | `none` |
-| Broker | Private socket (RW), key and grant bind-mounted separately under `/run/secrets` (RO), receipt volume at `/var/lib/rizzforge-go` (RW) | Dedicated Docker bridge; fixed Go destinations enforced by broker code, not a host firewall. No published port or proxy. |
+| Broker | Private socket (RW), selector and protected key/grant generations (RO), receipt volume at `/var/lib/rizzforge-go` (RW) | Dedicated Docker bridge; fixed Go destinations enforced by broker code, not a host firewall. No published port or proxy. |
 
 Sockets and receipt directories are launcher-owned named volumes (UID/GID `999:999`, `0700`). The Pi key is a different launcher-generated key, kept in its existing Pi-style separate volume; the API's `/data` keeps its normal production Docker ownership. Go sidecars have read-only root filesystems, run as UID/GID 999:999 with all capabilities dropped, and have no Docker socket or shared app mounts. Docker administration and host root are trusted. Do not connect other containers to the broker's dedicated bridge or mount its volumes elsewhere.
 
-### Stop, resume and cleanup
+### Optional broad grants (operator opt-in)
 
-`infra/opencode-go/run.sh stop "$name"` stops all existing labelled containers without removing anything. `infra/opencode-go/run.sh resume "$name"` starts the same objects and waits for local sockets/API; both are safe to repeat. Resume does not replace secrets, extend expiry or replenish a grant. After a crash, the launcher removes only a verified stale Unix socket from the dedicated runtime directory, never a receipt. Do not use raw `docker start` as a recovery path.
+Use `promptScope: "any"` only after approving disclosure of **any prompt** from the exact bound actor/project/profile/model/revisions. Keep a valid 64-character `promptSha256` (e.g. all zeros); it is not an authorization check in this mode. Set integer `maxRequests` between 1 and 10,000, expiry within 30 days of a new key/account review, and an explicit `maxTotalAllowanceUSD`. `maxAllowanceUSD` remains a per-attempt ceiling of at most $1. The aggregate ceiling cannot exceed `maxRequests × maxAllowanceUSD`; choose the smallest viable value, normally far below that product. Use at most eight decimal places for ceilings. The broker debits the full configured input/output token bounds at the reviewed rates without a cache discount, rounded upward with a margin, **for each attempt**. Successful usage does not return unused local quota. Grants stop at whichever limit comes first: expiry, unique attempts, or remaining aggregate allowance. Operator ceilings bound reserved Go allowance, not possible Console charges on a misconfigured account. There is no automatic renewal, no automatic retry, and no refund for an uncertain attempt.
 
-For permanent retirement: stop the installation, verify labels (`org.rizzforge.go.installation`, `org.rizzforge.go.allocation`) on each object, then use `docker rm -v` on the exact API/Pi/Go containers and `docker network rm "$name-go-egress"`. Docker's `rm -v` removes anonymous volumes only; it retains the named volumes. If interrupted before a container pair is complete, inspect labels and mounts and remove **only** the stopped partial Go containers before reattaching with the same immutable files and the same receipt volume. Preserve app data, Pi key and Go receipts for the operator's backup/audit policy; never reset a receipt volume to retry. For disposable installs only, explicitly remove that installation's checked data/socket/key volumes if you intend to discard them; do not run `docker volume prune`. Revoke the old provider key if no longer needed, then remove its protected file and the expired grant under your secret-retention policy. No launcher command deletes an existing data volume, key or receipt.
+### Offline rotation, stop and resume
+
+`sudo infra/opencode-go/run.sh stop "$name"` stops all existing labelled containers without removing anything. For renewal, re-audit the account and prepare a fresh grant covering the exact intended bindings. Use a new random ID, even if the only change is a config/profile revision. Do not reuse an ID from an older or interrupted operation. Prepare both protected input files before stopping the installation. Then run:
+
+```sh
+new_grant_id="go-$(cat /proc/sys/kernel/random/uuid)"
+# Set grantId to "$new_grant_id" in the newly reviewed grant before running renew.
+sudo infra/opencode-go/run.sh stop "$name"
+sudo infra/opencode-go/run.sh renew "$name" "$new_grant_id" "$secret_dir/opencode-go-key" "$secret_dir/opencode-go-grant"
+sudo infra/opencode-go/run.sh resume "$name"
+```
+
+Renew refuses if any installation container is running. It validates and snapshots both protected files without network, then atomically replaces one selector used by the API and broker. Containers, mounts, saved settings and the receipt ledger stay in place. `renew` never starts the installation. `resume` is explicit; it does not re-attest an audit, replenish a grant, or send an Ask. After a crash, it removes only a verified stale broker socket, never a receipt. Do not use raw `docker start` as a recovery path.
+
+If validation fails, the previous selector stays in place. If interrupted during publication, the selector may still point to the previous generation or already point to the complete new generation; no mixed key/grant pair is selectable. Inspect the nonsecret `current` inside the selector volume (API path `/run/rizzforge-go-selector/current`) offline before resuming or issuing another new ID. If publication was attempted but the selector did not change, abandon that ID and use a fresh one. If settings changed since approval, an Ask with stale revisions fails before external traffic or receipt consumption; re-approve the current binding offline. Other identities, models and exact prompts remain denied. Do not infer that an unrelated earlier ambiguous Ask is safe to retry.
+
+Launcher installations created before the managed selector are not adopted in place. Preserve the old receipt volume when upgrading; the new broker rejects prior flat one-use and per-turn receipt IDs if they are present in the ledger, even if their files are partial. Do not downgrade the broker against an upgraded ledger.
+
+### Cleanup
+
+For permanent retirement: stop the installation, verify labels (`org.rizzforge.go.installation`, `org.rizzforge.go.allocation`) on each object, then use `docker rm -v` on the exact API/Pi/Go containers and `docker network rm "$name-go-egress"`. Docker's `rm -v` removes anonymous volumes only; it retains the named volumes. If interrupted before a container pair is complete, inspect labels and mounts and remove **only** the stopped partial Go containers before reattaching with the same immutable files and receipt volume. Preserve app data, Pi key and Go receipts for the operator's backup/audit policy; never reset a receipt volume to retry. Back up receipt and selector state together while stopped; restoring an older snapshot can make capacity appear unused. For disposable installs only, remove the installation's checked volumes explicitly; do not run `docker volume prune`. Treat the generations volume as secret, revoke keys no longer needed and retire the protected volumes and source files under your secret-retention policy. No launcher command deletes an existing data volume, generation or receipt.

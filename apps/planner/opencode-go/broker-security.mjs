@@ -1,34 +1,33 @@
 import { createHash, createHmac } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { open, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { GO_MODEL_ID, GO_PROVIDER_ID, isGoModel } from './models.mjs';
 
 export const SOCKET = '/run/rizzforge-go-broker/broker.sock';
 export const KEY_PATH = '/run/secrets/opencode-go-key';
 export const GRANT_PATH = '/run/secrets/opencode-go-grant';
 export const LEDGER = '/var/lib/rizzforge-go';
-export const MODEL = 'deepseek-v4.1-flash';
+export const SELECTOR = '/run/rizzforge-go-selector/current';
+export const GENERATIONS = '/run/rizzforge-go-generations';
+export const MODEL = GO_MODEL_ID;
 export const MAX_INPUT = 2048;
 export const MAX_OUTPUT = 512;
 export const MAX_TIME = 30_000;
 export const INPUT_RATE = 3;
 export const OUTPUT_RATE = 15;
-// Operator-controlled installs may issue a long-lived grant; the account audit
-// behind it is re-attested on each renewal, so cap the window rather than the
-// original 24h one-shot assumption.
-const MAX_GRANT_AGE = 90 * 86_400_000;
-const MINUTE = 60_000;
+const DAY = 86_400_000;
+const MAX_REQUESTS = 10_000;
+const USD_UNITS = 100_000_000;
+const LEDGER_DB = '.grant-ledger.sqlite3';
 const SHA = /^[a-f0-9]{64}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const ID_FIELDS = ['grantId', 'workspaceId', 'projectId', 'actorId', 'profileId'];
 const SKOPED = [...ID_FIELDS, 'profileRevision', 'configRevision', 'modelId', 'promptSha256'];
 const CONTROLS = ['dedicatedAccount', 'extraUsageDisabled', 'creditSpendingDisabled', 'autoRefillDisabled'];
-const POLICY = [...CONTROLS, 'balanceUSD', 'verifiedAt', 'keySha256', 'maxAllowanceUSD',
+const BASE_POLICY = [...CONTROLS, 'balanceUSD', 'verifiedAt', 'keySha256', 'maxAllowanceUSD',
   'worstInputUSDPerMTok', 'worstOutputUSDPerMTok', 'maxRequests', 'maxInputTokens', 'maxOutputTokens',
-  'maxDurationMs', 'promptScope'];
-// 'exact' binds one prompt hash (upstream review model); 'any' lets the operator
-// ask anything until the grant expires, still inside the per-request envelope.
-const PROMPT_SCOPES = ['exact', 'any'];
+  'maxDurationMs'];
 
 export class BrokerError extends Error {}
 export const fail = code => { throw new BrokerError(code); };
@@ -51,39 +50,54 @@ function timestamp(x) {
 
 function scope(value) {
   return ID_FIELDS.every(k => id(value[k])) && int(value.profileRevision, 1) && int(value.configRevision, 1) &&
-    value.modelId === MODEL && typeof value.promptSha256 === 'string' && SHA.test(value.promptSha256);
+    isGoModel(GO_PROVIDER_ID, value.modelId) && typeof value.promptSha256 === 'string' && SHA.test(value.promptSha256);
 }
 
 export function validateBinding(binding) {
   if (!exact(binding, [...SKOPED, 'turnId']) || !scope(binding) || !id(binding.turnId)) fail('go_invalid_request');
 }
 
+function usdUnits(value, max) {
+  if (!finite(value, 1 / USD_UNITS, max)) fail('go_grant_denied');
+  const units = Math.round(value * USD_UNITS);
+  if (units / USD_UNITS !== value) fail('go_grant_denied');
+  return units;
+}
+
 export function matchGrant(grant, binding, key, now) {
   if (!exact(grant, [...SKOPED, 'policy', 'expiresAt']) || !scope(grant)) fail('go_grant_denied');
   const p = grant.policy;
-  const compared = exact(p, POLICY) && p.promptScope === 'any'
-    ? SKOPED.filter(k => k !== 'promptSha256') : SKOPED;
-  if (!compared.every(k => grant[k] === binding[k])) fail('go_grant_denied');
+  const broad = p?.promptScope === 'any';
+  const explicitExact = p?.promptScope === 'exact';
+  const fields = [...BASE_POLICY, ...(broad ? ['promptScope', 'maxTotalAllowanceUSD'] : explicitExact ? ['promptScope'] : [])];
   const expiresAt = timestamp(grant.expiresAt);
-  if (!exact(p, POLICY) || !CONTROLS.every(k => p[k] === true) || p.balanceUSD !== 0 ||
-      p.keySha256 !== sha256(key) || !PROMPT_SCOPES.includes(p.promptScope) ||
-      !int(p.maxRequests, 1, 100_000) ||
+  if (!exact(p, fields) || !CONTROLS.every(k => p[k] === true) || p.balanceUSD !== 0 ||
+      p.keySha256 !== sha256(key) || !int(p.maxRequests, 1, broad ? MAX_REQUESTS : 1) ||
       !int(p.maxInputTokens, 1, MAX_INPUT) || !int(p.maxOutputTokens, 1, MAX_OUTPUT) ||
-      !int(p.maxDurationMs, 1, MAX_TIME) || !finite(p.maxAllowanceUSD, Number.MIN_VALUE, 1) ||
+      !int(p.maxDurationMs, 1, MAX_TIME) ||
       !finite(p.worstInputUSDPerMTok, INPUT_RATE, 1_000) || !finite(p.worstOutputUSDPerMTok, OUTPUT_RATE, 1_000)) {
     fail('go_grant_denied');
   }
+  const requestUnits = usdUnits(p.maxAllowanceUSD, 1);
+  const totalUnits = broad ? usdUnits(p.maxTotalAllowanceUSD, MAX_REQUESTS) : requestUnits;
+  if (totalUnits > requestUnits * p.maxRequests) fail('go_grant_denied');
   const verifiedAt = timestamp(p.verifiedAt);
-  if (!(verifiedAt <= now && now < expiresAt && expiresAt - verifiedAt <= MAX_GRANT_AGE &&
+  if (!(verifiedAt <= now && now < expiresAt && expiresAt - verifiedAt <= (broad ? 30 : 1) * DAY &&
       expiresAt - now > p.maxDurationMs)) fail('go_grant_denied');
-  return { ...p, expiresAt };
+  const renewable = ['grantId', 'profileRevision', 'configRevision'];
+  if (!SKOPED.every(k => renewable.includes(k) || (broad && k === 'promptSha256') || grant[k] === binding[k])) fail('go_grant_denied');
+  if (renewable.some(k => grant[k] !== binding[k])) fail('go_grant_binding_stale');
+  const fingerprint = sha256(JSON.stringify([SKOPED.map(k => grant[k]), grant.expiresAt,
+    BASE_POLICY.map(k => p[k]), broad, totalUnits]));
+  return { ...p, modelId: grant.modelId, expiresAt, totalUnits, requestUnits, fingerprint };
 }
 
-export function allowanceBound(policy) {
+function chargeUnits(policy) {
   // Use the full authorized token limits, no cache discount, and add a conservative rounding margin.
   return Math.ceil((policy.maxInputTokens * policy.worstInputUSDPerMTok +
-    policy.maxOutputTokens * policy.worstOutputUSDPerMTok) * 100 + 1) / 100_000_000;
+    policy.maxOutputTokens * policy.worstOutputUSDPerMTok) * 100 + 1);
 }
+export const allowanceBound = policy => chargeUnits(policy) / USD_UNITS;
 
 export function validateEntitlement(payload, worstAllowance, now) {
   if (!object(payload) || !object(payload.usage)) fail('go_entitlement');
@@ -99,11 +113,11 @@ export function validateEntitlement(payload, worstAllowance, now) {
 }
 
 // Open first, then fstat the same descriptor; no symlinks, FIFOs or group-readable secrets.
-export async function readPrivate(path, limit) {
+export async function readPrivate(path, limit, uid = process.getuid(), gid = process.getgid()) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const s = await file.stat();
-    if (!s.isFile() || s.uid !== process.getuid() || s.nlink !== 1 || (s.mode & 0o7777) !== 0o400 ||
+    if (!s.isFile() || s.uid !== uid || s.gid !== gid || s.nlink !== 1 || (s.mode & 0o7777) !== 0o400 ||
         s.size < 1 || s.size > limit) fail('go_unavailable');
     const bytes = Buffer.alloc(limit + 1);
     let n = 0;
@@ -119,7 +133,40 @@ export async function readPrivate(path, limit) {
   }
 }
 
-export async function loadSecrets(keyPath = KEY_PATH, grantPath = GRANT_PATH) {
+// Both the API and broker resolve one atomically replaced public ID. A managed
+// install never falls back to an old environment ID or an old generation.
+export function readSelector(path = SELECTOR) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const s = fstatSync(fd);
+    if (!s.isFile() || s.uid !== 0 || s.gid !== 0 || s.nlink !== 1 || (s.mode & 0o7777) !== 0o444 ||
+        !int(s.size, 2, 97)) fail('go_unavailable');
+    const buf = Buffer.alloc(98);
+    if (readSync(fd, buf, 0, buf.length, 0) !== s.size) fail('go_unavailable');
+    const text = decode(buf.subarray(0, s.size));
+    if (!text.endsWith('\n') || !id(text.slice(0, -1))) fail('go_unavailable');
+    return text.slice(0, -1);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function generationPaths(grantId, root = GENERATIONS) {
+  if (!id(grantId)) fail('go_unavailable');
+  return [join(root, grantId, 'key'), join(root, grantId, 'grant')];
+}
+
+export async function loadSecrets(keyPath, grantPath) {
+  let selected;
+  if (keyPath === undefined && grantPath === undefined && process.env.RIZZFORGE_GO_SELECTOR !== undefined) {
+    try {
+      if (process.env.RIZZFORGE_GO_SELECTOR !== 'managed') fail('go_unavailable');
+      selected = readSelector();
+      [keyPath, grantPath] = generationPaths(selected);
+    } catch { fail('go_unavailable'); }
+  }
+  keyPath ??= KEY_PATH;
+  grantPath ??= GRANT_PATH;
   let key;
   try {
     key = (await readPrivate(keyPath, 1024)).trim();
@@ -128,41 +175,92 @@ export async function loadSecrets(keyPath = KEY_PATH, grantPath = GRANT_PATH) {
     fail(err.code === 'ENOENT' ? 'go_credential_missing' : 'go_unavailable');
   }
   try {
-    return { key, grant: JSON.parse(await readPrivate(grantPath, 8192)) };
+    const grant = JSON.parse(await readPrivate(grantPath, 8192));
+    if (selected !== undefined && grant?.grantId !== selected) fail('go_unavailable');
+    return { key, grant, selected };
   } catch {
     fail('go_unavailable');
   }
 }
 
-export async function consumeGrant(directory, grantId, turnId) {
-  if (!id(grantId) || !id(turnId)) fail('go_invalid_request');
+async function withLedger(directory, grantId, write, use) {
   let dir;
+  let db;
   try {
     dir = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     const s = await dir.stat();
-    if (s.uid !== process.getuid() || (s.mode & 0o7777) !== 0o700) fail('go_unavailable');
-    // Anchor the creation at the checked directory even if its path is replaced. Linux only.
-    // One receipt per (grant, turn): a repeated turn is refused, a new turn is allowed.
-    const path = join('/proc/self/fd', String(dir.fd), `${grantId}-${turnId}`);
-    let receipt;
+    if (s.uid !== process.getuid() || s.gid !== process.getgid() || (s.mode & 0o7777) !== 0o700) fail('go_unavailable');
+    const root = join('/proc/self/fd', String(dir.fd)); // anchored to the checked Linux directory
+    // Legacy flat filenames were either the exact grant ID (even empty/partial
+    // receipts count) or `${grantId}-${turnId}`, which is ambiguous. Never
+    // grant capacity back to a legacy ID; favor refusal on prefix collisions.
+    for await (const entry of await opendir(root)) {
+      if (entry.name === grantId || entry.name.startsWith(`${grantId}-`)) fail('go_grant_consumed');
+    }
+    const path = join(root, LEDGER_DB);
+    let file;
     try {
-      receipt = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      file = await open(path, (write ? constants.O_RDWR | constants.O_CREAT : constants.O_RDONLY) |
+        constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     } catch (e) {
-      if (e.code === 'EEXIST') fail('go_grant_consumed');
+      if (!write && e.code === 'ENOENT') return use(null);
       throw e;
     }
-    // Existence, even with truncated contents, always means consumed. Never unlink on failure.
     try {
-      await receipt.writeFile(JSON.stringify({ v: 1, turnId, consumedAt: new Date().toISOString() }) + '\n');
-      await receipt.sync();
+      const state = await file.stat();
+      if (!state.isFile() || state.uid !== s.uid || state.gid !== s.gid || state.nlink !== 1 ||
+          (state.mode & 0o7777) !== 0o600) fail('go_unavailable');
     } finally {
-      await receipt.close();
+      await file.close();
     }
-    await dir.sync();
+    const { DatabaseSync } = await import('node:sqlite');
+    // Read/write open lets SQLite roll back a hot journal during isolated
+    // offline preflight. It does not create a ledger or consume any requests.
+    db = new DatabaseSync(path);
+    db.exec('PRAGMA busy_timeout=1000; PRAGMA synchronous=EXTRA');
+    if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'delete') fail('go_unavailable');
+    const result = use(db);
+    if (write) await dir.sync();
+    return result;
   } catch (e) {
     if (e instanceof BrokerError) throw e;
     fail('go_unavailable');
   } finally {
+    db?.close();
     await dir?.close();
   }
+}
+
+// Run only before initial attachment/rotation; no existing grant ID with a
+// recorded attempt is allowed back into service by an operator renewal.
+export async function assertUnusedGrant(directory, grantId) {
+  if (!id(grantId)) fail('go_invalid_request');
+  await withLedger(directory, grantId, false, db => {
+    if (db && db.prepare('SELECT 1 FROM sqlite_schema WHERE name=\'attempts\' AND type=\'table\'').get() &&
+        db.prepare('SELECT 1 FROM attempts WHERE grant_id=? LIMIT 1').get(grantId)) fail('go_grant_consumed');
+  });
+}
+
+export async function consumeGrant(directory, grantId, turnId, policy) {
+  if (!id(grantId) || !id(turnId)) fail('go_invalid_request');
+  const charge = chargeUnits(policy);
+  if (charge > policy.requestUnits || charge > policy.totalUnits) fail('go_allowance');
+  await withLedger(directory, grantId, true, db => {
+    db.exec('BEGIN IMMEDIATE');
+    // Count and sum full attempt costs, even after failure, settlement or an
+    // uncertain disconnect. One transaction gates all turns and processes.
+    db.exec(`CREATE TABLE IF NOT EXISTS attempts (
+      grant_id TEXT NOT NULL, turn_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
+      charge INTEGER NOT NULL CHECK(charge>0), consumed_at TEXT NOT NULL,
+      PRIMARY KEY(grant_id,turn_id)
+    ) STRICT, WITHOUT ROWID`);
+    if (db.prepare('SELECT 1 FROM attempts WHERE grant_id=? AND turn_id=?').get(grantId, turnId)) fail('go_grant_consumed');
+    const prior = db.prepare(`SELECT count(*) AS count, coalesce(sum(charge),0) AS charge,
+      min(fingerprint) AS lo, max(fingerprint) AS hi FROM attempts WHERE grant_id=?`).get(grantId);
+    if (prior.count && (prior.lo !== policy.fingerprint || prior.hi !== policy.fingerprint)) fail('go_grant_consumed');
+    if (prior.count >= policy.maxRequests) fail('go_grant_consumed');
+    if (prior.charge + charge > policy.totalUnits) fail('go_allowance');
+    db.prepare('INSERT INTO attempts VALUES (?,?,?,?,?)').run(grantId, turnId, policy.fingerprint, charge, new Date().toISOString());
+    db.exec('COMMIT');
+  });
 }

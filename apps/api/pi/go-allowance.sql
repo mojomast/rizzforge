@@ -1,4 +1,4 @@
--- One workspace slot and one one-shot allowance per operator grant. No prompt,
+-- One workspace slot; the broker ledger owns grant-wide quotas. No prompt,
 -- credential or session material survives deletion of the active chat turn.
 CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   w text NOT NULL REFERENCES identity_workspaces(id),
@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   p text NOT NULL,
   turn_id uuid NOT NULL,
   provider_id text NOT NULL CHECK (provider_id='opencode-go'),
-  model_id text NOT NULL CHECK (model_id='deepseek-v4.1-flash'),
+  model_id text NOT NULL CONSTRAINT rf_pi_go_allowance_model_id_check CHECK (model_id IN ('deepseek-v4.1-flash','kimi-k3')),
   profile_id text NOT NULL,
   profile_revision bigint NOT NULL CHECK (profile_revision > 0),
   config_revision bigint NOT NULL CHECK (config_revision > 0),
@@ -25,6 +25,9 @@ CREATE INDEX IF NOT EXISTS rf_pi_go_allowance_grant ON rf_pi_go_allowance(w,gran
 ALTER TABLE rf_pi_go_allowance ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rf_pi_go_allowance ADD COLUMN IF NOT EXISTS billing_source text CHECK (billing_source IN ('go','go-plus')),
   ADD COLUMN IF NOT EXISTS used_allowance_usd numeric CHECK (used_allowance_usd > 0 AND used_allowance_usd <= 1);
+-- Upgrade the original named single-model CHECK without replacing receipts.
+ALTER TABLE rf_pi_go_allowance DROP CONSTRAINT IF EXISTS rf_pi_go_allowance_model_id_check,
+  ADD CONSTRAINT rf_pi_go_allowance_model_id_check CHECK (model_id IN ('deepseek-v4.1-flash','kimi-k3'));
 ALTER TABLE rf_pi_go_allowance FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rf_pi_go_scope ON rf_pi_go_allowance;
 CREATE POLICY rf_pi_go_scope ON rf_pi_go_allowance USING (w=current_setting('rf.workspace',true));

@@ -4,13 +4,14 @@ import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { allowanceBound, BrokerError, exact, fail, LEDGER, loadSecrets, matchGrant, MAX_TIME, SOCKET,
-  consumeGrant, validateBinding, validateEntitlement, session } from './broker-security.mjs';
+  consumeGrant, readSelector, validateBinding, validateEntitlement, session } from './broker-security.mjs';
 import { readBounded, upstream } from './broker-transport.mjs';
 import { prepareChat, strictJSON, validatedStream } from './broker-wire.mjs';
 
 const MAX_BODY = 12 * 1024;
 const errors = Object.freeze({
   go_unavailable: 503, go_invalid_request: 400, go_grant_denied: 403, go_grant_consumed: 409,
+  go_grant_binding_stale: 409,
   go_credential_missing: 503, go_invalid_key: 403, go_rate_limited: 429,
   go_entitlement: 403, go_allowance: 429, go_upstream: 502, go_invalid_usage: 502, go_timeout: 504,
 });
@@ -50,8 +51,12 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       if (!exact(input, ['binding', 'body'])) fail('go_invalid_request');
       const { binding } = input;
       validateBinding(binding);
-      const { key, grant } = await secrets();
+      const { key, grant, selected } = await secrets();
       const policy = matchGrant(grant, binding, key, Date.now());
+      const assertGrantLive = () => {
+        if (Date.now() >= policy.expiresAt) fail('go_grant_denied');
+        if (selected !== undefined && selected !== readSelector()) fail('go_grant_binding_stale');
+      };
       const deadline = started + policy.maxDurationMs;
       assertLive(signal, deadline);
       clearTimeout(timer);
@@ -62,18 +67,19 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       if (worstAllowance > policy.maxAllowanceUSD) fail('go_allowance');
       assertLive(signal, deadline);
       // Consume even for a failed preflight: one authorized attempt, no retries.
-      await consumeGrant(ledger, binding.grantId, binding.turnId);
+      await consumeGrant(ledger, binding.grantId, binding.turnId, policy);
       assertLive(signal, deadline);
+      assertGrantLive();
       const authenticated = { key, sessionId: session(binding, key), signal };
       const meters = json(await transport.usage(authenticated), 'go_entitlement');
       assertLive(signal, deadline);
       validateEntitlement(meters, worstAllowance, Date.now());
-      if (Date.now() >= policy.expiresAt) fail('go_grant_denied');
+      assertGrantLive();
       const stream = await transport.chat({ ...authenticated, body });
       assertLive(signal, deadline);
       const result = validatedStream(stream, policy, worstAllowance);
       assertLive(signal, deadline);
-      if (Date.now() >= policy.expiresAt) fail('go_grant_denied');
+      assertGrantLive();
       if (res.destroyed) return;
       // Never expose a prefix or receipt until the entire response passed.
       res.writeHead(200, {

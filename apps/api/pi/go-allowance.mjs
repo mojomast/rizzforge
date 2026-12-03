@@ -1,13 +1,18 @@
 import { isId } from '../../planner/domain.mjs';
 import { fail } from '../store.mjs';
 import { one } from '../identity/common.mjs';
+import { GO_MODEL_ID, GO_PROVIDER_ID, isGoModel } from '../../planner/opencode-go/models.mjs';
+import { readSelector } from '../../planner/opencode-go/broker-security.mjs';
 
 export const GO_MS = 30_000;
 export const GO_INPUT = 2048;
 export const GO_OUTPUT = 512;
-export const GO_PROVIDER = 'opencode-go';
-export const GO_MODEL = 'deepseek-v4.1-flash';
+export { GO_PROVIDER_ID as GO_PROVIDER, GO_MODEL_ID as GO_MODEL };
 export const goGrant = () => {
+  const selector = process.env.RIZZFORGE_GO_SELECTOR;
+  if (selector !== undefined) {
+    try { return selector === 'managed' ? readSelector() : null; } catch { return null; }
+  }
   const id = process.env.RIZZFORGE_GO_GRANT_ID;
   return isId(id) ? id : null;
 };
@@ -18,8 +23,9 @@ const binding = 'w=$1 AND p=$2 AND turn_id=$3 AND grant_id=$4';
 // The caller holds the workspace settings row lock, so separate projects
 // cannot race for a workspace slot, even when an operator rotates the grant.
 export async function reserveGo(c, row) {
-  // A grant may cover many turns; only the same turn may not be reserved twice,
-  // and one Ask per workspace may be in flight at a time.
+  if (!isGoModel(row.profile?.[3], row.model_id)) fail(422, 'invalid_fields');
+  // Workspace serialization here is not a grant quota. The broker reserves
+  // that quota atomically using the trusted grant policy and its own ledger.
   if (await one(c, `SELECT 1 FROM rf_pi_go_allowance WHERE w=$1 AND turn_id=$2`, [row.w, row.id])) {
     fail(429, 'pi_go_grant_consumed');
   }
@@ -35,6 +41,7 @@ export async function reserveGo(c, row) {
 // Also keep the workspace slot for the broker's maximum lifetime after handoff
 // unless verified usage settles it sooner.
 export async function permitGo(c, row) {
+  if (!isGoModel(row.profile?.[3], row.model_id)) return false;
   const { rowCount } = await c.query(`UPDATE rf_pi_go_allowance SET phase='uncertain',
     busy_until=clock_timestamp()+$5*interval '1ms' WHERE ${binding} AND phase='reserved'
     AND profile_id=$6 AND profile_revision=$7 AND config_revision=$8 AND provider_id=$9 AND model_id=$10 AND source_ids=$11`,
