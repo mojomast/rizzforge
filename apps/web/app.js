@@ -153,17 +153,50 @@ let busy = false;
 let needsRefresh = false;
 let remoteUpdateNotice = false;
 let offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-let eventStream = null;
 let graphObserver = null;
 let snapshotCache = new Map();
 let navEpoch = 0;
 
-// In-memory draft preservation across recoverable errors & fresh review checks
-const decisionDrafts = new Map(); // decisionId -> { choiceId, scope, direction, seenRevision, seenRole, error, requiresFreshReview, freshConfirmed }
-const reviewDrafts = new Map();   // cardId -> { verdict, findings, seenHeadSha, seenRevision, seenEvidenceDigest, seenRole, error, requiresFreshReview, freshConfirmed }
+// Resilient authenticated event sync (snapshot + cursor + Rizzforge-Event-History)
+const EVENT_BACKOFF_MS = [500, 1000, 2000, 4000, 8000, 10000];
+const DECIMAL_SEQ_RE = /^\d{1,19}$/;
+const MAX_SEQ_BIGINT = 9223372036854775807n;
+
+const eventSync = {
+  status: 'idle',          // 'idle' | 'connecting' | 'live' | 'reconnecting' | 'resyncing' | 'auth_required' | 'unavailable'
+  projectId: null,
+  cursor: null,            // decimal string watermark ("0", "12", ...)
+  history: null,           // Rizzforge-Event-History header bound to cursor
+  lastEventType: null,
+  lastEventAt: null,
+  lastResyncAt: null,
+  lastResyncReason: null,  // 'initial' | 'resync_required' | 'history_changed' | 'manual'
+  reconnectAttempt: 0,
+  nextRetryMs: 0,
+  lastErrorCode: null,
+  lastRequestId: null,
+  lastErrorMessage: null,
+  controller: null,
+  retryTimer: null,
+  refreshTimer: null,
+  epoch: 0,
+  resyncInFlight: false,
+  pendingLiveRender: false,
+};
+
+// Authoritative provider merge intents retrieved via GET /api/v1/projects/:id/merge-intents/:intentId
+const mergeIntents = new Map();
+
+// In-memory draft preservation across recoverable errors, disconnects & fresh review checks
+const decisionDrafts = new Map();
+const reviewDrafts = new Map();
 
 const localPath = suffix => `/internal/projects/${pathId(projectId)}/${suffix}`;
 const apiPath = suffix => `/api/v1/projects/${pathId(projectId)}/${suffix}`;
+
+function isValidWatermark(v) {
+  return typeof v === 'string' && DECIMAL_SEQ_RE.test(v) && BigInt(v) <= MAX_SEQ_BIGINT;
+}
 
 function announce(ok = '', err = '') {
   statusEl.textContent = ok;
@@ -227,11 +260,24 @@ function friendlyError(status, code, data) {
     not_found: 'The requested project, artifact, card, or actor is no longer available.',
     invalid_snooze_until: 'Choose a future snooze time.',
     snooze_not_due: 'This decision is not due to reopen yet.',
+    plan_not_superseded: 'Only reservations from a superseded plan can be retired.',
+    resync_required: 'The event cursor or API history expired. Replacing the stale snapshot and refreshing workspace views.',
+    invalid_cursor: 'The event stream cursor was rejected. Replacing the snapshot before resuming.',
+    capability_unavailable: 'This capability is disabled in the self-hosted local preview.',
+    enrollment_not_approvable: 'This pending enrollment can no longer be approved — after a workspace ownership change, issue a fresh invitation from the current owner.',
+    invalid_activation_grant: 'This activation receipt is no longer valid — request a fresh invitation from the current owner.',
   };
   if (status === 401) return 'Your session expired or was revoked. Open pairing or owner recovery to sign in again.';
   if (map[code]) return map[code];
   const joined = [data?.title, data?.detail || (code && readable(code))].filter(x => typeof x === 'string').join(' — ');
   return joined || (status ? `Request failed (HTTP ${status}).` : 'Network connection failed. Check that the local server is running and try again.');
+}
+
+function errorTag(code, requestId) {
+  const parts = [];
+  if (code) parts.push(`code: ${code}`);
+  if (requestId) parts.push(`request: ${requestId}`);
+  return parts.length ? ` (${parts.join(' · ')})` : '';
 }
 
 async function request(path, body, { idempotencyKey } = {}) {
@@ -255,16 +301,18 @@ async function request(path, body, { idempotencyKey } = {}) {
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const code = data?.code || '';
+    const code = typeof data?.code === 'string' ? data.code : '';
+    const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
     const err = new Error(friendlyError(res.status, code, data));
     err.status = res.status;
     err.code = code;
+    err.requestId = requestId;
     throw err;
   }
   return data;
 }
 
-async function loadAllData({ includePeople = false } = {}) {
+async function loadAllData({ includePeople = false, refreshOpenReport = true } = {}) {
   model = await request(localPath('view'));
   needsRefresh = false;
   remoteUpdateNotice = false;
@@ -281,12 +329,22 @@ async function loadAllData({ includePeople = false } = {}) {
   inbox = inboxRes;
   missionData = missionRes;
 
-  // Reconcile preserved drafts against fresh server revisions / authorization
-  reconcileDrafts();
+  if (refreshOpenReport && windowReport?.windowId) {
+    try {
+      const data = await request(localPath(`windows/${pathId(windowReport.windowId)}/${windowReport.kind}`));
+      windowReport = { ...windowReport, data };
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) windowReport = null;
+    }
+  }
+
+  // Reconcile preserved drafts against fresh server revisions, evidence, and authority
+  const newlyFlagged = reconcileDrafts();
 
   if ((includePeople || currentRoute().view === 'people') && auth.canManagePeople) {
     await loadPeopleData();
   }
+  return { newlyFlagged };
 }
 
 async function loadPeopleData() {
@@ -299,77 +357,693 @@ async function loadPeopleData() {
     ]);
     peopleData = { packet, invitations: arr(invitations.items), attempts: arr(attempts.items), devices: arr(devices.items), error: null };
   } catch (err) {
-    peopleData = { packet: null, invitations: [], attempts: [], devices: [], error: err.message };
+    peopleData = { packet: null, invitations: [], attempts: [], devices: [], error: `${err.message}${errorTag(err.code, err.requestId)}` };
   }
+}
+
+function decisionAuthoritySig(item, auth) {
+  const r = item.decision?.request || {};
+  const scopes = responseScopesFor(item).map(([s]) => s).join(',');
+  const canAct = item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
+  return `${auth.role}|${auth.actorId}|${canAct}|${item.canSnooze !== false}|${Boolean(item.canAnswerArtifact)}|${r.ownerRole || ''}|${scopes}`;
+}
+
+function decisionEvidenceSig(item) {
+  const ids = arr(item.decision?.request?.evidenceIds);
+  return ids.map(eid => {
+    const art = arr(model?.artifacts).find(a => a.id === eid);
+    return art ? `${eid}@r${art.revision}:${artifactText(art).length}` : `${eid}@missing`;
+  }).join(',');
+}
+
+function decisionFingerprint(item, auth) {
+  const d = item.decision;
+  const r = d.request || {};
+  const opts = arr(r.options).map(o => `${o.id}:${o.label}:${o.consequence}`).join('|');
+  const blockers = arr(item.blockingCardIds?.length ? item.blockingCardIds : r.blockingCardIds).join(',');
+  return {
+    revision: d.revision,
+    state: d.state,
+    evidenceSig: decisionEvidenceSig(item),
+    authoritySig: decisionAuthoritySig(item, auth),
+    optionsSig: opts,
+    full: `${d.revision}||${d.state}||${blockers}||${opts}||${decisionEvidenceSig(item)}||${decisionAuthoritySig(item, auth)}`,
+  };
+}
+
+function reviewFingerprint(card, auth) {
+  const latest = card.submissions?.[0];
+  const latestHead = card.pending?.headSha ?? latest?.evidence?.headSha ?? '';
+  const latestRev = card.pending?.expectedRevision ?? card.revision;
+  const latestDigest = card.pending?.evidenceDigest ?? '';
+  const testsSig = arr(latest?.evidence?.tests).map(t => `${t.command}:${t.outcome}:${t.artifactId}`).join(',');
+  const blockersSig = arr(card.acceptBlockers).join('|');
+  const evidenceSig = `${latestDigest}||${testsSig}||${blockersSig}`;
+  const authoritySig = `${auth.role}|${auth.actorId}|${auth.canReview}|${Boolean(card.pending)}|${card.reviewReason || ''}`;
+  return {
+    headSha: latestHead,
+    revision: latestRev,
+    evidenceDigest: latestDigest,
+    evidenceSig,
+    authoritySig,
+    full: `${latestHead}||${latestRev}||${evidenceSig}||${authoritySig}`,
+  };
 }
 
 function reconcileDrafts() {
   const auth = getAuthority();
   const decisions = allDecisions();
+  const newlyFlagged = [];
+
   for (const [id, draft] of decisionDrafts.entries()) {
     const item = decisions.find(d => d.decision.id === id);
     if (!item || item.decision.state === 'answered') {
       decisionDrafts.delete(id);
       continue;
     }
-    const revChanged = draft.seenRevision != null && item.decision.revision !== draft.seenRevision;
-    const roleChanged = draft.seenRole && draft.seenRole !== auth.role;
-    if (revChanged || roleChanged) {
+    const fp = decisionFingerprint(item, auth);
+    if (!draft.dirty) {
+      draft.seenRevision = fp.revision;
+      draft.seenState = fp.state;
+      draft.seenEvidenceSig = fp.evidenceSig;
+      draft.seenAuthoritySig = fp.authoritySig;
+      draft.seenFingerprint = fp.full;
+      continue;
+    }
+    if (draft.seenFingerprint && fp.full !== draft.seenFingerprint && draft.acknowledgedFingerprint !== fp.full) {
+      const reasons = [];
+      if (draft.seenRevision != null && fp.revision !== draft.seenRevision) {
+        reasons.push(`Revision changed from rev ${draft.seenRevision} to rev ${fp.revision}`);
+      } else if (draft.seenState && fp.state !== draft.seenState) {
+        reasons.push(`Decision state changed from ${readable(draft.seenState)} to ${readable(fp.state)}`);
+      }
+      if (draft.seenEvidenceSig !== undefined && fp.evidenceSig !== draft.seenEvidenceSig) {
+        reasons.push('Referenced evidence changed');
+      }
+      if (draft.seenAuthoritySig !== undefined && fp.authoritySig !== draft.seenAuthoritySig) {
+        reasons.push('Your authorization or response scope changed');
+      }
+      if (!reasons.length) reasons.push('Decision details or options changed');
+      const wasRequired = draft.requiresFreshReview;
       draft.requiresFreshReview = true;
       draft.freshConfirmed = false;
-      draft.changeSummary = revChanged
-        ? `Revision changed from rev ${draft.seenRevision} to rev ${item.decision.revision}.`
-        : `Session role changed from ${draft.seenRole} to ${auth.role}.`;
+      draft.changeSummary = `${reasons.join('; ')}.`;
+      if (!wasRequired) newlyFlagged.push(`decision ${id}`);
     }
   }
+
   const reviewCards = arr(missionData?.cards);
   for (const [cardId, draft] of reviewDrafts.entries()) {
     const card = reviewCards.find(c => c.id === cardId);
-    if (!card || !card.awaiting) {
+    if (!card || (!card.awaiting && !draft.dirty)) {
       reviewDrafts.delete(cardId);
       continue;
     }
-    const latestHead = card.pending?.headSha ?? card.submissions?.[0]?.evidence?.headSha ?? null;
-    const latestRev = card.pending?.expectedRevision ?? card.revision;
-    const latestDigest = card.pending?.evidenceDigest ?? null;
-    const changed = (draft.seenHeadSha && latestHead && draft.seenHeadSha !== latestHead)
-      || (draft.seenRevision != null && latestRev !== draft.seenRevision)
-      || (draft.seenEvidenceDigest && latestDigest && draft.seenEvidenceDigest !== latestDigest)
-      || (draft.seenRole && draft.seenRole !== auth.role);
-    if (changed) {
+    const fp = reviewFingerprint(card, auth);
+    if (!draft.dirty) {
+      draft.seenHeadSha = fp.headSha;
+      draft.seenRevision = fp.revision;
+      draft.seenEvidenceDigest = fp.evidenceDigest;
+      draft.seenEvidenceSig = fp.evidenceSig;
+      draft.seenAuthoritySig = fp.authoritySig;
+      draft.seenFingerprint = fp.full;
+      continue;
+    }
+    if (draft.seenFingerprint && fp.full !== draft.seenFingerprint && draft.acknowledgedFingerprint !== fp.full) {
+      const reasons = [];
+      if (draft.seenHeadSha && fp.headSha && draft.seenHeadSha !== fp.headSha) {
+        reasons.push(`Submitted head changed from ${draft.seenHeadSha.slice(0, 10)}… to ${fp.headSha.slice(0, 10)}…`);
+      }
+      if (draft.seenRevision != null && fp.revision !== draft.seenRevision) {
+        reasons.push(`Card revision changed from rev ${draft.seenRevision} to rev ${fp.revision}`);
+      }
+      if (draft.seenEvidenceSig !== undefined && fp.evidenceSig !== draft.seenEvidenceSig) {
+        reasons.push('Submitted evidence digest or check provenance changed');
+      }
+      if (draft.seenAuthoritySig !== undefined && fp.authoritySig !== draft.seenAuthoritySig) {
+        reasons.push('Your review authority or assignment changed');
+      }
+      if (!reasons.length) reasons.push('Submission state changed');
+      const wasRequired = draft.requiresFreshReview;
       draft.requiresFreshReview = true;
       draft.freshConfirmed = false;
-      draft.changeSummary = draft.seenHeadSha && latestHead && draft.seenHeadSha !== latestHead
-        ? `Submitted head changed from ${draft.seenHeadSha.slice(0, 10)}… to ${latestHead.slice(0, 10)}….`
-        : `Submission revision or review authorization changed (now rev ${latestRev}).`;
+      draft.changeSummary = `${reasons.join('; ')}.`;
+      if (!wasRequired) newlyFlagged.push(`review ${card.title}`);
     }
+  }
+
+  return newlyFlagged;
+}
+
+// ---------- RESILIENT EVENT SNAPSHOT, CURSOR & STREAM ENGINE ----------
+
+function stopEventSync() {
+  eventSync.epoch++;
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  if (eventSync.refreshTimer) { clearTimeout(eventSync.refreshTimer); eventSync.refreshTimer = null; }
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+    eventSync.controller = null;
   }
 }
 
-function watchEvents() {
-  if (eventStream) { eventStream.close(); eventStream = null; }
-  if (!projectId || typeof EventSource === 'undefined') return;
+function applyEventSnapshot(snapshot, history, reason) {
+  if (!snapshot || snapshot.projectId !== projectId || !isValidWatermark(snapshot.sequence) ||
+      !Array.isArray(snapshot.cards) || !Array.isArray(snapshot.decisions)) {
+    throw new Error('Invalid event snapshot received from server.');
+  }
+  eventSync.projectId = projectId;
+  eventSync.cursor = snapshot.sequence;
+  eventSync.history = history || null;
+  eventSync.lastResyncAt = new Date().toISOString();
+  eventSync.lastResyncReason = reason;
+  if (model) {
+    model.cards = snapshot.cards;
+    model.decisions = snapshot.decisions;
+    model.watermark = snapshot.sequence;
+  }
+}
+
+async function fetchEventSnapshot({ expectedHistory } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (expectedHistory) headers['Rizzforge-Event-History'] = expectedHistory;
+  const res = await fetch(apiPath('event-snapshot'), {
+    headers,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const code = typeof data?.code === 'string' ? data.code : '';
+    const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
+    const err = new Error(friendlyError(res.status, code, data));
+    err.status = res.status;
+    err.code = code;
+    err.requestId = requestId;
+    throw err;
+  }
+  const history = res.headers.get('Rizzforge-Event-History') || null;
+  return { snapshot: data, history };
+}
+
+async function fetchAuthoritativeMergeIntent(intentId, eventSequence = null) {
+  if (!projectId || !intentId) return null;
   try {
-    const es = new EventSource(apiPath('events'));
-    eventStream = es;
-    const markUpdate = evt => {
-      try {
-        const payload = JSON.parse(evt.data);
-        if (payload?.sequence && model?.watermark && BigInt(payload.sequence) <= BigInt(model.watermark)) return;
-      } catch { /* ignore parse errors */ }
-      if (!remoteUpdateNotice) {
+    const data = await request(apiPath(`merge-intents/${pathId(intentId)}`));
+    const record = {
+      id: data.id,
+      revision: data.revision,
+      state: data.state,
+      target: data.target,
+      fetchedAt: new Date().toISOString(),
+      eventSequence,
+      status: 200,
+      errorCode: null,
+      requestId: null,
+      errorMessage: null,
+    };
+    mergeIntents.set(data.id, record);
+    return record;
+  } catch (err) {
+    const record = {
+      id: intentId,
+      revision: null,
+      state: null,
+      target: null,
+      fetchedAt: new Date().toISOString(),
+      eventSequence,
+      status: err.status || 0,
+      errorCode: err.code || 'lookup_failed',
+      requestId: err.requestId || null,
+      errorMessage: err.message,
+    };
+    mergeIntents.set(intentId, record);
+    return record;
+  }
+}
+
+function captureDraftFocus() {
+  const active = document.activeElement;
+  if (!active || !active.dataset?.draftField) return null;
+  const info = { field: active.dataset.draftField };
+  if (typeof active.selectionStart === 'number') {
+    info.start = active.selectionStart;
+    info.end = active.selectionEnd;
+  }
+  return info;
+}
+
+function restoreDraftFocus(saved) {
+  if (!saved?.field) return;
+  const target = document.querySelector(`[data-draft-field="${CSS.escape(saved.field)}"]`);
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  if (typeof saved.start === 'number' && typeof target.setSelectionRange === 'function') {
+    try { target.setSelectionRange(saved.start, saved.end ?? saved.start); } catch { /* ignore */ }
+  }
+}
+
+function renderPreservingDraftFocus() {
+  if (document.querySelector('dialog[open]')) {
+    eventSync.pendingLiveRender = true;
+    renderTopBanner();
+    updateConnectionChip();
+    return;
+  }
+  eventSync.pendingLiveRender = false;
+  const saved = captureDraftFocus();
+  render();
+  restoreDraftFocus(saved);
+}
+
+async function performFullResync(reason, { errorCode = null, requestId = null, epoch = eventSync.epoch } = {}) {
+  if (!projectId || epoch !== eventSync.epoch || eventSync.resyncInFlight) return;
+  eventSync.resyncInFlight = true;
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  if (eventSync.refreshTimer) { clearTimeout(eventSync.refreshTimer); eventSync.refreshTimer = null; }
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+    eventSync.controller = null;
+  }
+
+  eventSync.status = 'resyncing';
+  eventSync.lastResyncReason = reason;
+  eventSync.lastErrorCode = errorCode;
+  eventSync.lastRequestId = requestId;
+  renderTopBanner();
+  updateConnectionChip();
+  if (reason === 'resync_required' || reason === 'history_changed') {
+    announce(`Event history or cursor expired${errorTag(errorCode, requestId)}. Replacing stale snapshot and refreshing workspace…`);
+  }
+
+  try {
+    // 1. Re-verify session & authority so role/scope changes or revocation (401) are caught immediately
+    const freshSession = await request('/internal/session').catch(err => {
+      if (err.status === 401) return { authenticated: false, _err: err };
+      throw err;
+    });
+    if (epoch !== eventSync.epoch) return;
+    if (!freshSession?.csrf || freshSession.authenticated === false) {
+      eventSync.status = 'auth_required';
+      eventSync.lastErrorCode = freshSession?._err?.code || 'authentication_required';
+      eventSync.lastRequestId = freshSession?._err?.requestId || null;
+      eventSync.lastErrorMessage = 'Session expired or was revoked. Unsent drafts remain visible on screen until you reauthenticate.';
+      renderTopBanner();
+      updateConnectionChip();
+      announce('', `Live updates stopped: session expired or revoked${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}.`);
+      return;
+    }
+    session = freshSession;
+
+    // 2. Fetch fresh authoritative event snapshot (no stale Rizzforge-Event-History header)
+    const { snapshot, history } = await fetchEventSnapshot();
+    if (epoch !== eventSync.epoch) return;
+    applyEventSnapshot(snapshot, history, reason);
+
+    // 3. Invalidate cached snapshots & refresh affected views + tracked merge intents
+    snapshotCache.clear();
+    const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
+    if (epoch !== eventSync.epoch) return;
+    if (mergeIntents.size) {
+      await Promise.all([...mergeIntents.keys()].map(id => fetchAuthoritativeMergeIntent(id, eventSync.cursor)));
+    }
+    if (epoch !== eventSync.epoch) return;
+
+    eventSync.reconnectAttempt = 0;
+    eventSync.nextRetryMs = 0;
+    eventSync.lastErrorCode = null;
+    eventSync.lastRequestId = null;
+    eventSync.lastErrorMessage = null;
+    needsRefresh = false;
+    remoteUpdateNotice = false;
+
+    renderPreservingDraftFocus();
+    if (newlyFlagged.length) {
+      announce('', `Workspace resynchronized, but ${newlyFlagged.join(', ')} changed. Fresh review is required before submitting.`);
+    } else {
+      announce('Workspace resynchronized from a fresh event snapshot.');
+    }
+  } catch (err) {
+    if (epoch !== eventSync.epoch) return;
+    if (err.status === 401) {
+      eventSync.status = 'auth_required';
+      eventSync.lastErrorCode = err.code || 'authentication_required';
+      eventSync.lastRequestId = err.requestId || null;
+      eventSync.lastErrorMessage = err.message;
+      renderTopBanner();
+      updateConnectionChip();
+      announce('', `Live updates stopped: ${err.message}${errorTag(err.code, err.requestId)}`);
+      return;
+    }
+    if (err.status === 403 || err.status === 404) {
+      // Per contract: never switch projects on 404
+      eventSync.status = 'unavailable';
+      eventSync.lastErrorCode = err.code || (err.status === 404 ? 'not_found' : 'forbidden');
+      eventSync.lastRequestId = err.requestId || null;
+      eventSync.lastErrorMessage = err.message;
+      renderTopBanner();
+      updateConnectionChip();
+      return;
+    }
+    scheduleReconnect(epoch, {
+      reason: 'resync_failed',
+      errorCode: err.code || 'network_error',
+      requestId: err.requestId || null,
+      message: err.message,
+      needsSnapshotResync: true,
+    });
+    return;
+  } finally {
+    eventSync.resyncInFlight = false;
+  }
+
+  if (epoch === eventSync.epoch && eventSync.status !== 'auth_required' && eventSync.status !== 'unavailable') {
+    openEventStream(epoch);
+  }
+}
+
+function scheduleReconnect(epoch, { reason = 'disconnected', errorCode = null, requestId = null, message = null, needsSnapshotResync = false } = {}) {
+  if (epoch !== eventSync.epoch) return;
+  const wasLiveOrConnecting = eventSync.status === 'live' || eventSync.status === 'connecting';
+  eventSync.status = 'reconnecting';
+  eventSync.lastErrorCode = errorCode;
+  eventSync.lastRequestId = requestId;
+  eventSync.lastErrorMessage = message;
+  const delayMs = EVENT_BACKOFF_MS[Math.min(eventSync.reconnectAttempt, EVENT_BACKOFF_MS.length - 1)];
+  eventSync.reconnectAttempt++;
+  eventSync.nextRetryMs = delayMs;
+  renderTopBanner();
+  updateConnectionChip();
+  if (wasLiveOrConnecting) {
+    announce('', `Live updates interrupted${errorTag(errorCode, requestId)}. Reconnecting automatically; unsent drafts are preserved.`);
+  }
+  if (eventSync.retryTimer) clearTimeout(eventSync.retryTimer);
+  eventSync.retryTimer = setTimeout(() => {
+    eventSync.retryTimer = null;
+    if (epoch !== eventSync.epoch || offline) return;
+    if (needsSnapshotResync || !eventSync.cursor) {
+      performFullResync(reason === 'resync_failed' ? 'resync_required' : 'reconnect', { epoch });
+    } else {
+      openEventStream(epoch);
+    }
+  }, delayMs);
+}
+
+async function readSseFrames(body, onFrame, signal) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let frame = { data: [] };
+  let line = '';
+  let skipLF = false;
+
+  const processLine = current => {
+    if (current === '') {
+      if (frame.data.length) onFrame(frame);
+      frame = { data: [] };
+      return;
+    }
+    if (current.startsWith(':')) return; // heartbeat or comment
+    const colon = current.indexOf(':');
+    const field = colon === -1 ? current : current.slice(0, colon);
+    const value = colon === -1 ? '' : current.slice(colon + 1).replace(/^ /, '');
+    if (field === 'data') frame.data.push(value);
+    else if (field === 'id') frame.id = value;
+    else if (field === 'event') frame.event = value;
+  };
+
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      for (let i = 0; i < chunk.length; i++) {
+        const ch = chunk[i];
+        if (skipLF) {
+          skipLF = false;
+          if (ch === '\n') continue;
+        }
+        if (ch !== '\r' && ch !== '\n') {
+          line += ch;
+          continue;
+        }
+        skipLF = ch === '\r';
+        processLine(line);
+        line = '';
+      }
+    }
+  } finally {
+    try { await reader.cancel(); } catch { /* ignore */ }
+  }
+}
+
+function scheduleLiveProjectionRefresh(event, epoch) {
+  if (epoch !== eventSync.epoch) return;
+  if (eventSync.refreshTimer) clearTimeout(eventSync.refreshTimer);
+  eventSync.refreshTimer = setTimeout(async () => {
+    eventSync.refreshTimer = null;
+    if (epoch !== eventSync.epoch || busy || eventSync.resyncInFlight) return;
+    try {
+      if (event.type === 'merge.changed' && event.subjectId) {
+        await fetchAuthoritativeMergeIntent(event.subjectId, event.sequence);
+      }
+      const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
+      if (epoch !== eventSync.epoch) return;
+      renderPreservingDraftFocus();
+      if (newlyFlagged.length) {
+        announce('', `Live update received (${readable(event.type)}): ${newlyFlagged.join(', ')} changed — fresh review required before submitting.`);
+      } else {
+        announce(`Live update applied (${readable(event.type)}).`);
+      }
+    } catch (err) {
+      if (epoch !== eventSync.epoch) return;
+      if (err.status === 401) {
+        eventSync.status = 'auth_required';
+        eventSync.lastErrorCode = err.code || 'authentication_required';
+        eventSync.lastRequestId = err.requestId || null;
+        renderTopBanner();
+        updateConnectionChip();
+        announce('', `Live updates stopped: session expired or revoked${errorTag(err.code, err.requestId)}.`);
+      } else {
         remoteUpdateNotice = true;
         renderTopBanner();
       }
-    };
-    for (const evt of ['artifact.updated', 'spec.approved', 'batch.released', 'card.changed', 'decision.changed', 'window.changed']) {
-      es.addEventListener(evt, markUpdate);
     }
-    es.onerror = () => {
-      es.close();
-      if (eventStream === es) eventStream = null;
-    };
-  } catch { /* EventSource optional in minimal fixtures */ }
+  }, 120);
+}
+
+async function openEventStream(epoch) {
+  if (!projectId || epoch !== eventSync.epoch || offline) return;
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+  }
+  const controller = new AbortController();
+  eventSync.controller = controller;
+  const previousStatus = eventSync.status;
+  if (previousStatus === 'idle') {
+    eventSync.status = 'connecting';
+    updateConnectionChip();
+  }
+
+  const headers = {
+    Accept: 'text/event-stream',
+    'Last-Event-ID': eventSync.cursor ?? '0',
+  };
+  if (eventSync.history) headers['Rizzforge-Event-History'] = eventSync.history;
+
+  let res;
+  try {
+    res = await fetch(apiPath('events'), {
+      headers,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'error',
+      signal: controller.signal,
+    });
+  } catch {
+    if (controller.signal.aborted || epoch !== eventSync.epoch) return;
+    scheduleReconnect(epoch, { reason: 'network_error', errorCode: 'network_error', message: 'Could not reach the event stream.' });
+    return;
+  }
+
+  if (controller.signal.aborted || epoch !== eventSync.epoch) return;
+
+  if (res.status === 410) {
+    const problem = await res.json().catch(() => null);
+    await performFullResync('resync_required', {
+      errorCode: problem?.code || 'resync_required',
+      requestId: problem?.requestId || null,
+      epoch,
+    });
+    return;
+  }
+
+  if (res.status === 401) {
+    const problem = await res.json().catch(() => null);
+    eventSync.status = 'auth_required';
+    eventSync.lastErrorCode = problem?.code || 'authentication_required';
+    eventSync.lastRequestId = problem?.requestId || null;
+    eventSync.lastErrorMessage = friendlyError(401, problem?.code, problem);
+    renderTopBanner();
+    updateConnectionChip();
+    announce('', `Live updates stopped: session expired or revoked${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}.`);
+    return;
+  }
+
+  if (res.status === 403 || res.status === 404) {
+    const problem = await res.json().catch(() => null);
+    // Per contract: on 404 do not switch to another project.
+    eventSync.status = 'unavailable';
+    eventSync.lastErrorCode = problem?.code || (res.status === 404 ? 'not_found' : 'forbidden');
+    eventSync.lastRequestId = problem?.requestId || null;
+    eventSync.lastErrorMessage = friendlyError(res.status, problem?.code, problem);
+    renderTopBanner();
+    updateConnectionChip();
+    if (res.status === 403) {
+      announce('', `Live updates unavailable: ${eventSync.lastErrorMessage}${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}`);
+    }
+    return;
+  }
+
+  if (!res.ok || !res.body) {
+    const problem = await res.json().catch(() => null);
+    scheduleReconnect(epoch, {
+      reason: 'http_error',
+      errorCode: problem?.code || `http_${res.status}`,
+      requestId: problem?.requestId || null,
+      message: friendlyError(res.status, problem?.code, problem),
+    });
+    return;
+  }
+
+  const streamHistory = res.headers.get('Rizzforge-Event-History') || null;
+  if (eventSync.history && streamHistory && streamHistory !== eventSync.history) {
+    try { controller.abort(); } catch { /* ignore */ }
+    await performFullResync('history_changed', { errorCode: 'history_changed', epoch });
+    return;
+  }
+  if (!eventSync.history && streamHistory) {
+    eventSync.history = streamHistory;
+  }
+
+  const recovered = previousStatus === 'reconnecting' || previousStatus === 'resyncing';
+  eventSync.status = 'live';
+  eventSync.reconnectAttempt = 0;
+  eventSync.nextRetryMs = 0;
+  eventSync.lastErrorCode = null;
+  eventSync.lastRequestId = null;
+  eventSync.lastErrorMessage = null;
+  renderTopBanner();
+  updateConnectionChip();
+  if (recovered) {
+    statusEl.textContent = 'Live updates restored.';
+    if (previousStatus === 'reconnecting' && errorEl.textContent.includes('Live updates interrupted')) {
+      errorEl.textContent = '';
+    }
+  }
+
+  try {
+    await readSseFrames(res.body, frame => {
+      if (epoch !== eventSync.epoch) return;
+      let payload;
+      try { payload = JSON.parse(frame.data.join('\n')); } catch { return; }
+      if (!payload || payload.projectId !== projectId) return;
+      const seq = isValidWatermark(frame.id) ? frame.id : (isValidWatermark(payload.sequence) ? payload.sequence : null);
+      if (!seq) return;
+      if (eventSync.cursor && BigInt(seq) <= BigInt(eventSync.cursor)) return;
+      eventSync.cursor = seq;
+      eventSync.lastEventType = payload.type || frame.event || 'project.changed';
+      eventSync.lastEventAt = payload.occurredAt || new Date().toISOString();
+      updateConnectionChip();
+
+      // Provider events always retrieve authoritative merge status
+      if (eventSync.lastEventType === 'merge.changed' && payload.subjectId) {
+        scheduleLiveProjectionRefresh(payload, epoch);
+        return;
+      }
+      // Refresh automatically when server sequence moves ahead of loaded model watermark
+      const currentWatermark = isValidWatermark(model?.watermark) ? BigInt(model.watermark) : -1n;
+      if (BigInt(seq) > currentWatermark) {
+        scheduleLiveProjectionRefresh(payload, epoch);
+      }
+    }, controller.signal);
+  } catch {
+    if (controller.signal.aborted || epoch !== eventSync.epoch) return;
+    scheduleReconnect(epoch, { reason: 'stream_error', errorCode: 'stream_disconnected', message: 'Event stream interrupted.' });
+    return;
+  }
+
+  // Stream ended unexpectedly (e.g., server restart or proxy drop)
+  if (!controller.signal.aborted && epoch === eventSync.epoch) {
+    scheduleReconnect(epoch, { reason: 'stream_closed', errorCode: 'stream_closed', message: 'Event stream closed.' });
+  }
+}
+
+async function startEventSync() {
+  stopEventSync();
+  if (!projectId) return;
+  const epoch = eventSync.epoch;
+  eventSync.status = 'connecting';
+  eventSync.projectId = projectId;
+  eventSync.cursor = null;
+  eventSync.history = null;
+  eventSync.reconnectAttempt = 0;
+  eventSync.nextRetryMs = 0;
+  eventSync.lastErrorCode = null;
+  eventSync.lastRequestId = null;
+  eventSync.lastErrorMessage = null;
+  updateConnectionChip();
+
+  try {
+    const { snapshot, history } = await fetchEventSnapshot();
+    if (epoch !== eventSync.epoch) return;
+    applyEventSnapshot(snapshot, history, 'initial');
+    reconcileDrafts();
+  } catch (err) {
+    if (epoch !== eventSync.epoch) return;
+    if (err.status === 401) {
+      eventSync.status = 'auth_required';
+      eventSync.lastErrorCode = err.code || 'authentication_required';
+      eventSync.lastRequestId = err.requestId || null;
+      eventSync.lastErrorMessage = err.message;
+      renderTopBanner();
+      updateConnectionChip();
+      announce('', `Live updates stopped: ${err.message}${errorTag(err.code, err.requestId)}`);
+      return;
+    }
+    if (err.status === 403 || err.status === 404) {
+      // Minimal fixtures or unauthorized event routes fall back to manual refresh without switching projects.
+      eventSync.status = 'unavailable';
+      eventSync.lastErrorCode = err.code || (err.status === 404 ? 'not_found' : 'forbidden');
+      eventSync.lastRequestId = err.requestId || null;
+      eventSync.lastErrorMessage = err.message;
+      renderTopBanner();
+      updateConnectionChip();
+      return;
+    }
+    scheduleReconnect(epoch, {
+      reason: 'initial_snapshot_failed',
+      errorCode: err.code || 'network_error',
+      requestId: err.requestId || null,
+      message: err.message,
+      needsSnapshotResync: true,
+    });
+    return;
+  }
+
+  openEventStream(epoch);
+}
+
+function reconnectEventSyncNow({ forceResync = false } = {}) {
+  if (!projectId) return;
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  eventSync.reconnectAttempt = 0;
+  const epoch = eventSync.epoch;
+  if (forceResync || !eventSync.cursor) {
+    performFullResync('manual', { epoch });
+  } else {
+    openEventStream(epoch);
+  }
 }
 
 async function act(operation, successMsg, { refresh = true, focus = null, preserveOnError = false } = {}) {
@@ -397,7 +1071,8 @@ async function act(operation, successMsg, { refresh = true, focus = null, preser
   } catch (err) {
     const conflict = err.status === 409 || err.status === 412;
     if (conflict && refresh) needsRefresh = true;
-    announce('', conflict && !preserveOnError ? `${err.message}` : err.message);
+    const msg = `${err.message}${errorTag(err.code, err.requestId)}`;
+    announce('', msg);
     if (conflict && !preserveOnError) render();
     if (opener?.isConnected) opener.focus();
     return false;
@@ -481,6 +1156,11 @@ function openDialog(title, description, buildBody) {
   const opener = document.activeElement;
   dlg.addEventListener('close', () => {
     dlg.remove();
+    if (eventSync.pendingLiveRender) {
+      eventSync.pendingLiveRender = false;
+      renderPreservingDraftFocus();
+      return;
+    }
     if (opener?.isConnected && (document.activeElement === document.body || !document.activeElement)) {
       opener.focus();
     }
@@ -620,30 +1300,110 @@ function renderGate(title, message, showSetup = false) {
 
 // ---------- UNIFIED SHELL ----------
 
+function connectionBadge() {
+  if (offline) return badge('Offline', 'danger', 'warn');
+  if (eventSync.status === 'auth_required') return badge('Session expired', 'danger', 'warn');
+  if (eventSync.status === 'reconnecting') return badge('Updates interrupted', 'danger', 'warn');
+  if (eventSync.status === 'resyncing') return badge('Resyncing…', 'warn', 'refresh');
+  if (needsRefresh) return badge('Stale', 'warn', 'warn');
+  if (eventSync.status === 'live') {
+    const label = eventSync.cursor != null ? `Live · seq ${eventSync.cursor}` : 'Live updates';
+    const b = badge(label, 'ok');
+    b.title = eventSync.history ? `Event history ${eventSync.history}` : 'Authenticated live event stream connected';
+    return b;
+  }
+  if (eventSync.status === 'connecting') return badge('Connecting…', 'neutral');
+  if (eventSync.status === 'unavailable') return badge('Manual refresh', 'neutral');
+  return badge('Local live', 'ok');
+}
+
+function updateConnectionChip() {
+  const host = document.querySelector('#connection-status');
+  if (host) host.replaceChildren(connectionBadge());
+  const modeStream = document.querySelector('#mission-stream-status');
+  if (modeStream) modeStream.replaceChildren(renderStreamMetric());
+}
+
+function renderStreamMetric() {
+  const label = offline ? 'Browser offline'
+    : eventSync.status === 'live' ? `Live stream (seq ${eventSync.cursor ?? '0'})`
+    : eventSync.status === 'reconnecting' ? `Interrupted (retry #${eventSync.reconnectAttempt})`
+    : eventSync.status === 'resyncing' ? 'Replacing stale snapshot…'
+    : eventSync.status === 'auth_required' ? 'Session expired — reauthenticate'
+    : eventSync.status === 'unavailable' ? 'Manual refresh only'
+    : 'Connecting…';
+  return el('span', 'mode-metric', el('span', 'muted', 'Updates:'), el('strong', 'mono', label));
+}
+
 function renderTopBanner() {
   const host = document.querySelector('#global-banners');
   if (!host) return;
   host.replaceChildren();
   if (offline) {
     host.append(el('div', 'state-banner danger',
-      el('div', 'stack-xs', el('strong', '', 'Browser offline'), el('span', '', 'Changes cannot be saved until connection to the local server returns. Unsent drafts remain in memory on this page.')),
-      btn('Retry connection', () => refreshWorkspace(), 'btn-sm')));
+      el('div', 'stack-xs',
+        el('strong', '', 'Browser offline — live updates stopped'),
+        el('span', '', 'Changes cannot be saved until connection to the local server returns. Unsent drafts remain in memory on this page.')),
+      btn('Retry connection', () => { reconnectEventSyncNow({ forceResync: true }); }, 'btn-sm')));
+  } else if (eventSync.status === 'auth_required') {
+    host.append(el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Live updates stopped — session expired or revoked'),
+        el('span', '', `Reauthenticate before submitting changes${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}. Unsent drafts remain visible on this page so you can copy them.`)),
+      el('div', 'row',
+        navAnchor('/connect.html', 'Pair / sign in', 'btn btn-sm btn-primary'),
+        navAnchor('/setup', 'Owner recovery', 'btn btn-sm'))));
+  } else if (eventSync.status === 'reconnecting') {
+    const secs = Math.max(1, Math.round((eventSync.nextRetryMs || 1000) / 1000));
+    host.append(el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Live updates interrupted'),
+        el('span', '', `Event stream disconnected${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}. Reconnecting automatically (attempt ${eventSync.reconnectAttempt}, next retry in ~${secs}s). Unsent drafts are preserved.`)),
+      el('div', 'row',
+        btn('Reconnect now', () => reconnectEventSyncNow(), 'btn-sm btn-primary', 'refresh'),
+        btn('Resync snapshot', () => reconnectEventSyncNow({ forceResync: true }), 'btn-sm'))));
+  } else if (eventSync.status === 'resyncing') {
+    host.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Replacing stale snapshot'),
+        el('span', '', `Event history changed or cursor expired${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}. Fetching authoritative snapshot and refreshing affected views while preserving unsent drafts…`)),
+      badge('Resyncing', 'warn')));
+  } else if (eventSync.status === 'unavailable' && eventSync.lastErrorCode && eventSync.lastErrorCode !== 'not_found') {
+    host.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Live event updates unavailable'),
+        el('span', '', `${eventSync.lastErrorMessage || 'Could not subscribe to project events.'}${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)} Use Refresh to check for updates.`)),
+      btn('Retry stream', () => startEventSync(), 'btn-sm', 'refresh')));
   }
   if (needsRefresh) {
     host.append(el('div', 'state-banner warn',
-      el('div', 'stack-xs', el('strong', '', 'Project revision changed — refresh required'), el('span', '', 'Inspect the latest server state before submitting another write. Any unsent decision or review drafts stay preserved.')),
+      el('div', 'stack-xs',
+        el('strong', '', 'Project revision changed — refresh required'),
+        el('span', '', 'Inspect the latest server state before submitting another write. Any unsent decision or review drafts stay preserved.')),
       btn('Refresh now', () => refreshWorkspace(), 'btn-sm btn-primary', 'refresh')));
   } else if (remoteUpdateNotice) {
     host.append(el('div', 'state-banner info',
-      el('div', 'stack-xs', el('strong', '', 'New workspace activity recorded'), el('span', '', 'Another participant or agent updated this project. Refresh when ready to load the latest state.')),
+      el('div', 'stack-xs',
+        el('strong', '', 'New workspace activity recorded'),
+        el('span', '', 'Another participant or agent updated this project. Refresh to load the latest state.')),
       btn('Load updates', () => refreshWorkspace(), 'btn-sm btn-primary', 'refresh')));
   }
 }
 
 async function refreshWorkspace() {
   await act(async () => {
-    await loadAllData();
-    render();
+    snapshotCache.clear();
+    const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
+    if (mergeIntents.size) {
+      await Promise.all([...mergeIntents.keys()].map(id => fetchAuthoritativeMergeIntent(id, eventSync.cursor)));
+    }
+    renderPreservingDraftFocus();
+    if (eventSync.status === 'reconnecting' || eventSync.status === 'unavailable') {
+      reconnectEventSyncNow({ forceResync: false });
+    }
+    if (newlyFlagged.length) {
+      announce('', `Project refreshed, but ${newlyFlagged.join(', ')} changed — fresh review required before submitting.`);
+    }
   }, 'Project refreshed.', { refresh: false });
 }
 
@@ -668,12 +1428,16 @@ function render() {
     switcher.addEventListener('change', async () => {
       const next = switcher.value;
       await act(async () => {
+        stopEventSync();
         projectId = next;
         windowReport = null;
         snapshotCache.clear();
+        mergeIntents.clear();
+        decisionDrafts.clear();
+        reviewDrafts.clear();
         await loadAllData();
-        watchEvents();
         render();
+        startEventSync();
       }, 'Project opened.', { refresh: false });
     });
     projectBlock.append(switcher);
@@ -704,8 +1468,10 @@ function render() {
 
   const rail = el('aside', 'rail', brandNode(), projectBlock, nav, el('div', 'rail-footer', capStrip, identityBox));
 
-  // Compact sticky top bar
+  // Compact top bar with live connection status chip
   const viewMeta = PRIMARY_VIEWS.find(v => v.id === route.view) || PRIMARY_VIEWS[0];
+  const connectionHost = el('span', '', connectionBadge());
+  connectionHost.id = 'connection-status';
   const topbar = el('header', 'topbar',
     el('div', 'crumb',
       el('strong', '', model.project.name),
@@ -714,7 +1480,7 @@ function render() {
       badge(`rev ${model.revision}`, 'neutral'),
       model.fixture && badge('Synthetic demo', 'warn')),
     el('div', 'row',
-      offline ? badge('Offline', 'danger') : needsRefresh ? badge('Stale', 'warn') : badge('Local live', 'ok'),
+      connectionHost,
       btn('Refresh', () => refreshWorkspace(), 'btn-sm', 'refresh')));
 
   const banners = el('div', 'stack-sm');
@@ -774,6 +1540,9 @@ function renderMissionModeBar() {
   } else {
     metrics.push(el('span', 'muted', 'Agents claim cards under live board rules until a bounded window is opened.'));
   }
+  const streamHost = el('span', '', renderStreamMetric());
+  streamHost.id = 'mission-stream-status';
+  metrics.push(streamHost);
 
   const actions = el('div', 'row');
   if (win && win.current && ['active', 'scheduled'].includes(win.state) && missionData?.windows?.canAuthorize) {
@@ -907,6 +1676,15 @@ function renderMissionInboxView() {
         : muted('No live board submissions are awaiting review right now.')));
   sideCol.append(reviewSummary);
 
+  // Surface authoritative merge intent updates retrieved via merge.changed
+  if (mergeIntents.size) {
+    sideCol.append(el('section', 'sheet',
+      el('div', 'sheet-head',
+        el('div', 'stack-xs', el('h2', '', 'Authoritative merge status'), muted('Retrieved from GET /merge-intents/{id}')),
+        navAnchor('#mission/merges', 'Inspect all', 'btn btn-sm')),
+      el('div', 'sheet-body stack-sm', [...mergeIntents.values()].map(renderAuthoritativeMergeIntentCard))));
+  }
+
   // Show illustrative review context clearly labeled when synthetic demo is loaded
   if (arr(model.mergeReviews).length) {
     sideCol.append(renderIllustrativeMergePanel(model.mergeReviews));
@@ -924,15 +1702,23 @@ function renderDecisionCard(item) {
   const scopes = responseScopesFor(item);
   const canAct = item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
 
+  const fp = decisionFingerprint(item, auth);
   let draft = decisionDrafts.get(d.id);
   if (!draft) {
     draft = {
       choiceId: r.recommendationId || '',
       scope: scopes[0]?.[0] || '',
       direction: '',
-      seenRevision: d.revision,
-      seenRole: auth.role,
+      dirty: false,
+      seenRevision: fp.revision,
+      seenState: fp.state,
+      seenEvidenceSig: fp.evidenceSig,
+      seenAuthoritySig: fp.authoritySig,
+      seenFingerprint: fp.full,
+      acknowledgedFingerprint: null,
       error: null,
+      errorCode: null,
+      requestId: null,
       requiresFreshReview: false,
       freshConfirmed: false,
       changeSummary: null,
@@ -1030,6 +1816,7 @@ function renderDecisionCard(item) {
         el('span', 'muted', opt.consequence)));
     radio.addEventListener('change', () => {
       draft.choiceId = opt.id;
+      draft.dirty = true;
       for (const li of optionsList.querySelectorAll('.option-choice')) li.classList.remove('selected');
       row.classList.add('selected');
       updateConsequenceBox();
@@ -1063,40 +1850,51 @@ function renderDecisionCard(item) {
     stage5.append(el('div', 'state-banner danger',
       el('div', 'stack-xs',
         el('strong', '', 'Could not record decision — your draft is preserved'),
-        el('span', '', draft.error)),
+        el('span', '', `${draft.error}${errorTag(draft.errorCode, draft.requestId)}`)),
       btn('Refresh latest state', () => refreshWorkspace(), 'btn-sm', 'refresh')));
   }
+
+  const submitBtn = el('button', 'btn btn-primary', 'Record decision');
+  submitBtn.type = 'submit';
+  if (draft.requiresFreshReview && !draft.freshConfirmed) submitBtn.disabled = true;
 
   if (draft.requiresFreshReview) {
     const freshCheck = el('input');
     freshCheck.type = 'checkbox';
+    freshCheck.dataset.draftField = `decision:${d.id}:fresh`;
     freshCheck.checked = Boolean(draft.freshConfirmed);
     freshCheck.addEventListener('change', () => {
       draft.freshConfirmed = freshCheck.checked;
+      draft.acknowledgedFingerprint = freshCheck.checked ? fp.full : null;
       submitBtn.disabled = !draft.freshConfirmed;
     });
     stage5.append(el('div', 'state-banner warn',
       el('div', 'stack-xs',
         el('strong', '', 'Fresh review required before submitting'),
-        el('span', '', `${draft.changeSummary || 'Revision or authorization changed since you drafted this response.'} Inspect the current details above before confirming.`),
-        el('label', 'check-label', freshCheck, 'I reviewed the updated decision revision and still want to record this response.'))));
+        el('span', '', `${draft.changeSummary || 'Revision, evidence, or authorization changed since you drafted this response.'} Inspect the current details above before confirming.`),
+        el('label', 'check-label', freshCheck, 'I reviewed the updated decision revision, evidence, and authority and still want to record this response.'))));
   }
 
   const scopeSelect = el('select');
+  scopeSelect.dataset.draftField = `decision:${d.id}:scope`;
   for (const [val, lbl] of scopes) scopeSelect.append(new Option(lbl, val));
   scopeSelect.value = draft.scope;
-  scopeSelect.addEventListener('change', () => { draft.scope = scopeSelect.value; updateConsequenceBox(); });
+  scopeSelect.addEventListener('change', () => {
+    draft.scope = scopeSelect.value;
+    draft.dirty = true;
+    updateConsequenceBox();
+  });
 
   const dirInput = el('textarea');
   dirInput.rows = 2;
   dirInput.maxLength = 16000;
+  dirInput.dataset.draftField = `decision:${d.id}:direction`;
   dirInput.placeholder = 'Optional clarifying direction recorded alongside your choice…';
   dirInput.value = draft.direction;
-  dirInput.addEventListener('input', () => { draft.direction = dirInput.value; });
-
-  const submitBtn = el('button', 'btn btn-primary', 'Record decision');
-  submitBtn.type = 'submit';
-  if (draft.requiresFreshReview && !draft.freshConfirmed) submitBtn.disabled = true;
+  dirInput.addEventListener('input', () => {
+    draft.direction = dirInput.value;
+    draft.dirty = true;
+  });
 
   if (canAct) {
     const form = el('form', 'form-stack');
@@ -1121,13 +1919,18 @@ function renderDecisionCard(item) {
 
     form.addEventListener('submit', async e => {
       e.preventDefault();
+      draft.dirty = true;
       if (!draft.choiceId) {
         draft.error = 'Choose one of the listed options before recording your decision.';
+        draft.errorCode = null;
+        draft.requestId = null;
         render();
         return;
       }
       if (draft.requiresFreshReview && !draft.freshConfirmed) {
         draft.error = 'Confirm that you reviewed the updated revision before submitting.';
+        draft.errorCode = null;
+        draft.requestId = null;
         render();
         return;
       }
@@ -1139,15 +1942,20 @@ function renderDecisionCard(item) {
         : apiPath(`decisions/${pathId(d.id)}/answer`);
 
       draft.error = null;
+      draft.errorCode = null;
+      draft.requestId = null;
       const ok = await act(async () => {
         try {
           await request(endpoint, payload);
           decisionDrafts.delete(d.id);
         } catch (err) {
           draft.error = err.message;
+          draft.errorCode = err.code || null;
+          draft.requestId = err.requestId || null;
           if (err.status === 409 || err.status === 412 || err.status === 403) {
             draft.requiresFreshReview = true;
             draft.freshConfirmed = false;
+            draft.acknowledgedFingerprint = null;
             draft.changeSummary = err.status === 403
               ? 'Your authorization changed; check your session role before retrying.'
               : 'The server revision moved ahead while you were drafting.';
@@ -1165,6 +1973,13 @@ function renderDecisionCard(item) {
       ? `Routed to role "${r.ownerRole}". Your current role is "${auth.role}" — you can inspect evidence but cannot submit the answer.`
       : 'No supported response scope is available for this decision in the current state.';
     stage5.append(el('div', 'state-banner neutral', el('span', '', why)));
+    if (draft.dirty && draft.direction.trim()) {
+      stage5.append(el('div', 'state-banner warn',
+        el('div', 'stack-xs',
+          el('strong', '', 'Preserved unsent direction draft'),
+          el('span', '', 'You no longer have submission authority for this decision, so your text is kept below for copying:'),
+          codeBlock(draft.direction))));
+    }
   }
 
   // Audit details (inspectable & copyable full identifiers)
@@ -1172,7 +1987,8 @@ function renderDecisionCard(item) {
     copyRow('Decision ID', d.id),
     copyRow('Decision revision', String(d.revision)),
     item.sourceActorId && copyRow('Requested by actor', item.sourceActorId),
-    model.watermark && copyRow('Project event watermark', model.watermark));
+    model.watermark && copyRow('Project event watermark', model.watermark),
+    eventSync.history && copyRow('Event history incarnation', eventSync.history));
   stage5.append(disclosure('Inspect audit & revision identifiers', auditRows));
 
   card.append(stage1, stage2, stage3, stage4, stage5);
@@ -1244,24 +2060,66 @@ function renderKnowledgeSection(knowledge) {
 
 // --- Mission Tab 2: Live Board Reviews (Exact-head + Stale Recovery) ---
 
+function findAuthoritativeIntentForSubmission(submission) {
+  const head = submission?.evidence?.headSha;
+  if (!head) return null;
+  for (const intent of mergeIntents.values()) {
+    if (intent.status === 200 && intent.target?.headSha === head) return intent;
+  }
+  return null;
+}
+
 function renderVerificationLadder(card, submission) {
   const hasRepo = Boolean(submission?.evidence?.repository);
   const localDone = ['accepted', 'merge_eligible', 'integrated'].includes(card.state);
   const localLabel = localDone ? 'Accepted locally' : card.awaiting ? 'Awaiting human review' : readable(card.state);
+  const intent = findAuthoritativeIntentForSubmission(submission);
+
+  let authCls = 'unavailable';
+  let authLabel = hasRepo ? (card.state === 'merge_eligible' ? 'Locally eligible · Broker disabled' : 'Unavailable here') : 'Local-only work';
+  let authNote = hasRepo ? 'Merge broker disabled; acceptance does not authorize GitHub merge' : 'No repository tuple attached';
+  if (intent) {
+    if (['authorized', 'dispatching', 'merged'].includes(intent.state)) {
+      authCls = 'live';
+      authLabel = `Intent ${readable(intent.state)} (rev ${intent.revision})`;
+      authNote = `Authoritative merge intent ${intent.id} for exact head ${intent.target.headSha.slice(0, 10)}…`;
+    } else if (intent.state === 'reconciling') {
+      authCls = 'current';
+      authLabel = `Reconciling (rev ${intent.revision})`;
+      authNote = 'PR reservation held; reconciliation is non-terminal and may persist indefinitely';
+    } else {
+      authCls = 'unavailable';
+      authLabel = `Intent ${readable(intent.state)} (rev ${intent.revision})`;
+      authNote = `Merge intent ${intent.id} did not authorize a merge`;
+    }
+  }
+
+  let providerCls = 'unavailable';
+  let providerLabel = card.state === 'integrated' ? 'Recorded integrated' : 'Not observed';
+  let providerNote = 'Requires live GitHub App & provider reconciliation';
+  if (intent?.state === 'merged') {
+    providerCls = 'live';
+    providerLabel = 'Provider-confirmed merged';
+    providerNote = `Confirmed via authoritative merge intent ${intent.id} (PR #${intent.target.pullNumber})`;
+  } else if (intent?.state === 'reconciling') {
+    providerCls = 'current';
+    providerLabel = 'Reconciling — not confirmed';
+    providerNote = 'Awaiting definitive provider outcome; do not treat local review as settled';
+  }
 
   return el('ol', 'verification-ladder',
     el('li', `ladder-step ${localDone ? 'live' : 'current'}`,
       el('span', 'label-caps', '1 · Local evidence'),
       el('strong', '', localLabel),
       el('span', 'muted', 'Human review against exact submitted head & frozen attachments')),
-    el('li', 'ladder-step unavailable',
+    el('li', `ladder-step ${authCls}`,
       el('span', 'label-caps', '2 · GitHub merge auth'),
-      el('strong', '', hasRepo ? (card.state === 'merge_eligible' ? 'Locally eligible · Broker disabled' : 'Unavailable here') : 'Local-only work'),
-      el('span', 'muted', hasRepo ? 'Merge broker disabled; acceptance does not authorize GitHub merge' : 'No repository tuple attached')),
-    el('li', 'ladder-step unavailable',
+      el('strong', '', authLabel),
+      el('span', 'muted', authNote)),
+    el('li', `ladder-step ${providerCls}`,
       el('span', 'label-caps', '3 · Provider merge'),
-      el('strong', '', card.state === 'integrated' ? 'Recorded integrated' : 'Not observed'),
-      el('span', 'muted', 'Requires live GitHub App & provider reconciliation')));
+      el('strong', '', providerLabel),
+      el('span', 'muted', providerNote)));
 }
 
 function renderMissionReviewsView() {
@@ -1392,18 +2250,26 @@ function renderReviewCard(c, reviewers) {
   }
 
   // Distinct assigned reviewer form with draft preservation & fresh-review enforcement
+  const rfp = reviewFingerprint(c, auth);
+  let existingDraft = reviewDrafts.get(c.id);
   if (c.awaiting && c.pending) {
     const { cardId, ...tuple } = c.pending;
-    let draft = reviewDrafts.get(c.id);
+    let draft = existingDraft;
     if (!draft) {
       draft = {
         verdict: '',
         findings: '',
-        seenHeadSha: tuple.headSha,
-        seenRevision: tuple.expectedRevision,
-        seenEvidenceDigest: tuple.evidenceDigest,
-        seenRole: auth.role,
+        dirty: false,
+        seenHeadSha: rfp.headSha,
+        seenRevision: rfp.revision,
+        seenEvidenceDigest: rfp.evidenceDigest,
+        seenEvidenceSig: rfp.evidenceSig,
+        seenAuthoritySig: rfp.authoritySig,
+        seenFingerprint: rfp.full,
+        acknowledgedFingerprint: null,
         error: null,
+        errorCode: null,
+        requestId: null,
         requiresFreshReview: false,
         freshConfirmed: false,
         changeSummary: null,
@@ -1420,7 +2286,7 @@ function renderReviewCard(c, reviewers) {
       reviewBox.append(el('div', 'state-banner danger',
         el('div', 'stack-xs',
           el('strong', '', 'Review not recorded — your findings draft is preserved'),
-          el('span', '', draft.error)),
+          el('span', '', `${draft.error}${errorTag(draft.errorCode, draft.requestId)}`)),
         btn('Refresh latest submission', () => refreshWorkspace(), 'btn-sm', 'refresh')));
     }
 
@@ -1431,20 +2297,23 @@ function renderReviewCard(c, reviewers) {
     if (draft.requiresFreshReview) {
       const freshCheck = el('input');
       freshCheck.type = 'checkbox';
+      freshCheck.dataset.draftField = `review:${c.id}:fresh`;
       freshCheck.checked = Boolean(draft.freshConfirmed);
       freshCheck.addEventListener('change', () => {
         draft.freshConfirmed = freshCheck.checked;
+        draft.acknowledgedFingerprint = freshCheck.checked ? rfp.full : null;
         submitBtn.disabled = !draft.freshConfirmed;
       });
       reviewBox.append(el('div', 'state-banner warn',
         el('div', 'stack-xs',
-          el('strong', '', 'Submission or authorization changed — fresh review required'),
-          el('span', '', `${draft.changeSummary || 'The reviewed head or revision changed.'} Verify the new head SHA and test provenance above before submitting.`),
-          el('label', 'check-label', freshCheck, 'I reviewed the updated submission head and evidence digest.'))));
+          el('strong', '', 'Submission, evidence, or authorization changed — fresh review required'),
+          el('span', '', `${draft.changeSummary || 'The reviewed head, evidence, or revision changed.'} Verify the new head SHA and test provenance above before submitting.`),
+          el('label', 'check-label', freshCheck, 'I reviewed the updated submission head, evidence digest, and authority.'))));
     }
 
     const verdictSelect = el('select');
     verdictSelect.required = true;
+    verdictSelect.dataset.draftField = `review:${c.id}:verdict`;
     verdictSelect.append(new Option('Choose verdict', ''), new Option('Request rework (returns card to ready)', 'rework'));
     if (!arr(c.acceptBlockers).length) {
       verdictSelect.append(new Option(latest?.evidence?.repository
@@ -1452,14 +2321,21 @@ function renderReviewCard(c, reviewers) {
         : 'Accept local work (completes card locally)', 'accept'));
     }
     verdictSelect.value = draft.verdict;
-    verdictSelect.addEventListener('change', () => { draft.verdict = verdictSelect.value; });
+    verdictSelect.addEventListener('change', () => {
+      draft.verdict = verdictSelect.value;
+      draft.dirty = true;
+    });
 
     const findingsArea = el('textarea');
     findingsArea.rows = 3;
     findingsArea.maxLength = 16000;
+    findingsArea.dataset.draftField = `review:${c.id}:findings`;
     findingsArea.placeholder = 'Record observed verification findings or required rework…';
     findingsArea.value = draft.findings;
-    findingsArea.addEventListener('input', () => { draft.findings = findingsArea.value; });
+    findingsArea.addEventListener('input', () => {
+      draft.findings = findingsArea.value;
+      draft.dirty = true;
+    });
 
     const form = el('form', 'form-stack',
       field('Verdict', verdictSelect),
@@ -1469,10 +2345,13 @@ function renderReviewCard(c, reviewers) {
 
     form.addEventListener('submit', async e => {
       e.preventDefault();
+      draft.dirty = true;
       if (!verdictSelect.value) return;
       if (draft.requiresFreshReview && !draft.freshConfirmed) return;
       const note = findingsArea.value.trim();
       draft.error = null;
+      draft.errorCode = null;
+      draft.requestId = null;
       await act(async () => {
         try {
           await request(apiPath(`cards/${pathId(cardId)}/reviews`), {
@@ -1483,9 +2362,12 @@ function renderReviewCard(c, reviewers) {
           reviewDrafts.delete(c.id);
         } catch (err) {
           draft.error = err.message;
+          draft.errorCode = err.code || null;
+          draft.requestId = err.requestId || null;
           if ([409, 412, 403].includes(err.status)) {
             draft.requiresFreshReview = true;
             draft.freshConfirmed = false;
+            draft.acknowledgedFingerprint = null;
             draft.changeSummary = err.code === 'submission_mismatch'
               ? 'A newer submission replaced the head you were reviewing.'
               : err.status === 403
@@ -1501,14 +2383,23 @@ function renderReviewCard(c, reviewers) {
 
     reviewBox.append(form);
     body.append(reviewBox);
-  } else if (c.awaiting) {
-    const reasonCopy = {
-      stale_plan: 'This submission belongs to a superseded plan and cannot be reviewed against the current baseline.',
-      submitter_cannot_self_review: 'Independent review required: the actor who submitted this work cannot review it.',
-      not_assigned: 'Assign a distinct active human reviewer above before recording a verdict.',
-      missing_scope: 'Your session lacks card:review permission.',
-    }[c.reviewReason] || 'Only a distinct, currently assigned human can record a review verdict.';
+  } else if (c.awaiting || existingDraft?.dirty) {
+    const reasonCopy = !c.awaiting
+      ? 'This card is no longer awaiting review on the server.'
+      : ({
+        stale_plan: 'This submission belongs to a superseded plan and cannot be reviewed against the current baseline.',
+        submitter_cannot_self_review: 'Independent review required: the actor who submitted this work cannot review it.',
+        not_assigned: 'Assign a distinct active human reviewer above before recording a verdict.',
+        missing_scope: 'Your session lacks card:review permission.',
+      }[c.reviewReason] || 'Only a distinct, currently assigned human can record a review verdict.');
     body.append(el('div', 'state-banner neutral', el('span', '', reasonCopy)));
+    if (existingDraft?.dirty && existingDraft.findings?.trim()) {
+      body.append(el('div', 'state-banner warn',
+        el('div', 'stack-xs',
+          el('strong', '', 'Preserved unsent review findings'),
+          el('span', '', 'Your review authority or the card state changed, so your unsent findings are preserved below for copying:'),
+          codeBlock(existingDraft.findings))));
+    }
   }
 
   body.append(disclosure('Audit identifiers', el('div', 'stack-sm', copyRow('Card ID', c.id), copyRow('Package ID', c.packageId))));
@@ -1748,8 +2639,63 @@ function renderProviderBoundaryCard() {
   return el('section', 'sheet',
     el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Provider merge boundary'), badge('GitHub merge broker: disabled', 'neutral'))),
     el('div', 'sheet-body stack-sm',
-      el('p', 'muted', 'Local evidence acceptance, GitHub merge authorization, and provider-confirmed merges are kept strictly separate.'),
-      el('p', 'muted', 'In this self-hosted preview, accepting a repo-reported card marks it merge_eligible locally only. No external repository write or merge is dispatched.')));
+      el('ol', 'verification-ladder',
+        el('li', 'ladder-step live',
+          el('span', 'label-caps', '1 · Local evidence'),
+          el('strong', '', 'Human board review'),
+          el('span', 'muted', 'Accepting repo-reported evidence marks merge_eligible locally only')),
+        el('li', 'ladder-step unavailable',
+          el('span', 'label-caps', '2 · GitHub merge auth'),
+          el('strong', '', 'Broker disabled (501)'),
+          el('span', 'muted', 'POST /merge-intents returns 501 capability_unavailable in preview')),
+        el('li', 'ladder-step unavailable',
+          el('span', 'label-caps', '3 · Provider merge'),
+          el('strong', '', 'Authoritative GET only'),
+          el('span', 'muted', 'Only GET /merge-intents/{id} returning merged proves provider settlement'))),
+      el('p', 'muted', 'A sample PR, successful local tests, or a manual board answer never establish a provider merge.')));
+}
+
+function renderAuthoritativeMergeIntentCard(rec) {
+  if (rec.status !== 200 || !rec.target) {
+    return el('article', 'package-item stack-sm',
+      el('div', 'row-between',
+        el('strong', 'mono', rec.id),
+        badge(rec.status === 404 ? 'Not found (404)' : readable(rec.errorCode || 'Lookup error'), 'danger')),
+      el('p', 'muted', `${rec.errorMessage || 'Could not retrieve merge intent.'}${errorTag(rec.errorCode, rec.requestId)}`),
+      el('span', 'muted', `Checked ${stamp(rec.fetchedAt)}${rec.eventSequence ? ` · triggered by seq ${rec.eventSequence}` : ''}`));
+  }
+  const t = rec.target;
+  const stateTone = rec.state === 'merged' ? 'ok'
+    : ['reconciling', 'dispatching', 'authorized'].includes(rec.state) ? 'warn'
+    : 'danger';
+  const card = el('article', 'package-item stack-sm');
+  card.dataset.mergeIntentId = rec.id;
+  card.append(
+    el('div', 'row-between',
+      el('div', 'row',
+        el('strong', 'mono', rec.id),
+        badge(readable(rec.state), stateTone),
+        badge(`Rev ${rec.revision}`, 'neutral')),
+      btn('Re-check authoritative status', () => act(async () => {
+        await fetchAuthoritativeMergeIntent(rec.id, eventSync.cursor);
+        renderPreservingDraftFocus();
+      }, `Refreshed merge intent ${rec.id}.`, { refresh: false }), 'btn-sm', 'refresh')),
+    rec.state === 'reconciling' && el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Reconciling — PR reservation held (non-terminal)'),
+        el('span', '', 'This intent holds the repository/PR reservation and may persist indefinitely. Do not interpret local board acceptance or branch state as a confirmed merge.'))),
+    rec.state === 'merged' && el('div', 'state-banner ok',
+      el('span', '', 'Provider-confirmed merged via authoritative merge intent status.')),
+    summaryList([
+      ['Repository & PR', `repo ${t.repositoryId} · PR #${t.pullNumber} → ${t.targetRef}`],
+      ['Method & policy', `${readable(t.method)} · policy v${t.policyVersion}`],
+      ['Expires', stamp(t.expiresAt)],
+      ['Retrieved', `${stamp(rec.fetchedAt)}${rec.eventSequence ? ` (after merge.changed seq ${rec.eventSequence})` : ''}`],
+    ]),
+    copyRow('Exact head SHA', t.headSha),
+    copyRow('Verified base SHA', t.verifiedBaseSha),
+    copyRow('Evidence digest', t.evidenceDigest));
+  return card;
 }
 
 function renderMissionMergesView() {
@@ -1757,9 +2703,43 @@ function renderMissionMergesView() {
   const root = el('div', 'stack');
   root.append(renderProviderBoundaryCard());
 
+  // Authoritative merge status lookup & live merge.changed records
+  const intentInput = el('input');
+  intentInput.required = true;
+  intentInput.maxLength = 96;
+  intentInput.pattern = '[A-Za-z0-9][A-Za-z0-9_-]{0,95}';
+  intentInput.placeholder = 'e.g. intent_01';
+  const lookupBtn = el('button', 'btn btn-sm btn-primary', 'Check authoritative status');
+  lookupBtn.type = 'submit';
+  const lookupForm = el('form', 'row', field('Merge intent ID', intentInput), lookupBtn);
+  lookupForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const id = intentInput.value.trim();
+    if (!id) return;
+    await act(async () => {
+      const rec = await fetchAuthoritativeMergeIntent(id, eventSync.cursor);
+      render();
+      if (rec?.status !== 200) {
+        announce('', `Merge intent ${id}: ${rec.errorMessage}${errorTag(rec.errorCode, rec.requestId)}`);
+      }
+    }, `Retrieved authoritative status for merge intent ${id}.`, { refresh: false });
+  });
+
+  const intentsList = [...mergeIntents.values()];
+  root.append(el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', `Authoritative merge intents (${intentsList.length})`),
+        muted('Retrieved from GET /api/v1/projects/{projectId}/merge-intents/{intentId}. Incoming merge.changed events automatically refresh the matching intent.'))),
+    el('div', 'sheet-body stack',
+      lookupForm,
+      intentsList.length
+        ? intentsList.map(renderAuthoritativeMergeIntentCard)
+        : muted('No merge intents observed yet in this session. When a merge.changed event arrives or you look up an intent ID above, its authoritative state appears here.'))));
+
   if (mergeEligible.length) {
     root.append(el('section', 'sheet',
-      el('div', 'sheet-head', el('h2', '', `Locally merge-eligible cards (${mergeEligible.length})`), muted('Passed local human review; awaiting manual/external provider workflow.')),
+      el('div', 'sheet-head', el('h2', '', `Locally merge-eligible cards (${mergeEligible.length})`), muted('Passed local human review only — merge_eligible is NOT integrated.')),
       el('div', 'sheet-body stack-sm',
         mergeEligible.map(c => el('div', 'package-item',
           el('div', 'row-between', el('strong', '', c.title), badge('Merge eligible (local only)', 'info')),
@@ -3084,8 +4064,8 @@ async function initialize() {
     if (location.pathname === '/setup') {
       history.replaceState(null, '', `/${location.hash || '#studio'}`);
     }
-    watchEvents();
     render();
+    startEventSync();
     return true;
   } catch (err) {
     renderGate('Could not open the workspace', err.message || 'Check that the rizzforge server is reachable.');
@@ -3111,13 +4091,31 @@ window.addEventListener('hashchange', () => {
   document.querySelector('#main')?.focus();
   if (!busy && !needsRefresh && route.view !== 'people') {
     loadAllData().then(() => {
-      if (!busy && epoch === navEpoch && !document.activeElement?.closest('form')) render();
+      if (!busy && epoch === navEpoch && !document.activeElement?.closest('form')) renderPreservingDraftFocus();
     }).catch(() => {});
   }
 });
 
-window.addEventListener('online', () => { offline = false; renderTopBanner(); announce('Connection restored.'); });
-window.addEventListener('offline', () => { offline = true; renderTopBanner(); announce('', 'Browser is offline. Unsent drafts stay in memory on this page.'); });
-window.addEventListener('pagehide', () => { clearOneTimeDelivery(); eventStream?.close(); });
+window.addEventListener('online', () => {
+  offline = false;
+  renderTopBanner();
+  updateConnectionChip();
+  announce('Connection restored. Reconnecting live updates…', '');
+  if (projectId && eventSync.status !== 'auth_required' && eventSync.status !== 'unavailable') {
+    reconnectEventSyncNow();
+  }
+});
+window.addEventListener('offline', () => {
+  offline = true;
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+    eventSync.controller = null;
+  }
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  renderTopBanner();
+  updateConnectionChip();
+  announce('', 'Browser is offline. Live updates stopped; unsent drafts stay in memory on this page.');
+});
+window.addEventListener('pagehide', () => { clearOneTimeDelivery(); stopEventSync(); });
 
 initialize();

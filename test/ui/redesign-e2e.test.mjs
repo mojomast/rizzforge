@@ -41,6 +41,7 @@ function startContainer(name, vol, port) {
   return {
     origin: `http://127.0.0.1:${port}`,
     secret: () => execFileSync('docker', ['exec', name, 'cat', '/data/setup-token'], { encoding: 'utf8' }).trim(),
+    restart: () => execFileSync('docker', ['restart', name], { stdio: 'ignore' }),
     cleanup: () => {
       try { execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' }); } catch {}
       try { execFileSync('docker', ['volume', 'rm', vol], { stdio: 'ignore' }); } catch {}
@@ -459,8 +460,8 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
   await checkAXAndFocus(ownerCtx, ownerPage, 'mission-control');
   await maybeShot(ownerPage, 'mission-control.png');
 
-  // Test draft preservation across recoverable conflict:
-  // User drafts direction; meanwhile decision revision bumps via snooze; submit triggers 409; draft stays intact & requires fresh review!
+  // Test draft preservation across live revision bump without manual reload:
+  // User drafts direction; meanwhile decision revision bumps via snooze; live SSE sync updates rev, preserves draft & requires fresh review!
   await parkedDecisionCard.locator('textarea').fill('Use matte ceramic glaze and space markers 15m apart.');
   const ownerCookies = await ownerCtx.cookies();
   const ownerCookieHdr = `rizzforge_session=${ownerCookies.find(c => c.name === 'rizzforge_session').value}`;
@@ -471,13 +472,8 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
   });
   assert.ok(snoozeBump.ok, `snoozeBump failed: ${snoozeBump.status}`);
 
-  await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).click();
-  await parkedDecisionCard.getByText('Could not record decision — your draft is preserved').waitFor();
-  assert.equal(await parkedDecisionCard.locator('textarea').inputValue(), 'Use matte ceramic glaze and space markers 15m apart.');
-
-  // Refresh -> draft still preserved -> fresh review checkbox required before submit!
-  await ownerPage.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await parkedDecisionCard.getByText('Fresh review required before submitting').waitFor();
+  // Automatic live sync detects revision bump without manual reload, preserves draft, and requires fresh review!
+  await parkedDecisionCard.getByText('Fresh review required before submitting').waitFor({ timeout: 8000 });
   assert.equal(await parkedDecisionCard.locator('textarea').inputValue(), 'Use matte ceramic glaze and space markers 15m apart.');
   assert.equal(await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).isDisabled(), true);
   await parkedDecisionCard.getByLabel(/I reviewed the updated decision revision/).check();
@@ -550,15 +546,11 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
   });
   assert.ok(sub2.ok, `sub2 failed: ${sub2.status}`);
 
-  // Maya clicks submit on her stale rendered head1 -> 409 error preserves findings draft & requires fresh review!
-  await revCardMaya.getByRole('button', { name: 'Record local review' }).click();
-  await revCardMaya.getByText('Review not recorded — your findings draft is preserved').waitFor();
+  // Maya's open Mission Control tab automatically receives the head change without manual reload, preserves findings, and requires fresh review!
+  await revCardMaya.getByText(head2).waitFor({ timeout: 8000 });
+  await revCardMaya.getByText('Submission, evidence, or authorization changed — fresh review required').waitFor();
   assert.equal(await revCardMaya.getByLabel('Review findings').inputValue(), 'Verified glare threshold against field_note criteria.');
-
-  // Maya refreshes -> findings preserved -> fresh review checkbox required -> checks & accepts!
-  await reviewerPage.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await revCardMaya.getByText('Submission or authorization changed — fresh review required').waitFor();
-  assert.equal(await revCardMaya.getByLabel('Review findings').inputValue(), 'Verified glare threshold against field_note criteria.');
+  assert.equal(await revCardMaya.getByRole('button', { name: 'Record local review' }).isDisabled(), true);
   await revCardMaya.getByLabel(/I reviewed the updated submission head/).check();
   await revCardMaya.getByRole('button', { name: 'Record local review' }).click();
   await reviewerPage.getByText('Local human review recorded.').waitFor();
@@ -627,4 +619,437 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
   assert.ok(dur === '0s' || dur === '0.00001s' || parseFloat(dur) <= 0.001, `Expected reduced motion duration, got ${dur}`);
 
   assert.deepEqual(errors, [], `Page runtime errors: ${errors.join('; ')}`);
+});
+
+test('Flow C: Mission Control live event resilience (network interruption, API restart, stale cursor 410, draft during reconnect, live head change, merge.changed)', {
+  skip: !configured && 'Set REDESIGN_PLAYWRIGHT, REDESIGN_CHROMIUM, REDESIGN_AXE_JS',
+  timeout: 180_000,
+}, async t => {
+  const { chromium } = await import(pathToFileURL(REDESIGN_PLAYWRIGHT).href);
+  const axeSource = await readFile(REDESIGN_AXE_JS, 'utf8');
+  const box = startContainer('rf-e2e-resilience', 'rf-e2e-resilience-vol', 8083);
+  t.after(() => box.cleanup());
+  await waitReady(box.origin);
+
+  const browser = await chromium.launch({ executablePath: REDESIGN_CHROMIUM, headless: true });
+  t.after(() => browser.close());
+
+  const ownerCtx = await browser.newContext({ viewport: { width: 1600, height: 1100 } });
+  const ownerPage = await ownerCtx.newPage();
+  const errors = [];
+  ownerPage.on('pageerror', e => errors.push(e.message));
+
+  // Track event-snapshot histories and 410 responses from the real shipped API
+  const snapshotHistories = [];
+  const eventStatuses = [];
+  ownerPage.on('response', res => {
+    const u = res.url();
+    if (u.includes('/event-snapshot')) {
+      const h = res.headers()['rizzforge-event-history'];
+      if (h) snapshotHistories.push(h);
+    }
+    if (u.endsWith('/events')) {
+      eventStatuses.push({ status: res.status(), history: res.headers()['rizzforge-event-history'] || null });
+    }
+  });
+
+  // 1. Setup workspace, load Night garden demo, approve, compile, release Wave 1, enroll agent & human reviewer
+  await ownerPage.goto(`${box.origin}/setup`);
+  await ownerPage.locator('[name=setupSecret]').fill(box.secret());
+  await ownerPage.locator('[name=displayName]').fill('Resilience lead');
+  await ownerPage.locator('[name=projectName]').fill('Night garden live');
+  await ownerPage.getByRole('button', { name: 'Create workspace' }).click();
+  await ownerPage.getByRole('heading', { name: 'Start from scratch' }).waitFor();
+
+  await ownerPage.getByRole('button', { name: 'Load Night garden demo' }).first().click();
+  await ownerPage.locator('dialog').getByRole('button', { name: 'Load synthetic demo' }).click();
+  await ownerPage.getByText('Night garden synthetic demo loaded.').waitFor();
+
+  await ownerPage.getByRole('link', { name: 'Specification' }).click();
+  await ownerPage.getByRole('button', { name: 'Approve specification' }).click();
+  await ownerPage.getByRole('button', { name: 'Approve revision' }).click();
+  await ownerPage.getByText('Specification approved.').waitFor();
+
+  await ownerPage.getByRole('link', { name: 'Plan & board', exact: true }).click();
+  await ownerPage.getByRole('button', { name: 'Preview plan' }).click();
+  await ownerPage.getByRole('button', { name: 'Release wave 1' }).click();
+  await ownerPage.locator('dialog').getByRole('button', { name: 'Release wave' }).click();
+  await ownerPage.getByText('Wave 1 released.').waitFor();
+
+  // Enroll human reviewer (Maya) & agent via owner session API helpers
+  const ownerCookies = await ownerCtx.cookies();
+  const ownerCookieHdr = `rizzforge_session=${ownerCookies.find(c => c.name === 'rizzforge_session').value}`;
+  const ownerSess = await apiReq(box.origin, '/internal/session', { cookie: ownerCookieHdr });
+  const projRes = await apiReq(box.origin, '/api/v1/projects', { cookie: ownerCookieHdr });
+  const projectId = projRes.data.items[0].id;
+  const viewRes = await apiReq(box.origin, `/internal/projects/${projectId}/view`, { cookie: ownerCookieHdr });
+  const markerCard = viewRes.data.cards.find(c => c.packageId === 'marker');
+  assert.ok(markerCard, 'marker card should exist');
+
+  // Enroll agent via Ed25519
+  const packet = await apiReq(box.origin, '/internal/welcome-packet', { cookie: ownerCookieHdr });
+  assert.ok(packet.ok);
+  const agentInv = await apiReq(box.origin, '/api/v1/invitations', {
+    cookie: ownerCookieHdr, csrf: ownerSess.data.csrf,
+    body: { displayName: 'Resilience agent', purpose: 'agent_device', role: 'implementer', expiresAt: new Date(Date.now() + 7200_000).toISOString() },
+  });
+  assert.ok(agentInv.ok);
+  const agentKeys = generateKeyPairSync('ed25519');
+  const agentPub = agentKeys.publicKey.export({ format: 'der', type: 'spki' });
+  const agentFp = createHash('sha256').update(agentPub).digest('hex');
+  const signAgent = msg => sign(null, Buffer.from(msg), agentKeys.privateKey).toString('base64url');
+  const agentStart = await apiReq(box.origin, '/enroll/v1/attempts', {
+    body: { inviteId: agentInv.data.invitation.id, inviteProof: agentInv.data.redeemMaterial, transportPublicKey: 'local-dev', applicationPublicKey: agentPub.toString('base64url') },
+  });
+  assert.equal(agentStart.status, 201);
+  const agentApprove = await apiReq(box.origin, `/internal/enrollment-attempts/${agentStart.data.attemptId}/approve`, {
+    cookie: ownerCookieHdr, csrf: ownerSess.data.csrf, body: { deviceFingerprint: agentFp },
+  });
+  assert.ok(agentApprove.ok);
+  const agentConfirm = await apiReq(box.origin, `/enroll/v1/attempts/${agentStart.data.attemptId}/confirm`, {
+    body: { possessionProof: signAgent(agentStart.data.challenge), authorizationReceipt: agentApprove.data.authorizationReceipt },
+  });
+  assert.ok(agentConfirm.ok);
+  const agentActivate = await apiReq(box.origin, '/api/v1/activation', {
+    body: {
+      activationGrant: agentConfirm.data.activationGrant,
+      possessionProof: signAgent(JSON.stringify(['rizzforge-local-activation-v1', packet.data.instanceFingerprint, agentConfirm.data.deviceId, agentConfirm.data.activationGrant])),
+    },
+  });
+  assert.ok(agentActivate.ok);
+  const chalRes = await apiReq(box.origin, '/internal/device-challenges', { body: { deviceId: agentConfirm.data.deviceId } });
+  const agentCred = await apiReq(box.origin, '/internal/agent-credential', {
+    body: { deviceId: agentConfirm.data.deviceId, possessionProof: signAgent(chalRes.data.challenge) },
+  });
+  assert.ok(agentCred.ok);
+  const agentToken = agentCred.data.accessToken;
+
+  // Enroll human reviewer Maya via /connect.html
+  const reviewerInv = await apiReq(box.origin, '/api/v1/invitations', {
+    cookie: ownerCookieHdr, csrf: ownerSess.data.csrf,
+    body: { displayName: 'Maya Reviewer', purpose: 'human_device', role: 'reviewer', expiresAt: new Date(Date.now() + 7200_000).toISOString() },
+  });
+  assert.ok(reviewerInv.ok);
+  const reviewerCtx = await browser.newContext({ viewport: { width: 1600, height: 1100 } });
+  const reviewerPage = await reviewerCtx.newPage();
+  reviewerPage.on('pageerror', e => errors.push(`reviewer: ${e.message}`));
+  await reviewerPage.goto(`${box.origin}/connect.html`);
+  await reviewerPage.locator('#instance').fill(packet.data.instanceFingerprint);
+  await reviewerPage.locator('#invite').fill(reviewerInv.data.invitation.id);
+  await reviewerPage.locator('#proof').fill(reviewerInv.data.redeemMaterial);
+  await reviewerPage.getByRole('button', { name: 'Start browser enrollment' }).click();
+  await reviewerPage.locator('#confirm').waitFor({ state: 'visible' });
+  const mayaFp = (await reviewerPage.locator('#fingerprint').textContent()).trim();
+  const attemptsRes = await apiReq(box.origin, '/internal/enrollment-attempts', { cookie: ownerCookieHdr });
+  const mayaAttempt = attemptsRes.data.items.find(a => a.deviceFingerprint === mayaFp);
+  const mayaApprove = await apiReq(box.origin, `/internal/enrollment-attempts/${mayaAttempt.attemptId}/approve`, {
+    cookie: ownerCookieHdr, csrf: ownerSess.data.csrf, body: { deviceFingerprint: mayaFp },
+  });
+  assert.ok(mayaApprove.ok);
+  await reviewerPage.locator('#receipt').fill(mayaApprove.data.authorizationReceipt);
+  await reviewerPage.getByRole('button', { name: 'Activate and pair' }).click();
+  await reviewerPage.getByText('Signed in as reviewer.').waitFor();
+
+  // Agent claims marker & creates Decision #1
+  const claim1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/claim`, {
+    bearer: agentToken, body: { expectedRevision: markerCard.revision },
+  });
+  assert.ok(claim1.ok);
+  const dec1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
+    bearer: agentToken,
+    body: {
+      kind: 'product', title: 'Initial dusk marker brightness cap',
+      context: 'Select the maximum luminance for path markers.',
+      affected: [{ type: 'card', id: markerCard.id, revision: claim1.data.cardRevision }],
+      blockingCardIds: [markerCard.id],
+      options: [
+        { id: 'low', label: '0.5 nit passive ceramic', consequence: 'Zero night-vision impact.' },
+        { id: 'mid', label: '1.2 nit reflective tape', consequence: 'Higher range; glare risk.' },
+      ],
+      evidenceIds: ['field_note'], ownerRole: 'owner', recommendationId: 'low',
+    },
+  });
+  assert.ok(dec1.ok);
+
+  // Open Mission Control and verify live authenticated snapshot + event stream
+  await ownerPage.goto(`${box.origin}/#mission/inbox`);
+  await ownerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 8000 });
+  assert.ok(snapshotHistories.length >= 1, 'Expected initial Rizzforge-Event-History from /event-snapshot');
+  const historyBeforeRestart = snapshotHistories.at(-1);
+
+  const dec1Card = ownerPage.locator(`[data-decision-id="${dec1.data.id}"]`);
+  await dec1Card.waitFor();
+  await dec1Card.locator('textarea').fill('Keep 0.5 nit cap along pollinator beds.');
+
+  // 2. SCENARIO A: Network Interruption + Draft Response During Reconnect + Another Session's Change Visible Without Reload
+  await ownerCtx.setOffline(true);
+  await ownerPage.locator('#connection-status').getByText('Offline').waitFor({ timeout: 5000 });
+  await ownerPage.locator('#global-banners').getByText('Browser offline — live updates stopped').waitFor();
+  assert.match(await ownerPage.locator('#error').textContent(), /offline|interrupted/i);
+
+  // Also test stream-level interruption while online (simulating proxy/network cut to /events)
+  let blockEvents = true;
+  await ownerPage.route('**/api/v1/projects/*/events', route => {
+    if (blockEvents) return route.abort('failed');
+    return route.continue();
+  });
+  await ownerCtx.setOffline(false);
+  await ownerPage.locator('#connection-status').getByText('Updates interrupted').waitFor({ timeout: 8000 });
+  await ownerPage.locator('#global-banners').getByText('Live updates interrupted').waitFor();
+  assert.match(await ownerPage.locator('#error').textContent(), /Live updates interrupted/);
+  await runAxe(ownerCtx, ownerPage, axeSource, 'mission-updates-interrupted');
+
+  // While browser stream is interrupted, another session (agent) creates Decision #2
+  const dec2 = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
+    bearer: agentToken,
+    body: {
+      kind: 'clarification', title: 'Should footpath posts include tactile markers?',
+      context: 'Created by another session during network interruption.',
+      affected: [{ type: 'artifact', id: 'quiet_path', revision: 1 }],
+      blockingCardIds: [],
+      options: [{ id: 'yes', label: 'Add tactile bands', consequence: 'Aids low-vision navigation.' }],
+      evidenceIds: ['field_note'], ownerRole: 'owner',
+    },
+  });
+  assert.ok(dec2.ok);
+  // Draft still preserved during interruption
+  assert.equal(await dec1Card.locator('textarea').inputValue(), 'Keep 0.5 nit cap along pollinator beds.');
+
+  // Restore network -> bounded-backoff reconnect recovers automatically & Decision #2 appears WITHOUT manual reload!
+  blockEvents = false;
+  await ownerPage.unroute('**/api/v1/projects/*/events');
+  await ownerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 12_000 });
+  await ownerPage.getByRole('heading', { name: 'Should footpath posts include tactile markers?' }).waitFor({ timeout: 10_000 });
+  assert.equal(await dec1Card.locator('textarea').inputValue(), 'Keep 0.5 nit cap along pollinator beds.');
+
+  // 3. SCENARIO B: Real API Restart (docker restart) -> Changed Rizzforge-Event-History -> Real 410 resync_required -> Full Snapshot Resync
+  const statusesBeforeRestart = eventStatuses.length;
+  box.restart();
+  await ownerPage.locator('#connection-status').getByText('Updates interrupted').waitFor({ timeout: 10_000 });
+  await waitReady(box.origin);
+
+  // Immediately after restart, another session bumps Decision #1 (snooze rev 1 -> 2) AND creates Decision #3
+  const ownerSessAfter = await apiReq(box.origin, '/internal/session', { cookie: ownerCookieHdr });
+  const bumpAfterRestart = await apiReq(box.origin, `/internal/projects/${projectId}/decision-inbox/${dec1.data.id}/snooze`, {
+    cookie: ownerCookieHdr, csrf: ownerSessAfter.data.csrf,
+    body: { expectedRevision: dec1.data.revision, until: new Date(Date.now() + 7200_000).toISOString() },
+  });
+  assert.ok(bumpAfterRestart.ok);
+  const dec3 = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
+    bearer: agentToken,
+    body: {
+      kind: 'clarification', title: 'Verify post-restart lantern placement',
+      context: 'Created after real API restart to prove 410 resync_required recovers state without reload.',
+      affected: [{ type: 'artifact', id: 'quiet_path', revision: 1 }],
+      blockingCardIds: [],
+      options: [{ id: 'north', label: 'Place at north bend', consequence: 'Guides exit turn.' }],
+      evidenceIds: ['field_note'], ownerRole: 'owner',
+    },
+  });
+  assert.ok(dec3.ok);
+
+  // Browser automatically receives 410 resync_required from restarted API, replaces stale snapshot, and displays Decision #3 WITHOUT reload!
+  await ownerPage.getByRole('heading', { name: 'Verify post-restart lantern placement' }).waitFor({ timeout: 15_000 });
+  await ownerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 10_000 });
+  const saw410Restart = eventStatuses.slice(statusesBeforeRestart).some(s => s.status === 410);
+  assert.ok(saw410Restart, `Expected real 410 resync_required after API restart; saw: ${JSON.stringify(eventStatuses.slice(statusesBeforeRestart))}`);
+  const historyAfterRestart = snapshotHistories.at(-1);
+  assert.notEqual(historyAfterRestart, historyBeforeRestart, 'Expected fresh Rizzforge-Event-History incarnation after API restart');
+
+  // Decision #1's unsent draft survived restart + 410 resync, AND fresh review is enforced because rev changed 1 -> 2!
+  assert.equal(await dec1Card.locator('textarea').inputValue(), 'Keep 0.5 nit cap along pollinator beds.');
+  await dec1Card.getByText('Fresh review required before submitting').waitFor();
+  assert.equal(await dec1Card.getByRole('button', { name: 'Record decision' }).isDisabled(), true);
+
+  // Confirm via keyboard and submit Decision #1 so marker card is unblocked
+  const freshBox = dec1Card.getByLabel(/I reviewed the updated decision revision/);
+  await freshBox.focus();
+  await ownerPage.keyboard.press('Space');
+  assert.equal(await dec1Card.getByRole('button', { name: 'Record decision' }).isDisabled(), false);
+  await dec1Card.getByRole('button', { name: 'Record decision' }).click();
+  await ownerPage.getByText('Decision recorded.').waitFor();
+
+  // 4. SCENARIO C: Real Stale Cursor (Last-Event-ID past seq -> real 410 resync_required from shipped Docker API)
+  const statusesBeforeStale = eventStatuses.length;
+  let injectedStaleOnce = false;
+  await ownerPage.route('**/api/v1/projects/*/events', async route => {
+    if (!injectedStaleOnce) {
+      injectedStaleOnce = true;
+      const hdrs = { ...route.request().headers(), 'last-event-id': '999999' };
+      return route.continue({ headers: hdrs });
+    }
+    return route.continue();
+  });
+  // Trigger a clean reconnect so the next /events request carries Last-Event-ID: 999999 to the real Docker server
+  await ownerCtx.setOffline(true);
+  await ownerPage.locator('#connection-status').getByText('Offline').waitFor({ timeout: 5000 });
+  const dec4 = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
+    bearer: agentToken,
+    body: {
+      kind: 'clarification', title: 'Stale cursor recovery verification',
+      context: 'Must appear after real 410 resync_required on stale Last-Event-ID.',
+      affected: [{ type: 'artifact', id: 'quiet_path', revision: 1 }],
+      blockingCardIds: [],
+      options: [{ id: 'ok', label: 'Confirm recovery', consequence: 'Validates snapshot replacement.' }],
+      evidenceIds: ['field_note'], ownerRole: 'owner',
+    },
+  });
+  assert.ok(dec4.ok);
+  await ownerCtx.setOffline(false);
+  await ownerPage.getByRole('heading', { name: 'Stale cursor recovery verification' }).waitFor({ timeout: 15_000 });
+  await ownerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 10_000 });
+  await ownerPage.unroute('**/api/v1/projects/*/events');
+  const saw410Stale = eventStatuses.slice(statusesBeforeStale).some(s => s.status === 410);
+  assert.ok(saw410Stale, `Expected real 410 resync_required on stale Last-Event-ID; saw: ${JSON.stringify(eventStatuses.slice(statusesBeforeStale))}`);
+
+  // 5. SCENARIO D: Review Whose Submitted Head Changes Automatically Without Manual Reload
+  const head1 = '1'.repeat(40);
+  const sub1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/submit`, {
+    bearer: agentToken,
+    body: {
+      attemptId: claim1.data.id, fence: claim1.data.fence, expectedRevision: claim1.data.cardRevision,
+      evidence: {
+        headSha: head1, requirements: ['quiet_path'], artifactIds: ['field_note'],
+        tests: [{ command: 'npm run test:dusk', outcome: 'passed', artifactId: 'field_note' }],
+        risks: [],
+      },
+    },
+  });
+  assert.ok(sub1.ok, `sub1 failed: ${sub1.status}`);
+  const revAssign = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${markerCard.id}/assign-review`, {
+    cookie: ownerCookieHdr, csrf: ownerSessAfter.data.csrf,
+    body: { reviewerId: (await apiReq(box.origin, `/internal/projects/${projectId}/mission`, { cookie: ownerCookieHdr })).data.reviewers.find(r => r.name === 'Maya Reviewer').id },
+  });
+  assert.ok(revAssign.ok);
+
+  await reviewerPage.goto(`${box.origin}/#mission/reviews`);
+  await reviewerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 8000 });
+  const revCard = reviewerPage.locator(`[data-review-card-id="${markerCard.id}"]`);
+  await revCard.getByText(head1).waitFor();
+  await revCard.getByLabel('Verdict').selectOption('accept');
+  await revCard.getByLabel('Review findings').fill('Draft findings written on head1 before update.');
+
+  // Another session reworks and submits head2 while Maya stays on #mission/reviews
+  const revCookies = await reviewerCtx.cookies();
+  const revCookieHdr = `rizzforge_session=${revCookies.find(c => c.name === 'rizzforge_session').value}`;
+  const revSess = await apiReq(box.origin, '/internal/session', { cookie: revCookieHdr });
+  const tuple1 = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${markerCard.id}/review`, { cookie: revCookieHdr });
+  const reworkRes = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/reviews`, {
+    cookie: revCookieHdr, csrf: revSess.data.csrf,
+    body: { headSha: tuple1.data.headSha, evidenceDigest: tuple1.data.evidenceDigest, expectedRevision: tuple1.data.expectedRevision, verdict: 'rework', findings: ['Update head'] },
+  });
+  assert.ok(reworkRes.ok);
+  const claim2 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/claim`, {
+    bearer: agentToken, body: { expectedRevision: tuple1.data.expectedRevision + 1 },
+  });
+  assert.ok(claim2.ok);
+  const head2 = '2'.repeat(40);
+  const sub2 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/submit`, {
+    bearer: agentToken,
+    body: {
+      attemptId: claim2.data.id, fence: claim2.data.fence, expectedRevision: claim2.data.cardRevision,
+      evidence: {
+        headSha: head2, requirements: ['quiet_path'], artifactIds: ['field_note'],
+        tests: [{ command: 'npm run test:dusk', outcome: 'passed', artifactId: 'field_note' }],
+        risks: [],
+      },
+    },
+  });
+  assert.ok(sub2.ok);
+
+  // Without manual reload: head2 appears, draft findings survive, fresh review is enforced!
+  await revCard.getByText(head2).waitFor({ timeout: 10_000 });
+  assert.equal(await revCard.getByLabel('Review findings').inputValue(), 'Draft findings written on head1 before update.');
+  await revCard.getByText('Submission, evidence, or authorization changed — fresh review required').waitFor();
+  assert.equal(await revCard.getByRole('button', { name: 'Record local review' }).isDisabled(), true);
+  await revCard.getByLabel(/I reviewed the updated submission head/).check();
+  await revCard.getByRole('button', { name: 'Record local review' }).click();
+  await reviewerPage.getByText('Local human review recorded.').waitFor();
+  // Verify 3-stage verification ladder stays distinct after local acceptance
+  const ladderText = await revCard.locator('.verification-ladder').textContent();
+  assert.match(ladderText, /1 · Local evidence.*Accepted locally/);
+  assert.match(ladderText, /2 · GitHub merge auth/);
+  assert.match(ladderText, /3 · Provider merge.*Not observed/);
+
+  // 6. SCENARIO E: Authoritative Merge Intent Lookup (real 404 + requestId) & merge.changed Provider Event -> GET /merge-intents/{id}
+  const mergesTab = ownerPage.getByRole('link', { name: /Merge & provider status/ });
+  await mergesTab.focus();
+  await ownerPage.keyboard.press('Enter');
+  await ownerPage.getByRole('heading', { name: /Authoritative merge intents/ }).waitFor();
+
+  // Real 404 not_found + requestId against shipped Docker API
+  await ownerPage.getByLabel('Merge intent ID').fill('missing_intent_check');
+  await ownerPage.getByRole('button', { name: 'Check authoritative status' }).click();
+  await ownerPage.getByText('Not found (404)').waitFor();
+  await ownerPage.getByText(/code: not_found · request:/).waitFor();
+
+  // Verify merge.changed event automatically triggers GET /api/v1/projects/{id}/merge-intents/{intentId} and displays reconciling distinctively
+  let fetchedAuthoritativeIntent = false;
+  const intentId = 'intent_reconcile_01';
+  await ownerPage.route(`**/api/v1/projects/${projectId}/merge-intents/${intentId}`, route => {
+    fetchedAuthoritativeIntent = true;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: intentId,
+        revision: 3,
+        state: 'reconciling',
+        target: {
+          repositoryId: '42001',
+          pullNumber: 19,
+          targetRef: 'refs/heads/main',
+          headSha: head2,
+          verifiedBaseSha: '3'.repeat(40),
+          evidenceDigest: '4'.repeat(64),
+          policyVersion: 1,
+          method: 'squash',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      }),
+    });
+  });
+  let sentMergeEvent = false;
+  await ownerPage.route(`**/api/v1/projects/${projectId}/events`, route => {
+    if (!sentMergeEvent) {
+      sentMergeEvent = true;
+      const evtPayload = {
+        schemaVersion: 1, eventId: randomUUID(), workspaceId: 'ws', projectId,
+        sequence: '999990', type: 'merge.changed', occurredAt: new Date().toISOString(),
+        actorId: null, subjectId: intentId, subjectRevision: 3, correlationId: intentId,
+      };
+      return route.fulfill({
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-store',
+          'Rizzforge-Event-History': historyAfterRestart,
+        },
+        body: `id: 999990\nevent: merge.changed\ndata: ${JSON.stringify(evtPayload)}\n\n`,
+      });
+    }
+    return route.continue();
+  });
+  // Trigger reconnect to receive the merge.changed frame
+  await ownerCtx.setOffline(true);
+  await ownerPage.locator('#connection-status').getByText('Offline').waitFor({ timeout: 5000 });
+  await ownerCtx.setOffline(false);
+
+  await ownerPage.locator(`[data-merge-intent-id="${intentId}"]`).waitFor({ timeout: 10_000 });
+  assert.equal(fetchedAuthoritativeIntent, true, 'merge.changed must trigger authoritative GET /merge-intents/{id}');
+  await ownerPage.getByText('Reconciling — PR reservation held (non-terminal)').waitFor();
+  await runAxe(ownerCtx, ownerPage, axeSource, 'mission-merges-authoritative');
+  await checkVisibleFocusAndNoObscure(ownerPage, 'mission-merges-focus');
+
+  // Narrow & 200% zoom reflow check on #mission/merges with authoritative merge intent card
+  for (const [label, size] of [['narrow-360', { width: 360, height: 800 }], ['zoom-200pct-640', { width: 640, height: 360 }]]) {
+    await ownerPage.setViewportSize(size);
+    await delay(120);
+    const overflow = await ownerPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 1, `${label} #mission/merges: horizontal overflow of ${overflow}px`);
+  }
+
+  await ownerPage.unroute(`**/api/v1/projects/${projectId}/events`);
+  await ownerPage.unroute(`**/api/v1/projects/${projectId}/merge-intents/${intentId}`);
+  assert.deepEqual(errors, [], `Flow C runtime errors: ${errors.join('; ')}`);
 });
