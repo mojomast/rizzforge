@@ -4,6 +4,7 @@ import { exact, fail, isId, isRevision } from '../domain.mjs';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText } from '../test-worker/chat-protocol.mjs';
 import { workerGoChat } from './adapter.mjs';
+import { graphPlanFromText } from './graph-plan-wire.mjs';
 import { isGoModel } from './models.mjs';
 import { BROKER_SOCKET_PATH, isBrokerError, postBroker } from './worker-broker.mjs';
 
@@ -33,10 +34,13 @@ function readFrame(buffer, code) {
 }
 
 function invocation(value) {
-  if (!exact(value, ['type', 'providerId', 'text', ...bindingFields]) || value.type !== 'go_chat' ||
+  const graph = value?.type === 'go_graph_plan';
+  if (!exact(value, ['type', 'providerId', 'text', ...bindingFields, ...(graph ? ['baseRevision'] : [])]) ||
+      (graph ? !isRevision(value.baseRevision) : value.type !== 'go_chat') ||
       !isGoModel(value.providerId, value.modelId) || !chatText(value.text, 2048) ||
       !ids.every(key => isId(value[key])) || !revisions.every(key => isRevision(value[key]))) fail('invalid_invocation');
   return Object.freeze({ ...Object.fromEntries(bindingFields.map(key => [key, value[key]])),
+    ...(graph ? { baseRevision: value.baseRevision } : {}),
     promptSha256: createHash('sha256').update(value.text, 'utf8').digest('hex') });
 }
 
@@ -84,7 +88,9 @@ function serve(socket, brokerSocketPath, deadlineMs) {
   async function run() {
     try {
       const { providerId, modelId, text } = value;
-      const adapter = await workerGoChat({ type: 'chat', providerId, modelId, text }, signal, async () => {
+      const graph = value.type === 'go_graph_plan';
+      const adapter = await workerGoChat({ providerId, modelId, text,
+        ...(graph ? { type: 'graph_plan', baseRevision: binding.baseRevision } : { type: 'chat' }) }, signal, async () => {
         active();
         await permit.promise;
         active();
@@ -106,9 +112,11 @@ function serve(socket, brokerSocketPath, deadlineMs) {
       const hasCanvas = Object.hasOwn(adapter, 'canvasRequest');
       if (!exact(adapter, ['text', 'outputTokens', ...(hasCanvas ? ['canvasRequest'] : [])]) ||
           !chatText(adapter.text, 2048) || /[<>\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(adapter.text) ||
-          (hasCanvas && (typeof adapter.canvasRequest !== 'string' || adapter.canvasRequest !== suggestCanvasRequest(text)))) fail('invalid_output');
+          (hasCanvas && (graph || typeof adapter.canvasRequest !== 'string' || adapter.canvasRequest !== suggestCanvasRequest(text)))) fail('invalid_output');
       if (!receipt || receipt.outputTokens !== adapter.outputTokens) fail('go_invalid_usage');
-      end({ type: 'go_result', text: adapter.text, ...receipt, ...(hasCanvas ? { canvasRequest: adapter.canvasRequest } : {}) });
+      const plan = graph ? graphPlanFromText(adapter.text, binding.baseRevision) : undefined;
+      end(plan ? { type: 'graph_plan', ...plan, ...receipt }
+        : { type: 'go_result', text: adapter.text, ...receipt, ...(hasCanvas ? { canvasRequest: adapter.canvasRequest } : {}) });
     } catch (error) { reject(relayError ? { code: relayError } : error); }
   }
 

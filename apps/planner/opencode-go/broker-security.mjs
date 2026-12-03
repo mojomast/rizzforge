@@ -55,7 +55,9 @@ function scope(value) {
 }
 
 export function validateBinding(binding) {
-  if (!exact(binding, [...SKOPED, 'turnId']) || !scope(binding) || !id(binding.turnId)) fail('go_invalid_request');
+  const graph = binding != null && Object.hasOwn(binding, 'baseRevision');
+  if (!exact(binding, [...SKOPED, 'turnId', ...(graph ? ['baseRevision'] : [])]) || !scope(binding) || !id(binding.turnId) ||
+      (graph && !int(binding.baseRevision, 1))) fail('go_invalid_request');
 }
 
 function usdUnits(value, max) {
