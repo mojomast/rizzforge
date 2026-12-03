@@ -4,6 +4,29 @@ This branch delivers a source-built Linux development image. The release gates i
 
 **Contributor preview:** [try the owner → contributor journey](contributor-studio-quickstart.md) and [see the scoped browser, canvas, upgrade and Tailcat results](proofs/contributor-preview.md).
 
+| What you can try | Verified scope |
+| --- | --- |
+| **Without a key** | Fresh owner and contributor Chromium profiles on the source-built image: setup, invite, shared interview, canvas preview before confirmation, Go profile selection and persistence after restart. [Browser results and screenshots](proofs/go-preview-browser.md). |
+| **OpenCode Go** | Actual pinned Pi adapter, `opencode-go/kimi-k3`, one-use grant, isolated worker and billing broker exercised with a synthetic upstream. No live key was supplied and no paid call was made. Independently verified account billing restrictions and an approved allowance are mandatory for real inference. [Offline result](proofs/opencode-go-integrated.md) · [operator instructions](../infra/opencode-go/README.md). |
+| **Remote contributor** | Hosted Tailcat smoke plus forced-hosted-relay Chromium and CLI rehearsal on one Linux host, production image `52ab539056d8`: the owner observed the human's post and interview answer; an independent agent read the briefing and watched two event cursors; the revoked human stream closed in 312 ms. Physical two-host verification is outstanding. [Reproduce](contributor-docker-host.md). |
+
+### Initial hosted relay check (not a release verdict)
+
+On Linux/amd64 at source `558f511c8dc24d17c13885d5367195d0f8c19d8e`, Go 1.27.4, Node 20.19.6 and Docker 26.1.5, the official `https://tailcat.dev/derpmap.json` returned HTTP 200; `TestContributorDefaultRelay` passed with direct UDP disabled. It sends synthetic enrollment attempts to a test-only listener and expects denial. This is a live public-map and hosted-relay transport smoke, **not** a production-image browser, agent, two-host or real-provider result. The production image built from that source as `sha256:b3d6d74cc7dc96e48b7e3a80b92622e91fc84ba1aa7b5d20843057eba3ed109f`; the smoke does not exercise that image. Reproduce from the source checkout:
+
+```sh
+export TMPDIR="$HOME/.cache/rizzforge-go/tmp"
+install -d -m 0700 "$TMPDIR"
+curl -fsS --max-time 15 -o "$TMPDIR/tailcat-map.json" https://tailcat.dev/derpmap.json
+RIZZFORGE_TEST_HOSTED_RELAY=1 TS_DEBUG_NEVER_DIRECT_UDP=true \
+  go test ./test/transport -run '^TestContributorDefaultRelay$' -count=1 -v
+docker build --target production -t rizzforge:local .
+```
+
+The shipped local entry point was also exercised against that initial image: `bash infra/pi-test/run.sh start rizzforge-v2-docs 17432 rizzforge:v2-docs-initial` reached readiness, and `curl --noproxy '*' -fsS -o /dev/null -w 'setup HTTP %{http_code}\n' http://127.0.0.1:17432/setup` returned 200; `bash infra/pi-test/run.sh stop rizzforge-v2-docs` stopped both containers. This only checks startup and setup delivery, not interactive setup or model behavior.
+
+For the subsequent Go preview, see the [operator guide](../infra/opencode-go/README.md), [pinned adapter proof](proofs/opencode-go-adapter.md), [browser evidence](proofs/go-preview-browser.md), and [integrated offline proof](proofs/opencode-go-integrated.md). The full hosted browser + agent rehearsal and final merged-SHA results are tracked in [the integration PR](https://github.com/mojomast/rizzforge/pull/8). **Live Go:** no dedicated account, approved allowance or key was supplied. **Physical two-host Tailcat:** not exercised. Existing browser screenshots use synthetic data.
+
 | Gate | Full scenario | What was observed / what remains |
 | --- | --- | --- |
 | A01 Clean deploy | **Blocked** | Real clean-volume setup, one winner under concurrent redemption and persisted sessions. Published image, second-host denial and authorized forwarding are outstanding. [Container](proofs/f0.md) · [identity](proofs/t01.md) |

@@ -5,6 +5,22 @@ import './chat.css';
 
 const labels = {team:'Team', ask:'Ask Pi', pi:'Pi', question:'Interview question', answer:'Interview answer', recap:'Interview recap', system:'System'};
 const turnLabels = {queued:'Queued', running:'Running', complete:'Completed', completed:'Completed', succeeded:'Completed', failed:'Failed', canceled:'Canceled', cancelled:'Canceled', interrupted:'Interrupted', unavailable:'Unavailable'};
+const goErrors = new Map([
+  ['pi_go_grant_unavailable', 'OpenCode Go is not enabled for this turn. Ask your server operator to provision access.'],
+  ['pi_go_grant_consumed', 'This OpenCode Go authorization has already been used. Ask your server operator for a new one.'],
+  ['go_unavailable', 'OpenCode Go is unavailable. Ask your server operator to check the broker.'],
+  ['go_invalid_request', 'The broker rejected this OpenCode Go request. Ask your server operator to review the configuration.'],
+  ['go_grant_denied', 'This question was not covered by the OpenCode Go authorization. Ask your server operator to review access.'],
+  ['go_grant_consumed', 'This OpenCode Go authorization has already been used. Ask your server operator for a new one.'],
+  ['go_entitlement', 'OpenCode Go subscription access could not be verified. Ask your server operator to check the subscription.'],
+  ['go_credential_missing', 'The broker has no OpenCode Go key. Ask your server operator to provision it privately.'],
+  ['go_invalid_key', 'OpenCode rejected the broker key. Ask your server operator to check the key before authorizing another turn.'],
+  ['go_rate_limited', 'OpenCode rate-limited this turn. No retry was sent. Check your Go usage before authorizing another turn.'],
+  ['go_allowance', 'OpenCode Go has insufficient allowance for this turn. Ask your server operator to check the remaining allowance.'],
+  ['go_upstream', 'OpenCode Go did not return a usable response. Ask your server operator to review the turn before retrying.'],
+  ['go_invalid_usage', 'OpenCode Go usage could not be confirmed. Ask your server operator to review the turn before retrying.'],
+  ['go_timeout', 'The OpenCode Go request timed out. Ask your server operator to review the turn before retrying.'],
+]);
 const running = turn => ['queued','running'].includes(turn?.state);
 const limits = {post:4000,ask:2048,answer:800,recap:12000,topic:256,selectedAnswers:4};
 const draftKeys = {compose:'chat:composer',answer:'chat:answer',recap:'chat:recap'};
@@ -237,7 +253,7 @@ function Chat({state, refresh, send, bridge, drafts}) {
               <ThreadPrimitive.Messages>{() => <Message messages={messages} bridge={bridge} />}</ThreadPrimitive.Messages>
             </ThreadPrimitive.Viewport>
             {turn && <div className="rf-chat-turn">
-              <p role="status"><strong>Pi turn:</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${turn.reason}` : ''}</p>
+              <p role="status"><strong>Pi turn:</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}</p>
               {running(turn) && canPost && <button type="button" disabled={lock} onClick={() => void send({kind:'cancel',turnId:turn.id})}>Cancel Pi turn</button>}
             </div>}
             {canPost ? <ComposerPrimitive.Root className="rf-chat-controls" aria-label="Project message composer">
@@ -248,6 +264,7 @@ function Chat({state, refresh, send, bridge, drafts}) {
               </fieldset>
               <p id="rf-chat-pi-mode" className="rf-chat-help">{askBlock || (model?.mode === 'demo' ? 'Ask Pi uses a deterministic local demo, not a live model.'
                 : model?.mode === 'test' ? `Ask Pi uses the configured test sandbox${model.modelId ? ` (${model.modelId})` : ''}.`
+                  : model?.mode === 'go' ? `Ask Pi sends your question to OpenCode Go${model.modelId ? ` (${model.modelId})` : ''}. It requires operator-provisioned access and never falls back to a different model.`
                   : 'Ask Pi uses the workspace configuration. It never falls back from an unavailable configuration.')}</p>
               <label htmlFor="rf-chat-compose">{mode === 'ask' ? 'Question for Pi' : 'Team message'}</label>
               <ComposerPrimitive.Input asChild id="rf-chat-compose" maxLength={limits[mode]} aria-describedby="rf-chat-keys"
@@ -296,11 +313,15 @@ export function mount(host, bridge) {
   }
   function failure(error, action) {
     const status = errorStatus(error);
+    const goError = goErrors.get(error?.code);
     if (status === 401 || status === 404 || (!action && status === 403)) {
       clearDrafts();
       state.snapshot = null;
       state.denied = true;
       state.error = 'This session cannot view this conversation.';
+    } else if (goError) {
+      state.error = goError;
+      return;
     } else if (status === 409) {
       state.error = 'Conversation changed or this action is no longer available. Review the latest conversation before retrying.';
     } else if (status === 403) {

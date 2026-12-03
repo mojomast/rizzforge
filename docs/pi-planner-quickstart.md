@@ -2,18 +2,9 @@
 
 This development preview runs the pinned Pi Agent with a deterministic model in a separate networkless Docker container. No provider account, key, or paid test is needed. The older Studio demo is a separate selection.
 
-### Start a fresh workspace (Linux, Docker, Bash and curl)
+### Start a fresh workspace
 
-```sh
-git clone --branch impl/pi-workspace-settings https://github.com/mojomast/rizzforge.git rizzforge-pi-preview
-cd rizzforge-pi-preview
-docker build --target production -t rizzforge:pi-preview .
-bash infra/pi-test/run.sh start rizzforge-pi-preview 7431 rizzforge:pi-preview
-# Run only in your private terminal. Paste this one-time value into the setup page.
-docker exec rizzforge-pi-preview cat /data/setup-token
-```
-
-Open **http://127.0.0.1:7431/setup**. Enter the setup token, your owner name and a project name. Use a separate browser profile if you already have a rizzforge workspace on loopback: cookies are scoped to hosts, not ports. If the port/name is in use, pick an unused pair. The launcher refuses existing container and volume names. No existing workspace needs to be stopped, migrated, or deleted.
+Follow the [canonical clean-checkout guide](../README.md#try-it-without-a-key), then open **http://127.0.0.1:7432/setup**. Enter the setup token, your owner name and a project name. Use a separate browser profile if you already have a rizzforge workspace on loopback: cookies are scoped to hosts, not ports. If the port/name is in use, pick an unused pair and adjust the URL. The launcher refuses existing container and volume names. No existing workspace needs to be stopped, migrated, or deleted.
 
 1. Open **Workspace settings → Pi planner**. Under **Saved profile**, choose **New profile**. Select **Atlas (test)** and model `atlas-small-v1`. Leave **Credential action** unchanged, choose **Save profile**, then **Activate profile**. **Check profile** is a separate, optional local check and does not generate a proposal. Don't enter a real provider key into a test connection.
 2. In **Studio**, create a requirement (e.g. “Preserve edits when reconnecting”) and an acceptance criterion (“An offline note reappears after reconnect”). Optionally add a source note. Under **Queue Pi invocation**, select those records, enter a **Planner prompt**, and choose **Queue invocation**. In the **Pi proposal queue**, inspect the exact model, links to sources and suggested change.
@@ -23,15 +14,19 @@ Open **http://127.0.0.1:7431/setup**. Enter the setup token, your owner name and
 Keep both data and keys between sessions:
 
 ```sh
-bash infra/pi-test/run.sh stop rizzforge-pi-preview
-bash infra/pi-test/run.sh resume rizzforge-pi-preview
+bash infra/pi-test/run.sh stop rizzforge-preview
+bash infra/pi-test/run.sh resume rizzforge-preview
 ```
 
 The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Default database backups exclude the separately generated credential-encryption key. Preserve that key volume separately if using write-only credentials; a DB restore by itself must not silently revive the binding. The worker has only the socket, a read-only filesystem, and no provider credentials or network. The API and its local DB remain the trusted preview deployment. Do not publish this preview on a public interface.
 
-**Browser evidence:** [settings screenshot](screenshots/pi-settings.png) · [source-linked proposal screenshot](screenshots/pi-proposal.png) · [end-to-end browser test and environment](proofs/pi-browser.md) · [concurrent edits, worker loss and missing key](proofs/pi-degraded.md).
+**Browser evidence:** [active Go settings](screenshots/go-preview-settings.png) · [Go unavailable without a grant](screenshots/go-preview-missing-grant.png) · [test model settings](screenshots/pi-settings.png) · [source-linked proposal](screenshots/pi-proposal.png) · [owner and contributor Chromium runs](proofs/go-preview-browser.md).
 
-### One future live run: requested approval, not an enabled option
+### Connect OpenCode Go for chat
+
+In **Workspace settings → Pi planner**, select **New profile → OpenCode Go → kimi-k3 → Save profile → Activate profile**. The picker and local check do not transmit the prompt, verify entitlement, or consume allowance. The selection survives restart. Go runs only when an authorized human explicitly sends **Ask Pi** outside an interview. Specification proposals continue to use the demo or an active deterministic test profile. To prepare a dedicated installation and provision the one-use grant and key privately, see [the broker operator walkthrough](../infra/opencode-go/README.md). Check the [verification status](status.md) before enabling it.
+
+### Historical Anthropic A04 proposal (not selectable)
 
 Requested provider: **Anthropic**, exact model **`claude-haiku-4-5-20251001`**, fixed `POST https://api.anthropic.com/v1/messages`. Pi AI 1.7.0's installed `anthropicProvider().getModels()` lists that dated ID with `api: anthropic-messages`. That offline compatibility check neither verifies account entitlement nor authorizes traffic.
 

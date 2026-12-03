@@ -1,5 +1,7 @@
 # Contributor setup
 
+For a clean source checkout and the supported preview entry point, begin with the [canonical guide](../README.md#try-it-without-a-key); do not check out a historical implementation branch. OpenCode Go launcher and grant documentation is forthcoming, not proof of a live integration.
+
 Read [the build plan](build.md), [the acceptance matrix](acceptance.md) and [the contract boundary](../contracts/internal.md) first. The local profile has a single API process and PostgreSQL database. Keep leases, decisions and event publication in the same transaction as the protected project mutation. External effects need a separate durable intent and reconciliation proof.
 
 Node dependencies are locked. `npm ci` installs the core, `npm run test:contracts` checks the published schemas, and `node packages/contracts/generate.mjs --check` verifies the checked-in operation bindings. To change a public operation, edit its schema and fixtures first, regenerate the bindings and exercise a real request. Use Linux for the complete `npm run check` suite. That suite exercises POSIX filesystem behavior for CLI credentials and draft persistence. Git preserves LF line endings so a Windows checkout can still build the Linux container.

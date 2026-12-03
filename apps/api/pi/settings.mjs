@@ -2,13 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { fail } from '../store.mjs';
 import { positiveInt, tokenId } from '../github/values.mjs';
 import { credentialAvailable, readMasterKey, sealCredential } from './secrets-local.mjs';
+import { GO_MODEL_ID as PI_GO_MODEL_ID, GO_PROVIDER_ID as PI_GO_PROVIDER_ID } from '../../planner/opencode-go/models.mjs';
 
 export { initPiSettings } from './settings-migration.mjs';
 
+export { PI_GO_MODEL_ID, PI_GO_PROVIDER_ID };
 const catalog = [
   { providerId: 'atlas-test', label: 'Atlas (test)', modelIds: ['atlas-small-v1', 'atlas-precise-v1'], endpoint: 'local-deterministic', checkSupported: true },
   { providerId: 'cedar-test', label: 'Cedar (test)', modelIds: ['cedar-planner-v1'], endpoint: 'local-deterministic', checkSupported: true },
+  { providerId: PI_GO_PROVIDER_ID, label: 'OpenCode Go', modelIds: [PI_GO_MODEL_ID], endpoint: 'server-broker', checkSupported: true },
 ];
+const isGo = providerId => providerId === PI_GO_PROVIDER_ID;
 const modelAvailable = (providerId, modelId) => catalog.some(p => p.providerId === providerId && p.modelIds.includes(modelId));
 const checkModel = (providerId, modelId) => {
   if (!modelAvailable(providerId, modelId)) fail(422, 'pi_model_unavailable');
@@ -48,18 +52,23 @@ export async function readPiSettings(ctx, { lock = false } = {}) {
       p.id,p.revision,p.provider_id,p.model_id,p.credential_version,p.expects_credential,p.checked,s.sealed
     FROM rf_pi_settings c
     LEFT JOIN rf_pi_profile p ON p.w=c.w
-    LEFT JOIN rf_pi_secret s ON p.expects_credential AND s.w=p.w AND s.profile_id=p.id
+    LEFT JOIN rf_pi_secret s ON p.provider_id<>$2 AND p.expects_credential AND s.w=p.w AND s.profile_id=p.id
       AND s.credential_version=p.credential_version
-    WHERE c.w=$1 ORDER BY p.id`, [w]);
+    WHERE c.w=$1 ORDER BY p.id`, [w, PI_GO_PROVIDER_ID]);
   const key = rows.some(p => p.sealed) ? await readMasterKey() : null;
   try {
     const profiles = rows.filter(p => p.id !== null).map(p => {
       const credentialVersion = Number(p.credential_version);
+      const identity = { id: p.id, revision: Number(p.revision), providerId: p.provider_id, modelId: p.model_id };
+      if (isGo(p.provider_id)) return {
+        ...identity, credentialState: 'broker_managed', credentialVersion,
+        checkState: p.checked && modelAvailable(p.provider_id, p.model_id) ? 'local_only' : 'unchecked', entitlementState: 'not_verified',
+      };
       const binding = { workspaceId: w, profileId: p.id, credentialVersion };
       const credentialState = !p.expects_credential ? 'none' :
         credentialAvailable(key, binding, p.sealed) ? 'stored' : 'missing';
       return {
-        id: p.id, revision: Number(p.revision), providerId: p.provider_id, modelId: p.model_id,
+        ...identity,
         credentialState, credentialVersion,
         checkState: credentialState === 'missing' ? 'missing' : p.checked ? 'test_ok' : 'unchecked',
       };
@@ -79,6 +88,17 @@ export async function readPiSummary(ctx){
   return {mode:row?.mode??'demo',revision:Number(row?.revision??1),providerId:row?.provider_id??null,modelId:row?.model_id??null};
 }
 
+// Jobs use this secret-free tuple to bind and revalidate queued Go work.
+export async function readPiGoSelection(ctx, { lock = false } = {}) {
+  const w = workspace(ctx), { client } = ctx;
+  if (lock) await lockSettings(client, w);
+  const { rows: [p] } = await client.query(`SELECT s.revision AS config_revision,p.id,p.revision,p.provider_id,p.model_id
+    FROM rf_pi_settings s JOIN rf_pi_profile p ON p.w=s.w AND p.id=s.active_profile_id
+    WHERE s.w=$1 AND s.mode='go' AND p.provider_id=$2 AND p.model_id=$3`, [w, PI_GO_PROVIDER_ID, PI_GO_MODEL_ID]);
+  return p ? { mode: 'go', configRevision: Number(p.config_revision), profileId: p.id,
+    profileRevision: Number(p.revision), providerId: p.provider_id, modelId: p.model_id } : null;
+}
+
 function findProfile(settings, profileId) {
   return settings.profiles.find(p => p.id === profileId) ?? fail(404, 'not_found');
 }
@@ -89,11 +109,13 @@ function checkRevision(settings, expectedRevision, profile, profileRevision) {
 
 async function saveProfile(ctx, w) {
   const b = ctx.body;
-  fields(b, ['expectedRevision', 'providerId', 'modelId', 'credential'], ['profileId']);
+  const go = isGo(b?.providerId);
+  if (go && (Object.hasOwn(b, 'credential') || ctx.piCredentialValue !== undefined)) fail(422, 'pi_go_broker_credential');
+  fields(b, ['expectedRevision', 'providerId', 'modelId', ...(!go ? ['credential'] : [])], ['profileId']);
   revision(b.expectedRevision);
   if (Object.hasOwn(b, 'profileId')) id(b.profileId);
-  fields(b.credential, ['action']);
-  const { action } = b.credential;
+  if (!go) fields(b.credential, ['action']);
+  const action = go ? 'unchanged' : b.credential.action;
   const value = ctx.piCredentialValue;
   delete ctx.piCredentialValue;
   if (!['unchanged', 'unlink', 'replace'].includes(action) ||
@@ -105,10 +127,11 @@ async function saveProfile(ctx, w) {
   checkRevision(settings, b.expectedRevision);
   checkModel(b.providerId, b.modelId);
   if (!prior && settings.profiles.length>=32) fail(422,'pi_profile_limit');
+  if (prior && isGo(prior.providerId) !== go) fail(422, 'pi_profile_mode_mismatch');
   if (prior && prior.providerId!==b.providerId && prior.credentialState!=='none' && action==='unchanged') fail(422,'pi_credential_rebind');
   const profileId = prior?.id ?? randomUUID();
   const nextVersion = (prior?.credentialVersion ?? 0) + (action === 'unchanged' ? 0 : 1);
-  const expectsCredential = action === 'replace' || (action === 'unchanged' && !!prior && prior.credentialState !== 'none');
+  const expectsCredential = !go && (action === 'replace' || (action === 'unchanged' && !!prior && prior.credentialState !== 'none'));
   let sealed;
   if (action === 'replace') {
     const key = await readMasterKey();
@@ -153,15 +176,17 @@ async function checkProfile(ctx, w) {
 
 async function select(ctx, w) {
   const b = ctx.body;
-  fields(b, b?.mode === 'test' ? ['expectedRevision', 'mode', 'profileId', 'profileRevision'] : ['expectedRevision', 'mode']);
+  const bound = ['test', 'go'].includes(b?.mode);
+  fields(b, bound ? ['expectedRevision', 'mode', 'profileId', 'profileRevision'] : ['expectedRevision', 'mode']);
   revision(b.expectedRevision);
-  if (!['test', 'demo', 'disabled'].includes(b.mode)) fail(422, 'invalid_input');
-  if (b.mode === 'test') { id(b.profileId); revision(b.profileRevision); }
+  if (!['test', 'go', 'demo', 'disabled'].includes(b.mode)) fail(422, 'invalid_input');
+  if (bound) { id(b.profileId); revision(b.profileRevision); }
   const settings = await readPiSettings(ctx, { lock: true });
-  const p = b.mode === 'test' ? findProfile(settings, b.profileId) : null;
+  const p = bound ? findProfile(settings, b.profileId) : null;
   checkRevision(settings, b.expectedRevision, p, b.profileRevision);
   if (p) {
     checkModel(p.providerId, p.modelId);
+    if (isGo(p.providerId) !== (b.mode === 'go')) fail(422, 'pi_profile_mode_mismatch');
     if (p.credentialState === 'missing') fail(503, 'pi_credential_unavailable');
   }
   await ctx.client.query('UPDATE rf_pi_settings SET mode=$2,active_profile_id=$3,revision=revision+1 WHERE w=$1', [w, b.mode, p?.id ?? null]);

@@ -1,15 +1,6 @@
 # Invite someone to Contributor Studio
 
-Use the Linux/amd64 source preview on a fresh volume. You'll need Git, Docker, Bash, curl, and an unused loopback port. The local demo and configured test models use no provider account or paid tokens.
-
-```sh
-git clone --branch impl/contributor-studio https://github.com/mojomast/rizzforge.git rizzforge-contributor
-cd rizzforge-contributor
-docker build --target production -t rizzforge:contributor .
-bash infra/pi-test/run.sh start rizzforge-contributor-preview 7432 rizzforge:contributor
-# Retrieve setup material privately on the Docker host:
-docker exec rizzforge-contributor-preview cat /data/setup-token
-```
+Start with the [canonical clean-checkout guide](../README.md#try-it-without-a-key). This Linux/amd64 local preview uses synthetic data and deterministic models; it needs no provider account or paid tokens. The steps below use that installation; do not run a second launcher on the same port.
 
 **Owner.** Open `http://127.0.0.1:7432/setup` in your owner browser profile. Create your workspace. Open **Chat with Pi** and start a **Design interview** about one concrete topic (for example, what a newcomer should see first). To discuss a pending choice instead, use **Clarify a decision**. Under **People & devices**, invite a human **contributor** with a short expiry. Deliver the invitation proof privately and verify the instance/device fingerprints independently. Keep the owner tab available for approval.
 
@@ -21,13 +12,13 @@ docker exec rizzforge-contributor-preview cat /data/setup-token
 
 **Try it from chat:** outside an active interview, select **Ask Pi** and send `add note: Make the invite easy to find`. Choose **Review canvas suggestion**. The preview alone changes nothing. Authorize the edit, then open **Sketch** to see the note. Use the command picker for a guided move, group, arrange or undo. A facilitator can use **Propose a graph change with Pi** to stage semantic work for review.
 
-Screenshots from the running preview with synthetic project data: [shared chat](screenshots/contributor-chat.png) · [recap before staging](screenshots/contributor-recap.png) · [Project map](screenshots/contributor-map.png) · [Sketch with Excalidraw](screenshots/contributor-excalidraw.png) · [Pi command preview](screenshots/contributor-pi-canvas.png).
+Screenshots from the running preview with synthetic project data: [shared chat](screenshots/contributor-chat.png) · [recap before staging](screenshots/contributor-recap.png) · [Project map](screenshots/contributor-map.png) · [Sketch with Excalidraw](screenshots/contributor-excalidraw.png) · [canvas before authorization](screenshots/go-preview-canvas-review.png).
 
 To stop and resume without losing state:
 
 ```sh
-bash infra/pi-test/run.sh stop rizzforge-contributor-preview
-bash infra/pi-test/run.sh resume rizzforge-contributor-preview
+bash infra/pi-test/run.sh stop rizzforge-preview
+bash infra/pi-test/run.sh resume rizzforge-preview
 ```
 
 For remote onboarding, enable the Tailcat contributor profile on the owner host and follow the [companion walkthrough](contributor-private-join.md) on each participant's machine. Each participant opens their own local pairing page. The [Docker host guide](contributor-docker-host.md) covers the default Tailscale-hosted relay and the offline rehearsal alternative. Physical two-host and controlled-outage evidence are tracked in the [transport report](proofs/contributor-transport.md).

@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS rf_pi_chat_turn (
 ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS demo_canvas_request text
   CHECK (demo_canvas_request IS NULL OR (profile IS NULL AND char_length(demo_canvas_request) BETWEEN 1 AND 1200));
 
+ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS go_grant_id text
+  CHECK (go_grant_id IS NULL OR (profile IS NOT NULL AND profile->>3='opencode-go' AND model_id='kimi-k3'));
+
 CREATE TABLE IF NOT EXISTS rf_pi_chat_locator (
   w text NOT NULL,
   p text NOT NULL,

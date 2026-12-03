@@ -2905,14 +2905,17 @@ function renderMissionMergesView() {
 }
 
 // ============================================================================
-// WORKSPACE SETTINGS: PI TEST PLANNER
+// WORKSPACE SETTINGS: PI PLANNER
 // ============================================================================
 
 const PI_ERROR_MESSAGES = new Map([
   ['stale_revision', 'The revision changed. Reload and review the latest state.'],
   ['pi_config_changed', 'The planner configuration changed. Reload and review the latest state.'],
   ['pi_live_not_approved', 'The planner is disabled or its active profile is not usable. Review Pi settings.'],
-  ['pi_model_unavailable', 'The exact provider and model are not available in the test catalog.'],
+  ['pi_model_unavailable', 'That provider and model are not supported. Choose an exact model from the Pi settings catalog.'],
+  ['pi_go_broker_credential', 'OpenCode Go credentials are managed by the server operator. Do not enter a key here.'],
+  ['pi_profile_mode_mismatch', 'OpenCode Go and test profiles are separate. Save a new profile for the other mode.'],
+  ['pi_go_legacy_job', 'Legacy planning jobs are not available in OpenCode Go mode. Use Ask Pi in Studio Chat or select a test profile.'],
   ['invalid_selection', 'Select one requirement, 1–8 acceptance criteria, and at most 16 total sources at their current revisions.'],
   ['pi_budget_exceeded', 'The test planner budget is exhausted. No real spend occurred.'],
   ['rate_limited', 'Too many requests. Review current state before trying again.'],
@@ -2949,9 +2952,11 @@ function clearPiSecret() {
 }
 
 function piModeLabel(mode = model?.pi?.mode) {
-  return { demo: 'Deterministic demo', test: 'Configured test', disabled: 'Disabled' }[mode] || 'Unavailable';
+  return { demo: 'Deterministic demo', test: 'Configured test', go: 'OpenCode Go', disabled: 'Disabled' }[mode] || 'Unavailable';
 }
 
+const piGoProvider = 'opencode-go';
+const piGoLocalCheck = 'Local check passed: this model is supported. No provider request was made; subscription entitlement was not verified. Ask your server operator to provision and verify OpenCode Go access.';
 const piPath = suffix => localPath(`pi/${suffix}`);
 const piOptions = { sanitized: true };
 const piRevision = n => Number.isSafeInteger(n) && n > 0;
@@ -2959,15 +2964,16 @@ const ambiguousPiWrite = err => !err.status || (err.status >= 500 &&
   !['pi_worker_unavailable', 'pi_credential_unavailable'].includes(err.code));
 
 function acceptPiSettings(data) {
-  if (!piRevision(data?.revision) || !['demo', 'test', 'disabled'].includes(data.mode) ||
+  if (!piRevision(data?.revision) || !['demo', 'test', 'go', 'disabled'].includes(data.mode) ||
       !Array.isArray(data.catalog) || !Array.isArray(data.profiles)) throw new Error('No settings received');
   // Retain only the documented safe Settings projection, never request material.
   pi.settings = {
     revision: data.revision, mode: data.mode, activeProfileId: data.activeProfileId,
     catalog: data.catalog.map(({ providerId, label, modelIds, endpoint, checkSupported }) =>
       ({ providerId, label, modelIds, endpoint, checkSupported })),
-    profiles: data.profiles.map(({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState }) =>
-      ({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState })),
+    profiles: data.profiles.map(({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState, entitlementState }) =>
+      ({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState,
+        ...(entitlementState === 'not_verified' && { entitlementState }) })),
   };
   const active = pi.settings.profiles.find(p => p.id === pi.settings.activeProfileId);
   model.pi = { mode: data.mode, revision: data.revision,
@@ -3018,7 +3024,9 @@ async function writePiSettings(suffix, body, message, completed) {
     if (suffix === 'profiles') {
       scope.profileId = savingProfileId ?? scope.settings.profiles.find(p => !previousIds.has(p.id))?.id ?? '';
     }
-    if (suffix.endsWith('/check') && scope.settings.profiles.find(p => p.id === scope.profileId)?.checkState === 'missing') {
+    const checked = suffix.endsWith('/check') && scope.settings.profiles.find(p => p.id === scope.profileId)?.checkState;
+    if (checked === 'local_only') message = piGoLocalCheck;
+    if (checked === 'missing') {
       message = 'Credential missing. Restore the installation key or replace the credential for this profile.';
       completed = '#pi-credential-action';
     }
@@ -3077,8 +3085,8 @@ function drawPiSettings(root) {
   const settings = pi.settings;
   const body = el('div', 'sheet-body stack',
     el('div', 'state-banner info', el('div', 'stack-xs',
-      el('strong', '', 'Local, deterministic test transport'),
-      el('span', '', 'No live providers, provider requests, or real spend. Saving and checking a profile do not activate it. Selection changes affect later jobs only.'))),
+      el('strong', '', 'Settings do not contact providers'),
+      el('span', '', 'Saving, checking, and activating a profile make no provider requests. Saving or checking does not activate a profile. OpenCode Go is for Studio Chat; demo and test modes stay local.'))),
     pi.settingsMessage && muted(pi.settingsMessage));
   root.append(body);
   if (!settings) { if (!pi.settingsMessage) body.append(muted('Loading Pi settings…')); return; }
@@ -3110,7 +3118,10 @@ function drawPiSettings(root) {
   const profile = settings.profiles.find(p => p.id === pi.profileId);
   const provider = el('select');
   provider.required = true;
-  provider.append(new Option('Select a provider', ''), ...settings.catalog.map(c => new Option(c.label, c.providerId)));
+  const savedGo = profile?.providerId === piGoProvider;
+  provider.append(new Option('Select a provider', ''), ...settings.catalog
+    .filter(c => !profile || (c.providerId === piGoProvider) === savedGo)
+    .map(c => new Option(c.label, c.providerId)));
   provider.value = profile?.providerId ?? '';
   const modelPicker = el('select');
   modelPicker.required = true;
@@ -3120,10 +3131,10 @@ function drawPiSettings(root) {
     modelPicker.replaceChildren(new Option('Select an exact model', ''), ...arr(catalogProvider?.modelIds).map(id => new Option(id, id)));
     modelPicker.value = arr(catalogProvider?.modelIds).includes(value) ? value : '';
     modelPicker.disabled = !catalogProvider;
-    endpoint.textContent = catalogProvider ? `Endpoint: ${catalogProvider.endpoint}` : '';
+    endpoint.textContent = catalogProvider ? (provider.value === piGoProvider
+      ? 'OpenCode Go requests are routed through the server broker.' : `Endpoint: ${catalogProvider.endpoint}`) : '';
   }
   refreshModels(profile?.modelId);
-  provider.addEventListener('change', () => refreshModels());
 
   const action = el('select');
   action.id = 'pi-credential-action';
@@ -3136,41 +3147,57 @@ function drawPiSettings(root) {
   secret.autocomplete = 'new-password';
   secret.spellcheck = false;
   const secretSlot = el('div');
-  action.addEventListener('change', () => {
-    clearPiSecret();
+  const credentialFields = el('div', 'stack-sm', field('Credential action', action, 'The credential value is never displayed or reused by this form.'), secretSlot);
+  const brokerHelp = muted('No key can be entered here. Ask your server operator to provision the broker and verify your OpenCode Go subscription.');
+  const authFields = el('div');
+  function reflectCredential() {
+    secret.value = '';
     secretSlot.replaceChildren();
-    if (action.value === 'replace') {
+    const go = provider.value === piGoProvider;
+    if (go) action.value = 'unchanged';
+    authFields.replaceChildren(go ? brokerHelp : credentialFields);
+    if (!go && action.value === 'replace') {
       secret.required = true;
       secretSlot.append(field('Replacement credential', secret));
     }
+  }
+  reflectCredential();
+  provider.addEventListener('change', () => {
+    refreshModels();
+    reflectCredential();
   });
+  action.addEventListener('change', reflectCredential);
 
   const save = el('button', 'btn btn-primary btn-sm', 'Save profile');
   save.type = 'submit';
   const savedCatalogProvider = settings.catalog.find(c => c.providerId === profile?.providerId && arr(c.modelIds).includes(profile.modelId));
   const usable = profile && profile.credentialState !== 'missing';
-  const check = btn('Check profile', () => writePiSettings(`profiles/${pathId(profile.id)}/check`,
+  const check = btn(savedGo ? 'Check local readiness' : 'Check profile', () => writePiSettings(`profiles/${pathId(profile.id)}/check`,
     { expectedRevision: settings.revision, profileRevision: profile.revision }, 'Profile check completed locally.', '#pi-activate'), 'btn-sm');
   check.id = 'pi-check';
   check.disabled = !savedCatalogProvider?.checkSupported;
+  const profileMode = savedGo ? 'go' : 'test';
   const activate = btn('Activate profile', () => writePiSettings('selection', { expectedRevision: settings.revision,
-    mode: 'test', profileId: profile.id, profileRevision: profile.revision }, 'Test profile activated.', '#pi-profile'), 'btn-sm');
+    mode: profileMode, profileId: profile.id, profileRevision: profile.revision }, savedGo
+    ? 'OpenCode Go selected for Studio Chat. No provider request was made and entitlement was not verified.' : 'Test profile activated.', '#pi-profile'), 'btn-sm');
   activate.id = 'pi-activate';
-  activate.disabled = !savedCatalogProvider || !usable || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
+  const alreadyActive = settings.mode === profileMode && settings.activeProfileId === profile?.id;
+  activate.disabled = !savedCatalogProvider || !usable || alreadyActive;
   function reflectEdits() {
     const dirty = provider.value !== profile?.providerId || modelPicker.value !== profile?.modelId || action.value !== 'unchanged';
     check.disabled = dirty || !savedCatalogProvider?.checkSupported;
-    activate.disabled = dirty || !savedCatalogProvider || !usable || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
+    activate.disabled = dirty || !savedCatalogProvider || !usable || alreadyActive;
   }
   for (const control of [provider, modelPicker, action]) control.addEventListener('change', reflectEdits);
 
   const fields = el('fieldset', 'stack-sm', el('legend', '', 'Profiles'), field('Saved profile', picker),
     profile && summaryList([['Profile revision', String(profile.revision)],
-      ['Credential', `${{ stored: 'Stored', missing: 'Missing', none: 'None (keyless test)' }[profile.credentialState]} · version ${profile.credentialVersion}`],
-      ['Local check', { unchecked: 'Not checked', test_ok: 'Test check passed', missing: 'Credential missing' }[profile.checkState]]]),
+      ['Credential', savedGo ? 'Server-managed (not checked)' : `${{ stored: 'Stored', missing: 'Missing', none: 'None (keyless test)' }[profile.credentialState]} · version ${profile.credentialVersion}`],
+      ['Local check', { unchecked: 'Not checked', test_ok: 'Test check passed', missing: 'Credential missing', local_only: 'Supported model (local check only)' }[profile.checkState]],
+      savedGo && ['Subscription entitlement', 'Not verified by settings']]),
     profile && !savedCatalogProvider && muted('The saved identity is not in the current catalog. Choose an exact catalog model and save before checking.'),
     el('div', 'form-grid-2', field('Provider', provider), field('Model', modelPicker)), endpoint,
-    field('Credential action', action, 'The credential value is never displayed or reused by this form.'), secretSlot,
+    authFields,
     el('div', 'row', save, profile && check, profile && activate),
     profile && muted('Check and activate apply only to the saved identity. Save any edits first.'));
   fields.disabled = locked;
@@ -3182,10 +3209,12 @@ function drawPiSettings(root) {
       clearPiSecret();
       return;
     }
+    const go = provider.value === piGoProvider;
     const credential = action.value === 'replace' ? { action: 'replace', value: secret.value } : { action: action.value };
     clearPiSecret();
     writePiSettings('profiles', { expectedRevision: settings.revision, ...(profile && { profileId: profile.id }),
-      providerId: provider.value, modelId: modelPicker.value, credential }, 'Profile saved. Activate it to use this model in Studio.', '#pi-check');
+      providerId: provider.value, modelId: modelPicker.value, ...(!go && { credential }) }, go
+      ? 'OpenCode Go profile saved. Activate it to select this model for Studio Chat.' : 'Profile saved. Activate it to use this model in Studio.', '#pi-check');
   });
   body.append(form);
 }
@@ -3272,7 +3301,7 @@ const piPendingJob = job => ['queued', 'running'].includes(job.state);
 
 async function writePiJob(body, job = null) {
   if (!canManagePi() || pi.jobsWrite || pi.jobsBlocked || offline || (job && pi.uncertainCancels.has(job.id)) ||
-      (!job && (!pi.jobs || pi.uncertainQueue || needsRefresh))) return false;
+      (!job && (model?.pi?.mode !== 'test' || !pi.jobs || pi.uncertainQueue || needsRefresh))) return false;
   const scope = pi;
   const prior = new Set(arr(scope.jobs).map(item => item.id));
   const configRevision = body.expectedRevision;
@@ -3320,12 +3349,14 @@ function renderPiStudio(artifacts) {
   root.id = 'pi-studio';
   const body = el('div', 'sheet-body stack');
   root.append(el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Pi invocation status'),
-    muted('Configured invocations run locally with selected revisions only. No data is sent to a live provider.'))), body);
+    muted('Legacy test planning invocations run locally with selected revisions only.'))), body);
   if (model.pi.mode === 'test') {
     const summary = model.pi;
     body.append(muted(`Active test model: ${summary.providerId ?? 'unavailable'} / ${summary.modelId ?? 'unavailable'} · configuration rev ${summary.revision}.`));
     if (summary.providerId && summary.modelId) body.append(renderPiInvocationForm(artifacts, summary));
     else body.append(muted('No usable model is shown. Review the active profile in Workspace settings.'));
+  } else if (model.pi.mode === 'go') {
+    body.append(muted('Legacy planning jobs are not available in OpenCode Go mode. Use Ask Pi in Studio Chat or select a test profile in Workspace settings. Existing jobs remain available for review.'));
   } else if (model.pi.mode === 'disabled') {
     body.append(muted('New Pi requests are disabled. Existing jobs remain available for review.'));
   } else {
@@ -3493,6 +3524,7 @@ function drawPiProposals(host) {
   host.replaceChildren(...(proposals.length ? proposals.map(renderProposalCard) : [el('div', 'empty-state',
     el('h3', '', 'No proposals in queue'), muted(model?.pi?.mode === 'test'
       ? 'A completed configured invocation appears here for human review.'
+      : model?.pi?.mode === 'go' ? 'OpenCode Go uses Studio Chat and does not create planning proposals.'
       : model?.pi?.mode === 'disabled' ? 'New planner requests are disabled.'
         : 'Select any source note in Studio and choose Request Pi fixture to generate a deterministic local requirement proposal.'))]));
 }

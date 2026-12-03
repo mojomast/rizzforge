@@ -7,25 +7,36 @@ rizzforge is for teams that plan software with people and coding agents. Start w
 
 **Status: self-hosted development preview, built from source.** The workspace, database, authorization, specification approval and board are local software. Pi proposals use a deterministic fixture; the GitHub review shown below is illustrative. The GitHub merge broker is disabled for real repositories. There is no published release image or hosted service. [Test results, external gates and pending license decision →](docs/status.md)
 
-## First run
+## Try it without a key
 
-**Contributor preview:** [Invite someone to Contributor Studio](docs/contributor-studio-quickstart.md) for shared chat, a guided design interview, Project map and Sketch with deterministic Pi.
+A fresh workspace starts in **Local demo**. Chat, interviews and canvas review work immediately, without an account or API key. The launcher also starts an isolated worker for the optional deterministic test profiles. [Contributor Studio](docs/contributor-studio-quickstart.md) and [Pi planner](docs/pi-planner-quickstart.md) use this same installation.
 
-**Testing Pi provider and model settings?** Use the [clean-volume Pi planner quickstart](docs/pi-planner-quickstart.md). It starts the API and the isolated deterministic worker, and takes you from **Workspace settings → Pi planner** through an approved, downloaded specification. The single-container instructions below run the original demo.
-
-You need Git, Docker with Linux containers, a modern browser, and a free local port 8080. The build downloads pinned base images and locked packages. Evidence is for Linux/amd64. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.
+You need Linux/amd64, Git, Bash, curl, Docker with Linux containers, a modern browser, and a free local port 7432. The build downloads pinned base images and locked packages. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.
 
 ```sh
-git clone --branch ui/redesign-browser-experience https://github.com/mojomast/rizzforge.git
+git clone https://github.com/mojomast/rizzforge.git
 cd rizzforge
-docker build -t rizzforge:local .
-docker run -d --name rizzforge --stop-timeout 60 --cap-drop ALL \
-  --security-opt no-new-privileges \
-  --mount type=volume,src=rizzforge-data,dst=/data \
-  -p 127.0.0.1:8080:7410 rizzforge:local
+docker build --target production -t rizzforge:local .
+bash infra/pi-test/run.sh start rizzforge-preview 7432 rizzforge:local
 ```
 
-Open **<http://127.0.0.1:8080/setup>**. When the setup form is ready, run `docker exec rizzforge cat /data/setup-token` in your private terminal. Enter the one-time credential **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt. The same named volume preserves your workspace across restarts. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
+Open **<http://127.0.0.1:7432/setup>**. When the setup form is ready, retrieve the one-time credential privately with `docker exec rizzforge-preview cat /data/setup-token`; enter it **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt, screenshot or log. Stop with `bash infra/pi-test/run.sh stop rizzforge-preview` and resume with `bash infra/pi-test/run.sh resume rizzforge-preview`; named volumes preserve state. Use a separate browser profile for each workspace: ports do not isolate cookies. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
+
+Leave the default **Local demo** selected. Open **Chat with Pi → Ask Pi**, enter `add note: First contribution`, then send. Choose **Review canvas suggestion**: the preview leaves the canvas unchanged. Confirm the edit, then open **Sketch** to see the note. Under **Design interview**, ask a question for the team. Use [the fresh contributor profile steps](docs/contributor-studio-quickstart.md) to invite someone on this computer and see their attributed answer. For deterministic specification proposals, **Load Night garden demo** and follow the [Atlas planner walkthrough](docs/pi-planner-quickstart.md).
+
+## Connect OpenCode Go
+
+Open **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and **`kimi-k3`**, then **Save profile → Activate profile**. Saving, activating and checking the profile make no provider calls. You can try these steps on the keyless installation above; selecting Go without operator provisioning makes Ask unavailable. Select the local demo again to continue without a key.
+
+To authorize an actual **Ask Pi**, follow the [Go installation and protected grant walkthrough](infra/opencode-go/README.md) on a fresh name and port. Only the broker receives the key. Before provisioning it, verify the dedicated account’s billing controls, including **Extra Usage off**. The grant covers one exact prompt and at most one inference POST. A returned canvas suggestion still requires human confirmation.
+
+**Verification:** [Chromium exercised profile selection and restart](docs/proofs/go-preview-browser.md). The [production worker and pinned Pi adapter passed against a synthetic Go upstream](docs/proofs/opencode-go-integrated.md). A live OpenCode Go account has not been exercised.
+
+## Invite a remote contributor
+
+Remote access uses a separate opt-in Docker host profile. Follow the [operator host guide](docs/contributor-docker-host.md), then have each participant [build and verify the Linux/amd64 companion](docs/contributor-private-join.md). Tailcat uses Tailscale's hosted relays by default and needs no Tailscale account. A private loopback relay is available for offline rehearsal. Verify fingerprints independently, deliver one-time credentials privately, and enroll humans and agents separately.
+
+**Verification:** a human browser and a separate agent used the hosted relay on **one Linux host**. A physical two-host run is still outstanding. [Transport and release status](docs/status.md)
 
 ## Try one project
 

@@ -7,6 +7,7 @@ npm run check
 npm run test:contracts
 node --test test/graph/*.test.mjs test/draft-browser/model.test.mjs
 node --test test/pi-settings/apply.test.mjs test/pi-settings/contract.test.mjs
+node --test test/opencode-go-adapter/*.test.mjs test/opencode-go-broker/*.test.mjs test/opencode-go-worker/*.test.mjs test/opencode-go-integrated/synthetic-upstream.test.mjs
 node --test test/contributor-domain/*.test.mjs test/contributor-notices/*.test.mjs test/contributor-map-unit/layout.test.mjs test/contributor-sketch-unit/sketch.test.mjs test/contributor-sketch-shipped/placement.test.mjs test/contributor-parity/parity.test.mjs
 node --test test/live-github/*.test.mjs test/live-pi/*.test.mjs test/live-tailcat/*.test.mjs
 go test ./...
@@ -15,6 +16,9 @@ node --check apps/web/app.js
 node test/docs.mjs
 image="rizzforge:verify-$(git rev-parse --short HEAD)"
 docker build -q -t "$image" .
+RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-turns/image.sh
+RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh tool
+RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh bad-billing
 RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=participants RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=retention RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh

@@ -2,14 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { schemas } from '../../../packages/contracts/index.mjs';
-import { exact, isId } from '../../planner/domain.mjs';
+import { exact, isId, isRevision } from '../../planner/domain.mjs';
 import { CHAT_INPUT_BYTES, chatText } from '../../planner/test-worker/chat-protocol.mjs';
 import { suggestCanvasRequest } from '../../planner/test-worker/chat-canvas.mjs';
 import { isWorkerError } from '../../planner/test-worker/protocol.mjs';
 import { fail, scope, transaction } from '../store.mjs';
 import { hash, one, tokenFormat } from '../identity/common.mjs';
-import { readPiSettings } from './settings.mjs';
+import { readPiGoSelection, readPiSettings } from './settings.mjs';
 import { runChatWorker } from './chat-client.mjs';
+import { goText, isGoError, runGoChat } from './go-client.mjs';
+import { GO_MS, goGrant, permitGo, reserveGo, settleGo } from './go-allowance.mjs';
 
 const DEMO_MODEL = 'local-demo';
 const DEMO_REPLY = 'Local demo (no provider): Pick one question the team can answer together, then write down what would count as a good answer.';
@@ -17,6 +19,7 @@ const DEMO_CANVAS_REPLY = 'Local demo (no provider): Review this canvas suggesti
 // Use the same reservation quantum and workspace pending limit as PR4.
 const RESERVATION = 1024, QUEUE_MS = 30_000, RUN_MS = 8_000;
 const leaderLock = 78343281, admissionLock = 78343282;
+const cancellationChannel = 'rf_pi_go_cancel_v1';
 const postRoles = new Set(['owner', 'director', 'contributor']);
 const enabled = () => process.env.RIZZFORGE_PI_WORKER === 'socket';
 const jobKey = 'w=$1 AND p=$2 AND id=$3';
@@ -37,8 +40,11 @@ export async function initChatTurns(migrations) {
     if (!schema) throw Error('No chat migration schema');
     const ddl = await readFile(new URL('./chat-turns.sql', import.meta.url), 'utf8');
     await c.query(ddl.replace('public.rf_pi_chat_locator', () => `${schema}.rf_pi_chat_locator`));
+    await c.query(await readFile(new URL('./go-allowance.sql', import.meta.url), 'utf8'));
     if (process.env.MIGRATION_DATABASE_URL) await c.query(`
       GRANT SELECT,INSERT,UPDATE,DELETE ON rf_pi_chat_turn,rf_pi_chat_locator TO rizzforge;
+      GRANT SELECT,INSERT,DELETE ON rf_pi_go_allowance TO rizzforge;
+      GRANT UPDATE (phase,busy_until,charged_input,charged_output,billing_source,used_allowance_usd) ON rf_pi_go_allowance TO rizzforge;
       GRANT EXECUTE ON FUNCTION rf_pi_chat_candidates() TO rizzforge`);
   });
 }
@@ -78,6 +84,17 @@ function profileBinding(settings) {
   return [p.id, p.revision, p.credentialVersion, p.providerId, p.modelId];
 }
 
+async function selectedBinding(ctx) {
+  const selected = await readPiGoSelection(ctx, { lock: true });
+  if (selected) {
+    const { profileId, profileRevision, providerId, modelId, configRevision } = selected;
+    if (!isId(profileId) || !isRevision(profileRevision) || !isRevision(configRevision)) fail(422, 'pi_model_unavailable');
+    return { go: true, revision: configRevision, profile: [profileId, profileRevision, null, providerId, modelId] };
+  }
+  const settings = await readPiSettings(ctx); // workspace settings row already locked
+  return { go: false, revision: settings.revision, settings };
+}
+
 // Both public functions run only in an authenticated, scoped runDomain POST.
 // Its caller publishes the returned projection and appends the initiating human
 // message in the same commit; the queue is never visible before that commit.
@@ -98,9 +115,19 @@ export async function admitChat(ctx, input) {
   const owner = actor.role === 'owner' ? await installation(client, false) : null;
   if (binding?.role !== actor.role || (owner && owner.owner_id !== actor.actorId) ||
       (actor.role === 'owner' && !owner)) fail(403, 'authority_changed');
-  const settings = await readPiSettings(ctx, { lock: true });
-  const profile = profileBinding(settings);
-  if (profile) {
+  const selection = await selectedBinding(ctx);
+  const { go, revision } = selection;
+  const profile = go ? selection.profile : profileBinding(selection.settings);
+  let grant;
+  if (go) {
+    const source = conversation?.messages?.at(-1);
+    if (ctx.method !== 'POST' || ctx.body?.kind !== 'ask' || input.sourceIds.length !== 1 ||
+        source?.id !== input.sourceIds[0] || source.kind !== 'ask' || source.authorId !== actor.actorId || source.text !== input.text ||
+        ![w, p, actor.actorId].every(isId)) fail(422, 'invalid_fields');
+    if (!goText(input.text)) fail(422, 'pi_budget_exceeded');
+    grant = goGrant();
+    if (!grant) fail(503, 'pi_go_grant_unavailable');
+  } else if (profile) {
     if (!enabled()) fail(503, 'pi_worker_unavailable');
     await client.query('INSERT INTO rf_pi_test_wallet(w) VALUES($1) ON CONFLICT DO NOTHING', [w]);
     const balance = await wallet(client, w);
@@ -110,22 +137,24 @@ export async function admitChat(ctx, input) {
   await client.query('SELECT pg_advisory_xact_lock($1)', [admissionLock]);
   if ((await candidates(client)).length >= 64) fail(429, 'rate_limited');
   const row = await one(client, `INSERT INTO rf_pi_chat_turn(w,p,id,actor,device,role,session_hash,owner_generation,
-      actor_generation,device_generation,correlation_id,deadline,config_revision,model_id,profile,interview_binding,source_ids,prompt,demo_canvas_request)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1ms',$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+      actor_generation,device_generation,correlation_id,deadline,config_revision,model_id,profile,interview_binding,source_ids,prompt,demo_canvas_request,go_grant_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1ms',$13,$14,$15,$16,$17,$18,$19,$20) RETURNING *`,
   [w, p, randomUUID(), actor.actorId, actor.deviceId, actor.role, digest, owner?.owner_generation ?? null,
-    binding.actor_generation, binding.device_generation, ctx.requestId, QUEUE_MS, settings.revision, profile?.[4] ?? DEMO_MODEL,
+    binding.actor_generation, binding.device_generation, ctx.requestId, go ? GO_MS : QUEUE_MS, revision, profile?.[4] ?? DEMO_MODEL,
     profile && JSON.stringify(profile), JSON.stringify(interviewBinding(conversation?.interview)), JSON.stringify(input.sourceIds),
-    profile ? input.text : null, profile ? null : suggestCanvasRequest(input.text) ?? null]);
+    profile ? input.text : null, profile ? null : suggestCanvasRequest(input.text) ?? null, grant ?? null]);
   await client.query('INSERT INTO rf_pi_chat_locator(w,p,id) VALUES($1,$2,$3)', keyOf(row));
-  if (profile) await client.query('UPDATE rf_pi_test_wallet SET remaining=remaining-$2,pending=pending+1 WHERE w=$1', [w, RESERVATION]);
+  if (go) await reserveGo(client, row);
+  else if (profile) await client.query('UPDATE rf_pi_test_wallet SET remaining=remaining-$2,pending=pending+1 WHERE w=$1', [w, RESERVATION]);
   return turnView(row);
 }
 
-// Caller holds project -> (if applicable) wallet. Deleting active work exactly
-// once clears the session digest and prompt and cascades the address locator.
-async function settle(c, row, outputTokens) {
-  if (row.profile) {
-    const charged = outputTokens ?? (row.fence ? RESERVATION : 0);
+// Caller holds project -> (if applicable) allowance/wallet. Deleting active
+// work exactly once clears the session digest and prompt and cascades the locator.
+async function settle(c, row, outcome) {
+  if (row.go_grant_id) await settleGo(c, row, outcome);
+  else if (row.profile) {
+    const charged = outcome?.outputTokens ?? (row.fence ? RESERVATION : 0);
     await c.query('UPDATE rf_pi_test_wallet SET remaining=remaining+$2,pending=pending-1 WHERE w=$1', [row.w, RESERVATION - charged]);
   }
   await c.query(`DELETE FROM rf_pi_chat_turn WHERE ${jobKey}`, keyOf(row));
@@ -139,7 +168,11 @@ export async function cancelChat(ctx, turnId) {
   const row = await findTurn(client, [w, p, turnId]);
   if (!row) return turn;
   if (actor.role === 'contributor' && actor.actorId !== row.actor) fail(403, 'turn_cancel_forbidden');
-  if (row.profile) await wallet(client, w);
+  if (row.go_grant_id) {
+    // The wake-up is advisory and only delivered after commit. Durable row
+    // matching at permit/publication is the actual cancellation fence.
+    await client.query('SELECT pg_notify($1,$2)', [cancellationChannel, row.id]);
+  } else if (row.profile) await wallet(client, w);
   await settle(client, row);
   return turnView(row, 'canceled', 'canceled');
 }
@@ -177,8 +210,8 @@ function withTurn(c, target, signal, work) {
     const project = await one(c, 'SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 FOR UPDATE', [w, p]);
     const row = await findTurn(c, key);
     if (!row) return;
-    const settings = await readPiSettings(ctx, { lock: true });
-    if (row.profile) await wallet(c, w);
+    const selected = await selectedBinding(ctx);
+    if (row.profile && !row.go_grant_id) await wallet(c, w);
     const now = (await one(c, 'SELECT clock_timestamp() AS now')).now;
     const convo = project.value.conversation;
     let reason;
@@ -188,11 +221,13 @@ function withTurn(c, target, signal, work) {
         binding.device_generation !== row.device_generation || (row.role === 'owner' &&
           (owner?.owner_id !== row.actor || owner?.owner_generation !== row.owner_generation))) reason = 'authority_changed';
     else if (row.deadline <= now) reason = 'timeout';
-    else if (settings.revision !== Number(row.config_revision)) reason = 'pi_config_changed';
+    else if (selected.revision !== Number(row.config_revision) || selected.go !== !!row.go_grant_id) reason = 'pi_config_changed';
     else {
       try {
-        if (!same(profileBinding(settings), row.profile)) reason = 'pi_config_changed';
-        else if (row.profile && !enabled()) reason = 'pi_worker_unavailable';
+        const profile = selected.go ? selected.profile : profileBinding(selected.settings);
+        if (!same(profile, row.profile)) reason = 'pi_config_changed';
+        else if (selected.go && goGrant() !== row.go_grant_id) reason = 'pi_go_grant_unavailable';
+        else if (!selected.go && row.profile && !enabled()) reason = 'pi_worker_unavailable';
       } catch (err) {
         if (!err.status) throw err;
         reason = err.code;
@@ -211,7 +246,7 @@ async function publish(c, job, reason, outcome, signal) {
     const conversation = { ...convo, revision };
     if (!reason && outcome) {
       const message = { id: randomUUID(), seq: (convo.messages.at(-1)?.seq ?? 0) + 1,
-        authorId: 'pi', authorName: row.profile ? 'Pi sandbox' : 'Pi local demo', kind: 'pi',
+        authorId: 'pi', authorName: row.go_grant_id ? 'Pi · OpenCode Go' : row.profile ? 'Pi sandbox' : 'Pi local demo', kind: 'pi',
         text: outcome.text, at: now.toISOString(), sourceIds: row.source_ids,
         ...(outcome.canvasRequest ? { canvasRequest: outcome.canvasRequest } : {}) };
       conversation.messages = [...convo.messages, message].slice(-100);
@@ -230,7 +265,7 @@ async function publish(c, job, reason, outcome, signal) {
     await c.query('INSERT INTO rf_event VALUES($1,$2,$3,$4)', [row.w, row.p, event.sequence, event]);
     await c.query('DELETE FROM rf_event WHERE w=$1 AND p=$2 AND seq<=$3', [row.w, row.p, String(seq - 1000n)]);
   }
-  await settle(c, row, outcome?.outputTokens);
+  await settle(c, row, outcome);
   if (!reason && outcome) {
     const { live } = await one(c, 'SELECT LEAST($1::timestamptz,$2::timestamptz)>clock_timestamp() AS live', [row.deadline, expiresAt]);
     if (!live) throw error('publication_expired'); // atomic rollback, including the appended message
@@ -247,8 +282,10 @@ function claim(c, address, signal) {
       return publish(c, job, null, canvasRequest ? { text: DEMO_CANVAS_REPLY, canvasRequest } : { text: DEMO_REPLY }, signal);
     }
     const key = keyOf(row);
-    const claimed = await one(c, `UPDATE rf_pi_chat_turn SET prompt=NULL,fence=$4,deadline=clock_timestamp()+$5*interval '1ms'
-      WHERE ${jobKey} AND LEAST(deadline,$6::timestamptz)>clock_timestamp() RETURNING *`, [...key, randomUUID(), RUN_MS, expiresAt]);
+    const claimed = await one(c, `UPDATE rf_pi_chat_turn SET prompt=NULL,fence=$4,
+      deadline=CASE WHEN go_grant_id IS NULL THEN clock_timestamp()+$5*interval '1ms' ELSE deadline END
+      WHERE ${jobKey} AND LEAST(deadline,$6::timestamptz)>clock_timestamp() RETURNING *, clock_timestamp() AS claimed_at`,
+    [...key, randomUUID(), RUN_MS, expiresAt]);
     if (!claimed) return publish(c, job, 'timeout', null, signal);
     await c.query(`UPDATE rf_pi_chat_locator SET running=true WHERE ${jobKey}`, key);
     return { claimed, text: row.prompt };
@@ -256,7 +293,12 @@ function claim(c, address, signal) {
 }
 
 async function dispatch(c, { claimed, text }, ownerSignal, remaining) {
-  const signal = AbortSignal.any([ownerSignal, AbortSignal.timeout(Math.max(1, Math.floor(remaining)))]);
+  const cancellation = new AbortController();
+  const signal = AbortSignal.any([ownerSignal, cancellation.signal, AbortSignal.timeout(Math.max(1, Math.floor(remaining)))]);
+  const notified = msg => {
+    if (msg.channel === cancellationChannel && msg.payload === claimed.id) cancellation.abort(error('canceled'));
+  };
+  if (claimed.go_grant_id) c.on('notification', notified);
   let gate;
   const beforeTurn = () => gate = withTurn(c, claimed, signal, async ({ row, reason, expiresAt }) => {
     if (row.fence !== claimed.fence || row.permitted) throw stopped();
@@ -264,16 +306,20 @@ async function dispatch(c, { claimed, text }, ownerSignal, remaining) {
     const { rowCount } = await c.query(`UPDATE rf_pi_chat_turn SET permitted=true WHERE ${jobKey}
       AND LEAST(deadline,$4::timestamptz)>clock_timestamp()`, [...keyOf(row), expiresAt]);
     if (!rowCount) throw error('timeout');
+    if (row.go_grant_id && !await permitGo(c, row)) throw stopped();
     return true;
   }).then(ok => { if (!ok) throw error('canceled'); signal.throwIfAborted(); });
   let outcome, failure;
   try {
     if (remaining <= 0) throw error('timeout');
-    outcome = await runChatWorker({ providerId: claimed.profile[3], modelId: claimed.model_id, text, signal, beforeTurn });
+    outcome = claimed.go_grant_id ? await runGoChat({ row: claimed, text, signal, beforeTurn }) :
+      await runChatWorker({ providerId: claimed.profile[3], modelId: claimed.model_id, text, signal, beforeTurn });
   } catch (err) {
-    failure = err.name === 'TimeoutError' ? 'timeout' : isWorkerError(err.code) ? err.code : 'pi_worker_unavailable';
+    failure = err.name === 'TimeoutError' ? 'timeout' : (isWorkerError(err.code) || (claimed.go_grant_id && isGoError(err.code))) ? err.code :
+      claimed.go_grant_id ? 'go_unavailable' : 'pi_worker_unavailable';
   } finally {
     await gate?.catch(() => {});
+    c.off('notification', notified);
   }
   if (ownerSignal.aborted) return;
   const finish = fallback => withTurn(c, claimed, ownerSignal, job => {
@@ -299,13 +345,17 @@ export function startChatScheduler(pool) {
     try {
       signal.throwIfAborted();
       if (!(await one(client, 'SELECT pg_try_advisory_lock($1) AS acquired', [leaderLock])).acquired) return;
+      await client.query(`LISTEN ${cancellationChannel}`);
       while (!signal.aborted) {
         const [address] = await candidates(client);
         if (!address) { await sleep(100, undefined, { signal }); continue; }
         if (claimDelay && !address.running) await sleep(claimDelay, undefined, { signal });
         const start = performance.now();
         const job = await claim(client, address, signal);
-        if (job) await dispatch(client, job, signal, RUN_MS - (performance.now() - start));
+        if (job) {
+          const remaining = job.claimed.go_grant_id ? job.claimed.deadline - job.claimed.claimed_at : RUN_MS;
+          await dispatch(client, job, signal, remaining - (performance.now() - start));
+        }
       }
     } finally {
       client.off('error', disconnected);
