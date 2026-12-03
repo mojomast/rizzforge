@@ -291,10 +291,10 @@ function errorTag(code, requestId) {
   return parts.length ? ` (${parts.join(' · ')})` : '';
 }
 
-async function request(path, body, { idempotencyKey, sanitized = false } = {}) {
+async function request(path, body, { idempotencyKey, sanitized = false, signal } = {}) {
   const epoch = eventSync.epoch;
   const headers = { Accept: 'application/json' };
-  const opts = { headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error' };
+  const opts = { headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal };
   if (body !== undefined) {
     opts.method = 'POST';
     headers['Content-Type'] = 'application/json';
@@ -346,6 +346,7 @@ async function readProjections({ includePeople = false, refreshOpenReport = true
     throw new Error('Workspace identity changed. Reopen the workspace.');
   }
   model = nextModel;
+  scheduleGoPlan();
   if (!canManagePi()) clearPiSecret();
   needsRefresh = false;
   remoteUpdateNotice = false;
@@ -550,6 +551,8 @@ function reconcileDrafts() {
 // ---------- RESILIENT EVENT SNAPSHOT, CURSOR & STREAM ENGINE ----------
 
 function stopEventSync({ resetPi = true } = {}) {
+  clearTimeout(pi.plan?.timer);
+  pi.plan?.controller?.abort();
   if (resetPi) {
     clearPiSecret();
     clearTimeout(pi.timer);
@@ -1024,6 +1027,7 @@ async function openEventStream(epoch) {
   renderTopBanner();
   updateConnectionChip();
   if (recovered) {
+    scheduleGoPlan({ refresh: true });
     if (remoteUpdateNotice) scheduleLiveProjectionRefresh({type:'project.changed'}, epoch);
     statusEl.textContent = 'Live updates restored.';
     if (previousStatus === 'reconnecting' && errorEl.textContent.includes('Live updates interrupted')) {
@@ -1045,6 +1049,7 @@ async function openEventStream(epoch) {
       eventSync.lastEventType = payload.type || frame.event || 'project.changed';
       eventSync.lastEventAt = payload.occurredAt || new Date().toISOString();
       updateConnectionChip();
+      if (payload.subjectId === 'conversation') scheduleGoPlan({ refresh: true });
 
       // Provider events always retrieve authoritative merge status
       if (eventSync.lastEventType === 'merge.changed' && payload.subjectId) {
@@ -1072,6 +1077,7 @@ async function openEventStream(epoch) {
 async function startEventSync() {
   stopEventSync({ resetPi: false });
   if (!projectId) return;
+  scheduleGoPlan();
   const epoch = eventSync.epoch;
   eventSync.status = 'connecting';
   eventSync.projectId = projectId;
@@ -1588,6 +1594,7 @@ function render() {
   graphObserver?.disconnect();
   graphObserver = null;
   if (!model) return;
+  scheduleGoPlan();
 
   const route = currentRoute();
   if(studioIsland && studioIsland.key===islandKey(route.view)){studioIsland.refresh();renderTopBanner();return;}
@@ -3024,7 +3031,7 @@ function piMessage(err) {
 function newPiState() {
   return { settings: null, profileId: '', settingsRead: false, settingsWrite: false, settingsBlocked: false,
     settingsMessage: '', jobs: null, jobsRead: false, jobsWrite: false, jobsBlocked: false,
-    planTurn: null, planKnown: false, planRead: false, planWrite: false, planBlocked: false, planMessage: '',
+    plan: null, planWriting: false,
     proposalRead: false, proposalMessage: '',
     uncertainQueue: null, uncertainCancels: new Set(), jobsGeneration: 0, jobsMessage: '', timer: null };
 }
@@ -3066,6 +3073,7 @@ function acceptPiSettings(data) {
   const active = pi.settings.profiles.find(p => p.id === pi.settings.activeProfileId);
   model.pi = { mode: data.mode, revision: data.revision,
     providerId: active?.providerId ?? null, modelId: active?.modelId ?? null };
+  scheduleGoPlan();
   const railStatus = document.querySelector('#pi-capability');
   if (railStatus) railStatus.textContent = piModeLabel();
 }
@@ -3332,7 +3340,7 @@ function schedulePiJobs(delay = pi.jobs === null ? 0 : 2500) {
   if (!model?.pi || !canManagePi() || currentRoute().view !== 'studio' || offline || document.hidden) return;
   pi.timer = setTimeout(async () => {
     const scope = pi;
-    await Promise.all([loadPiJobs(), model?.pi?.mode === 'go' && loadGoPlan()]);
+    await loadPiJobs();
     if (scope === pi) schedulePiJobs(2500);
   }, delay);
 }
@@ -3447,62 +3455,122 @@ async function reloadProposalQueue({ explicit = false } = {}) {
   }
 }
 
+function goPlanScope() {
+  const auth = getAuthority();
+  const key = projectId && model?.project?.id === projectId && model.pi?.mode === 'go' && canManagePi()
+    ? JSON.stringify([eventSync.epoch, session?.actor?.workspaceId, projectId, auth.actorId, session?.actor?.deviceId, piFormKey(model.pi)])
+    : null;
+  if (pi.plan?.key !== key) {
+    clearTimeout(pi.plan?.timer);
+    pi.plan?.controller?.abort();
+    pi.plan = key ? { key, turn: null, known: false, dirty: true, reading: false, blocked: false, message: '', timer: null } : null;
+  }
+  return pi.plan;
+}
+
+const goProposalMissing = plan => plan.turn?.kind === 'plan' && plan.turn.proposalId &&
+  !arr(model?.proposals).some(p => p.id === plan.turn.proposalId);
+
+// Live status has its own single-flight GET loop. A slow or unavailable legacy
+// invocation list must not hold up the first read or a queued turn's follow-up.
+function scheduleGoPlan({ refresh = false, retry = false } = {}) {
+  const plan = goPlanScope();
+  if (!plan) return;
+  if (currentRoute().view !== 'studio' || offline || document.hidden) {
+    clearTimeout(plan.timer);
+    plan.timer = null;
+    plan.dirty = true;
+    return;
+  }
+  if (refresh && !plan.dirty) {
+    plan.dirty = true;
+    clearTimeout(plan.timer);
+    plan.timer = null;
+    updatePiStudio();
+  }
+  if (!plan.dirty && plan.known && !piPendingJob(plan.turn ?? {}) && !goProposalMissing(plan)) {
+    clearTimeout(plan.timer);
+    plan.timer = null;
+    return;
+  }
+  if (plan.timer !== null || plan.reading || pi.planWriting) return;
+  plan.timer = setTimeout(() => {
+    plan.timer = null;
+    if (plan === goPlanScope()) void loadGoPlan();
+  }, !retry && (plan.dirty || !plan.known) ? 0 : 2500);
+}
+
 async function loadGoPlan({ explicit = false } = {}) {
-  if (pi.planRead || pi.planWrite || offline) return;
-  const scope = pi;
-  scope.planRead = true;
+  const plan = goPlanScope();
+  if (!plan || plan.reading || pi.planWriting || offline || document.hidden || currentRoute().view !== 'studio' ||
+      document.querySelector('#pi-studio')?.dataset.projectId !== projectId) return;
+  clearTimeout(plan.timer);
+  plan.timer = null;
+  plan.reading = true;
+  plan.dirty = false;
+  const controller = new AbortController();
+  plan.controller = controller;
   updatePiStudio();
+  let failed = false;
   try {
-    const conversation = await request(localPath('conversation'), undefined, piOptions);
-    if (scope !== pi || !canManagePi()) return;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+    const conversation = await request(localPath('conversation'), undefined, { ...piOptions, signal });
+    if (plan !== goPlanScope()) return;
     if (!conversation || !Object.hasOwn(conversation, 'turn')) throw new Error('No conversation status');
-    scope.planTurn = conversation.turn;
-    scope.planKnown = true;
+    plan.turn = conversation.turn;
+    plan.known = true;
+    if (!plan.blocked) plan.message = '';
     if (explicit) {
       const reloaded = await reloadProposalQueue();
-      if (scope !== pi) return;
+      if (plan !== goPlanScope()) return;
       if (!reloaded) throw new Error('Studio could not be refreshed');
-      scope.planBlocked = false;
-      scope.planMessage = 'Live planning status reloaded. No request was sent.';
-    }
-    if (scope.planTurn?.kind === 'plan' && scope.planTurn.proposalId && !arr(model.proposals).some(p => p.id === scope.planTurn.proposalId)) {
-      await reloadProposalQueue();
+      plan.blocked = false;
+      plan.message = 'Live planning status reloaded. No request was sent.';
+    } else if (goProposalMissing(plan) && currentRoute().view === 'studio' && !document.hidden) {
+      // Obtaining the proposal is independent of the conversation receipt.
+      void reloadProposalQueue();
     }
   } catch {
-    if (scope === pi) {
-      scope.planKnown = false;
-      if (explicit || !scope.planMessage) scope.planMessage = 'Could not read live planning status. Reload status before sending another request.';
+    if (plan === goPlanScope()) {
+      failed = true;
+      plan.known = false;
+      if (!plan.blocked || explicit) plan.message = 'Could not read live planning status. Reload status before sending another request.';
     }
   } finally {
-    scope.planRead = false;
-    if (scope === pi) updatePiStudio();
+    plan.controller = null;
+    plan.reading = false;
+    if (plan === goPlanScope()) {
+      updatePiStudio();
+      scheduleGoPlan({ retry: failed });
+    }
   }
 }
 
 async function sendGoPlan(body) {
-  if (offline || busy || needsRefresh || !pi.planKnown || pi.planRead || pi.planWrite || pi.planBlocked || piPendingJob(pi.planTurn ?? {}) ||
-      model?.pi?.mode !== 'go' || !canManagePi()) return false;
+  const plan = goPlanScope();
+  if (!plan || offline || busy || needsRefresh || !plan.known || plan.dirty || plan.reading || pi.planWriting || plan.blocked ||
+      piPendingJob(plan.turn ?? {}) || currentRoute().view !== 'studio' || body.expectedConfigRevision !== model.pi.revision) return false;
   const scope = pi;
-  scope.planWrite = true;
-  scope.planMessage = 'Submitting live planning request…';
+  scope.planWriting = true;
+  plan.message = 'Submitting live planning request…';
   updatePiStudio();
   try {
     const result = await request(localPath('conversation/action'), body, piOptions);
-    if (scope !== pi || !canManagePi()) return false;
+    if (plan !== goPlanScope()) return false;
     if (result?.turn?.kind !== 'plan' || !result.turn.id) throw new Error('No planning receipt');
-    scope.planTurn = result.turn;
-    scope.planMessage = 'Live planning request queued. No specification changes were made.';
+    plan.turn = result.turn;
+    plan.message = 'Live planning request queued. No specification changes were made.';
     return true;
   } catch (err) {
-    if (scope !== pi) return false;
-    scope.planBlocked = true;
+    if (plan !== goPlanScope()) return false;
+    plan.blocked = true;
     const uncertain = !err.status || (err.status >= 500 && !PI_ERROR_MESSAGES.has(err.code));
-    scope.planMessage = `${uncertain ? 'Planning request outcome could not be confirmed.' : err.code === 'stale_revision'
+    plan.message = `${uncertain ? 'Planning request outcome could not be confirmed.' : err.code === 'stale_revision'
       ? 'A selected revision changed.' : piMessage(err)} Reload status and review Studio before sending again. Nothing was retried.`;
     return false;
   } finally {
-    scope.planWrite = false;
-    if (scope === pi) { updatePiStudio(); schedulePiJobs(0); }
+    scope.planWriting = false;
+    if (scope === pi) { updatePiStudio(); scheduleGoPlan(); }
   }
 }
 
@@ -3512,6 +3580,7 @@ const piArtifactKey = (artifacts, mode) => piSelectionKey(artifacts.filter(a => 
 function renderPiStudio(artifacts) {
   const root = el('section', 'sheet');
   root.id = 'pi-studio';
+  root.dataset.projectId = projectId;
   const body = el('div', 'sheet-body stack');
   root.append(el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Pi invocation status'),
     muted('Plan against selected revisions; inspect the proposal before applying it to the working draft.'))), body);
@@ -3676,16 +3745,19 @@ function updatePiStudio() {
     form.querySelector('[data-pi-form-reload]').hidden = false;
   }
   const live = model.pi?.mode === 'go';
+  const plan = goPlanScope();
   if (queue) queue.setAttribute('aria-disabled', String(Boolean(staleForm || offline || needsRefresh || (live
-    ? !pi.planKnown || pi.planRead || pi.planWrite || pi.planBlocked || piPendingJob(pi.planTurn ?? {})
+    ? !plan?.known || plan.dirty || plan.reading || pi.planWriting || plan.blocked || piPendingJob(plan.turn ?? {})
     : !pi.jobs || pi.jobsWrite || pi.jobsBlocked || pi.uncertainQueue))));
   const planStatus = root.querySelector('#pi-planning-status');
   if (planStatus) {
-    const turn = pi.planTurn;
-    const text = [pi.planMessage, turn?.kind === 'plan' ? `Live planning: ${readable(turn.state)}${turn.reason ? ` · ${readable(turn.reason)}` : ''}.` :
-      piPendingJob(turn ?? {}) ? 'Another Pi turn is in progress.' : '', turn?.proposalId && arr(model.proposals).some(p => p.id === turn.proposalId) ? 'A staged proposal is available for review below.' : '', !pi.planKnown && !pi.planMessage ? 'Checking live planning status…' : ''].filter(Boolean).join(' ');
+    const turn = plan?.turn;
+    const state = !plan?.known ? (plan?.message ? '' : 'Checking live planning status…')
+      : turn?.kind === 'plan' ? `Live planning: ${readable(turn.state)}${turn.reason ? ` · ${readable(turn.reason)}` : ''}.`
+      : piPendingJob(turn ?? {}) ? 'Another Pi turn is in progress.' : 'No live planning request in progress.';
+    const text = [plan?.message, state, turn?.proposalId && !goProposalMissing(plan) ? 'A staged proposal is available for review below.' : ''].filter(Boolean).join(' ');
     if (planStatus.textContent !== text) planStatus.textContent = text;
-    root.querySelector('#pi-reload-plan').disabled = pi.planWrite || offline;
+    root.querySelector('#pi-reload-plan').disabled = !plan || plan.reading || pi.planWriting || offline;
   }
   const previous = new Map([...list.children].map(node => [node.dataset.piJobId, node]));
   for (const [index, job] of arr(pi.jobs).entries()) {
@@ -5260,6 +5332,7 @@ window.addEventListener('hashchange', () => {
 
 window.addEventListener('online', () => {
   offline = false;
+  scheduleGoPlan({ refresh: true });
   updatePiSettingsControls();
   updatePiStudio();
   schedulePiJobs(0);
@@ -5272,6 +5345,7 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   offline = true;
+  scheduleGoPlan();
   clearPiSecret();
   updatePiSettingsControls();
   updatePiStudio();
@@ -5288,6 +5362,7 @@ window.addEventListener('offline', () => {
 window.addEventListener('blur', clearPiSecret);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearPiSecret();
+  scheduleGoPlan({ refresh: true });
   schedulePiJobs(0);
 });
 window.addEventListener('pagehide', () => { clearOneTimeDelivery(); stopEventSync(); });

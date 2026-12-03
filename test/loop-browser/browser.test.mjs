@@ -5,6 +5,7 @@ import test from 'node:test';
 import {fixtureClients, check} from '../e2e/device-helper.mjs';
 
 const {RF_GO_NAME:name, RF_GO_ORIGIN:origin, CONTRIBUTOR_PLAYWRIGHT:playwright, CONTRIBUTOR_CHROMIUM:executablePath} = process.env;
+const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 function docker(args, input) {
   const r = spawnSync('docker', args, {input,encoding:'utf8',timeout:30000});
   check(r.status === 0, 'disposable fixture operation failed'); return r.stdout;
@@ -44,12 +45,30 @@ test('shipped browser: live synthetic plan, apply, approve and release without r
   page.on('pageerror',()=>errors.push('page error'));
   page.on('request',request=>{if(request.isNavigationRequest() && request.frame()===page.mainFrame())navigations++;});
   await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(foreign.push('foreign request'),r.abort()));
+  const viewRequested=deferred(), releaseView=deferred(), releaseLegacy=deferred();
+  let firstView=true, planReads=0, sends=0;
+  await page.route(`${origin}${base}/view`,async r=>{
+    if (firstView) {firstView=false;viewRequested.resolve();await releaseView.promise;}
+    await r.continue();
+  });
+  await page.route(`${origin}${pi}/invocations`,async r=>{await releaseLegacy.promise;await r.continue();});
+  page.on('request',r=>{
+    if (r.url()===`${origin}${base}/conversation` && r.method()==='GET') planReads++;
+    if (r.url()===`${origin}${base}/conversation/action` && r.method()==='POST') sends++;
+  });
+  t.after(()=>{releaseView.resolve();releaseLegacy.resolve();});
   const response=(suffix,method='POST')=>page.waitForResponse(r=>new URL(r.url()).origin===origin && new URL(r.url()).pathname.endsWith(suffix) && r.request().method()===method);
   async function clickPost(suffix, fn, expected=200) {const wait=response(suffix); await fn(); const r=await wait; assert.equal(r.status(),expected,`${suffix} HTTP status`); return r.json();}
   async function noDialogs() {assert.equal(await page.locator('dialog[open], [role=dialog]:visible').count(),0,'no stacked dialogs');}
   await page.goto(`${origin}/#studio`);
+  await viewRequested.promise;
+  assert.equal(planReads,0,'no status read before the initial projection');
+  releaseView.resolve();
   const form=page.getByRole('form',{name:'Plan with OpenCode Go (live)'});
   await form.getByText(/sends a fixed planning instruction and short excerpts/).waitFor();
+  const planning=page.locator('#pi-planning-status');
+  await form.getByRole('button',{name:'Send to OpenCode Go'}).click({trial:true});
+  assert.equal(sends,0,'status initialization is read-only');
   await form.getByLabel('Requirement').selectOption('quiet_path');
   await form.getByLabel(/Synthetic dusk visibility/).check();
   const preview=await clickPost('/conversation/plan-preview',()=>form.getByRole('button',{name:'Preview provider input locally'}).click());
@@ -57,8 +76,15 @@ test('shipped browser: live synthetic plan, apply, approve and release without r
   assert.deepEqual(JSON.parse(docker(['exec',`${name}-sidecar`,'cat','/test-control/calls.json'])),{usage:0,chat:0});
   const started=await clickPost('/conversation/action',()=>form.getByRole('button',{name:'Send to OpenCode Go'}).click());
   assert.equal(started.turn.kind,'plan');
+  assert.equal(started.turn.state,'queued');
+  await planning.getByText(/Live planning: queued/).waitFor();
+  docker(['exec',`${name}-sidecar`,'touch','/test-control/release-chat']);
+  await planning.getByText(/Live planning: completed/).waitFor();
   const card=page.locator('[data-pi-proposal-id]').filter({hasText:'The synthetic path must remain visible after dusk.'});
   await card.waitFor({timeout:40000});
+  assert.equal(await form.getByRole('button',{name:'Send to OpenCode Go'}).isEnabled(),true);
+  assert.equal(sends,1,'only the explicitly authorized send');
+  releaseLegacy.resolve();
   const staged=await view();
   assert.deepEqual(staged.artifacts,before.artifacts); assert.deepEqual(staged.edges,before.edges);
   assert.equal(staged.specification.digest,before.specification.digest);
@@ -77,6 +103,7 @@ test('shipped browser: live synthetic plan, apply, approve and release without r
     await page.screenshot({path:process.env.LOOP_BROWSER_SCREENSHOT,fullPage:false,animations:'disabled'});
   }
   await clickPost('/apply',()=>dialog.getByRole('button',{name:'Apply proposal'}).click(),201);
+  await page.locator('#app[aria-busy=true]').waitFor({state:'hidden'});
   await dialog.waitFor({state:'hidden'}); await noDialogs();
   const applied=await view();
   assert.equal(applied.artifacts.find(a=>a.id==='quiet_path').content.text,'The synthetic path must remain visible after dusk.');
