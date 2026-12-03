@@ -43,19 +43,20 @@ function profileOf(settings, expected, bound) {
     fail(422, 'pi_model_unavailable');
   }
   if (profile.credentialState === 'missing' || profile.checkState === 'missing') fail(503, 'pi_credential_unavailable');
-  if (!['none', 'stored'].includes(profile.credentialState) || profile.checkState !== 'test_ok') {
+  if (!['none', 'stored'].includes(profile.credentialState)) {
     fail(409, 'pi_live_not_approved');
   }
   return profile;
 }
 
-function selectionOf(state, selected) {
+function selectionOf(state, selected, w, p) {
   const counts = { requirement: 0, acceptance: 0, note: 0 };
   const artifacts = state.artifacts ?? {};
   const clip = (value, size) => typeof value === 'string' ? value.slice(0, size).toWellFormed() : '';
   const projection = selected.map(({ id, revision }) => {
     const artifact = Object.hasOwn(artifacts, id) && artifacts[id];
     if (!artifact || artifact.id !== id || artifact.deleted || !Object.hasOwn(counts, artifact.type)) fail(422, 'invalid_selection');
+    if ((artifact.workspaceId!==undefined && artifact.workspaceId!==w) || (artifact.projectId!==undefined && artifact.projectId!==p)) fail(422,'invalid_selection');
     if (artifact.revision !== revision) fail(409, 'stale_revision');
     counts[artifact.type]++;
     return { id, revision, type: artifact.type === 'acceptance' ? 'acceptance_criterion' : artifact.type,
@@ -118,7 +119,7 @@ async function createJob(ctx, w, p) {
   const binding = await ownerDevice(client, [w, p, actor.actorId, actor.deviceId, sessionHash], false);
   if (!binding || owner?.owner_id !== actor.actorId) fail(403, 'owner_required');
   const profile = profileOf(await readPiSettings(ctx, { lock: true }), expectedRevision);
-  selectionOf(state, selected);
+  selectionOf(state, selected, w, p);
   if (!enabled()) fail(503, 'pi_worker_unavailable');
   await client.query('INSERT INTO rf_pi_test_wallet(w) VALUES($1) ON CONFLICT DO NOTHING', [w]);
   const balance = await wallet(client, w);
@@ -212,7 +213,7 @@ async function withJob(client, target, action, ownerSignal) {
   else {
     try {
       profileOf(settings, Number(row.config_revision), row);
-      selection = selectionOf(project.value, row.selected);
+      selection = selectionOf(project.value, row.selected, w, p);
     } catch (err) {
       if (!configErrors.has(err.code)) throw err;
       reason = err.code;

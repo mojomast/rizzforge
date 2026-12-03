@@ -42,6 +42,7 @@ docker run -d "${safe[@]}" --network none --read-only --user 999:999 --memory 38
   -e "RIZZFORGE_PI_TEST_TURN_DELAY_MS=${RIZZFORGE_PI_TEST_TURN_DELAY_MS:-0}" "$worker" >/dev/null
 docker run -d "${safe[@]}" --stop-timeout 60 --label "$label=$name" --name "$name" \
   -p "127.0.0.1:$port:7410" -e "RIZZFORGE_ORIGIN=http://127.0.0.1:$port" -e RIZZFORGE_PI_WORKER=socket \
+  -e "RIZZFORGE_PI_TEST_CLAIM_DELAY_MS=${RIZZFORGE_PI_TEST_CLAIM_DELAY_MS:-0}" \
   -v "$name-data:/data" -v "$name-socket:/run/rizzforge-pi:ro" -v "$name-key:/run/secrets:ro" "$image" >/dev/null
 for ((i=0;i<120;i++)); do
   if curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:$port/readyz" >/dev/null 2>&1 && \

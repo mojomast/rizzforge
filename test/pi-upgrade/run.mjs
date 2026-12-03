@@ -229,7 +229,8 @@ async function assertConfiguredJobs(id, old, view) {
     const testProposal = updated.proposals.find(item => item.id === finished.proposalId);
     need(testProposal?.state === 'open' && testProposal.changes.length === 1 && testProposal.changes[0].type === 'set_requirement' &&
       equal(testProposal.changes[0].provenance, { ...binding, invocationId: jobId }) &&
-      equal([...testProposal.sourceIds].sort(), selected.map(item => item.id).sort()) && equal(updated.specification, view.specification),
+      equal(testProposal.sourceIds, ['quiet_path']) && equal(testProposal.baseRevisions,selected) &&
+      equal(testProposal.changes[0].value.acceptanceIds,['field_check']) && equal(updated.specification, view.specification),
     'configured proposal was not distinguishable from a legacy fixture or automatically edited the draft');
     jobs.push(finished);
   }
