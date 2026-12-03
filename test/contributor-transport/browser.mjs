@@ -21,6 +21,13 @@ try {
     }
     stage='owner page'; const owner=await open(ownerOrigin,ownerCookie);
     stage='human page'; const human=await open(humanOrigin,humanCookie);
+    if (process.argv[3] === 'recovered') {
+      stage='recovered post';
+      await human.locator('#rf-chat-compose').fill('Synthetic recovered browser post');
+      await human.getByRole('button',{name:'Post to team'}).click();
+      stage='owner receives recovered post';
+      await owner.getByText('Synthetic recovered browser post',{exact:true}).waitFor({timeout:15000});
+    } else {
     stage='post';
     await human.locator('#rf-chat-compose').fill('Synthetic companion message');
     await human.getByRole('button',{name:'Post to team'}).click();
@@ -29,5 +36,6 @@ try {
     await human.locator('#rf-chat-answer').fill('Synthetic companion answer');
     await human.getByRole('button',{name:'Submit answer'}).click();
     stage='owner receives answer'; await owner.getByText('Synthetic companion answer',{exact:true}).first().waitFor({timeout:15000});
+    }
   } finally { await browser.close(); }
 } catch { console.error(`synthetic browser journey failed at ${stage}; details suppressed`); process.exitCode=1; }

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -88,7 +89,7 @@ func TestContributorProduct(t *testing.T) {
 	}
 	insecure.Close()
 	human, agent := tailcat.NewIdentity(false), tailcat.NewIdentity(false)
-	region, _ := relay(t)
+	region, toggleRelay := relay(t)
 	enrollCfg := tailcat.GatewayConfig{Mode: tailcat.Enroll, Identity: tailcat.NewIdentity(true), Region: region, Workspace: workspace, EnrollPeers: []key.NodePublic{human.Node.Public(), agent.Node.Public()}, Contributor: &tailcat.ContributorGatewayConfig{Hop: enrollHop, Origin: browserOrigin}}
 	workCfg := tailcat.GatewayConfig{Mode: tailcat.Work, Identity: tailcat.NewIdentity(true), Region: region, Workspace: workspace, Contributor: &tailcat.ContributorGatewayConfig{Hop: hop, Origin: browserOrigin}}
 	eg, wg := gateway(t, enrollCfg), gateway(t, workCfg)
@@ -167,6 +168,7 @@ func TestContributorProduct(t *testing.T) {
 	}
 	pairFile := filepath.Join(dir, "pair.json")
 	pair := browserOrigin + "/_rizzforge/pair"
+	stopHuman := func() {}
 	if binary := os.Getenv("CONTRIBUTOR_TEST_BINARY"); binary != "" {
 		identityFile, addressFile, clientFile := filepath.Join(dir, "identity"), filepath.Join(dir, "address"), filepath.Join(dir, "client")
 		cfg := tailcat.CompanionConfig{Mode: tailcat.Work, Contributor: "human", Workspace: workspace, Gateway: workCfg.Identity.Node.Public()}
@@ -182,7 +184,15 @@ func TestContributorProduct(t *testing.T) {
 			cancel()
 			t.Fatal("could not run compiled companion")
 		}
-		defer func() { cancel(); _ = cmd.Wait() }()
+		stopped := false
+		stopHuman = func() {
+			if !stopped {
+				stopped = true
+				cancel()
+				_ = cmd.Wait()
+			}
+		}
+		defer stopHuman()
 		deadline := time.Now().Add(9 * time.Second)
 		for {
 			if _, err = os.Stat(pairFile); err == nil {
@@ -259,7 +269,9 @@ func TestContributorProduct(t *testing.T) {
 	}
 	cursorDir := filepath.Join(dir, "cursor")
 	watch := func() map[string]any {
-		cmd := exec.CommandContext(t.Context(), "node", "packages/client/rizzforge.mjs", "--origin", agentOrigin, "--token-file", tokenFile, "--json", "events", "watch", "--project", project, "--cursor-dir", cursorDir, "--limit", "1")
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "node", "packages/client/rizzforge.mjs", "--origin", agentOrigin, "--token-file", tokenFile, "--json", "events", "watch", "--project", project, "--cursor-dir", cursorDir, "--limit", "1")
 		cmd.Dir = "../.."
 		out, err := cmd.Output()
 		var event map[string]any
@@ -323,6 +335,74 @@ func TestContributorProduct(t *testing.T) {
 	status(t, spoof, 404)
 	status(t, request(browserOrigin, "POST", writePath, session.CSRF, payload), 201)
 	eventPath := "/api/v1/projects/" + project + "/events"
+	if os.Getenv("RIZZFORGE_F1_PATH") == "relay" {
+		var before struct{ Sequence any }
+		owner.call("/api/v1/projects/"+project+"/event-snapshot", nil, true, &before)
+		live, err := local.Do(request(agentOrigin, "GET", eventPath, "", nil))
+		if err != nil || live.StatusCode != 200 {
+			t.Fatal("pre-outage product stream unavailable")
+		}
+		start := time.Now()
+		toggleRelay(false)
+		_, endErr := io.Copy(io.Discard, live.Body)
+		live.Body.Close()
+		t.Logf("product relay stream ended after %s (error=%t)", time.Since(start).Round(time.Millisecond), endErr != nil)
+		probe, probeErr := local.Do(request(agentOrigin, "GET", "/api/v1/me", "", nil))
+		if probeErr == nil {
+			code := probe.StatusCode
+			probe.Body.Close()
+			if code == 200 {
+				t.Fatal("agent remained reachable with private relay disabled")
+			}
+			t.Logf("agent fresh request failed during outage: HTTP %d", code)
+		} else {
+			t.Log("agent fresh request failed during outage: transport error")
+		}
+		// Create a real scoped event while the private relay is disabled.
+		owner.call("/internal/projects/"+project+"/conversation/action", map[string]any{"kind": "post", "text": "Synthetic outage marker"}, true, nil)
+		var after struct{ Sequence any }
+		owner.call("/api/v1/projects/"+project+"/event-snapshot", nil, true, &after)
+		if before.Sequence == nil || after.Sequence == nil || fmt.Sprint(before.Sequence) == fmt.Sprint(after.Sequence) {
+			t.Fatal("outage write did not advance project event sequence")
+		}
+		toggleRelay(true)
+		start = time.Now()
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			r, e := local.Do(request(agentOrigin, "GET", "/api/v1/me", "", nil))
+			ok := e == nil && r.StatusCode == 200
+			if e == nil {
+				r.Body.Close()
+			}
+			if ok {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("agent did not recover after relay restoration")
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		t.Logf("agent product whoami recovered after %s", time.Since(start).Round(time.Millisecond))
+		found := false
+		for i := 0; i < 50; i++ {
+			event := watch()
+			if fmt.Sprint(event["sequence"]) == fmt.Sprint(after.Sequence) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("missed outage event not recovered from retained cursor")
+		}
+		t.Log("retained agent CLI cursor delivered scoped outage event")
+		browser := exec.CommandContext(t.Context(), "node", "test/contributor-transport/browser.mjs", browserFile, "recovered")
+		browser.Dir = "../.."
+		browser.Stderr = os.Stderr
+		if browser.Run() != nil {
+			t.Fatal("post-recovery browser journey failed")
+		}
+		t.Log("human browser post recovered and owner observed it")
+	}
 	stream, err := local.Do(request(browserOrigin, "GET", eventPath, "", nil))
 	if err != nil || stream.StatusCode != 200 {
 		t.Fatal("event stream unavailable")
@@ -346,12 +426,42 @@ func TestContributorProduct(t *testing.T) {
 		t.Logf("revoked stream ended in %s", elapsed.Round(time.Millisecond))
 	}
 	status(t, request(agentOrigin, "GET", "/api/v1/me", "", nil), 200)
+	stopApp()
+	_ = os.Remove(hop.Socket)
+	stopApp = node(t, append(env, "PORT="+port, "RIZZFORGE_DATA="+dir, "RIZZFORGE_BIND=127.0.0.1", "RIZZFORGE_ORIGIN="+appOrigin, "RIZZFORGE_CONTRIBUTOR_LOCAL=1", "RIZZFORGE_CONTRIBUTOR_CONFIG="+config), "rizzforge ready:", "apps/api/server.mjs")
+	defer stopApp()
+	denied, deniedErr := local.Do(request(browserOrigin, "GET", "/api/v1/me", "", nil))
+	if deniedErr != nil {
+		t.Fatal("revoked fresh read failed by transport after API restart")
+	}
+	code := denied.StatusCode
+	denied.Body.Close()
+	if code != 401 && code != 403 && code != 502 {
+		t.Fatalf("unexpected revoked status after API restart: %d", code)
+	}
+	t.Logf("revoked fresh human read after API restart: HTTP %d", code)
+	stopHuman()
+	ac.Close()
 	wg.Close()
 	wg = gateway(t, workCfg)
 	revoked := newCompanion(human, "human", workCfg, wg)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	if revoked.Activate(ctx) == nil {
-		t.Fatal("revoked device admitted after gateway restart")
+		t.Fatal("revoked device admitted after API and gateway restart")
 	}
+	ac2 := newCompanion(agent, "agent", workCfg, wg)
+	if err := ac2.Activate(t.Context()); err != nil {
+		t.Fatal("agent activation failed after API and gateway restart")
+	}
+	newAgentOrigin, err := ac2.ListenContributor("http://127.0.0.1:"+contributorPort(t), "")
+	if err != nil {
+		t.Fatal("agent listener failed after restart")
+	}
+	r, err := local.Do(request(newAgentOrigin, "GET", "/api/v1/me", "", nil))
+	if err != nil || r.StatusCode != 200 {
+		t.Fatal("agent whoami failed after restart")
+	}
+	r.Body.Close()
+	t.Log("revoked human denied and separate agent works after API and gateway restart")
 }
