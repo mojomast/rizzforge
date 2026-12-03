@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "mode": "registered-plan",
+  "dispatch": "blocked",
+  "pollAllowlist": []
+}

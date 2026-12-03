@@ -1,0 +1,33 @@
+{
+  "profile": "synthetic browser recovery transcript; request paths are relative to /api/v1/projects/project_fixture",
+  "snapshot": {
+    "status": 200,
+    "headers": {"Rizzforge-Event-History": "3a23d0ec-f1ab-42fa-af65-040e86bfbe90"},
+    "body": {
+      "workspaceId": "workspace_fixture", "projectId": "project_fixture", "sequence": "9007199254740993",
+      "cards": [{"id":"card_sign","projectId":"project_fixture","packageId":"sign","revision":5,"state":"parked","title":"Review the sign text","planDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","activeAttemptId":"attempt_sign"}],
+      "decisions": [{"id":"decision_text","revision":1,"state":"open","request":{"kind":"clarification","title":"Which wording?","context":"The editor is waiting for a choice.","affected":[{"type":"card","id":"card_sign","revision":5}],"blockingCardIds":["card_sign"],"options":[{"id":"short","label":"Use the short text","consequence":"Resume editing"}],"evidenceIds":[],"ownerRole":"director"}}]
+    }
+  },
+  "resume": {
+    "requestHeaders": {"Last-Event-ID":"9007199254740993","Rizzforge-Event-History":"3a23d0ec-f1ab-42fa-af65-040e86bfbe90"},
+    "status": 200,
+    "headers": {"Content-Type":"text/event-stream","Rizzforge-Event-History":"3a23d0ec-f1ab-42fa-af65-040e86bfbe90"},
+    "frame": "id: 9007199254740994\nevent: decision.changed\ndata: {\"schemaVersion\":1,\"eventId\":\"event_answer\",\"workspaceId\":\"workspace_fixture\",\"projectId\":\"project_fixture\",\"sequence\":\"9007199254740994\",\"type\":\"decision.changed\",\"occurredAt\":\"2026-12-02T12:01:00Z\",\"actorId\":\"actor_director\",\"subjectId\":\"decision_text\",\"subjectRevision\":2,\"correlationId\":\"request_answer\"}\n\n"
+  },
+  "retention": {
+    "requestHeaders": {"Last-Event-ID":"9007199254739992","Rizzforge-Event-History":"3a23d0ec-f1ab-42fa-af65-040e86bfbe90"},
+    "status":410,"body":{"type":"about:blank","title":"Gone","status":410,"code":"resync_required","requestId":"request_retention"}
+  },
+  "restart": {
+    "requestHeaders": {"Last-Event-ID":"9007199254740993","Rizzforge-Event-History":"3a23d0ec-f1ab-42fa-af65-040e86bfbe90"},
+    "status":410,"body":{"type":"about:blank","title":"Gone","status":410,"code":"resync_required","requestId":"request_restart"},
+    "freshSnapshotHeaders":{"Rizzforge-Event-History":"519e15f8-c776-4c73-9abb-2240b82dcd5a"}
+  },
+  "revoked": {
+    "status":401,"body":{"type":"about:blank","title":"Unauthorized","status":401,"code":"invalid_or_revoked_credential","requestId":"request_revoked"}
+  },
+  "wrongProject": {
+    "status":404,"body":{"type":"about:blank","title":"Not Found","status":404,"code":"not_found","requestId":"request_wrong_project"}
+  }
+}

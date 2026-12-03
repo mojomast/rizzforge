@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "mode": "synthetic",
+  "dispatch": "blocked",
+  "pollAllowlist": [
+    {
+      "workspaceId": "rf-gh-fixture",
+      "projectId": "rf-gh-fixture-project",
+      "principalId": "fixture-worker",
+      "repositoryId": "90101",
+      "purpose": "poll",
+      "revision": "fixture-worker-mapping-r1"
+    },
+    {
+      "workspaceId": "rf-gh-fixture",
+      "projectId": "rf-gh-fixture-project",
+      "principalId": "fixture-other-observer",
+      "repositoryId": "90101",
+      "purpose": "poll",
+      "revision": "fixture-second-mapping-r1"
+    }
+  ]
+}

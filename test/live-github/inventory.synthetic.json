@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "mode": "synthetic",
+  "restApiVersion": "2026-03-10",
+  "account": { "owner": "rf-fixture-org", "ownerId": "901", "plan": "organization-team" },
+  "scope": {
+    "workspaceId": "rf-gh-fixture",
+    "projectId": "rf-gh-fixture-project",
+    "workerPrincipalId": "fixture-worker",
+    "secondObserverPrincipalId": "fixture-other-observer"
+  },
+  "repositories": {
+    "positive": {
+      "id": "90101",
+      "name": "rf-a07-positive",
+      "renameTo": "rf-a07-positive-renamed",
+      "private": true,
+      "disposable": true,
+      "targetRef": "rf-live-target",
+      "alternateRef": "rf-live-alternate",
+      "method": "merge",
+      "policy": {
+        "profile": "classic_strict_v1",
+        "protected": true,
+        "repositoryRulesets": [],
+        "activeBranchRules": [],
+        "immutableBaseRequired": false,
+        "protection": {
+          "enforce_admins": { "enabled": true },
+          "allow_force_pushes": { "enabled": false },
+          "allow_deletions": { "enabled": false },
+          "required_status_checks": {
+            "strict": true,
+            "contexts": ["rf-live/verification"],
+            "checks": [{ "context": "rf-live/verification", "app_id": 90303 }]
+          },
+          "required_pull_request_reviews": {
+            "dismiss_stale_reviews": true,
+            "require_code_owner_reviews": false,
+            "require_last_push_approval": true,
+            "required_approving_review_count": 1,
+            "bypass_pull_request_allowances": { "users": [], "teams": [], "apps": [] }
+          }
+        }
+      }
+    },
+    "negative": { "id": "90102", "name": "rf-a10-negative", "private": true, "disposable": true }
+  },
+  "apps": {
+    "observer": {
+      "appId": "90301", "installationId": "90401", "actorId": "90501", "selection": "selected",
+      "repositoryIds": ["90101", "90102"],
+      "permissions": { "metadata": "read", "pull_requests": "read", "checks": "read", "administration": "read", "contents": "read" },
+      "attribution": "shared"
+    },
+    "writer": {
+      "appId": "90302", "installationId": "90402", "actorId": "90502", "selection": "selected",
+      "repositoryIds": ["90101"],
+      "permissions": { "metadata": "read", "pull_requests": "read", "contents": "write" },
+      "attribution": "dedicated"
+    },
+    "producer": {
+      "appId": "90303", "installationId": "90403", "actorId": "90503", "selection": "selected",
+      "repositoryIds": ["90101"],
+      "permissions": { "metadata": "read", "checks": "write" },
+      "attribution": "dedicated"
+    },
+    "impostor": {
+      "appId": "90304", "installationId": "90404", "actorId": "90504", "selection": "selected",
+      "repositoryIds": ["90101"],
+      "permissions": { "metadata": "read", "checks": "write" },
+      "attribution": "dedicated"
+    }
+  },
+  "people": {
+    "authorProviderId": "90601", "reviewerProviderId": "90602", "approverProviderId": "90603",
+    "custodianProviderId": "90604", "witnessProviderId": "90605"
+  },
+  "controls": {
+    "registrationRef": "fixture-registration", "isolationReviewRef": "fixture-isolation", "cleanupRef": "fixture-cleanup",
+    "validUntil": null
+  },
+  "cases": [
+    "fresh", "head-observed", "head-at-provider", "base-observed", "base-strict", "base-requalified",
+    "retarget-observed", "retarget-after-read", "ci-impostor", "ci-missing", "review-self", "review-changed",
+    "approval-revoked", "policy-drift", "ambiguous", "identity", "rename", "cross-repo", "revoke", "rotate", "poll-permission"
+  ]
+}

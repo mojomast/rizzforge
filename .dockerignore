@@ -1,0 +1,16 @@
+.git
+.tmp
+**/.fixture-*
+**/.run.*
+**/node_modules
+**/.env
+**/.env.*
+**/.npmrc
+**/*.key
+**/*.pem
+**/*.p12
+**/*.gpg
+**/*.tar
+**/*.tar.gz
+**/coverage
+/data

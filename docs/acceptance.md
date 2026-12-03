@@ -1,6 +1,6 @@
 # Acceptance and evidence matrix
 
-These are product acceptance scenarios to implement. All are planned. The execution environment is a disposable deployment with synthetic accounts, two tenants, at least two browser sessions, an external harness and a real designated GitHub test repository. Unit and provider mocks supplement the live checks. Record exact runtime, refs, supported OS/browser context, screenshots or redacted traces, and expected and actual results.
+These are the tracked product acceptance scenarios. See [current execution status](status.md) for passed, blocked and pending gates. The target execution environment is a disposable deployment with synthetic accounts, two tenants, at least two browser sessions, an external harness and a real designated GitHub test repository. Unit and provider mocks supplement the live checks. Record exact runtime, refs, supported OS/browser context, screenshots or redacted traces, and expected and actual results.
 
 | Test | Requirements | Verification and required outcome |
 | --- | --- | --- |

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reviews and windows · rizzforge</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/review.js"></script>
+</head>
+<body>
+  <main class="panel-pad stack">
+    <nav class="row-wrap" aria-label="Studio navigation"><a href="/#mission">Back to Mission Control</a><a href="/#plan">Work board</a></nav>
+    <header>
+      <h1>Reviews and authorization windows</h1>
+      <p>Review the exact revision submitted to the board. An acceptance here records a human review, not a provider approval or merge.</p>
+      <p id="context">Loading your project…</p>
+      <button id="reload" type="button">Refresh from project</button>
+      <p id="status" role="status"></p>
+      <p id="error" role="alert"></p>
+    </header>
+    <section class="panel panel-pad stack" aria-labelledby="awaiting-title">
+      <h2 id="awaiting-title">Awaiting review</h2>
+      <div class="stack" id="awaiting"></div>
+    </section>
+    <section class="panel panel-pad stack" aria-labelledby="reviewed-title">
+      <h2 id="reviewed-title">Reviewed work</h2>
+      <div class="stack" id="reviewed"></div>
+    </section>
+    <section class="panel panel-pad" id="windows" aria-labelledby="windows-title" hidden>
+      <h2 id="windows-title">Local authorization windows</h2>
+      <p>Only selected agents can start selected released work during an implementation window. Review stays human and no external repository or merge is authorized. Pausing blocks new claims; it does not cancel work already in flight.</p>
+      <div id="window-controls"></div>
+      <div class="stack" id="window-list"></div>
+      <div id="window-report" tabindex="-1"></div>
+    </section>
+    <noscript><p>Enable JavaScript to load your project reviews and windows.</p></noscript>
+  </main>
+</body>
+</html>

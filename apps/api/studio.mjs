@@ -1,0 +1,101 @@
+import {randomUUID} from 'node:crypto';
+import {digest,fail} from './store.mjs';
+import {canonical} from '../../packages/contracts/index.mjs';
+import {board} from './board/index.mjs';
+import {buildFixtureProposal} from './draft-sync.mjs';
+
+const vals = o => Object.values(o || {});
+const byId = (map,id) => map && Object.hasOwn(map,id) ? map[id] : fail(404,'not_found');
+const requireScope=(ctx,s)=>{if(!ctx.actor.scopes.includes(s)) fail(403,'scope_required');};
+const checkRev=(expected,actual)=>{if(expected!==actual) fail(409,'stale_revision');};
+function fields(body,keys) {
+  if(!body||Array.isArray(body)||typeof body!=='object'||canonical(Object.keys(body).sort())!==canonical(keys.sort())) fail(422,'invalid_fields');
+}
+const plain=(s,max)=>{if(typeof s!=='string'||!s.trim()||s.length>max) fail(422,'invalid_text');return s.trim();};
+const artifact=(id,type,title,text,actor,source=[])=>({id,type,revision:1,title,provenanceIds:source,content:{text,author:actor}});
+function snapshot(s){return {revision:s.revision,artifacts:vals(s.artifacts).sort((a,b)=>a.id.localeCompare(b.id,'en')),edges:s.edges};}
+function currentSpec(s){const snap=snapshot(s),hash=digest(snap);return {id:'brief',revision:s.revision,state:s.approvedDigest===hash?'approved':'draft',digest:hash,artifactIds:snap.artifacts.map(a=>a.id)};}
+function packagesFor(snap){return snap.artifacts.filter(a=>a.type==='work_package'&&a.content.work).map(a=>({...a.content.work,id:a.id,title:a.title,dependsOn:snap.edges.filter(e=>e.type==='depends_on'&&e.from===a.id).map(e=>e.to)}));}
+export function verifyRelease(ctx){
+  if(ctx.op!=='releaseBatch')return;
+  const {state:s,body:b}=ctx,plan=s.board?.plans?.[b.planDigest],snap=s.snapshots?.[s.approvedDigest];
+  if(!plan||!snap||plan.input.specificationDigest!==s.approvedDigest)fail(409,'approved_plan_required');
+  // Only the manifest compiled from these approved work definitions can materialize cards.
+  const normalize=ps=>ps.map(p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,Array.isArray(v)?[...v].sort():v]))).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+  if(canonical(normalize(plan.input.packages))!==canonical(normalize(packagesFor(snap))))fail(409,'package_baseline_mismatch');
+}
+function init(s){s.revision??=1;s.artifacts??={};s.edges??=[];s.proposals??={};s.snapshots??={};}
+function sample(ctx){
+  const {actor,state:s,emit}=ctx;
+  fields(ctx.body,[]);if(actor.role!=='owner') fail(403,'owner_required');
+  if(vals(s.artifacts).length||s.fixture) fail(409,'project_not_empty');
+  const rows=[
+    ['field_note','note','A garden after dusk','Field notes: visitors need a quiet route between pollinator beds.'],
+    ['quiet_path','requirement','A low-light walking route','Offer a quiet route with clear markers that preserve night vision.'],
+    ['field_check','acceptance','Walk the route without a torch','A first-time visitor can find every marker on the dusk circuit.'],
+    ['marker','work_package','Prototype a path marker','Build a low-glare marker prototype and record its observed visibility.'],
+    ['guide','work_package','Write the field guide','Draft the accessible field guide for the dusk walking route.'],
+    ['pilot','work_package','Verify the dusk circuit','Test the full circuit with the marker prototype and field guide.']
+  ];
+  for(const [id,type,title,text] of rows) s.artifacts[id]=artifact(id,type,title,text,actor.actorId);
+  s.edges=[['quiet_path','field_note','derived_from'],['field_check','quiet_path','verifies'],['marker','quiet_path','implements'],['guide','quiet_path','implements'],['pilot','marker','depends_on'],['pilot','guide','depends_on']].map(([from,to,type])=>({from,to,type}));
+  for(const id of ['marker','guide','pilot']) s.artifacts[id].content.work={priority:1,requirements:['quiet_path'],acceptance:['field_check'],verification:'Walk the marked route using only the field guide.',handoff:'Attach the dusk field report.',ownedPaths:[`${id}/`],resources:[],capabilities:['implement'],effortMinutes:null,gate:null};
+  s.fixture=true;s.revision++;
+  board({...ctx,op:'createDecision',body:{kind:'product',title:'Which marker finish should the pilot use?',context:'Choose a finish before the dusk field trial. Both options avoid powered lighting.',affected:[{id:'marker',type:'artifact',revision:1}],blockingCardIds:[],options:[{id:'matte',label:'Matte ceramic',consequence:'Minimal glare; requires a closer viewing distance.'},{id:'reflective',label:'Reflective stripe',consequence:'Longer sightline; needs a glare check.'}],evidenceIds:['field_note'],ownerRole:'owner'}});
+  emit('artifact.updated','brief',s.revision);return {revision:s.revision};
+}
+const mergeExample={title:'Dusk route marker contrast',headSha:'6f391a008914d55b0cc7787bf20de39f779dcd1e',verifiedBaseSha:'981d23ab88ea6ac9918a169eb29967ddf212431e',repository:'night-garden / field-guide',pullNumber:12,reviewer:'Garden reviewer',checks:['Path contrast · passed','Guide links · passed'],mode:'fixture'};
+function project(ctx){return {id:ctx.actor.projectId,name:ctx.actor.projectName||ctx.state.projectName||'Workspace project',revision:ctx.state.revision};}
+export function studio(ctx){
+  const {op,actor,state:s,params,body:b,emit}=ctx;init(s);
+  switch(op){
+  case 'listProjects':return {items:[project(ctx)],nextCursor:null};
+  case 'getBriefing':{
+    if(params.kind!=='project') return undefined;
+    return {projectId:actor.projectId,kind:'project',subjectId:actor.projectId,revision:s.revision,markdown:`${project(ctx).name}\n\n${vals(s.artifacts).filter(a=>a.type==='requirement').map(a=>'- '+a.title).join('\n')||'No requirements yet.'}`,artifactIds:Object.keys(s.artifacts)};
+  }
+  case 'getArtifact':return byId(s.artifacts,params.artifactId);
+  case 'listSpecifications':return {items:[currentSpec(s)],nextCursor:null};
+  case 'studioView':{
+    const list=(op)=>board({...ctx,op,params:{projectId:actor.projectId}})?.items||[];
+    return {project:project(ctx),revision:s.revision,watermark:ctx.watermark,artifacts:vals(s.artifacts),edges:s.edges,proposals:vals(s.proposals),specification:currentSpec(s),plans:list('listPlans'),cards:boardCards(ctx),decisions:list('listDecisions'),mergeReviews:s.fixture?[mergeExample]:[],fixture:!!s.fixture};
+  }
+  case 'studioSample':return sample(ctx);
+  case 'studioNote':{
+    if(actor.actorType!=='human'||!['owner','contributor','director'].includes(actor.role)) fail(403,'editor_required');
+    fields(b,['title','text','expectedRevision']);checkRev(b.expectedRevision,s.revision);
+    const a=artifact(randomUUID(),'note',plain(b.title,256),plain(b.text,12000),actor.actorId);
+    s.artifacts[a.id]=a;s.revision++;emit('artifact.updated',a.id,1);return a;
+  }
+  case 'studioPropose':{
+    if(actor.actorType!=='human'||!['owner','contributor','director'].includes(actor.role)) fail(403,'editor_required');
+    fields(b,['artifactId','expectedRevision']);const a=byId(s.artifacts,b.artifactId);checkRev(b.expectedRevision,s.revision);
+    return buildFixtureProposal(ctx).then(proposal=>{s.proposals[proposal.id]=proposal;emit('artifact.updated',proposal.id,1);return proposal;});
+  }
+  case 'applyProposal':{
+    requireScope(ctx,'proposal:apply');const p=byId(s.proposals,params.proposalId);
+    if(p.state!=='open'||canonical(b.baseRevisions)!==canonical(p.baseRevisions))fail(409,'stale_proposal');
+    checkRev(b.expectedRevision,p.revision);
+    for(const base of p.baseRevisions)checkRev(base.revision,base.id==='brief'?s.revision:byId(s.artifacts,base.id).revision);
+    const change=p.changes[0],a=artifact(randomUUID(),'requirement',change.title,change.text,actor.actorId,p.sourceIds);
+    s.artifacts[a.id]=a;s.edges.push({from:a.id,to:change.sourceId,type:'derived_from'});s.revision++;p.state='accepted';p.revision++;emit('artifact.updated',a.id,1);return p;
+  }
+  case 'approveSpecification':{
+    requireScope(ctx,'spec:approve');if(params.specificationId!=='brief')fail(404,'not_found');
+    const spec=currentSpec(s);checkRev(b.expectedRevision,spec.revision);if(b.snapshotDigest!==spec.digest||!spec.artifactIds.length)fail(409,'snapshot_mismatch');
+    s.snapshots[spec.digest]??={...snapshot(s),approver:actor.actorId,approvedAt:new Date(ctx.now).toISOString()};s.approvedDigest=spec.digest;
+    emit('spec.approved','brief',spec.revision);return currentSpec(s);
+  }
+  case 'studioHistory':return byId(s.snapshots,params.digest);
+  case 'studioPlan':{
+    fields(b,[]);requireScope(ctx,'plan:edit');if(!s.approvedDigest||currentSpec(s).state!=='approved')fail(409,'approval_required');
+    const pkgs=packagesFor(s.snapshots[s.approvedDigest]);
+    if(!pkgs.length)fail(422,'no_work_packages');
+    return board({...ctx,op:'compilePlan',body:{compilerVersion:'1',projectId:actor.projectId,specificationDigest:s.approvedDigest,maxParallel:2,packages:pkgs}});
+  }
+  }
+}
+function boardCards(ctx){
+  // A view never returns lease material or internal attempt state.
+  return Object.keys(ctx.state.board?.cards||{}).map(cardId=>board({...ctx,op:'getCard',params:{projectId:ctx.actor.projectId,cardId}}));
+}

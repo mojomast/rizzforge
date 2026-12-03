@@ -1,0 +1,90 @@
+import http from 'node:http';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {document} from '../../packages/contracts/index.mjs';
+import {body,resolve,staticPage,json} from './http.mjs';
+import {transaction,initStore,runDomain,fail} from './store.mjs';
+import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
+import {discardSpentSetupFile} from './identity/bootstrap.mjs';
+import {studio,verifyRelease} from './studio.mjs';
+import {board} from './board/index.mjs';
+import {work,authorizeWork} from './work.mjs';
+import {graph,authorizeGraph} from './graph.mjs';
+import {mission} from './mission.mjs';
+import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
+import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
+import {eventHistory,eventSnapshot,stream} from './events.mjs';
+import {handleDraft,authorizeDraft} from './draft-sync.mjs';
+import {migrateAuthority} from '../workers/github/authority.mjs';
+
+const port=Number(process.env.PORT||7410);
+const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
+if(!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))throw Error('Development profile requires an explicit loopback origin');
+const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:12,connectionTimeoutMillis:4000});
+pool.on('error',()=>console.error('database connection lost'));
+const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
+await initIdentity(pool,migrations);await initStore(migrations);
+await migrateAuthority(migrations);
+if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
+if(migrations!==pool)await migrations.end();
+async function dispatch(c){
+  const r=await handleIdentity(c);if(r)return r;
+  if(!c.op)fail(404,'not_found');
+  c.actor=await authenticate(c);
+  if(c.params.projectId&&c.params.projectId!==c.actor.projectId)fail(404,'not_found');
+  if(!c.actor.scopes.includes(c.route.scope))fail(403,'scope_required');
+  authorizeDraft(c);
+  if(c.op==='studioSample'&&c.actor.role!=='owner')fail(403,'owner_required');
+  if(['studioPropose','studioNote'].includes(c.op)&&(c.actor.actorType!=='human'||!['owner','contributor','director'].includes(c.actor.role)))fail(403,'editor_required');
+  if(c.op==='studioPlan'&&!c.actor.scopes.includes('plan:edit'))fail(403,'scope_required');
+  if(c.op==='studioView'||c.op==='getBriefing')c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
+  const status=c.route.status||200;
+  if(c.op==='getOpenApi')return {status,body:document};
+  if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
+  const value=await runDomain(c,async ctx=>{
+    if(ctx.op==='getMergeIntent'){
+      const result=await ctx.client.query('SELECT id,revision,state,target FROM rf_merge_intent WHERE w=$1 AND p=$2 AND id=$3',
+        [ctx.actor.workspaceId,ctx.actor.projectId,ctx.params.intentId]);
+      return result.rows[0]??fail(404,'not_found');
+    }
+    verifyRelease(ctx);
+    const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
+    if(result===undefined)fail(501,'capability_unavailable');return result;
+  },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
+}
+const server=http.createServer(async(req,res)=>{
+  const requestId=randomUUID();
+  try{
+    res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    if(req.headers.host!==new URL(origin).host)fail(403,'host_mismatch');
+    if(req.headers.origin&&req.headers.origin!==origin)fail(403,'origin_mismatch');
+    if(!req.url.startsWith('/')||req.url.startsWith('//'))fail(400,'invalid_url');
+    const url=new URL(req.url,origin),path=url.pathname;
+    if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
+    if(await staticPage(req,res,path))return;
+    const matched=resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
+    if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
+    const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
+    if(ctx.op==='streamEvents')return await stream(ctx,res);
+    const reply=await transaction(pool,async client=>{
+      const r=await dispatch({...ctx,client});
+      if(r.status<400&&matched.route.output&&!matched.route.output(r.body))throw Error('Response violates contract');return r;
+    });
+    if(reply.status>=400){
+      const code=reply.body?.code||'request_denied';
+      return json(res,reply.status,{type:'about:blank',title:http.STATUS_CODES[reply.status],status:reply.status,code,requestId},{...reply.headers,'Content-Type':'application/problem+json'});
+    }
+    if(ctx.op==='getEventSnapshot')res.setHeader('Rizzforge-Event-History',eventHistory);
+    if(ctx.method==='POST' && ctx.path==='/internal/setup' && reply.status===201)await discardSpentSetupFile();
+    json(res,reply.status,reply.body,reply.headers);
+  }catch(e){
+    const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;
+    const code=status!==500&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(e.code)?e.code:'service_error';
+    if(status===500)console.error(`request ${requestId}: internal error`);
+    if(!res.headersSent)json(res,status,{type:'about:blank',title:http.STATUS_CODES[status]||'Error',status,code,requestId},{'Content-Type':'application/problem+json'});else res.end();
+  }
+});
+server.requestTimeout=15000;server.headersTimeout=10000;
+server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{server.closeAllConnections();server.close(()=>pool.end());});

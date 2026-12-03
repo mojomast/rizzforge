@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "base": "bdd33952def2908a040b446cecad971de649b9e4",
+  "stages": {
+    "clean-preview": {
+      "acceptance": ["A01"], "profile": "operator", "requires": [],
+      "inputs": ["authorization", "isolation", "previewImage"],
+      "checks": ["setup-single-owner", "setup-replay-denied", "restart-persistence", "no-secret-logs", "remote-unforwarded-denied", "authorized-forward-works"]
+    },
+    "forwarded-enrollment": {
+      "acceptance": ["A02"], "profile": "operator", "requires": ["clean-preview"],
+      "inputs": ["enrollmentHandoff"],
+      "checks": ["scoped-human-and-agent", "expired-invite-denied", "cross-device-reuse-denied", "revoked-invite-denied"]
+    },
+    "forwarded-interop": {
+      "acceptance": ["A08"], "profile": "operator", "requires": ["forwarded-enrollment"],
+      "inputs": ["restPackagePin"],
+      "checks": ["identity-project-briefing", "claim-and-comment-idempotent", "event-scope-and-resume", "stale-cursor-resync", "documented-exit-codes"]
+    },
+    "local-discovery-and-read": {
+      "acceptance": ["A02", "A08"], "profile": "fixture", "requires": [], "inputs": [],
+      "checks": ["discovery-and-client-denials", "workspace-reads-and-sse", "wrong-peer-key-binding-denied"]
+    },
+    "local-t02-revoke": {
+      "acceptance": ["A02", "A08"], "profile": "fixture", "requires": ["local-discovery-and-read"], "inputs": [],
+      "checks": ["forced-relay", "fresh-whoami-denied", "stream-cutoff", "revoked-after-restart"]
+    },
+    "fixture-relay-recovery": {
+      "acceptance": ["A02", "A08"], "profile": "fixture", "requires": [], "inputs": [],
+      "checks": ["forced-relay", "loss-and-cursor-resume", "same-key-reopen", "fresh-reads-denied", "stream-cutoff", "sibling-fresh-reads-and-stream"]
+    },
+    "fixture-rest-version": {
+      "acceptance": ["A08"], "profile": "fixture", "requires": [], "inputs": [],
+      "checks": ["unsupported-version-exit"]
+    },
+    "published-owner": {
+      "acceptance": ["A01"], "profile": "unavailable", "requires": ["clean-preview"],
+      "inputs": ["publishedImage"], "checks": ["published-clean-deploy"]
+    },
+    "split-tailcat-read": {
+      "acceptance": ["A02", "A08"], "profile": "unavailable", "requires": ["forwarded-enrollment"],
+      "inputs": ["privateRelay", "companionPin", "tailcatProvisioning"],
+      "checks": ["native-verified-peer", "discovery-only", "workspace-reads-and-sse", "wrong-peer-key-binding-denied"]
+    },
+    "split-tailcat-relay-revoke": {
+      "acceptance": ["A02", "A08"], "profile": "unavailable", "requires": ["split-tailcat-read"],
+      "inputs": ["relayControl", "revocationAuthority"],
+      "checks": ["direct-control", "forced-relay", "loss-and-cursor-resume", "same-key-reopen", "fresh-reads-denied", "stream-cutoff", "sibling-fresh-reads-and-stream", "revoked-after-restart"]
+    },
+    "published-remote-enrollment-interop": {
+      "acceptance": ["A02", "A08"], "profile": "unavailable", "requires": ["published-owner", "forwarded-interop", "split-tailcat-relay-revoke"],
+      "inputs": ["publishedClient"],
+      "checks": ["remote-invite-lifecycle", "scoped-human-and-agent", "published-client-interop"]
+    }
+  },
+  "cutoffBoundMs": 5000
+}

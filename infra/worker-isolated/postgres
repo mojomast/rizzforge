@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+# The upstream supervisor specifies these socket arguments explicitly. Change
+# only those flags in this opt-in image; bootstrap/recovery flags pass through.
+# Both listeners have mode 0777, but the existing API directory stays 0700.
+args=()
+for arg; do
+  case "$arg" in
+    unix_socket_directories=/run/rizzforge-pg)
+      arg=unix_socket_directories=/run/rizzforge-pg,/run/rizzforge-worker-pg ;;
+    unix_socket_permissions=0700) arg=unix_socket_permissions=0777 ;;
+  esac
+  args+=("$arg")
+done
+exec /usr/lib/postgresql/17/bin/postgres "${args[@]}"

@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "npm": [
+    {
+      "version": "0.28.2",
+      "artifacts": {
+        "@esbuild/aix-ppc64": "5c4c5c3be76f2cabd5b4d4e26d24c17a3d4d0806da1a15a7f56c3564fc7cd2ab1a8613c57bff238163f421c84d7b41771f0914ee7f1e8e11fc6e3a27aa1b7c99",
+        "@esbuild/android-arm": "9175e888f55519072721818e79aa2fc0e511a678830694aae00d37aa443e04c42ab461ba1d86a9df19def42d4ed72a384d1deac65097e48aaa997e9f168d8baa",
+        "@esbuild/android-arm64": "e587ca79e23ca967c16485febb6c590b76656f73acfe02d2dac6c428cf88e1939cb169874b658bcac09c4190c0151b250d45393a2ab8e207fa3d8375bc6c06e4",
+        "@esbuild/android-x64": "3b7f3b8ad7bb4b353209ccb72505f83f86cbb4403b6cb2e4c7e7acbdee491e7c987cd4f1715a57668f6385d07495328de38833b442d3754ee74bc36bd7a16cd5",
+        "@esbuild/darwin-arm64": "9f82aa90e42badac4725c82333546fc1b8a07d028828956933bc69f8ab318b2512ad17485e7b7bdd586b3c0c747d5e388607e62152a3c4c37d275b798f249593",
+        "@esbuild/darwin-x64": "baaeacb885983f7eeacc675d04a3f0e501103e2e8788b1ac3bb5269297f2698350dc3fab37ac3a59fc07fa7baa7065d6bdac06c31384ae83b86069c587de5acf",
+        "@esbuild/freebsd-arm64": "9fe234053491228cbe77a44f2a7115c2a979530049a25cadbd8e2600e204268aca96a80f208f22c7ab25555adf6794e78fb825219be5a3295b07f1093cc5845f",
+        "@esbuild/freebsd-x64": "efc5c94c992f3ecd24cf6c3ad77d353c98d797883bab726a898319fccff2548ef710706b0914e0921bbda2a1bbbcfaaaf9aff269d116f1a0fe6a02a5939c6b9a",
+        "@esbuild/linux-arm": "5e50e7bb6ab9ca8a9e9acfb16b2eb0480720f430c3ecaf512ca64404e3199b7724369241bce5f6d2d49f6f2f0a7ebae120d0f2bfd57661564a63f4a9a06248f3",
+        "@esbuild/linux-arm64": "a56e000b43f78adf1cedda3d315338a79d45cc7cdd33f4d9adeaeeae045c1c9d964dad55435088ab5f319dc7e9049c38a23922659aca5b6c8805604ff768fa52",
+        "@esbuild/linux-ia32": "0986e78fbf07b08780f8386050a80509fbcdb131c584c32b8a752b319a435c95ca37c4f75d589367ffb0b47795c44598f1ec12cd314dfa74664b03b6b5968b51",
+        "@esbuild/linux-loong64": "6eec2477c9eca61e11f9a8d1bf0d2a3391e36bf4d7428c37a6dcd63b611b1bf72a70890796846b76506d425b21c98193345bdf91f279b693cb5646380edb0f7d",
+        "@esbuild/linux-mips64el": "655ca46c3ca4ef9d7d57088d6fd2dc8fd9bc5cceafe55f6e28fbeb10c92411e7557b07fed22b6485a869e070e98044578702d1a56172a6c19b1bf27cb3442324",
+        "@esbuild/linux-ppc64": "0805e5f83b5df5452e25df2928a77087a30b9b7314322a8c3e6859ded4d25cfa9fc90def0e5e91e6165d67f918a232b8a1f5ed75f4afd6d16af17cd6c7785e35",
+        "@esbuild/linux-riscv64": "19e5c27a3e0842d53507e4250d5f16fd146f6f32373bf4adb2cfbf6c25efe25665b3958646dbb66bedc9900de2e2a21494c5e970779b5a917c024261013a30b8",
+        "@esbuild/linux-s390x": "dc7d707936193f1b7f58e841caccd06726d2f70e652b3527d450ccb2010285b1d64301d841045f071802719bcf8631df2b22632227afbcc98451ac09add63d0e",
+        "@esbuild/linux-x64": "e314d9af5154992a105b85c85a68addedcd0ad44d933e3773f45d5f3144e298179d177c8ef178ef74fb56d9bcdc3122e7d0f610d0551247e588603d517c03f1d",
+        "@esbuild/netbsd-arm64": "b120134633de0c1837a5d807a107e8601a1bd752a4d4519af65ba2e51207642a029096bd40a96f977fef2b3daeb02998623b3bca6251ff6367b2a7be1e3b799f",
+        "@esbuild/netbsd-x64": "96a9f3095fa633480800368a8a188283a89f81f5362f7879137deb35004dd58e0c6951a7cebcb39afbdfed41f1a6ba50744f21a6a2e8949f5197e4a42110e9cb",
+        "@esbuild/openbsd-arm64": "00bdaa2482c7ee5363ac3982403bddc4c7c0508bfc28c3593afaf0010f22f3ffe7b4bf457e584ec8c27c39948c05bf3f0165dedffe6fe52db4cb7cc2a1958aa1",
+        "@esbuild/openbsd-x64": "42d8ae3f2b5c851c82e2bc142a17b125d40abc3b99ea15a5a22de282a3d03542424b5feff4488edd44ce5d1e80dc5a0ca387e700a6d625da9a23084ece1f2a13",
+        "@esbuild/openharmony-arm64": "5a48580e6a538cbbc6952700d6bc234549a197893ca174777086eda969842e053f7457871e51259710ef75670d255f6b6f309ec41e6fcfc82d35ec162e0093ed",
+        "@esbuild/sunos-x64": "18f3129133ad327bf653617c8317b8228eaa995b3e60aca9f37d84b6aab1af48459e0997437af3c32b5e966dc6227ed3e15be245495fdec3a004e89376f69fee",
+        "@esbuild/win32-arm64": "3c886112413db8f06579106b404269527ecc06789b6736c6cd858f998df1f98a1583ff79cdb8c1e02c4f3ce43c979b5860ce2631a0ad845f3fd4321f05043259",
+        "@esbuild/win32-ia32": "62625b7d396f53b49d9fd041fb83d1112e2807aa71812dfb30038d8fe841aff7295d2d5a04f297c4d9c36eef900963e3d28f5d832c5eabbf60e9ce4ff0a7ae60",
+        "@esbuild/win32-x64": "e5e6e9c6bde758cceb2ffae7508ef9e4992e79ed1b1cbfc6ab459317d96f729bfbdf0029e5ebbc31f0548162bd6e15af6638fbc97f1eb5fffcb48f0d7b2ebde6"
+      },
+      "upstream": {
+        "repo": "evanw/esbuild",
+        "commit": "609683d892977362a0f99026cb74b96263d728a9",
+        "basis": "npm-provenance",
+        "files": {
+          "LICENSE.md": "b40ec5baec7bb34fa5b1c09521fa3cd52d5fad7adafed74932a2010d3612a681"
+        }
+      }
+    },
+    {
+      "version": "1.7.0",
+      "artifacts": {
+        "@earendil-works/pi-agent-core": "a4bb3fc1301cad49ca0c82cf1e39dded1883652a2d02127deb92f055cf31dfb4de585fa4faf28f326016e99d53f17310b8809b218bac8e44fb2b49668e0430ae",
+        "@earendil-works/pi-ai": "88aaf23255189e2c166d4ed8534b92ed6d3e70677d73aa09e8fcd12ce9fc8f8fb59e31b873e050ab570d6b072dc7f9e90ea19e3b1f0c13b1a4825e8ae9aacfbb",
+        "@earendil-works/pi-schema": "b248e2e0c70b83d8ee9b73455b315aff84111846613069d28b740bf1bf5596326473f428a47dbf045b86288f95704c18cca1b0b1dd08f11cef5c69d919f1a5b5",
+        "@earendil-works/pi-telemetry": "41992782a92da21b856764d9b894970ee527b65778b02316d6d9143da0f89a83045ffcf5970723c9c5e777d0a13bd1cdc66fc97e8f944e20be376864005f5bd3"
+      },
+      "upstream": {
+        "repo": "earendil-works/pi",
+        "commit": "fb0fe823539f6d04850f6e34748c01f01f212e1f",
+        "basis": "npm-provenance",
+        "files": {
+          "LICENSE": "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7"
+        }
+      }
+    },
+    {
+      "version": "1.4.1",
+      "artifacts": {
+        "standardwebhooks": "2b5a7f838ff704187795013fbbd17739ae43a36fa9377e4951ac497f650bf08d77b59a55db6499f893db81e9720ffa629248eb463f5c341076adb2b0a60d0614"
+      },
+      "upstream": {
+        "repo": "standard-webhooks/standard-webhooks",
+        "commit": "1b26acab97e04d7350341a632999ef3d45fea966",
+        "basis": "npm-provenance",
+        "files": {
+          "libraries/LICENSE": "5ec8c7b26b64d881a6706617bed25c049f97f2f35de034c756de8546fd6dbe27"
+        }
+      },
+      "supplementary_upstream": [
+        {
+          "repo": "denoland/std",
+          "commit": "792f1334fe6a0cb4dc2cd69b0455ef74d008faec",
+          "basis": "vendored-source-header-and-implementation-match",
+          "files": {
+            "LICENSE": "0961f97da6619d5fe9ddb98649191d5ca6e958856ea5252f4cce7c9b85513819"
+          }
+        }
+      ]
+    },
+    {
+      "version": "3.972.89",
+      "artifacts": {
+        "@aws-sdk/credential-provider-http": "bf160d2ab2dda47cfb3c5ea0ac10400bd4080b96caeec3fbfd215dc743dec09c1b41b8e98e247f26e343cd7410afe8b1f4f6f9001466e8770eebc56ee34d49b9"
+      },
+      "upstream": {
+        "repo": "aws/aws-sdk-js-v3",
+        "commit": "f7aa731022bb14845455077992d1ce9c3a7d5422",
+        "basis": "upstream-release-manifest",
+        "files": {
+          "LICENSE": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+        }
+      }
+    },
+    {
+      "version": "3.972.94",
+      "artifacts": {
+        "@aws-sdk/credential-provider-login": "b12ab53f17574f592a475d7f751bc4e400b674458c6d82425f3454d37525bb8b2dbbabefd3cce3bbcb9436155daa2217f8eacc21c1071d3d6668bad46430460c"
+      },
+      "upstream": {
+        "repo": "aws/aws-sdk-js-v3",
+        "commit": "8ce96b9eee28d4dacf268ab9918e8f8bb6c8e41f",
+        "basis": "upstream-release-manifest",
+        "files": {
+          "LICENSE": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+        }
+      }
+    },
+    {
+      "version": "3.998.5",
+      "artifacts": {
+        "@aws-sdk/nested-clients": "f70e6693054b3ae1aa94990f475ba1a1de993fe4ceb5ac6b2adbcada963d1bff85131d1ef306112c80de837d1d6108c50f1dbb8c7192cc403e39a32ac5ec933e"
+      },
+      "upstream": {
+        "repo": "aws/aws-sdk-js-v3",
+        "commit": "8ce96b9eee28d4dacf268ab9918e8f8bb6c8e41f",
+        "basis": "upstream-release-manifest",
+        "files": {
+          "LICENSE": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+        }
+      }
+    },
+    {
+      "version": "4.0.1",
+      "artifacts": {
+        "data-uri-to-buffer": "d11f629116faebc1c1ed00f14f5be4a6e501b6a739dd8c80c0cc0679414a4688d8fcd58abdd67ef5462d45f1a686a35b4644d256931b9b28578a9145bf671bfc"
+      },
+      "packed": {
+        "package/README.md": "a7cc4332acfa1f9b6530e01aac77fefe74f2efa32579215fddaa473013f9a25c"
+      }
+    },
+    {
+      "version": "2.2.0",
+      "artifacts": {
+        "pg-types": "a9300096b12c97cb383a211063af700ef70c21d40deb0773e688d088ecba61132eca7c5e9ce3743b9a02a4923a96c85ceac720018f2abc9d8e9ffa7e09763418"
+      },
+      "packed": {
+        "package/README.md": "ecda9bca71d3f0cee4e600d1dd2bef336213f39ef2e8fca6a1a1c1c8723f643a"
+      }
+    },
+    {
+      "version": "1.0.5",
+      "artifacts": {
+        "pgpass": "15d5bdaff8d066149ea21b35677b08d72c4540d16f31c9e67ee8f85813144f13ab0322cc693704d5a00c0624e56cc35a5ef04242e562d11ee177cb9d0d23fbba"
+      },
+      "packed": {
+        "package/README.md": "62549909404b5a0dcb2b4b74c9a930baf8095dbcfa1543c4ffc79378acd22b57"
+      }
+    },
+    {
+      "version": "1.1.0",
+      "artifacts": {
+        "proxy-agent-negotiate": "37c20170cdd4802573cf62f62eabfc0d59ed0e79c2f3f8625789c40d43e4aaaef64cf5206168d073e6dd66504f64af4bccf02f398fff800b744b40c0a6839759"
+      },
+      "gap": {
+        "repo": "TooTallNate/proxy-agents",
+        "commit": "b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16",
+        "basis": "npm-provenance",
+        "reason": "MIT declaration only; no legal text in the package, packages/negotiate at the release or its introduction, or repository root. Required dependency of both locked HTTP(S) agents; do not use sibling license texts."
+      }
+    }
+  ],
+  "esbuild_scope": {
+    "lock": "apps/draft-client/package-lock.json",
+    "lock_sha256": "63f482629afbf19f25deefc169df355d501d322e08ebd5dc8dc0067800ea101a",
+    "dockerfile_sha256": "0d6594f9e7ec9f8215e86823cc5dbce9b3dfdc3705cc70624e87771c7435dc53",
+    "build_only": [
+      "apps/draft-client/node_modules/esbuild",
+      "apps/draft-client/node_modules/@esbuild/linux-x64"
+    ]
+  },
+  "go_gap": {
+    "name": "github.com/go4org/plan9netshell",
+    "version": "v0.0.0-20250324183649-788daa080737",
+    "module_sum": "h1:cf60tHxREO3g1nroKr2osU3JWZsJzkfi7rEg+oAB0Lo=",
+    "gap": {
+      "repo": "go4org/plan9netshell",
+      "commit": "788daa080737944a6cb6526e996cde8f677b97a8",
+      "basis": "go-pseudo-version-and-module-origin",
+      "reason": "Fork source carries BSD-3-Clause SPDX and a copyright line but no full notice; the identified 9fans upstream revision has an MIT root LICENSE. Preserve both facts; no license from the fork parent substitutes for resolving the fork notice."
+    }
+  }
+}
