@@ -1,0 +1,35 @@
+.parity-panel {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border, #d6d2ca);
+  border-radius: var(--radius-md, .75rem);
+  background: var(--surface, #fff);
+  overflow-wrap: anywhere;
+}
+.parity-panel :is(h3, h4, h5, p, ul, pre) { margin: 0; }
+.parity-panel :is(.parity-form, .parity-fields, label, .parity-result) { display: grid; gap: .45rem; min-width: 0; }
+.parity-panel .parity-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.parity-panel label > span { font-weight: 600; }
+.parity-panel :is(input, select, textarea) { box-sizing: border-box; min-width: 0; width: 100%; }
+.parity-panel :is(input, select, textarea, button) { font: inherit; color: inherit; }
+.parity-panel :is(input:not([type="checkbox"]), select, textarea, button) {
+  padding: .4rem .55rem;
+  min-height: 2.5rem;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d6d2ca);
+  border-radius: var(--radius-sm, .35rem);
+}
+.parity-panel input[type="checkbox"] { width: 1.3rem; height: 1.3rem; }
+.parity-panel button { justify-self: start; font-weight: 600; }
+.parity-panel button:not(:disabled):hover { background: var(--surface-alt, #f3f0e9); }
+.parity-panel button:disabled { opacity: .65; cursor: not-allowed; }
+.parity-panel :is(summary, button:not(:disabled)) { cursor: pointer; }
+.parity-panel :is(:focus-visible, h4:focus) { outline: 2px solid var(--accent, #3358a0); outline-offset: 2px; }
+.parity-panel pre { padding: .65rem; background: var(--surface-alt, #f3f0e9); white-space: pre-wrap; overflow-wrap: anywhere; }
+.parity-panel .parity-result { padding: .75rem; border: 1px solid var(--border, #d6d2ca); border-radius: var(--radius-sm, .35rem); }
+.parity-panel .parity-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.parity-panel .parity-hint { color: var(--ink-muted, #514b44); }
+.parity-panel .parity-examples { padding-block: .4rem; }
