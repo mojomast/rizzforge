@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {piWire} from '../../apps/api/pi/schema.mjs';
 import {preparePi,resolvePi} from '../../apps/api/pi/http.mjs';
 import {modelStatement} from '../../apps/planner/test-worker/protocol.mjs';
-import {GO_MODEL_ID,GO_PROVIDER_ID} from '../../apps/planner/opencode-go/models.mjs';
+import {GO_MODEL_IDS,GO_PROVIDER_ID} from '../../apps/planner/opencode-go/models.mjs';
 
 const fixture=file=>JSON.parse(readFileSync(new URL(`../../contracts/examples/${file}.json`,import.meta.url)));
 
@@ -27,9 +27,9 @@ test('every advertised sandbox pair exists as an exact pinned Pi descriptor; no 
 
 test('Go profile follows the adapter catalog; strict HTTP settings wire excludes keys and false entitlement claims',()=>{
   const settings=fixture('pi-settings');
-  const pair={providerId:GO_PROVIDER_ID,modelId:GO_MODEL_ID};
+  const pair={providerId:GO_PROVIDER_ID,modelId:'deepseek-v4.1-flash'};
   assert.deepEqual(settings.catalog.filter(p=>p.endpoint==='server-broker'),[
-    {providerId:GO_PROVIDER_ID,label:'OpenCode Go',modelIds:[GO_MODEL_ID],endpoint:'server-broker',checkSupported:true},
+    {providerId:GO_PROVIDER_ID,label:'OpenCode Go',modelIds:GO_MODEL_IDS,endpoint:'server-broker',checkSupported:true},
   ]);
   const profile={id:'go-profile',revision:1,...pair,credentialState:'broker_managed',credentialVersion:0,checkState:'local_only',entitlementState:'not_verified'};
   const body={expectedRevision:1,...pair};
@@ -40,7 +40,7 @@ test('Go profile follows the adapter catalog; strict HTTP settings wire excludes
   assert.doesNotThrow(()=>preparePi(ctx));
   assert.equal(ctx.piCredentialValue,undefined);
   for(const unknown of [{credential:{action:'replace',value:'synthetic'}},{credential:{action:'unchanged'}},
-    {credential:{action:'unlink'}},{key:'synthetic'},{endpoint:'synthetic'}]){
+    {credential:{action:'unlink'}},{key:'synthetic'},{endpoint:'synthetic'},{modelId:'deepseek-v4.1-other'}]){
     const bad={...save,actor,body:{...body,...unknown}};
     assert.throws(()=>preparePi(bad),{status:422,code:'invalid_fields'});
     assert.equal(bad.piCredentialValue,undefined);
@@ -52,7 +52,8 @@ test('Go profile follows the adapter catalog; strict HTTP settings wire excludes
   const selected={...settings,mode:'go',revision:3,activeProfileId:profile.id,profiles:[profile]};
   const read=resolvePi({method:'GET'},new URL(prefix+'settings'));
   assert(read.route.output(selected));
-  for(const unknown of [{entitlementState:'verified'},{credentialState:'stored'},{credentialVersion:1},{checkState:'test_ok'},{key:'synthetic'}]){
+  for(const unknown of [{entitlementState:'verified'},{credentialState:'stored'},{credentialVersion:1},{checkState:'test_ok'},
+    {key:'synthetic'},{modelId:'deepseek-v4.1-other'}]){
     assert.equal(read.route.output({...selected,profiles:[{...profile,...unknown}]}),false);
   }
   assert.equal(piWire.piGetJob.output({...fixture('pi-job'),mode:'go'}),false);

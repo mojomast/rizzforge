@@ -4,33 +4,8 @@ import { exact, fail } from '../domain.mjs';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText, CHAT_INPUT_BYTES } from '../test-worker/chat-protocol.mjs';
 import {
-  GO_BASE_URL, GO_CANVAS_TOOL, GO_CHAT_URL, GO_MODEL_ID, GO_OUTPUT_TOKENS,
-  GO_PROVIDER_ID, GO_SYSTEM_PROMPT, isGoModel,
+  GO_CANVAS_TOOL, GO_CHAT_URL, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
 } from './models.mjs';
-
-const model = Object.freeze({
-  id: GO_MODEL_ID,
-  name: 'DeepSeek V4.1 Flash',
-  provider: GO_PROVIDER_ID,
-  api: 'openai-completions',
-  baseUrl: GO_BASE_URL,
-  reasoning: true,
-  input: Object.freeze(['text']),
-  // Never use SDK estimates to account for Go billing. Broker attests usage.
-  cost: Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
-  contextWindow: 1_048_576,
-  maxTokens: GO_OUTPUT_TOKENS,
-  compat: Object.freeze({
-    supportsStore: false,
-    supportsDeveloperRole: false,
-    supportsReasoningEffort: false, // always-on thinking; do not send an effort override
-    supportsUsageInStreaming: true,
-    supportsFinishReason: true,
-    supportsStrictMode: true,
-    maxTokensField: 'max_tokens',
-    promptCacheKeyMode: 'disabled',
-  }),
-});
 
 const previewText = 'Review this canvas suggestion before making any shared change.';
 const plainText = text => chatText(text, 2048) &&
@@ -39,14 +14,14 @@ const plainText = text => chatText(text, 2048) &&
 // Pi assembles and parses the stream. Check its raw event hook too: Pi consumes
 // only the first choice and may coalesce duplicate tool IDs/indices. Do not let
 // those SDK conveniences hide extra choices, tools, or conflicting identities.
-function checkedEvents(canvasRequest) {
+function checkedEvents(modelId, canvasRequest) {
   let toolId, argumentBytes = 0, finished = false;
   return chunk => {
-    if (chunk?.model !== GO_MODEL_ID || !Array.isArray(chunk.choices) || chunk.choices.length > 1) fail('invalid_output');
+    if (chunk?.model !== modelId || !Array.isArray(chunk.choices) || chunk.choices.length > 1) fail('invalid_output');
     if (chunk.choices.length === 0) return;
     if (finished) fail('invalid_output');
     const choice = chunk.choices[0];
-    if (choice?.index !== 0) fail('invalid_output');
+    if (choice?.index !== 0 || choice.usage != null) fail('invalid_output');
     if (choice.finish_reason != null) finished = true;
     if ((choice.delta?.content != null && typeof choice.delta.content !== 'string') || choice.delta?.refusal) fail('invalid_output');
     if (choice.delta?.function_call != null) fail('blocked_tool');
@@ -77,14 +52,15 @@ export async function workerGoChat(value, signal, permit, relay) {
   if (!exact(value, ['type', 'providerId', 'modelId', 'text']) || value.type !== 'chat' ||
       !chatText(value.text, CHAT_INPUT_BYTES) || typeof permit !== 'function' || typeof relay !== 'function') fail('invalid_invocation');
   if (!isGoModel(value.providerId, value.modelId)) fail('pi_model_unavailable');
-  const { text } = value;
+  const { text, modelId } = value;
+  const model = getGoModel(modelId);
   const canvasRequest = suggestCanvasRequest(text);
   signal.throwIfAborted();
   await permit();
   signal.throwIfAborted();
 
   let dispatched = false, eventFailure;
-  const checkEvent = checkedEvents(canvasRequest);
+  const checkEvent = checkedEvents(modelId, canvasRequest);
   let message;
   try {
     const response = await stream(model, normalizeContext({
@@ -116,7 +92,7 @@ export async function workerGoChat(value, signal, permit, relay) {
   signal.throwIfAborted();
   if (eventFailure) fail(eventFailure);
   if (!dispatched || message.stopReason === 'error' || message.stopReason === 'aborted') fail('provider_error');
-  if (message.role !== 'assistant' || message.model !== GO_MODEL_ID || message.responseModel) fail('invalid_output');
+  if (message.role !== 'assistant' || message.model !== modelId || message.responseModel) fail('invalid_output');
   const outputTokens = message.usage?.output;
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > GO_OUTPUT_TOKENS) fail('budget_exceeded');
   const visible = message.content.filter(block => block.type !== 'thinking');

@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { fail } from '../store.mjs';
 import { positiveInt, tokenId } from '../github/values.mjs';
 import { credentialAvailable, readMasterKey, sealCredential } from './secrets-local.mjs';
-import { GO_MODEL_ID as PI_GO_MODEL_ID, GO_PROVIDER_ID as PI_GO_PROVIDER_ID } from '../../planner/opencode-go/models.mjs';
+import { GO_MODEL_IDS, GO_PROVIDER_ID as PI_GO_PROVIDER_ID } from '../../planner/opencode-go/models.mjs';
 
 export { initPiSettings } from './settings-migration.mjs';
 
-export { PI_GO_MODEL_ID, PI_GO_PROVIDER_ID };
+export { PI_GO_PROVIDER_ID };
 const catalog = [
   { providerId: 'atlas-test', label: 'Atlas (test)', modelIds: ['atlas-small-v1', 'atlas-precise-v1'], endpoint: 'local-deterministic', checkSupported: true },
   { providerId: 'cedar-test', label: 'Cedar (test)', modelIds: ['cedar-planner-v1'], endpoint: 'local-deterministic', checkSupported: true },
-  { providerId: PI_GO_PROVIDER_ID, label: 'OpenCode Go', modelIds: [PI_GO_MODEL_ID], endpoint: 'server-broker', checkSupported: true },
+  { providerId: PI_GO_PROVIDER_ID, label: 'OpenCode Go', modelIds: GO_MODEL_IDS, endpoint: 'server-broker', checkSupported: true },
 ];
 const isGo = providerId => providerId === PI_GO_PROVIDER_ID;
 const modelAvailable = (providerId, modelId) => catalog.some(p => p.providerId === providerId && p.modelIds.includes(modelId));
@@ -94,7 +94,7 @@ export async function readPiGoSelection(ctx, { lock = false } = {}) {
   if (lock) await lockSettings(client, w);
   const { rows: [p] } = await client.query(`SELECT s.revision AS config_revision,p.id,p.revision,p.provider_id,p.model_id
     FROM rf_pi_settings s JOIN rf_pi_profile p ON p.w=s.w AND p.id=s.active_profile_id
-    WHERE s.w=$1 AND s.mode='go' AND p.provider_id=$2 AND p.model_id=$3`, [w, PI_GO_PROVIDER_ID, PI_GO_MODEL_ID]);
+    WHERE s.w=$1 AND s.mode='go' AND p.provider_id=$2 AND p.model_id=ANY($3::text[])`, [w, PI_GO_PROVIDER_ID, GO_MODEL_IDS]);
   return p ? { mode: 'go', configRevision: Number(p.config_revision), profileId: p.id,
     profileRevision: Number(p.revision), providerId: p.provider_id, modelId: p.model_id } : null;
 }

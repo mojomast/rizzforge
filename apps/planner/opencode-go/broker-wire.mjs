@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
-import { MODEL, MAX_OUTPUT, exact, fail, finite, int, object, sha256 } from './broker-security.mjs';
+import { MAX_OUTPUT, exact, fail, finite, int, object, sha256 } from './broker-security.mjs';
+import { getGoModel } from './models.mjs';
 
 // Independent mirror of the reviewed P1 template. A Pi payload never becomes
 // the provider payload, even if the inbound SDK changes or is compromised.
@@ -15,10 +16,10 @@ const canvas = () => ({ type: 'function', function: {
 export function prepareChat(body, binding, policy) {
   const text = body?.messages?.[1]?.content;
   const exactPrompt = policy.promptScope !== 'any';
-  if (typeof text !== 'string' || !text.trim() || /\p{Cs}|\x00/u.test(text) ||
+  if (!getGoModel(binding.modelId) || typeof text !== 'string' || !text.trim() || /\p{Cs}|\x00/u.test(text) ||
       (exactPrompt && sha256(text) !== binding.promptSha256)) fail('go_invalid_request');
   const fixed = {
-    model: MODEL,
+    model: binding.modelId,
     messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }],
     stream: true,
     stream_options: { include_usage: true },
@@ -85,7 +86,8 @@ export function validatedStream(stream, policy, worstAllowance) {
   // Only this compact SSE dialect is accepted; no comments, alternate events,
   // post-usage content, or additional terminal records. Bound sizes in transport.
   const frames = stream.replaceAll('\r\n', '\n').split('\n\n');
-  if (frames.length < 4 || frames.length > 4098 || frames.pop() !== '' || frames.pop() !== 'data: [DONE]') fail('go_invalid_usage');
+  if (!getGoModel(policy.modelId) || frames.length < 3 || frames.length > 4098 ||
+      frames.pop() !== '' || frames.pop() !== 'data: [DONE]') fail('go_invalid_usage');
   let receipt, finished = false;
   const last = frames.length - 1;
   const out = [];
@@ -93,7 +95,7 @@ export function validatedStream(stream, policy, worstAllowance) {
     if (!frame.startsWith('data: ') || frame.includes('\n') || frame.includes('\r')) fail('go_invalid_usage');
     let item;
     try { item = strictJSON(frame.slice(6)); } catch { fail('go_invalid_usage'); }
-    if (!object(item) || item.model !== MODEL || Object.hasOwn(item, 'error') || !Array.isArray(item.choices)) fail('go_invalid_usage');
+    if (!object(item) || item.model !== policy.modelId || Object.hasOwn(item, 'error') || !Array.isArray(item.choices)) fail('go_invalid_usage');
     // Usage is terminal: it may ride on its own empty-choices frame or on the
     // same frame as the final choice (the Go relay's inline `include_usage`).
     if (item.usage != null) {
@@ -105,7 +107,7 @@ export function validatedStream(stream, policy, worstAllowance) {
     } else if (item.choices.length === 1) {
       if (finished) fail('go_invalid_usage');
       const choice = item.choices[0];
-      if (!object(choice) || choice.index !== 0 || !object(choice.delta)) fail('go_invalid_usage');
+      if (!object(choice) || choice.index !== 0 || !object(choice.delta) || choice.usage != null) fail('go_invalid_usage');
       if (choice.finish_reason != null) {
         if (!['stop', 'tool_calls', 'length', 'content_filter'].includes(choice.finish_reason)) fail('go_invalid_usage');
         finished = true;

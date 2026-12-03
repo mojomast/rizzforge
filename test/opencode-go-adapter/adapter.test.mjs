@@ -22,10 +22,12 @@ const baseBody = ({ text }) => ({ model: 'kimi-k3', stream: true, stream_options
   messages: [{ role: 'system', content: GO_SYSTEM_PROMPT }, { role: 'user', content: text }] });
 const run = (request, chunks, signal = new AbortController().signal) => workerGoChat(request, signal, async () => {}, async () => sse(chunks));
 
-test('one sealed Go model and official endpoint, no dynamic catalog', () => {
+test('only the two reviewed Go models and the official endpoint, no dynamic catalog', () => {
   assert.equal(GO_CHAT_URL, 'https://opencode.ai/inference/go/openai/v1/chat/completions');
   assert.equal(isGoModel('opencode-go', 'kimi-k3'), true);
-  for (const pair of [['opencode-go', 'kimi-k3.1-pro'], ['opencode', 'kimi-k3'], ['opencode-go', 'moonshotai/kimi-k3']]) {
+  assert.equal(isGoModel('opencode-go', 'deepseek-v4.1-flash'), true);
+  for (const pair of [['opencode-go', 'kimi-k3.1-pro'], ['opencode', 'kimi-k3'], ['opencode-go', 'moonshotai/kimi-k3'],
+    ['opencode-go', 'deepseek-v4.1-pro'], ['opencode-go', 'constructor']]) {
     assert.equal(isGoModel(...pair), false);
   }
 });
