@@ -27,7 +27,12 @@ done
 # Build from precisely the locally resolved production image. Separate image:
 # no server, DB binaries, transaction credentials, or project data mounted.
 worker_tag="rizzforge:pi-test-worker-${image:7:16}"
-docker build -q --network none --build-arg "RIZZFORGE_IMAGE=$image" -f infra/pi-test/Dockerfile -t "$worker_tag" infra/pi-test >/dev/null
+# BuildKit treats bare config IDs in FROM as registry image names. Resolve a
+# unique local tag for this build and drop the temporary tag afterwards.
+source_tag="rizzforge:pi-source-$allocation"
+docker tag "$image" "$source_tag"
+trap 'docker image rm "$source_tag" >/dev/null 2>&1 || :' EXIT
+docker build -q --network none --build-arg "RIZZFORGE_IMAGE=$source_tag" -f infra/pi-test/Dockerfile -t "$worker_tag" infra/pi-test >/dev/null
 worker=$(docker image inspect --format '{{.Id}}' "$worker_tag")
 for v in "$name-data" "$name-socket" "$name-key"; do
   docker volume create --label "$label=$name" --label "org.rizzforge.pi.allocation=$allocation" "$v" >/dev/null
