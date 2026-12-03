@@ -1,4 +1,6 @@
-# Pi lifecycle production-container proof (incomplete)
+# Pi lifecycle production-container proof — deterministic transport
+
+**Outcome:** the independent settings and runtime probes passed through the production entrypoint. See [observed results](#independent-local-execution--2026-12-03-utc). The original pre-integration notes below describe the starting point. Additional integrated cases exercise two separately provisioned installations (`test/pi-lifecycle/two-installations.test.mjs`) and an exact duplicate queued request superseded before any authorized turn (`test/pi-lifecycle/queue.test.mjs`).
 
 Base: `95f8fc88a5b2cb5872132b2f3bb77a6a7888b1b1`. This is an independent black-box test, not a provider capability test. It uses an enrolled synthetic reviewer and a randomly generated synthetic write-only credential. It does not send data to a live provider. Never capture setup tokens, request bodies, database dumps, raw logs or screenshots containing credentials as evidence.
 
@@ -13,7 +15,7 @@ infra/pi-test/run.sh stop "$NAME"
 
 The deployment helper is responsible for isolating the API, worker, data, socket and key resources. Dispose of the fresh volumes after investigation. The test avoids printing response bodies and inspects response JSON and container logs in memory for remembered secrets. Input requests carrying write-only credentials are intentionally excluded. This is not a comprehensive secret scan: database rows, receipts, SSE and artifacts are not yet covered.
 
-## Evidence and limitations
+## Historical pre-integration handoff
 
 **Not run:** the assigned base does not yet contain the Pi API, worker, or `infra/pi-test/run.sh`; an integrated deployment and image have not been supplied. No production-container behavior is claimed. Node syntax can be checked independently with `node --check test/pi-lifecycle/settings.test.mjs`.
 
