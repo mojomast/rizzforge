@@ -70,8 +70,7 @@ async function send(path, { key, sessionId, signal, body }) {
       req.once('error', reject);
       req.end(body);
     });
-    if (resp.statusCode === 401 || resp.statusCode === 403) fail('go_entitlement');
-    if (resp.statusCode === 429) fail('go_allowance');
+    checkRemoteStatus(resp.statusCode);
     if (resp.statusCode !== 200) fail('go_upstream');
     if (resp.headers['content-type']?.split(';')[0].trim().toLowerCase() !== mime ||
         (resp.headers['content-encoding'] && resp.headers['content-encoding'] !== 'identity')) {
@@ -81,6 +80,13 @@ async function send(path, { key, sessionId, signal, body }) {
   } finally {
     agent.destroy();
   }
+}
+
+// Sanitized classes only. Never forward provider messages, request IDs or headers.
+export function checkRemoteStatus(status) {
+  if (status === 401) fail('go_invalid_key');
+  if (status === 403) fail('go_entitlement');
+  if (status === 429) fail('go_rate_limited');
 }
 
 export const upstream = Object.freeze({

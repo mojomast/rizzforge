@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createBroker, listenBroker } from '../../apps/planner/opencode-go/broker.mjs';
 import { loadSecrets, session } from '../../apps/planner/opencode-go/broker-security.mjs';
-import { publicIPv4 } from '../../apps/planner/opencode-go/broker-transport.mjs';
+import { checkRemoteStatus, publicIPv4 } from '../../apps/planner/opencode-go/broker-transport.mjs';
 import { strictJSON } from '../../apps/planner/opencode-go/broker-wire.mjs';
 
 const hash = s => createHash('sha256').update(s).digest('hex');
@@ -94,6 +94,21 @@ const denied = (res, code, status) => {
   assert.deepEqual(JSON.parse(res.body), { code });
   assert.equal(res.headers['x-rizzforge-go-billing-source'], undefined);
 };
+
+test('authentication, entitlement and throttling are distinct terminal preflight failures', async t => {
+  for (const [status, code, localStatus] of [[401,'go_invalid_key',403],[403,'go_entitlement',403],[429,'go_rate_limited',429]]) {
+    const b = await base(t);
+    await b.start({usage: async () => checkRemoteStatus(status)});
+    denied(await ask(b.socket, b.payload), code, localStatus);
+    assert.deepEqual(b.events, []); // no inference POST
+    denied(await ask(b.socket, b.payload), 'go_grant_consumed', 409);
+  }
+  const b = await base(t);
+  await rm(b.keyPath);
+  await b.start();
+  denied(await ask(b.socket, b.payload), 'go_credential_missing', 503);
+  assert.deepEqual(await readdir(b.ledger), []);
+});
 
 test('Unix HTTP: one authenticated GET and one POST; persist receipt before both; reject replay after restart', async t => {
   const b = await base(t);

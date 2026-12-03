@@ -11,6 +11,7 @@ import { prepareChat, strictJSON, validatedStream } from './broker-wire.mjs';
 const MAX_BODY = 12 * 1024;
 const errors = Object.freeze({
   go_unavailable: 503, go_invalid_request: 400, go_grant_denied: 403, go_grant_consumed: 409,
+  go_credential_missing: 503, go_invalid_key: 403, go_rate_limited: 429,
   go_entitlement: 403, go_allowance: 429, go_upstream: 502, go_invalid_usage: 502, go_timeout: 504,
 });
 const json = (text, code) => {

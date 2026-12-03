@@ -110,9 +110,14 @@ export async function readPrivate(path, limit) {
 }
 
 export async function loadSecrets(keyPath = KEY_PATH, grantPath = GRANT_PATH) {
+  let key;
   try {
-    const key = (await readPrivate(keyPath, 1024)).trim();
+    key = (await readPrivate(keyPath, 1024)).trim();
     if (!/^[A-Za-z0-9._~+/-]{16,512}={0,2}$/.test(key)) fail('go_unavailable');
+  } catch (err) {
+    fail(err.code === 'ENOENT' ? 'go_credential_missing' : 'go_unavailable');
+  }
+  try {
     return { key, grant: JSON.parse(await readPrivate(grantPath, 8192)) };
   } catch {
     fail('go_unavailable');
