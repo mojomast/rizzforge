@@ -504,5 +504,11 @@ export function mount(host, bridge) {
   renderPicker();
   const unsubscribe = bridge.subscribe(() => void update());
   void update();
-  return {update, destroy() { destroyed = true; ++generation; unsubscribe(); root.remove(); }};
+  return {update,async reviewRequest(text){
+    if(!alive()||submitting||typeof text!=='string'||text.length>1200)return;
+    await update();if(!alive()||refreshing||!projection)return;
+    try{const parsed=parseRequest(text);if(['export','inspect','focus'].includes(parsed.action))return;
+      input.value=text;stage(parsed.action,parsed.fields);
+    }catch{message='This suggestion cannot be previewed. Choose a supported action.';renderResult();}
+  },destroy() { destroyed = true; ++generation; unsubscribe(); root.remove(); }};
 }

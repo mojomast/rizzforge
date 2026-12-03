@@ -23,7 +23,7 @@ function Sources({ids, messages}) {
   })}</div>;
 }
 
-function Message({messages}) {
+function Message({messages,bridge}) {
   const id = useAuiState(s => s.message.id);
   const message = messages.get(id);
   if (!message) return null;
@@ -34,6 +34,7 @@ function Message({messages}) {
       </header>
       <div className="rf-chat-text"><MessagePrimitive.Parts components={partComponents} /></div>
       <Sources ids={message.sourceIds} messages={messages} />
+      {message.kind==='pi' && typeof message.canvasRequest==='string' && <button type="button" onClick={()=>bridge.reviewCanvas?.(message.canvasRequest)}>Review canvas suggestion</button>}
     </article>
   </MessagePrimitive.Root>;
 }
@@ -234,7 +235,7 @@ function Chat({state, refresh, send, bridge, drafts}) {
           <ThreadPrimitive.Root className="rf-chat-runtime">
             <ThreadPrimitive.Viewport className="rf-chat-log" tabIndex={0} role="log" aria-label="Recent project messages">
               {!rows.length && <p>No messages yet.</p>}
-              <ThreadPrimitive.Messages>{() => <Message messages={messages} />}</ThreadPrimitive.Messages>
+              <ThreadPrimitive.Messages>{() => <Message messages={messages} bridge={bridge} />}</ThreadPrimitive.Messages>
             </ThreadPrimitive.Viewport>
             {turn && <div className="rf-chat-turn">
               <p role="status"><strong>Pi turn:</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${turn.reason}` : ''}</p>

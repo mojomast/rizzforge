@@ -1527,13 +1527,15 @@ function islandContent(view){
       const css=document.createElement('link');css.rel='stylesheet';css.href=`/studio-ui/${name}.css`;styles.push(css);document.head.append(css);
       if(name==='sketch')window.EXCALIDRAW_ASSET_PATH='/studio-ui/';
       const mod=await import(`/studio-ui/${name}.js`);if(!active())return;
-      target.replaceChildren();components.push(mod.mount(target,bridge));
+      target.replaceChildren();const instance=mod.mount(target,bridge,view==='map'?'human':'pi');components.push(instance);return instance;
     }catch{if(active())target.replaceChildren(el('p','state-banner warn','This workspace panel could not open. Refresh the page to try again.'));}
   }
   void mount(view,host);
   if(view==='chat'){
     const detail=el('details','sheet');const body=el('div','sheet-body');detail.append(el('summary','','Canvas commands with Pi'),body);section.append(detail);
-    let loaded=false;detail.addEventListener('toggle',()=>{if(detail.open&&!loaded&&active()){loaded=true;void mount('parity',body);}});
+    let loaded;const load=()=>loaded??=mount('parity',body);
+    detail.addEventListener('toggle',()=>{if(detail.open&&active())void load();});
+    bridge.reviewCanvas=async text=>{if(!active())return;detail.open=true;const tools=await load();if(active())await tools?.reviewRequest?.(text);};
   }
   return [section];
 }
