@@ -127,6 +127,7 @@ async function loadSession() {
   show('owner', session?.actor.role === 'owner');
   show('saved', !!saved && session?.actor.role !== 'owner');
   show('join', !saved && !session);
+  show('participate', !!session && session.actor.role !== 'owner');
   if (session) status(`Signed in as ${session.actor.role}.`);
   else status(saved ? 'Pair with your saved browser device to sign in.' : 'Use a browser invitation to get started.');
 }

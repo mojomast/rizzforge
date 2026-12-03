@@ -19,6 +19,11 @@ import {migrateAuthority} from '../workers/github/authority.mjs';
 import {resolvePi,preparePi} from './pi/http.mjs';
 import {initPiSettings,piSettings,readPiSettings,readPiSummary} from './pi/settings.mjs';
 import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
+import {studioAsset} from './contributor/assets.mjs';
+import {resolveContributor,authorizeContributor} from './contributor/http.mjs';
+import {readConversation,mutateConversation} from './contributor/conversation.mjs';
+import {readCanvas,mutateCanvas} from './contributor/canvas.mjs';
+import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -30,9 +35,11 @@ await initIdentity(pool,migrations);await initStore(migrations);
 await migrateAuthority(migrations);
 await initPiSettings(migrations);
 await initPiJobs(migrations);
+await initChatTurns(migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
+const stopChat = process.env.RIZZFORGE_PI_WORKER==='socket' ? startChatScheduler(pool) : ()=>{};
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
   if(!c.op)fail(404,'not_found');
@@ -49,6 +56,10 @@ async function dispatch(c){
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
+    if(ctx.op==='conversationRead')return readConversation(ctx);
+    if(ctx.op==='conversationAction')return mutateConversation(ctx);
+    if(ctx.op==='canvasRead')return readCanvas(ctx);
+    if(ctx.op==='canvasCommand')return mutateCanvas(ctx);
     if(ctx.op.startsWith('pi')){
       if(ctx.op==='piCreateJob'&&process.env.RIZZFORGE_PI_WORKER!=='socket')fail(503,'pi_worker_unavailable');
       return await piSettings(ctx)??await piJobs(ctx)??fail(404,'not_found');
@@ -70,7 +81,7 @@ async function dispatch(c){
     verifyRelease(ctx);
     const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
+  },ctx=>{authorizeContributor(ctx);authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
 const server=http.createServer(async(req,res)=>{
   const requestId=randomUUID();
@@ -82,8 +93,8 @@ const server=http.createServer(async(req,res)=>{
     if(!req.url.startsWith('/')||req.url.startsWith('//'))fail(400,'invalid_url');
     const url=new URL(req.url,origin),path=url.pathname;
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
-    if(await staticPage(req,res,path))return;
-    const matched=resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
+    if(await studioAsset(req,res,path)||await staticPage(req,res,path))return;
+    const matched=resolveContributor(req,url)??resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
     if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
     const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);
@@ -107,4 +118,4 @@ const server=http.createServer(async(req,res)=>{
 });
 server.requestTimeout=15000;server.headersTimeout=10000;
 server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
-for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopPi();server.closeAllConnections();server.close(()=>pool.end());});
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();stopPi();server.closeAllConnections();server.close(()=>pool.end());});

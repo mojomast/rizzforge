@@ -3,7 +3,8 @@ import {digest,fail} from './store.mjs';
 import {canonical} from '../../packages/contracts/index.mjs';
 import {board} from './board/index.mjs';
 import {buildFixtureProposal} from './draft-sync.mjs';
-import {updateTrace} from './graph.mjs';
+import {graph,updateTrace} from './graph.mjs';
+import {verifyInterviewSource} from './contributor/conversation.mjs';
 import {makeProposal} from '../planner/domain.mjs';
 
 const vals = o => Object.values(o || {});
@@ -91,6 +92,22 @@ export function studio(ctx){
     checkRev(b.expectedRevision,p.revision);
     for(const base of p.baseRevisions)checkRev(base.revision,base.id==='brief'?s.revision:byId(s.artifacts,base.id).revision);
     const change=p.changes[0];
+    if(change?.type==='add_requirement'||change?.type==='propose_edge'){
+      if(p.changes.length!==1||actor.actorType!=='human'||!['owner','director'].includes(actor.role))fail(403,'facilitator_required');
+      if(change.type==='propose_edge'){
+        graph({...ctx,op:'studioGraph',body:{action:'addEdge',type:change.relation,from:change.from,to:change.to,expectedRevision:change.graphRevision}});
+      } else {
+        if(change.sourceKind==='interview')verifyInterviewSource(s,p,change);
+        else if(change.sourceKind==='sketch'){
+          const src=s.canvas?.elements?.[change.sourceId];
+          if(!src||src.revision!==change.sourceRevision)fail(409,'stale_sketch_source');
+        }else fail(422,'unsupported_proposal');
+        const {artifact:a}=graph({...ctx,op:'studioGraph',body:{action:'createArtifact',type:'requirement',title:change.title,text:change.text,expectedRevision:s.revision}});
+        s.artifacts[a.id].provenanceIds=[...p.sourceIds];
+        s.artifacts[a.id].content.source={kind:change.sourceKind,id:change.sourceId,revision:change.sourceRevision,proposalId:p.id};
+      }
+      p.state='accepted';p.revision++;emit('artifact.updated',p.id,p.revision);return p;
+    }
     if(change?.type==='set_requirement')return applyTyped(ctx,p,change);
     if(p.changes.length!==1||change?.type!=='derive_requirement')fail(422,'unsupported_proposal');
     const a=artifact(randomUUID(),'requirement',change.title,change.text,actor.actorId,p.sourceIds);
