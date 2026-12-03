@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import test from 'node:test';
+
+const {INVITE_TEST_ORIGIN:origin,INVITE_TEST_CONTAINER:container,CONTRIBUTOR_PLAYWRIGHT:playwright,CONTRIBUTOR_CHROMIUM:executablePath}=process.env;
+// Only a fixed stage name can leave this test on failure: never print a URL,
+// credential, fingerprint, response body, DOM snapshot or browser trace.
+test('UI invitation to separately approved decision recap', {timeout:180000}, async t=>{
+ let stage='validate isolated installation';
+ try {
+  assert.ok(origin&&container&&playwright&&executablePath);
+  const u=new URL(origin); assert.ok(u.protocol==='http:'&&u.hostname==='127.0.0.1'&&u.port&&u.pathname==='/'&&!u.username&&!u.password&&!u.search&&!u.hash);
+  const info=JSON.parse(execFileSync('docker',['inspect','--type','container',container],{encoding:'utf8',stdio:['ignore','pipe','ignore']}))[0];
+  const binding=info.NetworkSettings.Ports['7410/tcp'];
+  assert.ok(binding?.length===1&&binding[0].HostIp==='127.0.0.1'&&binding[0].HostPort===u.port);
+  assert.equal(info.Config.Labels['org.rizzforge.pi.installation'],container);
+  let setup=execFileSync('docker',['exec',info.Id,'cat','/data/setup-token'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim(); assert.ok(setup);
+  const {chromium}=await import(pathToFileURL(playwright));
+  const browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+  t.after(()=>browser.close());
+  const ownerContext=await browser.newContext({viewport:{width:1440,height:1000}});
+  const humanContext=await browser.newContext({viewport:{width:1100,height:900}});
+  const owner=await ownerContext.newPage(), human=await humanContext.newPage();
+  owner.setDefaultTimeout(15000); human.setDefaultTimeout(15000);
+  const errors=[]; for(const p of [owner,human])p.on('pageerror',()=>errors.push('pageerror'));
+  const response=(p,suffix)=>p.waitForResponse(r=>r.url().endsWith(suffix)&&r.request().method()==='POST');
+  async function ok(p,label,fn){const wait=response(p,label);await fn();const r=await wait;assert.ok(r.ok());return r.json();}
+  async function action(p,kind,fn){const wait=p.waitForResponse(r=>{try{return r.url().endsWith('/conversation/action')&&r.request().method()==='POST'&&r.request().postDataJSON().kind===kind}catch{return false}});await fn();const r=await wait;assert.ok(r.ok());return r.json();}
+  stage='owner setup';
+  await owner.goto(`${origin}/setup`);
+  await owner.locator('[name=setupSecret]').fill(setup); setup=undefined;
+  await owner.locator('[name=displayName]').fill('Synthetic owner');
+  await owner.locator('[name=projectName]').fill('Synthetic decision project');
+  const initial=await ok(owner,'/internal/setup',()=>owner.getByRole('button',{name:'Create workspace'}).click());
+  const projectId=initial.actor.projectId; assert.ok(projectId);
+  const project=await owner.evaluate(async id=>{const r=await fetch(`/internal/projects/${id}/view`);if(!r.ok)throw Error('project read failed');return r.json()},projectId);
+  assert.equal(project.artifacts.length,0); assert.equal(project.proposals.length,0);
+  await owner.getByRole('link',{name:'People & devices',exact:true}).click();
+  await owner.getByRole('heading',{name:'Create a separate invitation'}).waitFor();
+  stage='owner creates invitation';
+  stage='read owner welcome fingerprint';
+  const fingerprint=await owner.locator('.copy-field').filter({hasText:'Instance fingerprint (SHA-256)'}).locator('code').textContent();
+  assert.ok(/^[a-f0-9]{64}$/.test(fingerprint.trim()));
+  stage='fill owner invite form';
+  await owner.getByLabel('Person display name').fill('Synthetic contributor');
+  stage='select owner invite role';
+  await owner.locator('label:has(> span:text-is("Role")) select').selectOption('contributor');
+  stage='submit owner invite form';
+  await ok(owner,'/api/v1/invitations',()=>owner.getByRole('button',{name:'Create browser invitation'}).click());
+  stage='read one-time invite delivery';
+  const delivery=owner.getByLabel('One-time material (clears automatically after 2 minutes or on navigation)');
+  await delivery.waitFor();
+  let material=await delivery.inputValue();
+  const invite=/Invitation ID: ([^\s]+)\nInvitation proof: ([^\s]+)/.exec(material); assert.ok(invite);
+  await owner.getByRole('button',{name:'Clear now'}).click();
+  stage='participant starts browser enrollment';
+  // Fresh independent context: no cookie injection, storageState, or API pairing.
+  assert.equal((await humanContext.cookies()).length,0);
+  await human.goto(`${origin}/connect.html`);
+  await human.getByLabel('Verified instance fingerprint').fill(fingerprint.trim());
+  await human.getByLabel('Invitation ID').fill(invite[1]);
+  await human.getByLabel('Invitation proof').fill(invite[2]);
+  await ok(human,'/enroll/v1/attempts',()=>human.getByRole('button',{name:'Start browser enrollment'}).click());
+  material=undefined; invite.fill('');
+  const deviceFingerprint=(await human.locator('#fingerprint').textContent()).trim(); assert.ok(/^[a-f0-9]{64}$/.test(deviceFingerprint));
+  stage='owner verifies fingerprint and issues receipt';
+  await owner.reload();
+  await owner.getByRole('heading',{name:/Pending enrollment approvals/}).waitFor();
+  await owner.getByLabel('Independently verified fingerprint').fill(deviceFingerprint);
+  await ok(owner,'/approve',()=>owner.getByRole('button',{name:'Approve fingerprint'}).click());
+  await delivery.waitFor(); let receipt=await delivery.inputValue(); assert.ok(receipt.length>0);
+  await owner.getByRole('button',{name:'Clear now'}).click();
+  stage='participant confirms receipt and pairs';
+  await human.getByLabel('Authorization receipt').fill(receipt); receipt=undefined;
+  stage='activate and pair browser';
+  const pairing=response(human,'/internal/pair');
+  await human.getByRole('button',{name:'Activate and pair'}).click();
+  assert.ok((await pairing).ok());
+  stage='confirm participant signed in';
+  await human.getByRole('heading',{name:'Your project is ready'}).waitFor();
+  stage='open next question landing';
+  await human.getByRole('link',{name:'Answer the next question'}).click();
+  await human.getByRole('heading',{name:'Project chat'}).waitFor();
+  assert.ok(human.url().endsWith('#chat/next'));
+  assert.equal(await human.getByText('No messages yet.').count(),1);
+  stage='contributor posts and asks Pi in empty project';
+  await human.getByLabel('Team message').fill('Synthetic team note: choose a lantern schedule.');
+  let view=await action(human,'post',()=>human.getByRole('button',{name:'Post to team'}).click());
+  assert.equal(view.turn,null);
+  await human.getByLabel('Ask Pi',{exact:true}).check();
+  await human.getByLabel('Question for Pi').fill('Synthetic question: what should the team decide?');
+  view=await action(human,'ask',()=>human.getByRole('button',{name:'Send to Pi'}).click()); assert.ok(view.turn);
+  await human.locator('[data-kind=pi]').first().waitFor({timeout:30000});
+  stage='owner starts decision clarification';
+  await owner.goto(`${origin}/#chat`);
+  await owner.getByLabel('Interview template').selectOption('decision');
+  await owner.getByLabel('Interview topic').fill('Synthetic lantern schedule decision');
+  view=await action(owner,'start',()=>owner.getByRole('button',{name:'Start interview'}).click());
+  assert.equal(view.interview.template,'decision');
+  for(let i=0;i<3;i++){
+    stage=`decision question ${i+1}`;
+    await human.locator('#rf-chat-next-question').filter({hasText:view.interview.question.text}).waitFor();
+    if(i===0){
+      const draft='Synthetic unsent decision draft';
+      await human.getByLabel('Your answer').fill(draft);
+      await human.getByRole('link',{name:'Studio',exact:true}).first().click();
+      await human.getByRole('link',{name:'Chat with Pi',exact:true}).first().click();
+      await human.getByRole('link',{name:'Go to next interview question'}).click();
+      await human.locator('#rf-chat-next-question').waitFor();
+      await human.waitForFunction(()=>document.activeElement?.id==='rf-chat-next-question');
+      assert.equal(await human.getByLabel('Your answer').inputValue(),draft);
+      assert.equal(await human.evaluate(()=>localStorage.length+sessionStorage.length),0);
+    }
+    const text=`Synthetic answer ${i+1}: choose accessible evening hours`;
+    await human.getByLabel('Your answer').fill(text);
+    const answer=await action(human,'answer',()=>human.getByRole('button',{name:'Submit answer'}).click());
+    assert.equal(answer.interview.answers.length,1); assert.equal(answer.interview.answers[0].text,text);
+    await owner.getByRole('checkbox',{name:new RegExp(text)}).check();
+    view=await action(owner,'advance',()=>owner.getByRole('button',{name:'Advance interview'}).click());
+  }
+  stage='stage and apply decision recap';
+  assert.equal(view.interview.state,'review_recap');
+  assert.ok(view.interview.recap.includes('Synthetic answer 1')&&view.interview.recap.includes('Synthetic answer 3'));
+  view=await action(owner,'stage',()=>owner.getByRole('button',{name:'Stage proposal for review'}).click());
+  const proposalId=view.interview.proposalId;assert.ok(proposalId);
+  await owner.getByRole('link',{name:'Open Studio proposal queue'}).click();
+  const proposal=owner.locator(`[data-pi-proposal-id="${proposalId}"]`); await proposal.waitFor();
+  await proposal.getByRole('button',{name:'Apply proposal'}).click();
+  let dialog=owner.getByRole('dialog',{name:'Apply this proposal?'});
+  const applied=await ok(owner,`/proposals/${proposalId}/apply`,()=>dialog.getByRole('button',{name:'Apply proposal'}).click());
+  assert.equal(applied.state,'accepted');
+  stage='separate specification approval';
+  await owner.getByRole('link',{name:'Specification',exact:true}).click();
+  await owner.getByRole('button',{name:'Approve specification'}).click();
+  dialog=owner.getByRole('dialog',{name:'Approve this specification baseline?'});
+  const approval=await ok(owner,'/specifications/brief/approve',()=>dialog.getByRole('button',{name:'Approve revision'}).click());
+  assert.ok(/^[a-f0-9]{64}$/.test(approval.digest));
+  await owner.locator(`[data-snapshot-digest="${approval.digest}"]`).waitFor();
+  assert.equal(errors.length,0);
+ } catch {throw new Error(`Synthetic UI verification failed at: ${stage}`);}
+});
