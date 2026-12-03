@@ -16,6 +16,9 @@ import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.m
 import {eventHistory,eventSnapshot,stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 import {migrateAuthority} from '../workers/github/authority.mjs';
+import {resolvePi,preparePi,piSummary} from './pi/http.mjs';
+import {initPiSettings,piSettings,readPiSettings} from './pi/settings.mjs';
+import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -25,14 +28,18 @@ pool.on('error',()=>console.error('database connection lost'));
 const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
 await initIdentity(pool,migrations);await initStore(migrations);
 await migrateAuthority(migrations);
+await initPiSettings(migrations);
+await initPiJobs(migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
+const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
   if(!c.op)fail(404,'not_found');
   c.actor=await authenticate(c);
   if(c.params.projectId&&c.params.projectId!==c.actor.projectId)fail(404,'not_found');
   if(!c.actor.scopes.includes(c.route.scope))fail(403,'scope_required');
+  preparePi(c);
   authorizeDraft(c);
   if(c.op==='studioSample'&&c.actor.role!=='owner')fail(403,'owner_required');
   if(['studioPropose','studioNote'].includes(c.op)&&(c.actor.actorType!=='human'||!['owner','contributor','director'].includes(c.actor.role)))fail(403,'editor_required');
@@ -42,6 +49,19 @@ async function dispatch(c){
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
+    if(ctx.op.startsWith('pi')){
+      if(ctx.op==='piCreateJob'&&process.env.RIZZFORGE_PI_WORKER!=='socket')fail(503,'pi_worker_unavailable');
+      return await piSettings(ctx)??await piJobs(ctx)??fail(404,'not_found');
+    }
+    if(ctx.op==='studioView'){
+      const view=studio(ctx);view.pi=piSummary(await readPiSettings(ctx));
+      view.capabilities.pi=view.pi.mode==='demo'?'fixture':view.pi.mode;
+      return view;
+    }
+    if(ctx.op==='studioPropose'&&(await readPiSettings(ctx,{lock:true})).mode!=='demo')fail(409,'pi_config_changed');
+    if(ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0]?.type==='set_requirement'){
+      ctx.piConfig=await readPiSettings(ctx,{lock:true});
+    }
     if(ctx.op==='getMergeIntent'){
       const result=await ctx.client.query('SELECT id,revision,state,target FROM rf_merge_intent WHERE w=$1 AND p=$2 AND id=$3',
         [ctx.actor.workspaceId,ctx.actor.projectId,ctx.params.intentId]);
@@ -63,7 +83,7 @@ const server=http.createServer(async(req,res)=>{
     const url=new URL(req.url,origin),path=url.pathname;
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
     if(await staticPage(req,res,path))return;
-    const matched=resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
+    const matched=resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
     if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
     const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);
@@ -87,4 +107,4 @@ const server=http.createServer(async(req,res)=>{
 });
 server.requestTimeout=15000;server.headersTimeout=10000;
 server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
-for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{server.closeAllConnections();server.close(()=>pool.end());});
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopPi();server.closeAllConnections();server.close(()=>pool.end());});

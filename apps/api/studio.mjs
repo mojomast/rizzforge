@@ -3,6 +3,8 @@ import {digest,fail} from './store.mjs';
 import {canonical} from '../../packages/contracts/index.mjs';
 import {board} from './board/index.mjs';
 import {buildFixtureProposal} from './draft-sync.mjs';
+import {updateTrace} from './graph.mjs';
+import {makeProposal} from '../planner/domain.mjs';
 
 const vals = o => Object.values(o || {});
 const byId = (map,id) => map && Object.hasOwn(map,id) ? map[id] : fail(404,'not_found');
@@ -88,7 +90,10 @@ export function studio(ctx){
     if(p.state!=='open'||canonical(b.baseRevisions)!==canonical(p.baseRevisions))fail(409,'stale_proposal');
     checkRev(b.expectedRevision,p.revision);
     for(const base of p.baseRevisions)checkRev(base.revision,base.id==='brief'?s.revision:byId(s.artifacts,base.id).revision);
-    const change=p.changes[0],a=artifact(randomUUID(),'requirement',change.title,change.text,actor.actorId,p.sourceIds);
+    const change=p.changes[0];
+    if(change?.type==='set_requirement')return applyTyped(ctx,p,change);
+    if(p.changes.length!==1||change?.type!=='derive_requirement')fail(422,'unsupported_proposal');
+    const a=artifact(randomUUID(),'requirement',change.title,change.text,actor.actorId,p.sourceIds);
     s.artifacts[a.id]=a;s.edges.push({from:a.id,to:change.sourceId,type:'derived_from'});s.revision++;p.state='accepted';p.revision++;emit('artifact.updated',a.id,1);return p;
   }
   case 'approveSpecification':{
@@ -105,6 +110,34 @@ export function studio(ctx){
     return board({...ctx,op:'compilePlan',body:{compilerVersion:'1',projectId:actor.projectId,specificationDigest:s.approvedDigest,maxParallel:2,packages:pkgs}});
   }
   }
+}
+function applyTyped(ctx,p,change){
+  const {actor,state:s,piConfig:config}=ctx,m=change.provenance;
+  const profile=config?.profiles.find(row=>row.id===config.activeProfileId);
+  if(!m||m.mode!=='test'||config?.mode!=='test'||config.revision!==m.configRevision||!profile||
+    profile.id!==m.profileId||profile.revision!==m.profileRevision||profile.credentialVersion!==m.credentialVersion||
+    profile.credentialState==='missing'||profile.modelId!==m.modelId||profile.providerId!==m.providerId)fail(409,'pi_config_changed');
+  if(p.changes.length!==1)fail(422,'unsupported_proposal');
+  const selection=p.baseRevisions.map(({id,revision})=>{
+    const a=byId(s.artifacts,id);
+    if((a.workspaceId&&a.workspaceId!==actor.workspaceId)||(a.projectId&&a.projectId!==actor.projectId))fail(404,'not_found');
+    return {id,revision,type:a.type==='acceptance'?'acceptance_criterion':a.type};
+  });
+  try{makeProposal(p.id,selection,{changes:[{kind:'set_requirement',id:change.id,value:change.value}],sourceIds:p.sourceIds,widget:null});}
+  catch{fail(422,'invalid_proposal');}
+  const a=byId(s.artifacts,change.id);
+  // Preserve existing human-authored semantics; add only explicitly reviewed
+  // links. Applying never approves a snapshot or changes a prior digest.
+  for(const id of change.value.acceptanceIds){
+    if(!s.edges.some(e=>e.type==='verifies'&&e.from===id&&e.to===a.id))s.edges.push({type:'verifies',from:id,to:a.id});
+  }
+  if(s.edges.length>4000)fail(422,'graph_capacity');
+  a.content={...a.content,text:change.value.statement,pi:{...m,proposalId:p.id,baseRevisions:p.baseRevisions,sourceIds:p.sourceIds,appliedBy:actor.actorId}};
+  a.provenanceIds=[...new Set([...(a.provenanceIds??[]),...p.sourceIds.filter(id=>id!==a.id)])];
+  a.revision++;s.revision++;
+  const changed=new Map();updateTrace(s.artifacts,s.edges,changed);
+  for(const [id,row] of changed){s.artifacts[id]=row;ctx.emit('artifact.updated',id,row.revision);}
+  ctx.emit('artifact.updated',a.id,a.revision);p.state='accepted';p.revision++;return p;
 }
 function boardCards(ctx){
   // A view never returns lease material or internal attempt state.

@@ -97,7 +97,7 @@ function wouldCycle(edges, from, to) {
 // Studio's existing snapshot compiler reads work.requirements and work.acceptance.
 // Project those fields from semantic edges for authored packages; retain the
 // explicit trace in legacy packages (including fixture packages without arrows).
-function updateTrace(artifacts, edges, changed) {
+export function updateTrace(artifacts, edges, changed) {
   const requirements = new Map(), checks = new Map();
   for (const {type, from, to} of edges) {
     const [map, key, value] = type === 'implements' ? [requirements, from, to] : [checks, to, from];
