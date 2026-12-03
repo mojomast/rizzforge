@@ -3078,19 +3078,19 @@ function drawPiSettings(root) {
   const save = el('button', 'btn btn-primary btn-sm', 'Save profile');
   save.type = 'submit';
   const savedCatalogProvider = settings.catalog.find(c => c.providerId === profile?.providerId && arr(c.modelIds).includes(profile.modelId));
-  const checked = profile?.checkState === 'test_ok' && profile.credentialState !== 'missing';
+  const usable = profile && profile.credentialState !== 'missing';
   const check = btn('Check profile', () => writePiSettings(`profiles/${pathId(profile.id)}/check`,
     { expectedRevision: settings.revision, profileRevision: profile.revision }, 'Profile check completed locally.', '#pi-activate'), 'btn-sm');
   check.id = 'pi-check';
   check.disabled = !savedCatalogProvider?.checkSupported;
   const activate = btn('Activate profile', () => writePiSettings('selection', { expectedRevision: settings.revision,
-    mode: 'test', profileId: profile.id, profileRevision: profile.revision }, 'Checked test profile activated.', '#pi-profile'), 'btn-sm');
+    mode: 'test', profileId: profile.id, profileRevision: profile.revision }, 'Test profile activated.', '#pi-profile'), 'btn-sm');
   activate.id = 'pi-activate';
-  activate.disabled = !savedCatalogProvider || !checked || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
+  activate.disabled = !savedCatalogProvider || !usable || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
   function reflectEdits() {
     const dirty = provider.value !== profile?.providerId || modelPicker.value !== profile?.modelId || action.value !== 'unchanged';
     check.disabled = dirty || !savedCatalogProvider?.checkSupported;
-    activate.disabled = dirty || !savedCatalogProvider || !checked || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
+    activate.disabled = dirty || !savedCatalogProvider || !usable || (settings.mode === 'test' && settings.activeProfileId === profile?.id);
   }
   for (const control of [provider, modelPicker, action]) control.addEventListener('change', reflectEdits);
 
@@ -3115,7 +3115,7 @@ function drawPiSettings(root) {
     const credential = action.value === 'replace' ? { action: 'replace', value: secret.value } : { action: action.value };
     clearPiSecret();
     writePiSettings('profiles', { expectedRevision: settings.revision, ...(profile && { profileId: profile.id }),
-      providerId: provider.value, modelId: modelPicker.value, credential }, 'Profile saved. Check it before activating.', '#pi-check');
+      providerId: provider.value, modelId: modelPicker.value, credential }, 'Profile saved. Activate it to use this model in Studio.', '#pi-check');
   });
   body.append(form);
 }
