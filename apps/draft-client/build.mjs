@@ -7,6 +7,7 @@ if ((await manifest('./package.json')).dependencies.yjs !== (await manifest('../
   throw new Error('Browser and server must pin the same Yjs version');
 }
 const out = await build({
+  footer: {js: `/*!\n${await readFile(new URL('../../infra/supply-chain/notice-browser-draft.txt', import.meta.url), 'utf8')}\n*/`},
   entryPoints: [fileURLToPath(new URL('../web/draft-src.js', import.meta.url))],
   bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'inline', write: false,
 });
