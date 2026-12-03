@@ -1,27 +1,27 @@
-# Pi owner browser acceptance — blocked, not release evidence
+# Pi owner browser acceptance — prepared, not yet run
 
-Base: `95f8fc88a5b2cb5872132b2f3bb77a6a7888b1b1`. This is a preparation pass, **not** a passing V1/V3 or PI-SET-01..05 acceptance result. At this base the Studio labels Pi as a deterministic local fixture and the integrated Pi settings / invocation controls are not present. `contracts/pi-settings.md` and its examples are a test-transport contract and synthetic fixtures, not live-provider results. No screenshots were captured; none should be inferred from this document.
+Implementation base `95f8fc88a5b2cb5872132b2f3bb77a6a7888b1b1`; preparation against the runtime integration at `201ddb1` and the UI worktree's `test/ui-pi-labels.md` and source. This is **not** passing V1/V3 or PI-SET-01..05 release evidence. The merged image, actual browser execution, and screenshots are pending. The configured Pi test transport uses a networkless deterministic faux provider: neither its output nor the contract examples are live-provider results.
 
-## Resume prerequisites
+## Reproduction prerequisites
 
-Integrator must merge the T0/T1/T2/UI integration, supply the built shipped Docker image and its clean-volume launch helper (Postgres, API, and networkless Pi worker), and provide a fresh isolated instance bound to loopback. The owner test consumes the one-time setup token; never point it at a shared or existing installation. The helper, not this test, owns its containers and volumes. Do not delete or reset shared resources. Provide Node and pinned Playwright 1.53.2 plus Chromium. No live provider credentials are needed or permitted: sandbox model choices and data are synthetic.
+Use an image containing the runtime integration **and** merged UI. Run the integrator's `infra/pi-test/run.sh start NAME PORT IMAGE` from that image's source checkout to make a new, dedicated installation. It provides the DB/API, socket worker and labelled volumes. Do not use an existing/shared installation: this test consumes its setup token, authors data and restarts its API container. The test verifies the installation label and loopback port, reads `/data/setup-token` in memory without printing it, and never deletes containers or volumes. The helper owns those resources. Do not pass a setup token as an environment variable or CLI argument. Keep logs and traces disabled.
 
-With the helper's fresh instance already running, from the repository root:
+Provide Node, Playwright Core 1.53.2 (absolute package directory or entry-point path), and Chromium. From this repository root, after the helper reports readiness:
 
 ```sh
 export PI_BROWSER_ORIGIN=http://127.0.0.1:PORT
-export PI_BROWSER_CONTAINER=CONTAINER_NAME
+export PI_BROWSER_CONTAINER=NAME
 export PI_BROWSER_PLAYWRIGHT=/absolute/path/to/playwright-core
 export PI_BROWSER_CHROMIUM=/absolute/path/to/chromium
 node --test test/pi-browser/browser.test.mjs
 ```
 
-The container must expose `7410/tcp` exclusively on the specified loopback port and contain `/data/setup-token`. The test reads that token directly without printing it or placing it in arguments, then uses the actual browser owner setup form. The present scaffold intentionally fails after setup: it is **not** the requested full browser acceptance and must be completed against the integrated UI. It does not restart or remove any container. Disable Playwright tracing, debug logging, and screenshots during setup; never include tokens, session credentials, or keys in evidence.
+`PI_BROWSER_CONTAINER` is the API container, not the worker. Its `7410/tcp` binding must be exclusively the specified loopback host port. The test does not create or destroy installations. If it fails after setup, allocate a new installation for a retry; do not rerun on a consumed token. Use a dedicated clean browser context and no recording, debug logging, or persistent profile. A real provider credential is neither required nor appropriate.
 
-## Remaining work / acceptance
+## What the test exercises
 
-Implement browser-driven fresh Studio authoring of a requirement, acceptance criterion and optional note; connect and select a synthetic profile, check and activate it, submit selected sources, inspect the resulting proposal changes and sources, explicitly apply and approve, export and reopen the digest-bound immutable snapshot. Switch to a second synthetic model, restart the supplied API container and create another job, checking immutable model attribution and persistence. Assert sensitive input is absent from localStorage/sessionStorage and saved browser artifacts. Capture `docs/screenshots/pi-settings.png` and `docs/screenshots/pi-proposal.png` only after verifying that the rendered page contains exclusively synthetic data and no credentials. Record exact image commit, environment, commands, results, and limitations after an actual run. Never substitute mocks, direct API setup of the requested workflow, or contract examples for browser acceptance. A configured faux provider is a local test transport, not a live model result.
+Actual Chromium owner setup and fresh Studio authoring; keyless synthetic profile save, local non-generating check and explicit activation; a selected requirement, criterion and optional note submitted to the real queue; proposed/settled status and typed proposal operations, sources and exact model provenance; human confirmation to apply and separately approve; digest-verified JSON download and history inspection; synthetic model switch, API container restart, a new invocation and preservation of old job model attribution; and reopening the identical frozen snapshot. Screenshots are captured to `docs/screenshots/pi-settings.png` and `docs/screenshots/pi-proposal.png` only on this synthetic-data journey, after setup and only when no password input is present. The script checks localStorage and sessionStorage are empty at evidence points. It does not enter a provider credential and therefore does not claim to test credential replacement or storage secrecy for an entered provider secret.
 
-## Evidence at this base
+## Result and evidence
 
-Static source and contract inspection only; Chromium, Docker integration, screenshots, restart and all acceptance IDs **not run**. The integration artifacts and their final accessible controls were unavailable in this worktree. The scaffold has not been validated against an integrated image and must not be counted as a test pass.
+Static preparation and `node --check` only. Full journey, screenshots, restart and all acceptance IDs: **not run** pending merged image and fresh installation. The scripted assertions and selectors are unverified against that merged build and may need correction based on a real execution. Record exact image ID, merged commit, Node/Chromium/Playwright versions, command, result, screenshots and any failures here after the run; do not label this scaffold a pass. Do not include tokens, cookies or keys in logs, evidence or screenshots.

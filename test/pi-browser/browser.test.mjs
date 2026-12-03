@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 
 const {PI_BROWSER_ORIGIN: origin, PI_BROWSER_CONTAINER: container,
   PI_BROWSER_PLAYWRIGHT: playwright, PI_BROWSER_CHROMIUM: executablePath} = process.env;
+const requirementTitle = 'Synthetic lantern requirement';
+const acceptanceTitle = 'Synthetic lantern acceptance';
+const noteTitle = 'Synthetic lantern note';
+const model1 = 'atlas-small-v1', model2 = 'atlas-precise-v1', provider = 'atlas-test';
+const graphTitles = [requirementTitle, acceptanceTitle, noteTitle];
+const canonical = v => Array.isArray(v) ? `[${v.map(canonical).join(',')}]` :
+  v !== null && typeof v === 'object' ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : JSON.stringify(v);
 
-test('PI-SET-01..05 owner browser acceptance (integration pending)', {timeout: 90000}, async t => {
+// No request interception, mocks, API writes, or credentials in screenshots.
+test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', {timeout: 180000}, async t => {
   assert.ok(origin && container && playwright && executablePath, 'Set all four PI_BROWSER_* variables; see docs/proofs/pi-browser.md');
   const url = new URL(origin);
   assert.ok(url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash,
@@ -16,24 +26,187 @@ test('PI-SET-01..05 owner browser acceptance (integration pending)', {timeout: 9
     info = JSON.parse(execFileSync('docker', ['inspect', '--type', 'container', container], {encoding:'utf8', stdio:['ignore','pipe','ignore']}))[0];
     const binding = info.NetworkSettings.Ports['7410/tcp'];
     assert.ok(binding?.length === 1 && binding[0].HostIp === '127.0.0.1' && binding[0].HostPort === url.port);
+    assert.equal(info.Config.Labels['org.rizzforge.pi.installation'], container);
     token = execFileSync('docker', ['exec', info.Id, 'cat', '/data/setup-token'], {encoding:'utf8', stdio:['ignore','pipe','ignore']}).trim();
-  } catch { throw new Error('Cannot verify the container binding or read its setup token'); }
+  } catch { throw new Error('Cannot verify dedicated Pi installation binding or read setup token'); }
   assert.ok(token, 'Fresh setup token must exist');
-  const require = createRequire(import.meta.url);
-  const {chromium} = require(playwright);
+  const {chromium} = createRequire(import.meta.url)(playwright);
   const browser = await chromium.launch({executablePath, headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
   t.after(() => browser.close());
-  const context = await browser.newContext({viewport:{width:1280,height:900}});
+  const context = await browser.newContext({viewport:{width:1440,height:1000}, acceptDownloads:true});
   const page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(15000);
+  let pageErrors = 0;
+  page.on('pageerror', () => pageErrors++);
+  const response = (suffix, method = 'POST') => page.waitForResponse(r => {
+    const u = new URL(r.url());
+    return u.origin === origin && u.pathname.endsWith(suffix) && r.request().method() === method;
+  });
+  async function successful(promise, label) {
+    const r = await promise;
+    assert.ok(r.ok(), `${label}: HTTP ${r.status()}`);
+    return r.json();
+  }
+  async function noStorage() {
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'No browser local/session storage');
+    assert.equal(await page.locator('input[type=password]').count(), 0, 'No password field in evidence');
+  }
   await page.goto(`${origin}/setup`);
   await page.locator('[name=setupSecret]').fill(token);
   await page.locator('[name=displayName]').fill('Synthetic owner');
   await page.locator('[name=projectName]').fill('Synthetic Pi browser project');
+  const setup = response('/internal/setup');
   await page.getByRole('button', {name:'Create workspace'}).click();
+  const setupResult = await successful(setup, 'owner setup');
+  token = null;
+  const project = setupResult.actor.projectId;
+  assert.ok(project);
   await page.getByRole('button', {name:'New artifact', exact:true}).waitFor();
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'Setup must not use browser storage');
-  // Deliberately fail rather than pass an incomplete acceptance gate. The integrated
-  // settings/Studio controls and their accessible names are not present at base.
-  assert.fail('BLOCKED: integrated Pi settings and Studio flow must be implemented and exercised before PI-SET-01..05 can pass');
+  await noStorage();
+
+  async function artifact(type, title, text) {
+    await page.getByRole('button', {name:'New artifact', exact:true}).click();
+    const dialog = page.getByRole('dialog', {name:'Create artifact'});
+    await dialog.getByLabel('Artifact type').selectOption(type);
+    await dialog.getByLabel('Title', {exact:true}).fill(title);
+    await dialog.getByLabel('Description').fill(text);
+    const reply = response('/graph');
+    await dialog.getByRole('button', {name:'Create artifact'}).click();
+    await successful(reply, `create ${type}`);
+    await page.getByText(title, {exact:true}).first().waitFor();
+  }
+  await artifact('requirement', requirementTitle, 'A synthetic lantern must be visible.');
+  await artifact('acceptance', acceptanceTitle, 'A synthetic observer can see the lantern.');
+  await artifact('note', noteTitle, 'Synthetic source: dusk visibility matters.');
+
+  async function settings() {
+    await page.getByRole('link', {name:'Workspace settings', exact:true}).click();
+    await page.getByRole('heading', {name:'Pi planner', exact:true}).waitFor();
+    await page.getByLabel('Provider', {exact:true}).waitFor();
+  }
+  async function saveCheckActivate(model, isNew) {
+    if (isNew) await page.getByLabel('Provider', {exact:true}).selectOption(provider);
+    await page.getByLabel('Model', {exact:true}).selectOption(model);
+    const save = response('/profiles');
+    await page.getByRole('button', {name:'Save profile'}).click();
+    const saved = await successful(save, 'save profile');
+    const selected = saved.profiles.find(p => p.providerId === provider && p.modelId === model);
+    assert.ok(selected && selected.credentialState === 'none', 'Keyless synthetic profile');
+    await page.getByRole('button', {name:'Check profile'}).waitFor();
+    const check = response(`/profiles/${selected.id}/check`);
+    await page.getByRole('button', {name:'Check profile'}).click();
+    const checked = await successful(check, 'local profile check');
+    assert.equal(checked.profiles.find(p => p.id === selected.id).checkState, 'test_ok');
+    const activate = response('/selection');
+    await page.getByRole('button', {name:'Activate profile'}).click();
+    const active = await successful(activate, 'activate profile');
+    assert.equal(active.mode, 'test');
+    assert.equal(active.activeProfileId, selected.id);
+    await page.getByText('Checked test profile activated.', {exact:true}).first().waitFor();
+    return active;
+  }
+  await settings();
+  const active1 = await saveCheckActivate(model1, true);
+  await noStorage();
+  await page.screenshot({path:'docs/screenshots/pi-settings.png', fullPage:true, animations:'disabled'});
+  await page.getByRole('link', {name:'Studio', exact:true}).click();
+
+  async function queue(model) {
+    const form = page.getByRole('form', {name:'Queue Pi invocation'});
+    await form.waitFor();
+    await form.getByLabel('Requirement', {exact:true}).selectOption({label:`${requirementTitle} · rev ${model === model1 ? 1 : 2}`});
+    await form.getByRole('checkbox', {name:new RegExp(acceptanceTitle)}).check();
+    await form.getByRole('checkbox', {name:new RegExp(noteTitle)}).check();
+    await form.getByLabel('Planner prompt').fill('Review the synthetic lantern requirement using the selected sources.');
+    const reqId = await form.getByLabel('Requirement', {exact:true}).inputValue();
+    const queued = response('/pi/invocations');
+    await form.getByRole('button', {name:'Queue invocation'}).click();
+    const job = await successful(queued, 'queue invocation');
+    assert.equal(job.state, 'queued');
+    assert.equal(job.modelId, model);
+    assert.equal(job.providerId, provider);
+    assert.equal(job.selected.length, 3);
+    assert.ok(job.selected.some(s => s.id === reqId));
+    const row = page.locator('[data-pi-job-id]').filter({has:page.getByRole('heading', {name:`Invocation ${job.id}`})});
+    await row.getByRole('status').filter({hasText:/Proposed/i}).waitFor({timeout:40000});
+    const status = await row.getByRole('status').innerText();
+    assert.match(status, /settled.test/i);
+    assert.match(await row.innerText(), new RegExp(`${provider} / ${model}`));
+    const card = page.locator('[data-pi-proposal-id]').filter({hasText:job.id});
+    await card.waitFor({timeout:20000});
+    const text = await card.innerText();
+    for (const label of ['Configured Pi test', 'Reviewed base requirement', 'Proposed requirement', 'Proposed acceptance criteria', 'Selected sources and revisions', requirementTitle, acceptanceTitle, noteTitle, `${provider} / ${model}`]) assert.ok(text.includes(label), `proposal review missing ${label}`);
+    await card.getByText('Exact proposal operations JSON', {exact:true}).click();
+    const operations = JSON.parse(await card.locator('pre').innerText());
+    assert.equal(operations.length, 1);
+    assert.equal(operations[0].type, 'set_requirement');
+    assert.equal(operations[0].id, reqId);
+    assert.equal(operations[0].provenance.invocationId, job.id);
+    assert.equal(operations[0].provenance.modelId, model);
+    assert.equal(operations[0].provenance.providerId, provider);
+    assert.equal(operations[0].provenance.configRevision, job.configRevision);
+    assert.equal(operations[0].value.acceptanceIds.length, 1);
+    assert.ok(job.selected.some(s => s.id === operations[0].value.acceptanceIds[0]));
+    return {job, card, operations};
+  }
+  const first = await queue(model1);
+  assert.equal(first.job.configRevision, active1.revision);
+  await noStorage();
+  await first.card.scrollIntoViewIfNeeded();
+  await page.screenshot({path:'docs/screenshots/pi-proposal.png', fullPage:true, animations:'disabled'});
+  await first.card.getByRole('button', {name:'Apply proposal'}).click();
+  const confirm = page.getByRole('dialog', {name:'Apply this Pi proposal?'});
+  await confirm.getByText(requirementTitle, {exact:true}).waitFor();
+  const apply = response(`/proposals/${await first.card.getAttribute('data-pi-proposal-id')}/apply`);
+  await confirm.getByRole('button', {name:'Apply proposal'}).click();
+  await successful(apply, 'human apply');
+  await page.getByRole('link', {name:'Specification', exact:true}).click();
+  await page.getByRole('button', {name:'Approve specification'}).click();
+  const approval = page.getByRole('dialog', {name:'Approve this specification baseline?'});
+  const approve = response('/specifications/brief/approve');
+  await approval.getByRole('button', {name:'Approve revision'}).click();
+  const approved = await successful(approve, 'human approve');
+  assert.match(approved.digest, /^[a-f0-9]{64}$/);
+  const row = page.locator(`[data-snapshot-digest="${approved.digest}"]`);
+  await row.waitFor();
+  const downloading = page.waitForEvent('download');
+  await row.getByRole('button', {name:'Download snapshot JSON'}).click();
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), `rizzforge-snapshot-${approved.digest}.json`);
+  const snapshot = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.equal(createHash('sha256').update(canonical({revision:snapshot.revision, artifacts:snapshot.artifacts, edges:snapshot.edges})).digest('hex'), approved.digest);
+  for (const title of graphTitles) assert.ok(snapshot.artifacts.some(a => a.title === title), `snapshot missing ${title}`);
+  const target = snapshot.artifacts.find(a => a.id === first.operations[0].id);
+  assert.ok(target);
+  assert.equal(target.content.text, first.operations[0].value.statement);
+  for (const id of first.operations[0].value.acceptanceIds) assert.ok(snapshot.edges.some(e => e.type === 'verifies' && e.from === id && e.to === target.id));
+  await row.getByRole('button', {name:'Inspect snapshot'}).click();
+  const snapshotDialog = page.getByRole('dialog', {name:/Approved snapshot/});
+  await snapshotDialog.getByText(approved.digest, {exact:true}).waitFor();
+  await snapshotDialog.getByText(requirementTitle, {exact:true}).waitFor();
+  await snapshotDialog.getByRole('button', {name:'Close'}).click();
+
+  await settings();
+  const active2 = await saveCheckActivate(model2, false);
+  assert.notEqual(active1.revision, active2.revision);
+  // Restart only the explicitly supplied API container, preserving its volumes and worker.
+  try { execFileSync('docker', ['restart', '--time', '60', info.Id], {stdio:'ignore', timeout:80000}); }
+  catch { throw new Error('API container restart failed'); }
+  await page.waitForFunction(async () => { try { return (await fetch('/readyz', {cache:'no-store'})).ok; } catch { return false; } }, null, {timeout:30000});
+  await page.goto(`${origin}/#studio`);
+  const second = await queue(model2);
+  assert.equal(second.job.configRevision, active2.revision);
+  assert.notEqual(second.job.id, first.job.id);
+  assert.match(await page.locator(`[data-pi-job-id="${first.job.id}"]`).innerText(), new RegExp(`${provider} / ${model1}`));
+  await page.getByRole('link', {name:'Specification', exact:true}).click();
+  const persisted = page.locator(`[data-snapshot-digest="${approved.digest}"]`);
+  await persisted.getByRole('button', {name:'Inspect snapshot'}).click();
+  const reopened = page.getByRole('dialog', {name:/Approved snapshot/});
+  await reopened.getByText(approved.digest, {exact:true}).waitFor();
+  await reopened.getByText(requirementTitle, {exact:true}).waitFor();
+  await reopened.getByText('Snapshot JSON', {exact:true}).click();
+  assert.deepEqual(JSON.parse(await reopened.locator('pre').innerText()), snapshot, 'Frozen snapshot survives model switch and restart');
+  await reopened.getByRole('button', {name:'Close'}).click();
+  await noStorage();
+  assert.equal(pageErrors, 0, 'No uncaught browser exceptions');
 });
