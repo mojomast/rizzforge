@@ -4,6 +4,8 @@ Read-only GitHub snapshot: 2026-12-03, 03:36–03:38 UTC, `mojomast/rizzforge`. 
 
 ## Exact published stack
 
+**Integrator outcome:** Normal merge commits landed on `main`, serially: #1 `535cc6d`, #2 `0a5db04`, #4 `44d1198`, #6 `f68bb81`, #7 `bd28f3b`. At each step the checked local merge tree equaled the intended PR head tree. After each write, the fetched `main` contained the intended head and had zero tree diff from it. Authenticated settings allowed merge commits, did not automatically delete branches, and reported no branch rule on `main`. The unique #3 plan is included byte-for-byte in [#8](https://github.com/mojomast/rizzforge/pull/8); #5 landed through #6. None of these repository-maintenance merges used rizzforge's product merge dispatcher.
+
 Anonymous GitHub pull metadata and `git ls-remote` agreed with the local objects. For every row, `git merge-base BASE HEAD` equals BASE and the left/right commit count is `0/N`. The file and line counts match the GitHub PR details. Patch fingerprints below are the SHA-256 of `git diff --no-ext-diff --no-textconv --binary --full-index BASE...HEAD` run from the repository root; `git diff --name-status BASE...HEAD` lists the exact paths.
 
 | PR | Original base branch and SHA | Head branch and SHA | N | Files / lines | Patch SHA-256 |

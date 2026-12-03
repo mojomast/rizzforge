@@ -20,7 +20,7 @@ bash infra/pi-test/run.sh resume rizzforge-preview
 
 The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Default database backups exclude the separately generated credential-encryption key. Preserve that key volume separately if using write-only credentials; a DB restore by itself must not silently revive the binding. The worker has only the socket, a read-only filesystem, and no provider credentials or network. The API and its local DB remain the trusted preview deployment. Do not publish this preview on a public interface.
 
-**Browser evidence:** [settings screenshot](screenshots/pi-settings.png) · [source-linked proposal screenshot](screenshots/pi-proposal.png) · [end-to-end browser test and environment](proofs/pi-browser.md) · [concurrent edits, worker loss and missing key](proofs/pi-degraded.md).
+**Browser evidence:** [active Go settings](screenshots/go-preview-settings.png) · [Go unavailable without a grant](screenshots/go-preview-missing-grant.png) · [test model settings](screenshots/pi-settings.png) · [source-linked proposal](screenshots/pi-proposal.png) · [owner and contributor Chromium runs](proofs/go-preview-browser.md).
 
 ### Connect OpenCode Go for chat
 
