@@ -98,7 +98,8 @@ def main():
     recipe_path = (DRAFT / 'build.mjs').as_posix()
     inputs = {path: git_file(source, path) for path in (
         'Dockerfile', recipe_path, LOCK, 'apps/draft-client/package.json',
-        'apps/planner/package.json', 'apps/draft-client/model.mjs', 'apps/web/draft-src.js')}
+        'apps/planner/package.json', 'apps/draft-client/model.mjs', 'apps/web/draft-src.js',
+        'infra/supply-chain/notice-browser-draft.txt')}
     for path, data in inputs.items():
         if (stage / path).read_bytes() != data:
             raise ValueError(f'Staged {path} differs from {source}')
@@ -155,6 +156,8 @@ def main():
                   runtime_source_sha256='f198574bac5592f0b39a2165bd38651b185e5a5cbc75d864092e555d459b94d8')
     out.mkdir(parents=True, exist_ok=False)
     notices = b'Third-party notices for apps/web/draft.js\n\n' + b'\n\n'.join(sections)
+    if notices != inputs['infra/supply-chain/notice-browser-draft.txt'] or notices not in bundle:
+        raise ValueError('Production browser asset lacks the verified notice text')
     (out / 'draft.js.NOTICES.txt').write_bytes(notices)
     dump(out / 'bundle.json', dict(source=source, image=image['Id'], node=node.decode(), asset=ASSET,
                                    bytes=len(bundle), sha256=sha(bundle), notices_sha256=sha(notices),

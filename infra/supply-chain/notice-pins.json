@@ -166,7 +166,7 @@
   "esbuild_scope": {
     "lock": "apps/draft-client/package-lock.json",
     "lock_sha256": "63f482629afbf19f25deefc169df355d501d322e08ebd5dc8dc0067800ea101a",
-    "dockerfile_sha256": "a8e1fcde6963251a489334512b49cac00c646930afc13ec68f809001135e4048",
+    "dockerfile_sha256": "0d6594f9e7ec9f8215e86823cc5dbce9b3dfdc3705cc70624e87771c7435dc53",
     "build_only": [
       "apps/draft-client/node_modules/esbuild",
       "apps/draft-client/node_modules/@esbuild/linux-x64"
