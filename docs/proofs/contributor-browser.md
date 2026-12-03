@@ -30,7 +30,7 @@ export CONTRIBUTOR_CAPTURE=1
 node test/contributor-browser/run.mjs
 ```
 
-The runner resolves and prints the image ID, chooses a fresh random installation name and loopback port, and invokes `../main/infra/pi-test/run.sh start NAME PORT IMAGE_ID`. It checks the dedicated installation label and exact binding before reading the setup token into memory. It performs writes, revokes a device and restarts the named API container. **Never point this at a shared installation.** It intentionally leaves its labelled containers and volumes for inspection; each retry gets fresh resources. There is a small port-allocation race between the probe and Docker bind; failure is safe and a new run chooses another port. `CONTRIBUTOR_CAPTURE=1` overwrites the three screenshot paths; inspect any new captures before sharing. Do not enable recording, persistent browser profiles, or real provider credentials.
+The runner resolves and prints the image ID, chooses a fresh random installation name and loopback port, and invokes `infra/pi-test/run.sh start NAME PORT IMAGE_ID`. It checks the dedicated installation label and exact binding before reading the setup token into memory. It performs writes, revokes a device and restarts the named API container. The integrated runner removes only the containers and volumes with its generated installation label; each retry gets fresh resources. `CONTRIBUTOR_CAPTURE=1` overwrites the three screenshot paths; inspect any new captures before sharing. Do not enable recording, persistent browser profiles, or real provider credentials.
 
 ## Iterations and remaining coverage
 
