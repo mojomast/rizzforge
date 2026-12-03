@@ -9,7 +9,7 @@ rizzforge is for teams that plan software with people and coding agents. Start w
 
 ## Try it without a key
 
-This is the canonical clean-checkout path. The isolated worker uses a deterministic test model, not a live provider. [Contributor Studio](docs/contributor-studio-quickstart.md) and [Pi planner](docs/pi-planner-quickstart.md) describe the next steps without creating a second installation.
+A fresh workspace starts in **Local demo**. Chat, interviews and canvas review work immediately, without an account or API key. The launcher also starts an isolated worker for the optional deterministic test profiles. [Contributor Studio](docs/contributor-studio-quickstart.md) and [Pi planner](docs/pi-planner-quickstart.md) use this same installation.
 
 You need Linux/amd64, Git, Bash, curl, Docker with Linux containers, a modern browser, and a free local port 7432. The build downloads pinned base images and locked packages. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.
 
@@ -28,11 +28,15 @@ Leave the default **Local demo** selected. Open **Chat with Pi → Ask Pi**, ent
 
 Open **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and **`kimi-k3`**, then **Save profile → Activate profile**. Saving, activating and checking the profile make no provider calls. You can try these steps on the keyless installation above; selecting Go without operator provisioning makes Ask unavailable. Select the local demo again to continue without a key.
 
-To authorize an actual **Ask Pi**, use the [Go installation and protected grant walkthrough](infra/opencode-go/README.md) from the start on a fresh name/port. It binds one approved prompt to one human, project, profile revision and account. Only the broker receives the key; the worker uses Pi's pinned Chat Completions adapter. The broker first checks Go entitlement and then permits at most one inference POST. A returned canvas suggestion still requires human confirmation. See [what was verified](docs/status.md). No dedicated account or live invocation is required to try the rest of the preview.
+To authorize an actual **Ask Pi**, follow the [Go installation and protected grant walkthrough](infra/opencode-go/README.md) on a fresh name and port. Only the broker receives the key. Before provisioning it, verify the dedicated account’s billing controls, including **Extra Usage off**. The grant covers one exact prompt and at most one inference POST. A returned canvas suggestion still requires human confirmation.
+
+**Verification:** [Chromium exercised profile selection and restart](docs/proofs/go-preview-browser.md). The [production worker and pinned Pi adapter passed against a synthetic Go upstream](docs/proofs/opencode-go-integrated.md). A live OpenCode Go account has not been exercised.
 
 ## Invite a remote contributor
 
-Remote access is opt-in and requires a separate disposable contributor host profile; the local Pi launcher above does not enable it. Follow the [operator host guide](docs/contributor-docker-host.md), then the [participant join guide](docs/contributor-private-join.md). Tailcat defaults to Tailscale's hosted relay map and best-effort relays, with no Tailscale account; an explicit private/offline loopback relay is available for rehearsal. These relays are transport, not a hosted rizzforge service. Independently verify fingerprints, privately deliver one-time material, and enroll humans and agents separately. The existing [synthetic browser screenshots](docs/contributor-studio-quickstart.md) show the preview; they are not evidence of a remote live run. Physical two-host and finalized-image evidence remain separate gates.
+Remote access uses a separate opt-in Docker host profile. Follow the [operator host guide](docs/contributor-docker-host.md), then have each participant [build and verify the Linux/amd64 companion](docs/contributor-private-join.md). Tailcat uses Tailscale's hosted relays by default and needs no Tailscale account. A private loopback relay is available for offline rehearsal. Verify fingerprints independently, deliver one-time credentials privately, and enroll humans and agents separately.
+
+**Verification:** a human browser and a separate agent used the hosted relay on **one Linux host**. A physical two-host run is still outstanding. [Transport and release status](docs/status.md)
 
 ## Try one project
 
