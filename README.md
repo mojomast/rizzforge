@@ -30,7 +30,7 @@ In **Workspace settings → Pi planner → New profile**, choose **OpenCode Go**
 
 Follow the [operator walkthrough](infra/opencode-go/README.md) to provision the broker privately. The default grant covers one exact prompt; choosing a broader grant also requires an explicit cumulative allowance. Verify the dedicated account’s billing controls, including **Extra Usage off**.
 
-Use **Ask Pi** for chat. To **plan with the same model**, open **Studio**, select one requirement and its acceptance criteria, and choose **Preview provider input locally** to inspect the exact prompt. Request the plan, review its proposed statement and relationships, then choose **Apply proposal**. Approve the revised specification separately to compile it. A chat response or a canvas preview does not authorize an edit. [Planning walkthrough](docs/pi-planner-quickstart.md#plan-and-chat-with-opencode-go) · [offline integration test](docs/proofs/loop-preview.md) · [earlier operator-reported live chat](docs/proofs/live-go-and-pi-planning-2026-12-03.md).
+Use **Ask Pi** for chat. To **plan with the same model**, open **Studio**, select one requirement and its acceptance criteria, and choose **Preview provider input locally** to inspect the exact prompt. Request the plan, review its proposed statement and relationships, then choose **Apply proposal**. Approve the revised specification separately to compile it. A chat response or a canvas preview does not authorize an edit. [Planning walkthrough](docs/pi-planner-quickstart.md#plan-and-chat-with-opencode-go) · [offline integration test](docs/proofs/loop-preview.md) · [operator-reported live planning and rotation](docs/proofs/managed-v2-live-planning-2026-12-03.md).
 
 ## Invite a remote contributor
 
