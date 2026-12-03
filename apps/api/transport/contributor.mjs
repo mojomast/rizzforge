@@ -1,7 +1,7 @@
 import https from 'node:https';
 import {STATUS_CODES} from 'node:http';
 import {createHash, randomUUID} from 'node:crypto';
-import {lstat,readFile} from 'node:fs/promises';
+import {chmod,lstat,readFile} from 'node:fs/promises';
 import {dirname,isAbsolute,normalize} from 'node:path';
 import {body,json} from '../http.mjs';
 import {protocol} from '../identity/enrollment.mjs';
@@ -130,7 +130,7 @@ export async function startContributorIngress({pool,dispatch,configFile}) {
   if (!isAbsolute(socket) || socket !== normalize(socket) || !pin.test(enrollSHA256 ?? '') || !pin.test(workSHA256 ?? '') ||
       enrollSHA256 === workSHA256 || !ident.test(workspace ?? '') || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin ?? '') || new URL(origin).origin !== origin) throw bad();
   const dir = await lstat(dirname(socket));
-  if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o007) || !(dir.mode & 0o200)) throw bad();
+  if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o027) || !(dir.mode & 0o200)) throw bad();
   const [cert,key,enrollCert,workCert] = await Promise.all([certFile,keyFile,enrollCertFile,workCertFile].map(path=>readFile(path)));
   await pool.query('SELECT 1 FROM identity_contributor_bindings LIMIT 0');
   const server = https.createServer({cert,key,ca:[enrollCert,workCert],requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3',
@@ -141,6 +141,7 @@ export async function startContributorIngress({pool,dispatch,configFile}) {
     server.once('error',reject);
     server.listen(socket,()=>{server.removeListener('error',reject);resolve();});
   });
+  try { await chmod(socket,0o660); } catch(error) { server.close(); throw error; }
   return server;
 }
 

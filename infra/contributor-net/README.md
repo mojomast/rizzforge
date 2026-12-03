@@ -17,3 +17,14 @@ Browser traffic uses a configured literal `http://127.0.0.1:<port>` origin. The 
 5. Keep gateway, socket, config and all secrets private. Example invocation shape: `RIZZFORGE_CONTRIBUTOR_LOCAL=1 rizzforge-net contributor-start /protected/join.json`; references to protected files, not their contents, can be passed on the command line. Remove one-time handoff files after use. Never reuse the human device keys for an agent. Never share the agent listener URL with the human.
 
 The allowlist is mirrored in Go and `contributor-routes.mjs`: discovery/start/confirm only on enrollment; whoami, projects, OpenAPI, briefing, snapshot and events on work; human-only Studio, session and bounded manifest-served `/studio-ui/` assets. The internal credential exchange is never exposed by companion forwarding. New routes require an explicit change in both gates and ordinary authorization. In the disposable HTTP loopback profile the browser cookie is host-only, `HttpOnly`, `SameSite=Strict`, and does not use `Secure`; this is not a generally deployable plaintext profile.
+
+## Redacted disposable rehearsal
+
+Run from the repository root with `TMPDIR=$HOME/.cache/rizzforge-contrib/tmp bash infra/contributor-net/rehearsal.sh` after installing the locked Node dependencies. The script removes its container and private output on exit. Linux amd64 kernel `6.12.113+deb13-cloud-amd64`, Go `1.27.4`, Node `20.19.6`, Docker `26.1.5`, pinned Tailcat `v0.8.0`, and pinned `postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7` were used.
+
+| Path | Result | Stream stop after authoritative owner-revoke reply |
+| --- | --- | --- |
+| Tailcat disco direct | Pass (`TestContributorLocal`, 6.65 s) | 140 ms |
+| Forced private relay (`TS_DEBUG_NEVER_DIRECT_UDP=true`; Tailcat disco relay) | Pass (`TestContributorLocal`, 6.30 s) | 201 ms |
+
+The real local owner API issued and approved invitations for two distinct principals. The native client rejected a bad invite and a wrong identity; same-device confirm succeeded exactly once. An ordinary HTTP client exercised the compiled human companion's protected pairing code, cookie attributes, own session, cross-origin and missing-CSRF denial, scoped Studio note write through real domain storage, no admin/provider/foreign-project access, and SSE history-header forwarding and closure. A separate agent bearer worked before and after human revocation. Re-admission was denied after gateway restart. A connection that could reach the Unix socket but had no authorized client certificate could not use the ingress. Both tests share one Linux kernel and use no public relay. The test uses a fixture dispatch adapter and synthetic SSE heartbeats (with real database authorization); it does not prove production server wiring, browser UI, real SSE cursor replay, relay interruption, OS-identity isolation, signature trust, or V6 split-host acceptance.
