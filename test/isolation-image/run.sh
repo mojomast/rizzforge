@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${RIZZFORGE_TEST_IMAGE:?set to the local production image built from the candidate commit}"
 umask 077
-work=$(mktemp -d "$PWD/test/isolation-image/.run.XXXXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/rizzforge-a09.XXXXXXXX")
 name="rizzforge-a09-${work##*.}"
 cleanup() {
   docker rm -fv "$name" >/dev/null 2>&1 || true
