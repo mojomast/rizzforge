@@ -121,6 +121,13 @@ export function updateTrace(artifacts, edges, changed) {
 export function graph(ctx) {
   if (ctx.op !== 'studioGraph') return;
   authorizeGraph(ctx);
+  return mutateGraph(ctx);
+}
+
+// Internal graph primitive. Callers own authorization, transaction and events.
+// A reviewed batch supplies a server-assigned ID and preserves existing work
+// metadata when updating only the plain text of a package.
+export function mutateGraph(ctx, {createId, preserveWork = false} = {}) {
   const {state, actor, body, emit} = ctx;
   const revision = state.revision ?? 1;
   if (!body || typeof body !== 'object') fail(422, 'invalid_fields');
@@ -136,19 +143,21 @@ export function graph(ctx) {
       const old = creating ? undefined : artifactIn(artifacts, body.artifactId, actor);
       const type = creating ? body.type : old.type;
       if (!types.has(type)) fail(422, 'invalid_artifact_type');
+      const setWork = type === 'work_package' && (creating || !preserveWork);
       fields(body, ['action', 'expectedRevision', creating ? 'type' : 'artifactId', 'title', 'text',
-        ...(type === 'work_package' ? ['work'] : [])]);
+        ...(setWork ? ['work'] : [])]);
       if (creating && Object.keys(artifacts).length >= 2000) fail(422, 'graph_capacity');
-      const id = old?.id ?? randomUUID();
+      const id = old?.id ?? createId ?? randomUUID();
+      if (creating && Object.hasOwn(artifacts, id)) fail(409, 'duplicate_artifact');
       const content = {...old?.content, text: text(body.text, 12000), author: old?.content.author ?? actor.actorId};
-      if (type === 'work_package') {
+      if (setWork) {
         content.work = {...metadata(body.work), requirements: old?.content.work?.requirements ?? [], acceptance: old?.content.work?.acceptance ?? []};
         if (creating || !old.content.work) content.traceFromEdges = true;
       }
       artifact = {...old, id, type, title: text(body.title, 256), revision: (old?.revision ?? 0) + 1,
         provenanceIds: old?.provenanceIds ?? [], content};
       changed.set(id, artifact);
-      if (!creating && type === 'work_package' && !old.content.work) {
+      if (!creating && setWork && !old.content.work) {
         // A preexisting node without work metadata may already have graph edges.
         updateTrace({...artifacts, [id]: {...artifact, revision: old.revision}}, edges, changed);
         artifact = changed.get(id);

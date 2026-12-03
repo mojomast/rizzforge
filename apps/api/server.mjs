@@ -10,6 +10,7 @@ import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
 import {graph,authorizeGraph} from './graph.mjs';
+import {authorizeGraphPlanApply} from './graph-plan.mjs';
 import {mission} from './mission.mjs';
 import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
@@ -17,7 +18,7 @@ import {eventHistory,eventSnapshot,stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 import {migrateAuthority} from '../workers/github/authority.mjs';
 import {resolvePi,preparePi} from './pi/http.mjs';
-import {initPiSettings,piSettings,readPiSettings,readPiSummary} from './pi/settings.mjs';
+import {initPiSettings,piSettings,readPiGoSelection,readPiSettings,readPiSummary} from './pi/settings.mjs';
 import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
 import {studioAsset} from './contributor/assets.mjs';
 import {resolveContributor} from './contributor/http.mjs';
@@ -82,8 +83,10 @@ async function dispatch(c){
       return view;
     }
     if(ctx.op==='studioPropose'&&(await readPiSettings(ctx,{lock:true})).mode!=='demo')fail(409,'pi_config_changed');
-    if(ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0]?.type==='set_requirement'){
-      ctx.piConfig=await readPiSettings(ctx,{lock:true});
+    if(ctx.op==='applyProposal'){
+      const proposal=ctx.state.proposals?.[ctx.params.proposalId];
+      if(proposal?.kind==='graph_plan')ctx.piGoSelection=await readPiGoSelection(ctx,{lock:true});
+      else if(proposal?.changes?.[0]?.type==='set_requirement')ctx.piConfig=await readPiSettings(ctx,{lock:true});
     }
     if(ctx.op==='getMergeIntent'){
       const result=await ctx.client.query('SELECT id,revision,state,target FROM rf_merge_intent WHERE w=$1 AND p=$2 AND id=$3',
@@ -98,7 +101,7 @@ async function dispatch(c){
     if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
     const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
     if(['propose_edge','add_requirement','graph_operation'].includes(change?.type))authorizeCanvasProposal(ctx);
-    authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
+    authorizeGraphPlanApply(ctx);authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
 async function serve(req,res,{origin:requestOrigin=origin}={}){
   const requestId=randomUUID();

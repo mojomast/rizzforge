@@ -4,6 +4,7 @@ import {canonical} from '../../packages/contracts/index.mjs';
 import {board} from './board/index.mjs';
 import {buildFixtureProposal} from './draft-sync.mjs';
 import {graph,MAX_GRAPH_EDGES,updateTrace} from './graph.mjs';
+import {applyGraphPlan} from './graph-plan.mjs';
 import {verifyInterviewSource} from './contributor/conversation.mjs';
 import {applyCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {makeProposal} from '../planner/domain.mjs';
@@ -52,7 +53,12 @@ function sample(ctx){
 const mergeExample={title:'Dusk route marker contrast',headSha:'6f391a008914d55b0cc7787bf20de39f779dcd1e',verifiedBaseSha:'981d23ab88ea6ac9918a169eb29967ddf212431e',repository:'night-garden / field-guide',pullNumber:12,reviewer:'Garden reviewer',checks:['Path contrast · passed','Guide links · passed'],mode:'fixture'};
 function project(ctx){return {id:ctx.actor.projectId,name:ctx.actor.projectName||ctx.state.projectName||'Workspace project',revision:ctx.state.revision};}
 export function studio(ctx){
-  const {op,actor,state:s,params,body:b,emit}=ctx;init(s);
+  const {op,actor,state:s,params,body:b,emit}=ctx;
+  if(op==='applyProposal'&&Object.hasOwn(s.proposals??{},params.proposalId)){
+    const p=s.proposals[params.proposalId];
+    if(p.kind==='graph_plan')return applyGraphPlan(ctx,p);
+  }
+  init(s);
   switch(op){
   case 'listProjects':return {items:[project(ctx)],nextCursor:null};
   case 'getBriefing':{

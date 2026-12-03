@@ -20,9 +20,9 @@ const ops = [create('goal','requirement'),
   ...[1,2,3,4].map(i=>edge('implements',`task${i}`,'goal')),
   edge('depends_on','task3','task1'),edge('depends_on','task3','task2'),edge('depends_on','task4','task3')];
 const binding = (state,ids=[]) => ({kind:'graph_plan',baseRevision:state.revision,
-  refs:ids.map(id=>({id,revision:state.artifacts[id].revision})),sourceDigest:digest(ids.map(id=>{
+  refs:ids.map(id=>({id,revision:state.artifacts[id].revision})),sourceDigest:digest({sources:ids.map(id=>{
     const {revision,type,title,content:{text}}=state.artifacts[id];return {id,revision,type,title,text};
-  }))});
+  })})});
 const build = async (state,operations=ops,planBinding=binding(state),overrides={}) => (await domain()).buildGraphPlanProposal(
   state,{id:'turn-id',w:actor.workspaceId,p:actor.projectId,actor:actor.actorId,role:'owner',config_revision:'7',profile,
     plan_binding:planBinding}, {graphPlan:{operations,summary:'Grow the garden',baseRevision:planBinding.baseRevision,...overrides}});
@@ -74,6 +74,12 @@ test('one proposal applies the complete nine-node graph with one revision and ty
     assert.deepEqual(work.requirements,[goal]);
     assert.deepEqual(work.acceptance,[...checks].sort());
   }
+  const {specification}=studio({...context(state,before),op:'studioView'});
+  assert.equal(specification.state,'draft');
+  studio({...context(state,before),op:'approveSpecification',now:0,params:{specificationId:'brief'},
+    body:{expectedRevision:2,snapshotDigest:specification.digest}});
+  const compiled=studio({...context(state,before),op:'studioPlan',body:{},now:0});
+  assert.deepEqual(compiled.waves.map(w=>w.packages),[[task1,task2].sort(),[task3],[task4]]);
 });
 
 // Exercise runDomain's durable receipt protocol with an isolated synthetic DB adapter.
@@ -81,7 +87,7 @@ test('same idempotency key replays once, but cannot bypass human owner authoriza
   const state=graph(), p=await stage(state);
   const {authorizeGraphPlanApply}=await domain();
   if (!schemas.ProjectEvent({schemaVersion:1,eventId:'synthetic',workspaceId:'workspace',projectId:'garden',sequence:'1',
-    type:'graph.plan.applied',occurredAt:'2026-12-03T00:00:00.000Z',actorId:'owner',subjectId:'synthetic',subjectRevision:2})) {
+    type:'graph.plan.applied',occurredAt:'2026-12-03T00:00:00.000Z',actorId:'owner',subjectId:'synthetic',subjectRevision:2,correlationId:'request'})) {
     t.skip('Requires integrator graph.plan.applied event contract');return;
   }
   let value=state, seq='0', receipt;
@@ -170,5 +176,17 @@ test('selected IDs and distinct earlier aliases are the only addressable refs', 
   state.artifacts.existing.content.text='Unversioned change';
   const before=structuredClone(state);
   await assert.rejects(async ()=>studio(context(state,p)),{code:'stale_proposal'});
+  assert.deepEqual(state,before);
+});
+
+test('closed operation limit and graph capacity are checked without mutation', async () => {
+  const state=graph();
+  await assert.rejects(build(state,Array.from({length:61},(_,i)=>create(`note_${i}`,'note'))),{code:'invalid_output'});
+  for(let i=0;i<2000;i++) {
+    const id=`existing_${i}`;
+    state.artifacts[id]={id,type:'note',title:'Existing note',content:{text:'Existing note'},revision:1,provenanceIds:[]};
+  }
+  const before=structuredClone(state);
+  await assert.rejects(build(state,[create('another','note')]),{code:'graph_capacity',opIndex:0});
   assert.deepEqual(state,before);
 });
