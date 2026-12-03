@@ -1,0 +1,47 @@
+.semantic-tools,
+.semantic-tools :is(fieldset, .semantic-fields, .semantic-result, label) {
+  display: grid;
+  gap: .6rem;
+  min-width: 0;
+}
+.semantic-tools {
+  margin-block: .75rem;
+  padding: .9rem;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d6d2ca);
+  border-radius: var(--radius-md, .75rem);
+  overflow-wrap: anywhere;
+}
+.semantic-tools :is(h3, h4, h5, p, ul, pre, fieldset) { margin: 0; }
+.semantic-tools fieldset { padding: 0; border: 0; }
+.semantic-tools fieldset[hidden] { display: none; }
+.semantic-tools fieldset fieldset { padding: .65rem; border: 1px solid var(--border, #d6d2ca); border-radius: .35rem; }
+.semantic-tools .semantic-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.semantic-tools .semantic-fields fieldset { grid-column: 1 / -1; }
+.semantic-tools :is(label > span, legend) { font-weight: 600; }
+.semantic-tools :is(input, textarea, select, button) {
+  font: inherit;
+  color: inherit;
+  padding: .4rem .55rem;
+  min-height: 2.5rem;
+  border: 1px solid var(--border, #d6d2ca);
+  border-radius: var(--radius-sm, .35rem);
+  background: var(--surface, #fff);
+}
+.semantic-tools :is(input, textarea, select) { box-sizing: border-box; min-width: 0; width: 100%; }
+.semantic-tools :is(button, summary) { font-weight: 600; cursor: pointer; }
+.semantic-tools button { justify-self: start; }
+.semantic-tools button:disabled { opacity: .65; cursor: not-allowed; }
+.semantic-tools button:not(:disabled):hover { background: var(--surface-alt, #f3f0e9); }
+.semantic-tools :is(:focus-visible, h4:focus) { outline: 2px solid var(--accent, #3358a0); outline-offset: 2px; }
+.semantic-tools .semantic-result:empty { display: none; }
+.semantic-tools .semantic-result { padding: .65rem; border: 1px solid var(--border, #d6d2ca); border-radius: .35rem; }
+.semantic-tools pre {
+  padding: .65rem;
+  max-height: 27rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-alt, #f3f0e9);
+}
+.semantic-tools .semantic-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
