@@ -85,25 +85,32 @@ export function validatedStream(stream, policy, worstAllowance) {
   const frames = stream.replaceAll('\r\n', '\n').split('\n\n');
   if (frames.length < 4 || frames.length > 4098 || frames.pop() !== '' || frames.pop() !== 'data: [DONE]') fail('go_invalid_usage');
   let receipt, finished = false;
+  const last = frames.length - 1;
   const out = [];
   for (const [i, frame] of frames.entries()) {
     if (!frame.startsWith('data: ') || frame.includes('\n') || frame.includes('\r')) fail('go_invalid_usage');
     let item;
     try { item = strictJSON(frame.slice(6)); } catch { fail('go_invalid_usage'); }
     if (!object(item) || item.model !== MODEL || Object.hasOwn(item, 'error') || !Array.isArray(item.choices)) fail('go_invalid_usage');
-    if (i === frames.length - 1) {
-      if (!finished || item.choices.length !== 0) fail('go_invalid_usage');
+    // Usage is terminal: it may ride on its own empty-choices frame or on the
+    // same frame as the final choice (the Go relay's inline `include_usage`).
+    if (item.usage != null) {
+      if (i !== last) fail('go_invalid_usage');
       receipt = validateUsage(item.usage, policy, worstAllowance);
-    } else {
-      if (finished || item.usage != null || item.choices.length !== 1) fail('go_invalid_usage');
+    }
+    if (item.choices.length === 0) {
+      if (item.usage == null || !finished) fail('go_invalid_usage');
+    } else if (item.choices.length === 1) {
+      if (finished) fail('go_invalid_usage');
       const choice = item.choices[0];
       if (!object(choice) || choice.index !== 0 || !object(choice.delta)) fail('go_invalid_usage');
       if (choice.finish_reason != null) {
         if (!['stop', 'tool_calls', 'length', 'content_filter'].includes(choice.finish_reason)) fail('go_invalid_usage');
         finished = true;
       }
-    }
+    } else fail('go_invalid_usage');
     out.push(`data: ${JSON.stringify(item)}\n\n`);
   }
+  if (receipt === undefined || !finished) fail('go_invalid_usage');
   return { ...receipt, sse: out.join('') + 'data: [DONE]\n\n' };
 }

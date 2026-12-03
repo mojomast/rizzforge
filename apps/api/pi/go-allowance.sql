@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   p text NOT NULL,
   turn_id uuid NOT NULL,
   provider_id text NOT NULL CHECK (provider_id='opencode-go'),
-  model_id text NOT NULL CHECK (model_id='kimi-k3'),
+  model_id text NOT NULL CHECK (model_id='deepseek-v4.1-flash'),
   profile_id text NOT NULL,
   profile_revision bigint NOT NULL CHECK (profile_revision > 0),
   config_revision bigint NOT NULL CHECK (config_revision > 0),

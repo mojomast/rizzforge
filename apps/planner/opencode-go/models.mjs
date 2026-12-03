@@ -1,6 +1,6 @@
 // Reviewed OpenCode Console Go chat-only allowlist. No dynamic discovery.
 export const GO_PROVIDER_ID = 'opencode-go';
-export const GO_MODEL_ID = 'kimi-k3';
+export const GO_MODEL_ID = 'deepseek-v4.1-flash';
 export const GO_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
 export const GO_CHAT_URL = `${GO_BASE_URL}/chat/completions`;
 export const GO_OUTPUT_TOKENS = 512;

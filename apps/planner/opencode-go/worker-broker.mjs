@@ -45,7 +45,7 @@ function checkFinalUsage(bytes, receipt) {
   try { events = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).split('\n\n'); }
   catch { fail('go_invalid_usage'); }
   if (events.length < 4 || events.length > 4098 || events.pop() !== '' || events.pop() !== 'data: [DONE]') fail('go_invalid_usage');
-  let usage;
+  let usage, finished = false;
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
     if (!event.startsWith('data: ') || /[\r\n]/.test(event)) fail('go_invalid_usage');
@@ -53,11 +53,25 @@ function checkFinalUsage(bytes, receipt) {
     try { item = JSON.parse(event.slice(6)); } catch { fail('go_invalid_usage'); }
     if (item?.model !== GO_MODEL_ID || Object.hasOwn(item, 'error') || !Array.isArray(item.choices) ||
         JSON.stringify(item) !== event.slice(6)) fail('go_invalid_usage');
-    if (i === events.length - 1) {
-      if (item.choices.length !== 0) fail('go_invalid_usage');
+    // Usage is terminal: it may ride on its own empty-choices frame or on the
+    // same frame as the final choice (the Go relay's inline `include_usage`).
+    if (item.usage != null) {
+      if (i !== events.length - 1) fail('go_invalid_usage');
       usage = item.usage;
-    } else if (item.usage != null || item.choices.length !== 1) fail('go_invalid_usage');
+    }
+    if (item.choices.length === 0) {
+      if (item.usage == null || !finished) fail('go_invalid_usage');
+    } else if (item.choices.length === 1) {
+      if (finished) fail('go_invalid_usage');
+      const choice = item.choices[0];
+      if (choice?.index !== 0) fail('go_invalid_usage');
+      if (choice.finish_reason != null) {
+        if (!['stop', 'tool_calls', 'length', 'content_filter'].includes(choice.finish_reason)) fail('go_invalid_usage');
+        finished = true;
+      }
+    } else fail('go_invalid_usage');
   }
+  if (usage === undefined || !finished) fail('go_invalid_usage');
   const op = usage?.opencode;
   const tokens = op?.tokens;
   const inputFields = ['input', 'cache_read', 'cache_write_5m', 'cache_write_1h'];

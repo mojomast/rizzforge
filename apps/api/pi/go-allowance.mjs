@@ -6,7 +6,7 @@ export const GO_MS = 30_000;
 export const GO_INPUT = 2048;
 export const GO_OUTPUT = 512;
 export const GO_PROVIDER = 'opencode-go';
-export const GO_MODEL = 'kimi-k3';
+export const GO_MODEL = 'deepseek-v4.1-flash';
 export const goGrant = () => {
   const id = process.env.RIZZFORGE_GO_GRANT_ID;
   return isId(id) ? id : null;

@@ -3,6 +3,8 @@ import Ajv from 'ajv';
 import { PI_GO_PROVIDER_ID } from './settings.mjs';
 
 const id = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$' };
+// Catalog model identifiers follow upstream provider naming (e.g. deepseek-v4.1-flash).
+const modelId = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' };
 const rev = { type: 'integer', minimum: 1 };
 const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
 const arr = items => ({ type: 'array', items });
@@ -11,7 +13,7 @@ const goProviderId = { const: PI_GO_PROVIDER_ID };
 const testProviderId = { ...id, not: goProviderId };
 const mutation = { oneOf: [obj({ action: choice('unchanged', 'unlink') }),
   obj({ action: { const: 'replace' }, value: { type: 'string', minLength: 1, maxLength: 4096 } })] };
-const profileIdentity = { id, revision: rev, modelId: id };
+const profileIdentity = { id, revision: rev, modelId };
 const profile = { oneOf: [
   obj({ ...profileIdentity, providerId: testProviderId, credentialState: choice('none', 'stored', 'missing'),
     credentialVersion: { type: 'integer', minimum: 0 }, checkState: choice('unchecked', 'test_ok', 'missing') }),
@@ -19,10 +21,10 @@ const profile = { oneOf: [
     credentialVersion: { const: 0 }, checkState: choice('unchecked', 'local_only'), entitlementState: { const: 'not_verified' } }),
 ] };
 const settings = obj({ revision: rev, mode: choice('demo', 'test', 'go', 'disabled'), activeProfileId: { anyOf: [id, { type: 'null' }] },
-  catalog: arr(obj({ providerId: id, label: { type: 'string' }, modelIds: arr(id),
+  catalog: arr(obj({ providerId: id, label: { type: 'string' }, modelIds: arr(modelId),
     endpoint: choice('local-deterministic', 'server-broker'), checkSupported: { type: 'boolean' } })),
   profiles: arr(profile), liveEnabled: { const: false } });
-const save = { expectedRevision: rev, profileId: id, modelId: id };
+const save = { expectedRevision: rev, profileId: id, modelId };
 const ajv = new Ajv({ strict: true });
 const output = ajv.compile(settings);
 export const piSettingsWire = Object.fromEntries(Object.entries({

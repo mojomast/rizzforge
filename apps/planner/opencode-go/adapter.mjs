@@ -10,7 +10,7 @@ import {
 
 const model = Object.freeze({
   id: GO_MODEL_ID,
-  name: 'Kimi K3',
+  name: 'DeepSeek V4.1 Flash',
   provider: GO_PROVIDER_ID,
   api: 'openai-completions',
   baseUrl: GO_BASE_URL,
