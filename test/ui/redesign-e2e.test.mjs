@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const {
@@ -27,9 +28,18 @@ async function waitReady(origin) {
   throw new Error(`Container did not become ready at ${origin}`);
 }
 
-function startContainer(name, vol, port) {
-  try { execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' }); } catch {}
-  try { execFileSync('docker', ['volume', 'rm', vol], { stdio: 'ignore' }); } catch {}
+async function startContainer(t, label) {
+  const name = `${label}-${randomUUID()}`;
+  const vol = `${name}-vol`;
+  const listener = createServer();
+  await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const { port } = listener.address();
+  await new Promise((resolve, reject) => listener.close(err => err ? reject(err) : resolve()));
+  execFileSync('docker', ['volume', 'create', vol], { stdio: 'ignore' });
+  t.after(() => {
+    try { execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' }); } catch {}
+    try { execFileSync('docker', ['volume', 'rm', vol], { stdio: 'ignore' }); } catch {}
+  });
   execFileSync('docker', [
     'run', '-d', '--name', name, '--stop-timeout', '60',
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
@@ -42,10 +52,6 @@ function startContainer(name, vol, port) {
     origin: `http://127.0.0.1:${port}`,
     secret: () => execFileSync('docker', ['exec', name, 'cat', '/data/setup-token'], { encoding: 'utf8' }).trim(),
     restart: () => execFileSync('docker', ['restart', name], { stdio: 'ignore' }),
-    cleanup: () => {
-      try { execFileSync('docker', ['rm', '-f', '-v', name], { stdio: 'ignore' }); } catch {}
-      try { execFileSync('docker', ['volume', 'rm', vol], { stdio: 'ignore' }); } catch {}
-    },
   };
 }
 
@@ -149,8 +155,7 @@ test('Flow A: new project from scratch (create artifacts & edges in Studio, appr
 }, async t => {
   const { chromium } = await import(pathToFileURL(REDESIGN_PLAYWRIGHT).href);
   const axeSource = await readFile(REDESIGN_AXE_JS, 'utf8');
-  const box = startContainer('rf-e2e-scratch', 'rf-e2e-scratch-vol', 8081);
-  t.after(() => box.cleanup());
+  const box = await startContainer(t, 'rf-e2e-scratch');
   await waitReady(box.origin);
 
   const browser = await chromium.launch({ executablePath: REDESIGN_CHROMIUM, headless: true });
@@ -243,8 +248,7 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
 }, async t => {
   const { chromium } = await import(pathToFileURL(REDESIGN_PLAYWRIGHT).href);
   const axeSource = await readFile(REDESIGN_AXE_JS, 'utf8');
-  const box = startContainer('rf-e2e-full', 'rf-e2e-full-vol', 8082);
-  t.after(() => box.cleanup());
+  const box = await startContainer(t, 'rf-e2e-full');
   await waitReady(box.origin);
 
   const browser = await chromium.launch({ executablePath: REDESIGN_CHROMIUM, headless: true });
@@ -621,14 +625,13 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
   assert.deepEqual(errors, [], `Page runtime errors: ${errors.join('; ')}`);
 });
 
-test('Flow C: Mission Control live event resilience (network interruption, API restart, stale cursor 410, draft during reconnect, live head change, merge.changed)', {
+test('Flow C: Mission Control live event resilience (interruption, restart, stale cursor, retention, drafts, head change, merge.changed, revocation)', {
   skip: !configured && 'Set REDESIGN_PLAYWRIGHT, REDESIGN_CHROMIUM, REDESIGN_AXE_JS',
   timeout: 180_000,
 }, async t => {
   const { chromium } = await import(pathToFileURL(REDESIGN_PLAYWRIGHT).href);
   const axeSource = await readFile(REDESIGN_AXE_JS, 'utf8');
-  const box = startContainer('rf-e2e-resilience', 'rf-e2e-resilience-vol', 8083);
-  t.after(() => box.cleanup());
+  const box = await startContainer(t, 'rf-e2e-resilience');
   await waitReady(box.origin);
 
   const browser = await chromium.launch({ executablePath: REDESIGN_CHROMIUM, headless: true });
@@ -684,7 +687,9 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   const projectId = projRes.data.items[0].id;
   const viewRes = await apiReq(box.origin, `/internal/projects/${projectId}/view`, { cookie: ownerCookieHdr });
   const markerCard = viewRes.data.cards.find(c => c.packageId === 'marker');
+  const guideCard = viewRes.data.cards.find(c => c.packageId === 'guide');
   assert.ok(markerCard, 'marker card should exist');
+  assert.ok(guideCard, 'guide card should exist');
 
   // Enroll agent via Ed25519
   const packet = await apiReq(box.origin, '/internal/welcome-packet', { cookie: ownerCookieHdr });
@@ -739,9 +744,14 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   await reviewerPage.locator('#proof').fill(reviewerInv.data.redeemMaterial);
   await reviewerPage.getByRole('button', { name: 'Start browser enrollment' }).click();
   await reviewerPage.locator('#confirm').waitFor({ state: 'visible' });
-  const mayaFp = (await reviewerPage.locator('#fingerprint').textContent()).trim();
+  // The form can be laid out before enrollment finishes. Wait for the computed fingerprint.
+  const fingerprint = reviewerPage.locator('#fingerprint').filter({ hasText: /^[a-f0-9]{64}$/ });
+  await fingerprint.waitFor({ timeout: 8000 });
+  const mayaFp = (await fingerprint.textContent()).trim();
   const attemptsRes = await apiReq(box.origin, '/internal/enrollment-attempts', { cookie: ownerCookieHdr });
-  const mayaAttempt = attemptsRes.data.items.find(a => a.deviceFingerprint === mayaFp);
+  assert.equal(attemptsRes.status, 200);
+  const mayaAttempt = attemptsRes.data.items.find(a => a.inviteId === reviewerInv.data.invitation.id && a.deviceFingerprint === mayaFp);
+  assert.ok(mayaAttempt?.attemptId, 'Expected a pending browser attempt matching the invitation and verified fingerprint');
   const mayaApprove = await apiReq(box.origin, `/internal/enrollment-attempts/${mayaAttempt.attemptId}/approve`, {
     cookie: ownerCookieHdr, csrf: ownerSess.data.csrf, body: { deviceFingerprint: mayaFp },
   });
@@ -751,6 +761,32 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   await reviewerPage.getByText('Signed in as reviewer.').waitFor();
 
   // Agent claims marker & creates Decision #1
+  const reviewerCookie = (await reviewerCtx.cookies(box.origin)).find(c => c.name === 'rizzforge_session');
+  assert.ok(reviewerCookie?.httpOnly, 'Expected reviewer browser session cookie');
+  const revCookieHdr = `rizzforge_session=${reviewerCookie.value}`;
+  const revSess = await apiReq(box.origin, '/internal/session', { cookie: revCookieHdr });
+  const agentMe = await apiReq(box.origin, '/api/v1/me', { bearer: agentToken });
+  assert.equal(revSess.status, 200);
+  assert.equal(ownerSess.status, 200);
+  assert.equal(agentMe.status, 200);
+  for (const [actor, type, role, scope] of [
+    [ownerSess.data.actor, 'human', 'owner', 'decision:answer'],
+    [revSess.data.actor, 'human', 'reviewer', 'card:review'],
+  ]) {
+    assert.equal(actor.actorType, type);
+    assert.equal(actor.role, role);
+    assert.equal(actor.projectId, projectId);
+    assert.equal(actor.workspaceId, ownerSess.data.actor.workspaceId);
+    assert.ok(actor.scopes.includes(scope) && actor.scopes.includes('workspace:read'));
+  }
+  assert.equal(agentMe.data.actorType, 'agent');
+  assert.equal(agentMe.data.workspaceId, ownerSess.data.actor.workspaceId);
+  assert.ok(agentMe.data.scopes.includes('card:submit') && agentMe.data.scopes.includes('workspace:read'));
+  const agentProjects = await apiReq(box.origin, '/api/v1/projects', { bearer: agentToken });
+  assert.equal(agentProjects.status, 200);
+  assert.deepEqual(agentProjects.data.items.map(p => p.id), [projectId]);
+  assert.equal(new Set([ownerSess.data.actor.actorId, revSess.data.actor.actorId, agentMe.data.actorId]).size, 3);
+  assert.equal(revSess.data.actor.scopes.includes('decision:answer'), false);
   const claim1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/claim`, {
     bearer: agentToken, body: { expectedRevision: markerCard.revision },
   });
@@ -799,9 +835,9 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   assert.match(await ownerPage.locator('#error').textContent(), /Live updates interrupted/);
   await runAxe(ownerCtx, ownerPage, axeSource, 'mission-updates-interrupted');
 
-  // While browser stream is interrupted, another session (agent) creates Decision #2
+  // While owner stream is interrupted, Maya's independently enrolled browser session creates Decision #2.
   const dec2 = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
-    bearer: agentToken,
+    cookie: revCookieHdr, csrf: revSess.data.csrf,
     body: {
       kind: 'clarification', title: 'Should footpath posts include tactile markers?',
       context: 'Created by another session during network interruption.',
@@ -824,15 +860,24 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
 
   // 3. SCENARIO B: Real API Restart (docker restart) -> Changed Rizzforge-Event-History -> Real 410 resync_required -> Full Snapshot Resync
   const statusesBeforeRestart = eventStatuses.length;
+  const restart410 = ownerPage.waitForResponse(res => res.url().endsWith('/events') && res.status() === 410, { timeout: 20000 });
   box.restart();
   await ownerPage.locator('#connection-status').getByText('Updates interrupted').waitFor({ timeout: 10_000 });
   await waitReady(box.origin);
 
   // Immediately after restart, another session bumps Decision #1 (snooze rev 1 -> 2) AND creates Decision #3
   const ownerSessAfter = await apiReq(box.origin, '/internal/session', { cookie: ownerCookieHdr });
-  const bumpAfterRestart = await apiReq(box.origin, `/internal/projects/${projectId}/decision-inbox/${dec1.data.id}/snooze`, {
+  assert.equal(ownerSessAfter.status, 200);
+  assert.deepEqual(ownerSessAfter.data.actor, ownerSess.data.actor);
+  const snoozePath = `/internal/projects/${projectId}/decision-inbox/${dec1.data.id}/snooze`;
+  const snoozeBody = { expectedRevision: dec1.data.revision, until: new Date(Date.now() + 7200_000).toISOString() };
+  const reviewerSnooze = await apiReq(box.origin, snoozePath, {
+    cookie: revCookieHdr, csrf: revSess.data.csrf, body: snoozeBody,
+  });
+  assert.equal(reviewerSnooze.status, 403, 'A reviewer must not inherit the owner decision:answer scope');
+  const bumpAfterRestart = await apiReq(box.origin, snoozePath, {
     cookie: ownerCookieHdr, csrf: ownerSessAfter.data.csrf,
-    body: { expectedRevision: dec1.data.revision, until: new Date(Date.now() + 7200_000).toISOString() },
+    body: snoozeBody,
   });
   assert.ok(bumpAfterRestart.ok);
   const dec3 = await apiReq(box.origin, `/api/v1/projects/${projectId}/decisions`, {
@@ -853,6 +898,7 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   await ownerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 10_000 });
   const saw410Restart = eventStatuses.slice(statusesBeforeRestart).some(s => s.status === 410);
   assert.ok(saw410Restart, `Expected real 410 resync_required after API restart; saw: ${JSON.stringify(eventStatuses.slice(statusesBeforeRestart))}`);
+  assert.equal((await (await restart410).json()).code, 'resync_required');
   const historyAfterRestart = snapshotHistories.at(-1);
   assert.notEqual(historyAfterRestart, historyBeforeRestart, 'Expected fresh Rizzforge-Event-History incarnation after API restart');
 
@@ -895,19 +941,49 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
     },
   });
   assert.ok(dec4.ok);
+  const stale410 = ownerPage.waitForResponse(res => res.url().endsWith('/events') && res.status() === 410, { timeout: 15000 });
   await ownerCtx.setOffline(false);
   await ownerPage.getByRole('heading', { name: 'Stale cursor recovery verification' }).waitFor({ timeout: 15_000 });
   await ownerPage.locator('#connection-status').getByText(/Live · seq \d+/).waitFor({ timeout: 10_000 });
   await ownerPage.unroute('**/api/v1/projects/*/events');
   const saw410Stale = eventStatuses.slice(statusesBeforeStale).some(s => s.status === 410);
   assert.ok(saw410Stale, `Expected real 410 resync_required on stale Last-Event-ID; saw: ${JSON.stringify(eventStatuses.slice(statusesBeforeStale))}`);
+  assert.ok(injectedStaleOnce);
+  assert.equal((await (await stale410).json()).code, 'resync_required');
+
+  // Retention is a different failure: let the actual browser cursor age out within the same history.
+  const liveChip = ownerPage.locator('#connection-status');
+  const retainedCursor = (await liveChip.textContent()).match(/Live · seq (\d+)/)?.[1];
+  assert.ok(retainedCursor);
+  const dec4Card = ownerPage.locator(`[data-decision-id="${dec4.data.id}"]`);
+  const retentionDraft = 'Confirm recovery only after reading the latest decision revision.';
+  await dec4Card.locator('textarea').fill(retentionDraft);
+  await ownerCtx.setOffline(true);
+  await liveChip.getByText('Offline').waitFor({ timeout: 5000 });
+  for (let i = 0; i < 1001; i++) {
+    const comment = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/comments`, {
+      cookie: revCookieHdr, csrf: revSess.data.csrf, body: { body: `Retention fixture comment ${i}` },
+    });
+    assert.ok(comment.ok, `Retention event ${i}: HTTP ${comment.status}`);
+  }
+  const retention410 = ownerPage.waitForResponse(res => res.url().endsWith('/events') && res.status() === 410, { timeout: 15000 });
+  await ownerCtx.setOffline(false);
+  const expired = await retention410;
+  assert.equal(await expired.request().headerValue('Last-Event-ID'), retainedCursor);
+  assert.equal(await expired.request().headerValue('Rizzforge-Event-History'), historyAfterRestart);
+  assert.equal((await expired.json()).code, 'resync_required');
+  await liveChip.getByText(/Live · seq \d+/).waitFor({ timeout: 10000 });
+  assert.equal(snapshotHistories.at(-1), historyAfterRestart);
+  assert.equal(await dec4Card.locator('textarea').inputValue(), retentionDraft);
 
   // 5. SCENARIO D: Review Whose Submitted Head Changes Automatically Without Manual Reload
   const head1 = '1'.repeat(40);
+  const markNow = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}`, { bearer: agentToken });
+  assert.equal(markNow.status, 200);
   const sub1 = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/submit`, {
     bearer: agentToken,
     body: {
-      attemptId: claim1.data.id, fence: claim1.data.fence, expectedRevision: claim1.data.cardRevision,
+      attemptId: claim1.data.id, fence: claim1.data.fence, expectedRevision: markNow.data.revision,
       evidence: {
         headSha: head1, requirements: ['quiet_path'], artifactIds: ['field_note'],
         tests: [{ command: 'npm run test:dusk', outcome: 'passed', artifactId: 'field_note' }],
@@ -915,10 +991,10 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
       },
     },
   });
-  assert.ok(sub1.ok, `sub1 failed: ${sub1.status}`);
+  assert.ok(sub1.ok, `sub1 failed: ${sub1.status} ${sub1.data?.code ?? ''}`);
   const revAssign = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${markerCard.id}/assign-review`, {
     cookie: ownerCookieHdr, csrf: ownerSessAfter.data.csrf,
-    body: { reviewerId: (await apiReq(box.origin, `/internal/projects/${projectId}/mission`, { cookie: ownerCookieHdr })).data.reviewers.find(r => r.name === 'Maya Reviewer').id },
+    body: { reviewerId: revSess.data.actor.actorId },
   });
   assert.ok(revAssign.ok);
 
@@ -929,10 +1005,7 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   await revCard.getByLabel('Verdict').selectOption('accept');
   await revCard.getByLabel('Review findings').fill('Draft findings written on head1 before update.');
 
-  // Another session reworks and submits head2 while Maya stays on #mission/reviews
-  const revCookies = await reviewerCtx.cookies();
-  const revCookieHdr = `rizzforge_session=${revCookies.find(c => c.name === 'rizzforge_session').value}`;
-  const revSess = await apiReq(box.origin, '/internal/session', { cookie: revCookieHdr });
+  // Maya records rework through the API; the distinct agent submits head2 while her Reviews page remains open.
   const tuple1 = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${markerCard.id}/review`, { cookie: revCookieHdr });
   const reworkRes = await apiReq(box.origin, `/api/v1/projects/${projectId}/cards/${markerCard.id}/reviews`, {
     cookie: revCookieHdr, csrf: revSess.data.csrf,
@@ -983,11 +1056,12 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
   await ownerPage.getByText('Not found (404)').waitFor();
   await ownerPage.getByText(/code: not_found · request:/).waitFor();
 
-  // Verify merge.changed event automatically triggers GET /api/v1/projects/{id}/merge-intents/{intentId} and displays reconciling distinctively
+  // Synthetic provider state: both the SSE frame and the lookup response are intercepted.
+  // This verifies that the UI issues a GET and renders its result, not that a provider or broker ran.
   let fetchedAuthoritativeIntent = false;
   const intentId = 'intent_reconcile_01';
   await ownerPage.route(`**/api/v1/projects/${projectId}/merge-intents/${intentId}`, route => {
-    fetchedAuthoritativeIntent = true;
+    fetchedAuthoritativeIntent = route.request().method() === 'GET';
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -1051,5 +1125,48 @@ test('Flow C: Mission Control live event resilience (network interruption, API r
 
   await ownerPage.unroute(`**/api/v1/projects/${projectId}/events`);
   await ownerPage.unroute(`**/api/v1/projects/${projectId}/merge-intents/${intentId}`);
+
+  // Revoke the distinct reviewer's actual browser device while her assigned review is still open.
+  const guidePath = `/api/v1/projects/${projectId}/cards/${guideCard.id}`;
+  const guideClaim = await apiReq(box.origin, `${guidePath}/claim`, {
+    bearer: agentToken, body: { expectedRevision: guideCard.revision },
+  });
+  assert.ok(guideClaim.ok, `guide claim: HTTP ${guideClaim.status}`);
+  const head3 = '3'.repeat(40);
+  const guideSubmit = await apiReq(box.origin, `${guidePath}/submit`, {
+    bearer: agentToken, body: {
+      attemptId: guideClaim.data.id, fence: guideClaim.data.fence, expectedRevision: guideClaim.data.cardRevision,
+      evidence: {
+        headSha: head3, requirements: ['quiet_path'], artifactIds: ['field_note'],
+        tests: [{ command: 'npm run test:dusk', outcome: 'passed', artifactId: 'field_note' }], risks: [],
+      },
+    },
+  });
+  assert.ok(guideSubmit.ok, `guide submit: HTTP ${guideSubmit.status} ${guideSubmit.data?.code ?? ''}`);
+  const guideAssign = await apiReq(box.origin, `/internal/projects/${projectId}/cards/${guideCard.id}/assign-review`, {
+    cookie: ownerCookieHdr, csrf: ownerSessAfter.data.csrf, body: { reviewerId: revSess.data.actor.actorId },
+  });
+  assert.ok(guideAssign.ok, `guide reviewer assignment: HTTP ${guideAssign.status}`);
+  const guideReview = reviewerPage.locator(`[data-review-card-id="${guideCard.id}"]`);
+  await guideReview.getByText(head3).waitFor({ timeout: 10000 });
+  const reviewDraft = 'Unsent findings from before the reviewer device was revoked.';
+  const guideRecord = guideReview.getByRole('button', { name: 'Record local review' });
+  await guideReview.getByLabel('Verdict').selectOption('accept');
+  await guideReview.getByLabel('Review findings').fill(reviewDraft);
+  assert.equal(await guideRecord.isEnabled(), true);
+  const reviewerDenied = reviewerPage.waitForResponse(res => res.url().endsWith('/events') && res.status() === 401, { timeout: 10000 });
+  const revoke = await apiReq(box.origin, `/internal/devices/${revSess.data.actor.deviceId}/revoke`, {
+    cookie: ownerCookieHdr, csrf: ownerSessAfter.data.csrf, body: {},
+  });
+  assert.equal(revoke.status, 200);
+  assert.equal((await (await reviewerDenied).json()).code, 'invalid_or_revoked_credential');
+  assert.equal((await apiReq(box.origin, '/internal/session', { cookie: revCookieHdr })).status, 401);
+  assert.equal((await apiReq(box.origin, '/internal/session', { cookie: ownerCookieHdr })).status, 200);
+  await reviewerPage.locator('#global-banners').getByText('Live updates stopped — session expired or revoked').waitFor();
+  // Implementations may preserve the draft in the disabled form or a read-only copy surface.
+  assert.equal(await guideReview.evaluate((card, draft) => card.textContent.includes(draft) ||
+    [...card.querySelectorAll('textarea')].some(area => area.value === draft), reviewDraft), true);
+  assert.equal(await guideRecord.count() > 0 && await guideRecord.isEnabled(), false,
+    'Revoked reviewer must not retain an enabled local-review button');
   assert.deepEqual(errors, [], `Flow C runtime errors: ${errors.join('; ')}`);
 });
