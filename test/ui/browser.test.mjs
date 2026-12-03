@@ -97,7 +97,7 @@ test('owner setup, semantic proposal, approval, waves and Mission Control in Chr
   const ax = await send('Accessibility.getFullAXTree');
   assert.ok(ax.nodes.some(n => n.role?.value === 'radio' && n.name?.value.includes('Matte ceramic')));
   await run(`document.querySelector('.decision-card input[type=radio][value=matte]').click()`);
-  await click('Record decision'); await text('Decision recorded.'); await text('No decisions waiting on you');
+  await click('Record decision'); await click('Confirm answer'); await text('Decision recorded.'); await text('No decisions waiting on you');
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
   await click('Studio'); await text('Semantic canvas');
   assert.ok(await run('document.documentElement.scrollWidth <= 360'));
