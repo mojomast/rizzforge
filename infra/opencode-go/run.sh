@@ -9,6 +9,7 @@ Usage: run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE GRANT_ID
        run.sh preflight NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh attach NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh renew NAME NEW_GRANT_ID /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
+       run.sh show NAME [WORKSPACE_ID PROJECT_ID ACTOR_ID]
        run.sh stop NAME | resume NAME
 Keyless Pi without Go: infra/pi-test/run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE
 USAGE
@@ -197,6 +198,18 @@ prepare_secrets() {
 }
 
 case "$action" in
+show)
+  [[ $# == 2 || $# == 5 ]] || usage
+  load_installation
+  running "$api" || fail 'Show requires the running API; no container was started.'
+  issued=null
+  if ((have_broker)); then
+    running "$broker" || fail 'Broker is stopped; no container was started.'
+    # Serialize only allowlisted nonsecret IDs and revisions inside the broker.
+    issued=$(docker exec -i --user 999:999 --workdir /app "$broker" node --input-type=module - grant < infra/opencode-go/show.mjs)
+  fi
+  docker exec -i --user 999:999 --workdir /app "$api" node --input-type=module - selection "$issued" "${@:3}" < infra/opencode-go/show.mjs
+  ;;
 start)
   [[ $# == 5 && $3 =~ ^[1-9][0-9]{0,4}$ && $3 -le 65535 && $5 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || usage
   port=$3 grant_id=$5
