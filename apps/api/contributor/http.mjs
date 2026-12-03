@@ -13,6 +13,6 @@ export function authorizeContributor(ctx){
   if(ctx.actor.actorType!=='human')fail(403,'human_session_required');
   if(ctx.method==='GET')return;
   if(!['owner','director','contributor'].includes(ctx.actor.role))fail(403,'contributor_required');
-  const facilitator=ctx.op==='canvasCommand'?['promote','proposeEdge'].includes(ctx.body?.command?.kind):!['post','ask','answer','cancel'].includes(ctx.body?.kind);
+  const facilitator=ctx.op==='canvasCommand'?['promote','proposeEdge','proposeGraph'].includes(ctx.body?.command?.kind):!['post','ask','answer','cancel'].includes(ctx.body?.kind);
   if(facilitator&&!['owner','director'].includes(ctx.actor.role))fail(403,'facilitator_required');
 }

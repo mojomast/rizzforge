@@ -24,6 +24,7 @@ GET `canvas` -> `{version:1,projectId,workspaceId,revision,graphRevision,approve
 | undo | `historyId` (latest eligible own or facilitator, CAS; never undo human approval) |
 | promote | `id` (sketch element → sourced requirement proposal for separate review) |
 | proposeEdge | `from,to,type,graphRevision` (human review/confirm through graph service) |
+| proposeGraph | `action` is the complete existing closed `studioGraph` body, including expected graph revision. Supports artifact create/update (including work metadata) and edge add/remove. Stage a validated before/after preview; explicit human proposal apply revalidates. |
 
 Personal inspect/focus/export the authorized read projection without mutating it. Require bounded integers, finite sizes, known IDs, no HTML/URLs or arbitrary SDK objects. Receipts and terminal stale conflicts. Optional further commands must add parity fixtures. Sketch CAS prevents scene-wide LWW and resurrection. Existing semantic graph editor retains pre-existing controls and validations.
 

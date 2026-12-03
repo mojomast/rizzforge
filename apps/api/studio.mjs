@@ -93,7 +93,7 @@ export function studio(ctx){
     checkRev(b.expectedRevision,p.revision);
     for(const base of p.baseRevisions)checkRev(base.revision,base.id==='brief'?s.revision:byId(s.artifacts,base.id).revision);
     const change=p.changes[0];
-    if(change?.type==='propose_edge'||(change?.type==='add_requirement'&&change.sourceKind==='sketch')){
+    if(['propose_edge','graph_operation'].includes(change?.type)||(change?.type==='add_requirement'&&change.sourceKind==='sketch')){
       const result=applyCanvasProposal(ctx,p,change);emit('artifact.updated',p.id,p.revision);return result;
     }
     if(change?.type==='add_requirement'){

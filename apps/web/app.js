@@ -3866,11 +3866,12 @@ function renderProposalCard(p) {
     : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
   const change = arr(p.changes)[0] || {};
   if (change.type === 'set_requirement') return renderConfiguredProposal(p, change, baseMatches);
-  if (change.type==='add_requirement'||change.type==='propose_edge'){
+  if (['add_requirement','propose_edge','graph_operation'].includes(change.type)){
     const edge=change.type==='propose_edge';
-    const text=edge?`${change.from} → ${readable(change.relation)} → ${change.to}`:change.text;
-    const card=el('article','package-item stack-sm',el('div','row',badge(readable(p.state),'neutral'),badge(edge?'Proposed relationship':change.sourceKind==='interview'?'Interview recap':'From Sketch','neutral')),
-      el('h3','',edge?'Review relationship':change.title),el('p','prose',text),
+    const semantic=change.type==='graph_operation';
+    const text=semantic?`${change.action.action}: ${change.action.title||change.action.type||change.action.artifactId}`:edge?`${change.from} → ${readable(change.relation)} → ${change.to}`:change.text;
+    const card=el('article','package-item stack-sm',el('div','row',badge(readable(p.state),'neutral'),badge(semantic?'Proposed graph edit':edge?'Proposed relationship':change.sourceKind==='interview'?'Interview recap':'From Sketch','neutral')),
+      el('h3','',semantic?'Review graph operation':edge?'Review relationship':change.title),el('p','prose',text),
       el('p','muted',`Sources: ${sources.join(', ')}`),disclosure('Exact proposed change',codeBlock(change)));
     card.dataset.piProposalId=p.id;
     if(p.state==='open'&&auth.canApplyProposal)card.append(btn('Apply proposal',()=>confirmAction({title:'Apply this proposal?',description:'Apply to the working specification. Approval remains a separate action.',summaryRows:[['Proposed change',text]],confirmLabel:'Apply proposal',run:()=>mutate(apiPath(`proposals/${pathId(p.id)}/apply`),{expectedRevision:p.revision,baseRevisions:p.baseRevisions},'Proposal applied to the draft.')}),'btn-primary btn-sm'));

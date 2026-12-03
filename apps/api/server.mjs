@@ -42,7 +42,12 @@ await initContributorSchema(pool,migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
-const stopChat = startChatScheduler(pool);
+// Long-lived advisory leadership must not occupy a request-pool connection.
+const schedulerUrl=process.env.DATABASE_URL?new URL(process.env.DATABASE_URL):null;
+schedulerUrl?.searchParams.set('application_name','rizzforge_chat_scheduler');
+const chatPool=new pg.Pool({connectionString:schedulerUrl?.href,application_name:'rizzforge_chat_scheduler',max:3,connectionTimeoutMillis:4000});
+chatPool.on('error',()=>console.error('chat database connection lost'));
+const stopChat = startChatScheduler(chatPool);
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
   if(!c.op)fail(404,'not_found');
@@ -88,7 +93,7 @@ async function dispatch(c){
   },ctx=>{authorizeContributor(ctx);
     if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
     const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
-    if(change?.type==='propose_edge'||change?.type==='add_requirement')authorizeCanvasProposal(ctx);
+    if(['propose_edge','add_requirement','graph_operation'].includes(change?.type))authorizeCanvasProposal(ctx);
     authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
 async function serve(req,res,{origin:requestOrigin=origin}={}){
@@ -128,4 +133,4 @@ const ingress=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?await startContribut
 const server=http.createServer((req,res)=>serve(req,res));
 server.requestTimeout=15000;server.headersTimeout=10000;
 server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
-for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();stopPi();ingress?.close();ingress?.closeAllConnections();server.closeAllConnections();server.close(()=>pool.end());});
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();void chatPool.end();stopPi();ingress?.close();ingress?.closeAllConnections();server.closeAllConnections();server.close(()=>pool.end());});
