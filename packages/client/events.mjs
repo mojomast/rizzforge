@@ -53,7 +53,7 @@ const isId = value => typeof value === 'string' && id.test(value);
 const revision = value => Number.isSafeInteger(value) && value > 0;
 const isWatermark = value => typeof value === 'string' && value.length <= 19 && watermark.test(value) && BigInt(value) <= 9223372036854775807n;
 const text = (value, max) => typeof value === 'string' && value.length > 0 && [...value].length <= max;
-const cardStates = ['draft', 'waiting', 'ready', 'active', 'parked', 'review', 'merge_eligible', 'integrated', 'accepted', 'canceled'];
+const cardStates = ['draft', 'waiting', 'ready', 'active', 'parked', 'review', 'local_submitted', 'merge_eligible', 'integrated', 'accepted', 'canceled'];
 const decisionStates = ['open', 'snoozed', 'answered', 'superseded', 'expired', 'canceled'];
 const decisionKinds = ['clarification', 'product', 'technical', 'resource', 'access', 'scope', 'intervention', 'acceptance', 'batch_release', 'merge', 'external_action'];
 const arrayOf = (value, check) => Array.isArray(value) && value.every(check);
@@ -76,7 +76,8 @@ function checkedSnapshot(snapshot, workspaceId, projectId) {
   if (!only(snapshot, ['workspaceId', 'projectId', 'sequence', 'cards', 'decisions']) ||
       snapshot.workspaceId !== workspaceId || snapshot.projectId !== projectId ||
       !isWatermark(snapshot.sequence) ||
-      !arrayOf(snapshot.cards, c => only(c, ['id', 'projectId', 'packageId', 'revision', 'state', 'title', 'planDigest', 'activeAttemptId']) &&
+      !arrayOf(snapshot.cards, c => only(c, ['id', 'projectId', 'packageId', 'revision', 'state', 'title', 'planDigest', 'activeAttemptId', 'requirementIds']) &&
+        (!Object.hasOwn(c,'requirementIds') || arrayOf(c.requirementIds,isId)) &&
         c.projectId === projectId && isId(c.id) && isId(c.packageId) &&
         revision(c.revision) && cardStates.includes(c.state) && text(c.title, 256) &&
         typeof c.planDigest === 'string' && /^[a-f0-9]{64}$/.test(c.planDigest) && (c.activeAttemptId === null || isId(c.activeAttemptId))) ||
