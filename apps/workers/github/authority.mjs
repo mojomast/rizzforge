@@ -6,6 +6,7 @@ import {mergeEvidenceDigest} from '../../api/github/broker.mjs';
 import {decimal} from '../../api/github/values.mjs';
 import {migrateBroker} from './store.mjs';
 import {verifiedConsent} from './consent.mjs';
+import {windowLink} from './window-link.mjs';
 
 export async function migrateAuthority(pool){
   await migrateBroker(pool);
@@ -81,6 +82,16 @@ export function workerHooks(pool){
     loadGate:({intent})=>transaction(pool,async c=>{await scope(c,intent.workspaceId,intent.projectId);return lockedGate(c,intent);}),
     async publishLocked(c,r){
       const {workspaceId:w,projectId:p}=r;
+      if(r.state==='authorized'){
+        // The register gate already locked these exact rows. No browser or
+        // worker caller supplies a window ID, including on recovery.
+        const {value,card}=(await c.query(`SELECT j.value,a.card FROM rf_project j JOIN rf_merge_approval a USING(w,p)
+          WHERE j.w=$1 AND j.p=$2 AND a.stamp=$3`,[w,p,r.stamp])).rows[0];
+        const link=windowLink(value,card,r.target.repositoryId);
+        if(link)await c.query('UPDATE rf_merge_intent SET window_id=$4,card_id=$5 WHERE w=$1 AND p=$2 AND id=$3',
+          [w,p,r.id,link.windowId,link.cardId]);
+      }
+      if(r.state==='merged')await c.query('UPDATE rf_merge_intent SET receipt_sha=$4 WHERE w=$1 AND p=$2 AND id=$3',[w,p,r.id,r.outcome.mergeSha]);
       const row=(await c.query('UPDATE rf_project SET seq=seq+1 WHERE w=$1 AND p=$2 RETURNING seq,clock_timestamp() AS at',[w,p])).rows[0];
       if(!row)throw Error('project unavailable');
       const event={schemaVersion:1,eventId:randomUUID(),workspaceId:w,projectId:p,sequence:String(row.seq),type:'merge.changed',

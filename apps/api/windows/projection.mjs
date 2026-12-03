@@ -101,14 +101,14 @@ export function projectWindow(ctx, window) {
 }
 
 function externalActions(ctx, window) {
-  // Optional, provider-service-owned projection. This reducer neither writes it nor trusts it for authorization.
+  // Only the scoped database reader supplies these rows. Project JSON is not
+  // a provider receipt, even if a field is named "verified".
   const scope = new Set(window.repositoryIds);
-  const actions = values(ctx.state.windowProviderActions).filter(action => action?.windowId === window.id &&
+  const actions = (ctx.providerActions ?? []).filter(action => action?.windowId === window.id &&
     action.workspaceId === ctx.actor.workspaceId && action.projectId === ctx.actor.projectId && id(action.id) &&
     scope.has(action.repositoryId) && ['dispatching', 'reconciling', 'merged', 'failed', 'invalidated'].includes(action.state));
-  actions.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   function projection(action) {
-    const confirmed = action.state === 'merged' && action.verified === true && typeof action.mergeSha === 'string' && /^[a-f0-9]{40}$/.test(action.mergeSha);
+    const confirmed = action.state === 'merged' && typeof action.mergeSha === 'string' && /^[a-f0-9]{40}$/.test(action.mergeSha);
     return { id: action.id, repositoryId: action.repositoryId,
       ...(id(action.cardId) && { cardId: action.cardId }),
       state: confirmed ? 'merged' : action.state === 'merged' ? 'reconciling' : action.state,

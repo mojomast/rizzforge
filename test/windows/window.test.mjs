@@ -178,10 +178,12 @@ test('handover links stored evidence and preserves uncertain provider actions th
     headSha: 'd'.repeat(40), tests: [{ artifactId: 'artifact_report', outcome: 'failed', command: 'private' }],
   } });
   const pending = { ...project, id: 'intent_unknown', windowId: 'window_first', cardId: card.view.id, repositoryId: '101', state: 'reconciling', secret: 'ignore' };
-  f.state.windowProviderActions = { pending, foreign: { ...pending, id: 'other_project', projectId: 'other' },
-    fake: { ...pending, id: 'intent_unverified', state: 'merged', mergeSha: 'e'.repeat(40) } };
+  f.state.windowProviderActions = { forged: { ...pending, state: 'merged', verified: true, mergeSha: 'e'.repeat(40) } };
+  const providerActions = [pending, { ...pending, id: 'other_project', projectId: 'other' },
+    { ...pending, id: 'intent_unverified', state: 'merged', mergeSha: null }];
   windowOp(f.ctx('pauseWindow', { body: { expectedRevision: 2 } }));
-  const result = windowOp(f.ctx('windowHandover', { watermark: '8' }));
+  assert.deepEqual(windowOp(f.ctx('windowHandover')).external.actions, []);
+  const result = windowOp(f.ctx('windowHandover', { watermark: '8', providerActions }));
   assert.equal(result.window.watermark, '8');
   assert.deepEqual(result.failedChecks, ['card_paint']);
   assert.deepEqual(result.claims[0].evidence.checks, [{ artifactId: 'artifact_report', outcome: 'failed' }]);
@@ -190,7 +192,7 @@ test('handover links stored evidence and preserves uncertain provider actions th
   assert.equal(Object.hasOwn(result.inFlight[0], 'secret'), false);
   pending.state = 'merged'; pending.verified = true; pending.mergeSha = 'a'.repeat(40);
   card.view.state = 'integrated';
-  const reconciled = windowOp(f.ctx('windowHandover'));
+  const reconciled = windowOp(f.ctx('windowHandover', { providerActions }));
   assert.deepEqual(reconciled.integrated, ['card_paint']);
   assert.equal(reconciled.external.actions[0].mergeSha, pending.mergeSha);
   assert.equal(reconciled.inFlight.length, 1);

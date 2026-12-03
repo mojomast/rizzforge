@@ -111,6 +111,14 @@ export async function initIdentity(pool, migrationPool = pool) {
   }
 }
 
+// Called only after successful redemption COMMIT. A cleanup failure must
+// neither lose the owner's first credential nor undo the committed setup.
+// initIdentity repeats cleanup on boot after a crash or filesystem error.
+export async function discardSpentSetupFile() {
+  try { await unlink(join(resolve(process.env.RIZZFORGE_DATA), 'setup-token')); }
+  catch (error) { if (error.code !== 'ENOENT') console.error('spent setup file cleanup deferred until restart'); }
+}
+
 export async function setup(ctx) {
   const { client } = ctx;
   const body = fields(ctx.body, ['setupSecret', 'displayName', 'projectName']);

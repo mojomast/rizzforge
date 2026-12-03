@@ -14,8 +14,9 @@ for ((i=0;i<120;i++));do curl -fsS "$RIZZFORGE_ORIGIN/readyz" >/dev/null 2>&1 &&
 curl -fsS "$RIZZFORGE_ORIGIN/readyz" >/dev/null
 docker exec "$id" cat /data/setup-token >"$root/setup-token"
 REVIEW_BASE_URL="$RIZZFORGE_ORIGIN" node --test test/review/*.test.mjs
-if [[ ${RIZZFORGE_TEST_CASE:-journey} == participants ]];then
-  RIZZFORGE_SETUP_FILE="$root/setup-token" node test/e2e/participants.mjs
-else
-  RIZZFORGE_TEST_CONTAINER="$id" node --test test/e2e/journey.test.mjs
-fi
+case "${RIZZFORGE_TEST_CASE:-journey}" in
+  participants) RIZZFORGE_SETUP_FILE="$root/setup-token" node test/e2e/participants.mjs ;;
+  retention) node --test test/terra-round3/retention.test.mjs ;;
+  journey) RIZZFORGE_TEST_CONTAINER="$id" node --test test/e2e/journey.test.mjs ;;
+  *) echo 'Unknown e2e test case' >&2; exit 2 ;;
+esac

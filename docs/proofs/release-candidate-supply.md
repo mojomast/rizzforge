@@ -47,7 +47,7 @@ awk 'NR==FNR { if ($2 !~ /\/go.mod$/) seen[$1 "@" $2]=1; next } seen[$1 "@" $2] 
   go.sum "$r/go-graph.txt" | GOPROXY=https://proxy.golang.org xargs -r go mod download
 export GOPROXY=off
 n="inventory-$CANDIDATE"
-python3 -B infra/supply-chain/inventory.py --source "$CANDIDATE" --image "$image" --out "$n" --fetch-npm
+python3 -B infra/supply-chain/inventory.py --source "$CANDIDATE" --image "$image" --out "$n" --fetch-npm --fetch-notices
 python3 -B infra/supply-chain/inventory.py --source "$CANDIDATE" --image "$image" --out "$n-replay"
 diff -qr "$a/$n" "$a/$n-replay"
 (cd "$a/$n"; sha256sum -c --quiet SHA256SUMS)

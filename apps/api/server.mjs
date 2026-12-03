@@ -5,6 +5,7 @@ import {document} from '../../packages/contracts/index.mjs';
 import {body,resolve,staticPage,json} from './http.mjs';
 import {transaction,initStore,runDomain,fail} from './store.mjs';
 import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
+import {discardSpentSetupFile} from './identity/bootstrap.mjs';
 import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
@@ -24,7 +25,7 @@ pool.on('error',()=>console.error('database connection lost'));
 const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
 await initIdentity(pool,migrations);await initStore(migrations);
 await migrateAuthority(migrations);
-if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target) ON rf_merge_intent TO rizzforge');
+if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
@@ -75,6 +76,7 @@ const server=http.createServer(async(req,res)=>{
       return json(res,reply.status,{type:'about:blank',title:http.STATUS_CODES[reply.status],status:reply.status,code,requestId},{...reply.headers,'Content-Type':'application/problem+json'});
     }
     if(ctx.op==='getEventSnapshot')res.setHeader('Rizzforge-Event-History',eventHistory);
+    if(ctx.method==='POST' && ctx.path==='/internal/setup' && reply.status===201)await discardSpentSetupFile();
     json(res,reply.status,reply.body,reply.headers);
   }catch(e){
     const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;

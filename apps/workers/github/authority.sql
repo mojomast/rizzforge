@@ -16,3 +16,8 @@ CREATE TABLE IF NOT EXISTS rf_merge_approval (
 -- A one-use approval cannot be registered again after a terminal outcome.
 ALTER TABLE rf_merge_approval ADD COLUMN IF NOT EXISTS device_signature text;
 CREATE UNIQUE INDEX IF NOT EXISTS rf_merge_stamp_once ON rf_merge_intent(w,p,stamp);
+
+-- Nullable on upgrade: never infer historical attribution from current state.
+ALTER TABLE rf_merge_intent ADD COLUMN IF NOT EXISTS window_id text,
+  ADD COLUMN IF NOT EXISTS card_id text, ADD COLUMN IF NOT EXISTS receipt_sha text;
+CREATE INDEX IF NOT EXISTS rf_merge_window ON rf_merge_intent(w,p,window_id) WHERE window_id IS NOT NULL;
