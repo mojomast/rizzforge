@@ -187,14 +187,14 @@ const eventSync = {
   retryTimer: null,
   refreshTimer: null,
   epoch: 0,
-  resyncInFlight: false,
+  resyncInFlight: null,
   pendingLiveRender: false,
 };
 
 // Authoritative provider merge intents retrieved via GET /api/v1/projects/:id/merge-intents/:intentId
 const mergeIntents = new Map();
 const pendingIntents = new Map();
-let refreshRunning = false;
+let refreshRunning = null;
 let pendingEvent = null;
 let projectionQueue = Promise.resolve();
 
@@ -552,6 +552,9 @@ function stopEventSync({ resetPi = true } = {}) {
     pi = newPiState();
   }
   eventSync.epoch++;
+  eventSync.resyncInFlight = null;
+  eventSync.pendingLiveRender = false;
+  refreshRunning = null;
   pendingIntents.clear();
   pendingEvent = null;
   if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
@@ -622,6 +625,7 @@ async function fetchAuthoritativeMergeIntent(intentId, eventSequence = null) {
   const epoch = eventSync.epoch;
   try {
     const data = await request(apiPath(`merge-intents/${pathId(intentId)}`));
+    if (epoch !== eventSync.epoch) return null;
     const record = {
       id: data.id,
       revision: data.revision,
@@ -677,14 +681,14 @@ function restoreDraftFocus(saved) {
 }
 
 function renderPreservingDraftFocus({ forcePiStudio = false } = {}) {
-  if (studioIsland && studioIsland.key === islandKey(currentRoute().view)) {
-    studioIsland.refresh();renderTopBanner();updateConnectionChip();return;
-  }
   if (document.querySelector('dialog[open]')) {
     eventSync.pendingLiveRender = true;
     renderTopBanner();
     updateConnectionChip();
     return;
+  }
+  if (studioIsland && studioIsland.key === islandKey(currentRoute().view)) {
+    studioIsland.refresh();renderTopBanner();updateConnectionChip();return;
   }
   // Background projections must not tear down the settings editor or an in-use Pi form.
   if (canManagePi() && ((currentRoute().view === 'settings' && document.querySelector('#pi-settings')) ||
@@ -702,7 +706,7 @@ function renderPreservingDraftFocus({ forcePiStudio = false } = {}) {
 
 async function performFullResync(reason, { errorCode = null, requestId = null, epoch = eventSync.epoch } = {}) {
   if (!projectId || epoch !== eventSync.epoch || eventSync.resyncInFlight) return;
-  eventSync.resyncInFlight = true;
+  eventSync.resyncInFlight = epoch;
   if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
   if (eventSync.refreshTimer) { clearTimeout(eventSync.refreshTimer); eventSync.refreshTimer = null; }
   if (eventSync.controller) {
@@ -790,7 +794,7 @@ async function performFullResync(reason, { errorCode = null, requestId = null, e
     });
     return;
   } finally {
-    eventSync.resyncInFlight = false;
+    if (epoch === eventSync.epoch) eventSync.resyncInFlight = null;
   }
 
   if (epoch === eventSync.epoch && eventSync.status !== 'auth_required' && eventSync.status !== 'unavailable') {
@@ -881,7 +885,8 @@ function scheduleLiveProjectionRefresh(event, epoch) {
     eventSync.refreshTimer = null;
     if (epoch !== eventSync.epoch) return;
     if (busy || eventSync.resyncInFlight) { scheduleLiveProjectionRefresh(pendingEvent, epoch); return; }
-    refreshRunning = true;
+    refreshRunning = epoch;
+    const latest = pendingEvent;
     pendingEvent = null;
     try {
       const dirty = [...pendingIntents];
@@ -892,19 +897,14 @@ function scheduleLiveProjectionRefresh(event, epoch) {
       if (epoch !== eventSync.epoch) return;
       renderPreservingDraftFocus();
       if (newlyFlagged.length) {
-        announce('', `Live update received (${readable(event.type)}): ${newlyFlagged.join(', ')} changed — fresh review required before submitting.`);
+        announce('', `Live update received (${readable(latest.type)}): ${newlyFlagged.join(', ')} changed — fresh review required before submitting.`);
       } else {
-        announce(`Live update applied (${readable(event.type)}).`);
+        announce(`Live update applied (${readable(latest.type)}).`);
       }
     } catch (err) {
       if (epoch !== eventSync.epoch) return;
       if (err.status === 401) {
-        eventSync.status = 'auth_required';
-        eventSync.lastErrorCode = err.code || 'authentication_required';
-        eventSync.lastRequestId = err.requestId || null;
-        renderTopBanner();
-        updateConnectionChip();
-        announce('', `Live updates stopped: session expired or revoked${errorTag(err.code, err.requestId)}.`);
+        forgetWorkspace(err);
       } else {
         // Keep the bound cursor on a transport drop. The next authenticated
         // stream decides whether this is a restart/retention 410 or a retry.
@@ -913,8 +913,10 @@ function scheduleLiveProjectionRefresh(event, epoch) {
         scheduleReconnect(epoch, {reason:'refresh_failed', errorCode:'refresh_failed'});
       }
     } finally {
-      refreshRunning = false;
-      if (pendingEvent && projectId) scheduleLiveProjectionRefresh(pendingEvent, eventSync.epoch);
+      if (epoch === eventSync.epoch) {
+        refreshRunning = null;
+        if (pendingEvent && projectId) scheduleLiveProjectionRefresh(pendingEvent, epoch);
+      }
     }
   }, 120);
 }
@@ -926,6 +928,7 @@ async function openEventStream(epoch) {
   }
   const controller = new AbortController();
   eventSync.controller = controller;
+  const active = () => !controller.signal.aborted && epoch === eventSync.epoch && eventSync.controller === controller;
   const previousStatus = eventSync.status;
   if (previousStatus === 'idle') {
     eventSync.status = 'connecting';
@@ -957,6 +960,7 @@ async function openEventStream(epoch) {
 
   if (res.status === 410) {
     const problem = await res.json().catch(() => null);
+    if (!active()) return;
     await performFullResync('resync_required', {
       errorCode: problem?.code || 'resync_required',
       requestId: problem?.requestId || null,
@@ -973,6 +977,7 @@ async function openEventStream(epoch) {
 
   if (res.status === 403 || res.status === 404) {
     const problem = await res.json().catch(() => null);
+    if (!active()) return;
     // Per contract: on 404 do not switch to another project.
     eventSync.status = 'unavailable';
     eventSync.lastErrorCode = problem?.code || (res.status === 404 ? 'not_found' : 'forbidden');
@@ -988,6 +993,7 @@ async function openEventStream(epoch) {
 
   if (!res.ok || !res.body) {
     const problem = await res.json().catch(() => null);
+    if (!active()) return;
     scheduleReconnect(epoch, {
       reason: 'http_error',
       errorCode: problem?.code || `http_${res.status}`,
@@ -1023,7 +1029,7 @@ async function openEventStream(epoch) {
 
   try {
     await readSseFrames(res.body, frame => {
-      if (epoch !== eventSync.epoch) return;
+      if (!active()) return;
       let payload;
       try { payload = JSON.parse(frame.data.join('\n')); } catch { return; }
       if (!payload || payload.projectId !== projectId || payload.workspaceId !== session?.actor?.workspaceId ||
@@ -1233,15 +1239,18 @@ function openDialog(title, description, buildBody) {
   const cancelBtn = btn('Cancel', () => dlg.close(), 'btn-quiet');
   dlg.append(el('div', 'stack-sm', heading, description && muted(description)), buildBody(dlg, cancelBtn));
   const opener = document.activeElement;
+  const origin = location.hash;
+  const scope = islandAuthority();
   dlg.addEventListener('close', () => {
+    const attached = dlg.isConnected;
     dlg.remove();
+    if (!attached || origin !== location.hash || scope !== islandAuthority() || document.querySelector('dialog[open]')) return;
     if (eventSync.pendingLiveRender) {
       eventSync.pendingLiveRender = false;
       renderPreservingDraftFocus();
-      return;
     }
-    if (opener?.isConnected && (document.activeElement === document.body || !document.activeElement)) {
-      opener.focus();
+    if (!document.activeElement || document.activeElement === document.body) {
+      (opener?.isConnected ? opener : document.querySelector('#main'))?.focus({ preventScroll: true });
     }
   });
   document.body.append(dlg);
@@ -1263,7 +1272,17 @@ function confirmAction({ title, description, summaryRows, confirmLabel, confirmT
   openDialog(title, description, (dlg, cancelBtn) => {
     const content = el('div', 'stack');
     if (summaryRows?.length) content.append(el('div', 'check-answers-box', summaryList(summaryRows)));
-    const confirmBtn = btn(confirmLabel, () => { dlg.close(); run(); }, confirmTone);
+    const origin = location.hash, scope = islandAuthority();
+    let submitting = false;
+    const confirmBtn = btn(confirmLabel, async () => {
+      if (!dlg.open || !dlg.isConnected || submitting || busy || origin !== location.hash || scope !== islandAuthority()) return;
+      submitting = true;
+      confirmBtn.disabled = cancelBtn.disabled = true;
+      dlg.setAttribute('aria-busy', 'true');
+      try { await run(); }
+      finally { if (dlg.open) dlg.close(); }
+    }, confirmTone);
+    dlg.addEventListener('cancel', event => { if (submitting) event.preventDefault(); });
     content.append(el('div', 'modal-actions', cancelBtn, confirmBtn));
     return content;
   });
@@ -1524,6 +1543,9 @@ function islandContent(view){
   const bridge={actor:Object.freeze({...session.actor}),selectedRef,model:()=>active()?{...model,selectedId:selectedRef??selectedId}:null,navigate:hash=>{if(active()&&/^#(?:studio|chat|map|sketch|specification|plan|mission)(?:\/[A-Za-z0-9_-]{1,96})?$/.test(hash))setHash(hash);},
     drafts:islandDrafts,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},async request(suffix,body){
       if(!active()||!['conversation','conversation/action','canvas','canvas/command'].includes(suffix))throw Error('Workspace changed.');
+      if (body && (offline || (suffix === 'canvas/command' && (pendingEvent || refreshRunning !== null || needsRefresh || eventSync.resyncInFlight !== null)))) {
+        throw Object.assign(new Error('Refresh and review the latest workspace state.'), {status:409});
+      }
       const data=await request(localPath(suffix),body);if(!active())throw Error('Workspace changed.');return data;
     }};
   async function mount(name,target){
@@ -1539,7 +1561,15 @@ function islandContent(view){
     const detail=el('details','sheet');const body=el('div','sheet-body');detail.append(el('summary','','Canvas commands with Pi'),body);section.append(detail);
     let loaded;const load=()=>loaded??=mount('parity',body);
     detail.addEventListener('toggle',()=>{if(detail.open&&active())void load();});
-    bridge.reviewCanvas=async text=>{if(!active())return;detail.open=true;const tools=await load();if(active())await tools?.reviewRequest?.(text);};
+    let canvasReview = Promise.resolve(), reviewId = 0;
+    bridge.reviewCanvas=text=>{
+      if(!active())return;detail.open=true;const id=++reviewId;
+      canvasReview=canvasReview.catch(()=>{}).then(async()=>{
+        if(!active()||id!==reviewId)return;
+        const tools=await load();
+        if(active()&&id===reviewId)await tools?.reviewRequest?.(text);
+      });
+    };
   }
   if(['map','chat'].includes(view)&&['owner','director'].includes(bridge.actor.role)){
     const details=el('details','sheet');const form=el('div','sheet-body');
@@ -1601,7 +1631,7 @@ function render() {
     nav.append(link);
   }
 
-  const piCapability = el('span', 'cap-state fixture', model.pi ? piModeLabel() : caps.pi);
+  const piCapability = el('span', `cap-state ${model.pi?.mode === 'go' ? 'live' : 'fixture'}`, model.pi ? piModeLabel() : caps.pi);
   piCapability.id = 'pi-capability';
   const capStrip = el('div', 'capability-strip',
     el('span', 'label-caps', 'Capabilities'),
@@ -2915,6 +2945,10 @@ const PI_ERROR_MESSAGES = new Map([
   ['pi_model_unavailable', 'That provider and model are not supported. Choose an exact model from the Pi settings catalog.'],
   ['pi_go_broker_credential', 'OpenCode Go credentials are managed by the server operator. Do not enter a key here.'],
   ['pi_profile_mode_mismatch', 'OpenCode Go and test profiles are separate. Save a new profile for the other mode.'],
+  ['pi_go_required', 'Planning requires an active OpenCode Go profile. Reload Studio and check the active model.'],
+  ['pi_go_grant_unavailable', 'No OpenCode Go authorization is available. Ask your server operator to provision access.'],
+  ['owner_required', 'Only a workspace owner can request live planning.'],
+  ['turn_active', 'A Pi turn is already in progress. Review its status before sending another request.'],
   ['pi_go_legacy_job', 'Legacy planning jobs are not available in OpenCode Go mode. Use Ask Pi in Studio Chat or select a test profile.'],
   ['invalid_selection', 'Select one requirement, 1–8 acceptance criteria, and at most 16 total sources at their current revisions.'],
   ['pi_budget_exceeded', 'The test planner budget is exhausted. No real spend occurred.'],
@@ -2938,6 +2972,8 @@ function piMessage(err) {
 function newPiState() {
   return { settings: null, profileId: '', settingsRead: false, settingsWrite: false, settingsBlocked: false,
     settingsMessage: '', jobs: null, jobsRead: false, jobsWrite: false, jobsBlocked: false,
+    planTurn: null, planKnown: false, planRead: false, planWrite: false, planBlocked: false, planMessage: '',
+    proposalRead: false, proposalMessage: '',
     uncertainQueue: null, uncertainCancels: new Set(), jobsGeneration: 0, jobsMessage: '', timer: null };
 }
 
@@ -2952,7 +2988,7 @@ function clearPiSecret() {
 }
 
 function piModeLabel(mode = model?.pi?.mode) {
-  return { demo: 'Deterministic demo', test: 'Configured test', go: 'OpenCode Go', disabled: 'Disabled' }[mode] || 'Unavailable';
+  return { demo: 'Deterministic demo', test: 'Configured test', go: 'OpenCode Go · live', disabled: 'Disabled' }[mode] || 'Unavailable';
 }
 
 const piGoProvider = 'opencode-go';
@@ -3086,7 +3122,7 @@ function drawPiSettings(root) {
   const body = el('div', 'sheet-body stack',
     el('div', 'state-banner info', el('div', 'stack-xs',
       el('strong', '', 'Settings do not contact providers'),
-      el('span', '', 'Saving, checking, and activating a profile make no provider requests. Saving or checking does not activate a profile. OpenCode Go is for Studio Chat; demo and test modes stay local.'))),
+      el('span', '', 'Saving, checking, and activating a profile make no provider requests. Saving or checking does not activate a profile. OpenCode Go is live in Studio planning and Ask Pi; demo and test modes stay local.'))),
     pi.settingsMessage && muted(pi.settingsMessage));
   root.append(body);
   if (!settings) { if (!pi.settingsMessage) body.append(muted('Loading Pi settings…')); return; }
@@ -3244,7 +3280,7 @@ function schedulePiJobs(delay = pi.jobs === null ? 0 : 2500) {
   if (!model?.pi || !canManagePi() || currentRoute().view !== 'studio' || offline || document.hidden) return;
   pi.timer = setTimeout(async () => {
     const scope = pi;
-    await loadPiJobs();
+    await Promise.all([loadPiJobs(), model?.pi?.mode === 'go' && loadGoPlan()]);
     if (scope === pi) schedulePiJobs(2500);
   }, delay);
 }
@@ -3277,13 +3313,8 @@ async function loadPiJobs({ explicit = false } = {}) {
       scope.jobsMessage = '';
     }
 
-    const projected = model;
-    if (scope.jobs.some(job => job.proposalId && !arr(projected.proposals).some(proposal => proposal.id === job.proposalId))) {
-      const view = await request(localPath('view'), undefined, piOptions);
-      if (scope === pi && generation === scope.jobsGeneration && model === projected && view?.project?.id === projectId &&
-          view.authority?.actorId === projected.authority?.actorId && Array.isArray(view.proposals)) {
-        model.proposals = view.proposals;
-      }
+    if (scope.jobs.some(job => job.proposalId && !arr(model.proposals).some(proposal => proposal.id === job.proposalId))) {
+      await reloadProposalQueue();
     }
   } catch (err) {
     if (scope !== pi || generation !== scope.jobsGeneration) return;
@@ -3344,23 +3375,109 @@ async function writePiJob(body, job = null) {
   }
 }
 
+async function reloadProposalQueue({ explicit = false } = {}) {
+  if (offline || pi.proposalRead || busy || !projectId) return;
+  const scope = pi;
+  scope.proposalRead = true;
+  scope.proposalMessage = 'Loading proposals…';
+  updateProposalQueue();
+  try {
+    await loadAllData();
+    if (scope !== pi) return;
+    scope.proposalMessage = explicit ? 'Proposal queue reloaded.' : '';
+    updatePiStudio();
+    return true;
+  } catch {
+    if (scope === pi) scope.proposalMessage = 'Could not reload proposals. Review the last loaded queue and try reloading again.';
+  } finally {
+    scope.proposalRead = false;
+    if (scope === pi) updateProposalQueue();
+  }
+}
+
+async function loadGoPlan({ explicit = false } = {}) {
+  if (pi.planRead || pi.planWrite || offline) return;
+  const scope = pi;
+  scope.planRead = true;
+  updatePiStudio();
+  try {
+    const conversation = await request(localPath('conversation'), undefined, piOptions);
+    if (scope !== pi || !canManagePi()) return;
+    if (!conversation || !Object.hasOwn(conversation, 'turn')) throw new Error('No conversation status');
+    scope.planTurn = conversation.turn;
+    scope.planKnown = true;
+    if (explicit) {
+      const reloaded = await reloadProposalQueue();
+      if (scope !== pi) return;
+      if (!reloaded) throw new Error('Studio could not be refreshed');
+      scope.planBlocked = false;
+      scope.planMessage = 'Live planning status reloaded. No request was sent.';
+    }
+    if (scope.planTurn?.kind === 'plan' && scope.planTurn.proposalId && !arr(model.proposals).some(p => p.id === scope.planTurn.proposalId)) {
+      await reloadProposalQueue();
+    }
+  } catch {
+    if (scope === pi) {
+      scope.planKnown = false;
+      if (explicit || !scope.planMessage) scope.planMessage = 'Could not read live planning status. Reload status before sending another request.';
+    }
+  } finally {
+    scope.planRead = false;
+    if (scope === pi) updatePiStudio();
+  }
+}
+
+async function sendGoPlan(body) {
+  if (offline || busy || needsRefresh || !pi.planKnown || pi.planRead || pi.planWrite || pi.planBlocked || piPendingJob(pi.planTurn ?? {}) ||
+      model?.pi?.mode !== 'go' || !canManagePi()) return false;
+  const scope = pi;
+  scope.planWrite = true;
+  scope.planMessage = 'Submitting live planning request…';
+  updatePiStudio();
+  try {
+    const result = await request(localPath('conversation/action'), body, piOptions);
+    if (scope !== pi || !canManagePi()) return false;
+    if (result?.turn?.kind !== 'plan' || !result.turn.id) throw new Error('No planning receipt');
+    scope.planTurn = result.turn;
+    scope.planMessage = 'Live planning request queued. No specification changes were made.';
+    return true;
+  } catch (err) {
+    if (scope !== pi) return false;
+    scope.planBlocked = true;
+    const uncertain = !err.status || (err.status >= 500 && !PI_ERROR_MESSAGES.has(err.code));
+    scope.planMessage = `${uncertain ? 'Planning request outcome could not be confirmed.' : err.code === 'stale_revision'
+      ? 'A selected revision changed.' : piMessage(err)} Reload status and review Studio before sending again. Nothing was retried.`;
+    return false;
+  } finally {
+    scope.planWrite = false;
+    if (scope === pi) { updatePiStudio(); schedulePiJobs(0); }
+  }
+}
+
+const piFormKey = summary => JSON.stringify([summary.mode, summary.revision, summary.providerId, summary.modelId]);
+const piArtifactKey = (artifacts, mode) => piSelectionKey(artifacts.filter(a => ['requirement','acceptance'].includes(a.type) || (mode === 'test' && a.type === 'note')));
+
 function renderPiStudio(artifacts) {
   const root = el('section', 'sheet');
   root.id = 'pi-studio';
   const body = el('div', 'sheet-body stack');
   root.append(el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Pi invocation status'),
-    muted('Legacy test planning invocations run locally with selected revisions only.'))), body);
-  if (model.pi.mode === 'test') {
+    muted('Plan against selected revisions; inspect the proposal before applying it to the working draft.'))), body);
+  if (['test','go'].includes(model.pi.mode)) {
     const summary = model.pi;
-    body.append(muted(`Active test model: ${summary.providerId ?? 'unavailable'} / ${summary.modelId ?? 'unavailable'} · configuration rev ${summary.revision}.`));
+    body.append(muted(`Active ${summary.mode === 'go' ? 'live' : 'test'} model: ${summary.providerId ?? 'unavailable'} / ${summary.modelId ?? 'unavailable'} · configuration rev ${summary.revision}.`));
     if (summary.providerId && summary.modelId) body.append(renderPiInvocationForm(artifacts, summary));
     else body.append(muted('No usable model is shown. Review the active profile in Workspace settings.'));
-  } else if (model.pi.mode === 'go') {
-    body.append(muted('Legacy planning jobs are not available in OpenCode Go mode. Use Ask Pi in Studio Chat or select a test profile in Workspace settings. Existing jobs remain available for review.'));
   } else if (model.pi.mode === 'disabled') {
     body.append(muted('New Pi requests are disabled. Existing jobs remain available for review.'));
   } else {
     body.append(muted('Use Request Pi fixture on a source note for the deterministic demo.'));
+  }
+  if (model.pi.mode === 'go') {
+    const reloadPlan = btn('Reload planning status', () => loadGoPlan({ explicit: true }), 'btn-sm', 'refresh');
+    reloadPlan.id = 'pi-reload-plan';
+    const planStatus = el('p', 'muted'); planStatus.id = 'pi-planning-status'; planStatus.setAttribute('role', 'status');
+    body.append(planStatus, el('div', 'row', reloadPlan, navAnchor('#chat', 'Open Studio Chat')));
   }
   const reload = btn('Reload job status', () => loadPiJobs({ explicit: true }), 'btn-sm', 'refresh');
   reload.id = 'pi-reload-jobs';
@@ -3374,9 +3491,10 @@ function renderPiStudio(artifacts) {
 }
 
 function renderPiInvocationForm(artifacts, summary) {
+  const live = summary.mode === 'go';
   const requirements = artifacts.filter(a => a.type === 'requirement');
   const acceptance = artifacts.filter(a => a.type === 'acceptance');
-  if (!requirements.length || !acceptance.length) return muted('Create at least one requirement and one acceptance criterion before queueing a test invocation.');
+  if (!requirements.length || !acceptance.length) return muted('Create at least one requirement and one acceptance criterion before planning.');
 
   const requirement = el('select');
   requirement.required = true;
@@ -3398,23 +3516,47 @@ function renderPiInvocationForm(artifacts, summary) {
   prompt.required = true;
   prompt.maxLength = 2048;
   prompt.rows = 3;
-  const submit = el('button', 'btn btn-primary', 'Queue invocation');
+  const submit = el('button', 'btn btn-primary', live ? 'Send to OpenCode Go' : 'Queue invocation');
   submit.id = 'pi-queue-invocation';
   submit.type = 'submit';
   const inputMessage = el('p', 'muted');
   inputMessage.setAttribute('role', 'status');
-  const form = el('form', 'stack-sm', el('h3', '', 'Queue Pi invocation'),
+  const title = live ? 'Plan with OpenCode Go (live)' : 'Queue Pi invocation';
+  const form = el('form', 'stack-sm', el('h3', '', title),
+    live && muted('The browser sends only selected IDs and revisions to rizzforge. The server sends a fixed planning instruction and short excerpts of the selected titles and text to OpenCode Go. Chat history and unselected artifacts are not sent. Select only material you are allowed to share externally.'),
     field('Requirement', requirement), el('div', 'form-grid-2', group('Acceptance criteria', acceptance),
-      group('Source notes (optional)', artifacts.filter(a => a.type === 'note'))),
-    field('Planner prompt', prompt, 'Up to 2,048 UTF-8 bytes. Include only instructions for the selected artifacts.'),
+      !live && group('Source notes (optional)', artifacts.filter(a => a.type === 'note'))),
+    live ? muted('Stage only. 1. Review the statement and source revisions in the proposal queue. 2. Apply explicitly to update the working draft. 3. Approve the specification separately.')
+      : field('Planner prompt', prompt, 'Up to 2,048 UTF-8 bytes. Include only instructions for the selected artifacts.'),
     el('div', 'row', submit), inputMessage);
-  form.setAttribute('aria-label', 'Queue Pi invocation');
+  form.setAttribute('aria-label', title);
+  const key = piFormKey(summary), artifactsKey = piArtifactKey(artifacts, summary.mode);
+  form.id = 'pi-plan-form';
+  form.dataset.planKey = key;
+  form.dataset.artifactsKey = artifactsKey;
+  const stale = btn('Reload planning form', async () => {
+    try {
+      await loadAllData();
+      if (!form.isConnected || !canManagePi()) return;
+      const draft = prompt.value;
+      renderPreservingDraftFocus({ forcePiStudio: true });
+      const latestPrompt = document.querySelector('#pi-plan-form textarea');
+      if (latestPrompt && draft) {
+        latestPrompt.value = draft;
+        latestPrompt.closest('form').dataset.edited = '';
+      }
+      document.querySelector('#pi-plan-form select')?.focus();
+    } catch { inputMessage.textContent = 'Could not reload Studio. Your inputs have not been sent.'; }
+  }, 'btn-sm');
+  stale.hidden = true;
+  stale.dataset.piFormReload = '';
+  form.append(stale);
   const markEdited = () => { form.dataset.edited = ''; };
   form.addEventListener('input', markEdited);
   form.addEventListener('change', markEdited);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (submit.getAttribute('aria-disabled') === 'true') return;
+    if (!form.isConnected || submit.getAttribute('aria-disabled') === 'true') return;
     const primary = requirements.find(a => a.id === requirement.value);
     const picked = sources.filter(source => source.input.checked).map(source => source.artifact);
     const checks = picked.filter(a => a.type === 'acceptance').length;
@@ -3422,17 +3564,20 @@ function renderPiInvocationForm(artifacts, summary) {
       inputMessage.textContent = 'Choose one requirement, 1–8 acceptance criteria, and at most 16 total sources.';
       return;
     }
-    if (!prompt.value.trim() || new TextEncoder().encode(prompt.value).length > 2048) {
+    if (!live && (!prompt.value.trim() || new TextEncoder().encode(prompt.value).length > 2048)) {
       inputMessage.textContent = 'Enter a nonblank planner prompt of at most 2,048 UTF-8 bytes.';
       prompt.focus();
       return;
     }
-    if (model.pi?.mode !== 'test' || model.pi.revision !== summary.revision) {
-      inputMessage.textContent = 'The planner configuration changed. Refresh Studio before submitting.';
+    if (!form.isConnected || key !== piFormKey(model.pi ?? {}) || artifactsKey !== piArtifactKey(arr(model.artifacts), model.pi?.mode)) {
+      updatePiStudio();
       return;
     }
     inputMessage.textContent = '';
-    if (await writePiJob({ expectedRevision: summary.revision, selected: [primary, ...picked].map(({ id, revision }) => ({ id, revision })), prompt: prompt.value })) {
+    const ref = ({ id, revision }) => ({ id, revision });
+    const sent = live ? await sendGoPlan({ kind: 'plan', requirement: ref(primary), acceptance: picked.map(ref) })
+      : await writePiJob({ expectedRevision: summary.revision, selected: [primary, ...picked].map(ref), prompt: prompt.value });
+    if (sent) {
       form.reset();
       delete form.dataset.edited;
     }
@@ -3451,7 +3596,24 @@ function updatePiStudio() {
   const reload = root.querySelector('#pi-reload-jobs');
   reload.setAttribute('aria-disabled', String(pi.jobsWrite || offline));
   const queue = root.querySelector('#pi-queue-invocation');
-  if (queue) queue.setAttribute('aria-disabled', String(!pi.jobs || pi.jobsWrite || pi.jobsBlocked || !!pi.uncertainQueue || offline || needsRefresh));
+  const form = root.querySelector('#pi-plan-form');
+  const staleForm = form && (form.dataset.planKey !== piFormKey(model.pi ?? {}) || form.dataset.artifactsKey !== piArtifactKey(arr(model.artifacts), model.pi?.mode));
+  if (staleForm) {
+    form.querySelector('[role=status]').textContent = 'The configuration or available sources changed. Reload planning form and review the current selections before sending.';
+    form.querySelector('[data-pi-form-reload]').hidden = false;
+  }
+  const live = model.pi?.mode === 'go';
+  if (queue) queue.setAttribute('aria-disabled', String(Boolean(staleForm || offline || needsRefresh || (live
+    ? !pi.planKnown || pi.planRead || pi.planWrite || pi.planBlocked || piPendingJob(pi.planTurn ?? {})
+    : !pi.jobs || pi.jobsWrite || pi.jobsBlocked || pi.uncertainQueue))));
+  const planStatus = root.querySelector('#pi-planning-status');
+  if (planStatus) {
+    const turn = pi.planTurn;
+    const text = [pi.planMessage, turn?.kind === 'plan' ? `Live planning: ${readable(turn.state)}${turn.reason ? ` · ${readable(turn.reason)}` : ''}.` :
+      piPendingJob(turn ?? {}) ? 'Another Pi turn is in progress.' : '', turn?.proposalId && arr(model.proposals).some(p => p.id === turn.proposalId) ? 'A staged proposal is available for review below.' : '', !pi.planKnown && !pi.planMessage ? 'Checking live planning status…' : ''].filter(Boolean).join(' ');
+    if (planStatus.textContent !== text) planStatus.textContent = text;
+    root.querySelector('#pi-reload-plan').disabled = pi.planWrite || offline;
+  }
   const previous = new Map([...list.children].map(node => [node.dataset.piJobId, node]));
   for (const [index, job] of arr(pi.jobs).entries()) {
     let row = previous.get(job.id);
@@ -3502,29 +3664,42 @@ function updatePiStudio() {
     if (node.contains(document.activeElement)) node.onfocusout = () => { if (!pi.jobs?.some(job => job.id === node.dataset.piJobId)) node.remove(); };
     else node.remove();
   }
-  const proposals = document.querySelector('#pi-proposals');
-  if (proposals && !proposals.contains(document.activeElement)) drawPiProposals(proposals);
+  updateProposalQueue();
 }
 
 function renderPiProposalQueue() {
   const host = el('div', 'sheet-body stack');
   host.id = 'pi-proposals';
   drawPiProposals(host);
+  const reload = btn('Reload proposal queue', () => reloadProposalQueue({ explicit: true }), 'btn-sm', 'refresh');
+  reload.id = 'pi-proposal-reload';
+  const status = el('p', 'muted', pi.proposalMessage);
+  status.id = 'pi-proposal-status'; status.setAttribute('role', 'status');
+  reload.setAttribute('aria-disabled', String(pi.proposalRead || offline));
   host.addEventListener('focusout', () => queueMicrotask(() => { if (!host.contains(document.activeElement)) drawPiProposals(host); }));
   return el('section', 'sheet', el('div', 'sheet-head', el('div', 'stack-xs',
     el('div', 'row', el('h2', '', 'Pi proposal queue'), badge(model.pi ? piModeLabel() : 'Pi · Deterministic local fixture', 'warn', 'spark')),
-    muted('Inspect cited sources, base revisions, and exact proposed operations before applying. Applying updates the working draft; it does not approve the specification.'))), host);
+    muted('Inspect cited sources, base revisions, and exact proposed operations before applying. Applying updates the working draft; it does not approve the specification.'))), el('div', 'sheet-body row', reload, status), host);
+}
+
+function updateProposalQueue() {
+  const host = document.querySelector('#pi-proposals');
+  if (!host) return;
+  const status = document.querySelector('#pi-proposal-status');
+  if (status.textContent !== pi.proposalMessage) status.textContent = pi.proposalMessage;
+  document.querySelector('#pi-proposal-reload').setAttribute('aria-disabled', String(pi.proposalRead || offline));
+  if (!host.contains(document.activeElement)) drawPiProposals(host);
 }
 
 function drawPiProposals(host) {
   const proposals = arr(model?.proposals);
-  const signature = JSON.stringify([model?.revision, model?.pi, proposals.map(({ id, revision, state }) => [id, revision, state])]);
+  const signature = JSON.stringify([model?.revision, model?.pi, getAuthority().canApplyProposal, proposals.map(({ id, revision, state }) => [id, revision, state])]);
   if (host.dataset.signature === signature) return;
   host.dataset.signature = signature;
   host.replaceChildren(...(proposals.length ? proposals.map(renderProposalCard) : [el('div', 'empty-state',
     el('h3', '', 'No proposals in queue'), muted(model?.pi?.mode === 'test'
       ? 'A completed configured invocation appears here for human review.'
-      : model?.pi?.mode === 'go' ? 'OpenCode Go uses Studio Chat and does not create planning proposals.'
+      : model?.pi?.mode === 'go' ? 'A completed live planning request appears here for human review. Ordinary Ask Pi messages do not stage proposals.'
       : model?.pi?.mode === 'disabled' ? 'New planner requests are disabled.'
         : 'Select any source note in Studio and choose Request Pi fixture to generate a deterministic local requirement proposal.'))]));
 }
@@ -3899,14 +4074,33 @@ function buildArtifactHistory(a) {
   return box;
 }
 
+const proposalBaseMatches = p => arr(p.baseRevisions).every(ref => ref.id === (model.specification?.id || 'brief')
+  ? model.specification?.revision === ref.revision
+  : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
+const proposalConfigMatches = provenance => model.pi?.mode === (provenance.mode ?? 'test') && model.pi.revision === provenance.configRevision &&
+  model.pi.providerId === provenance.providerId && model.pi.modelId === provenance.modelId;
+function applyReviewedProposal(p) {
+  if (pendingEvent || eventSync.resyncInFlight !== null || (isValidWatermark(model?.watermark) && isValidWatermark(eventSync.cursor) && BigInt(model.watermark) < BigInt(eventSync.cursor))) {
+    announce('', 'A workspace update is pending. Reload the proposal queue and review the latest state before applying.');
+    return false;
+  }
+  const current = arr(model?.proposals).find(candidate => candidate.id === p.id);
+  const change = arr(p.changes)[0];
+  if (!getAuthority().canApplyProposal || current?.state !== 'open' || current.revision !== p.revision || !proposalBaseMatches(p) ||
+      (change?.type === 'set_requirement' && !proposalConfigMatches(change.provenance ?? {}))) {
+    announce('', 'This proposal, its sources, or your authorization changed after review. Reload the proposal queue before applying.');
+    return false;
+  }
+  return mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions },
+    'Proposal applied to Studio draft.', { preserveOnError: true, sanitized: true });
+}
+
 function renderProposalCard(p) {
   const auth = getAuthority();
   const sources = arr(p.sourceIds);
   const base = arr(p.baseRevisions);
   const specId = model.specification?.id || 'brief';
-  const baseMatches = base.every(ref => ref.id === specId
-    ? model.specification?.revision === ref.revision
-    : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
+  const baseMatches = proposalBaseMatches(p);
   const change = arr(p.changes)[0] || {};
   if (change.type === 'set_requirement') return renderConfiguredProposal(p, change, baseMatches);
   if (['add_requirement','propose_edge','graph_operation'].includes(change.type)){
@@ -3917,7 +4111,8 @@ function renderProposalCard(p) {
       el('h3','',semantic?'Review graph operation':edge?'Review relationship':change.title),el('p','prose',text),
       el('p','muted',`Sources: ${sources.join(', ')}`),disclosure('Exact proposed change',codeBlock(change)));
     card.dataset.piProposalId=p.id;
-    if(p.state==='open'&&auth.canApplyProposal)card.append(btn('Apply proposal',()=>confirmAction({title:'Apply this proposal?',description:'Apply to the working specification. Approval remains a separate action.',summaryRows:[['Proposed change',text]],confirmLabel:'Apply proposal',run:()=>mutate(apiPath(`proposals/${pathId(p.id)}/apply`),{expectedRevision:p.revision,baseRevisions:p.baseRevisions},'Proposal applied to the draft.')}),'btn-primary btn-sm'));
+    if(p.state==='open'&&!baseMatches)card.append(muted('A base revision changed. Reload the proposal queue and review the current draft.'));
+    if(p.state==='open'&&baseMatches&&auth.canApplyProposal)card.append(btn('Apply proposal',()=>confirmAction({title:'Apply this proposal?',description:'Apply to the working specification. Approval remains a separate action.',summaryRows:[['Proposed change',text]],confirmLabel:'Apply proposal',run:()=>applyReviewedProposal(p)}),'btn-primary btn-sm'));
     return card;
   }
   const sourceArt = arr(model.artifacts).find(a => a.id === (change.sourceId || sources[0]));
@@ -3965,7 +4160,7 @@ function renderProposalCard(p) {
           ['Source', sources.join(', ')],
         ],
         confirmLabel: 'Apply proposal',
-        run: () => mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions }, 'Proposal applied to Studio draft.'),
+        run: () => applyReviewedProposal(p),
       }), 'btn-primary btn-sm', 'check')));
     }
   }
@@ -3979,11 +4174,11 @@ function renderConfiguredProposal(p, change, baseMatches) {
   const target = arr(model.artifacts).find(a => a.id === change.id);
   const baseTarget = base.find(ref => ref.id === change.id);
   const exactTarget = target?.revision === baseTarget?.revision ? target : null;
-  const configMatches = model.pi?.mode === 'test' && model.pi.revision === provenance.configRevision &&
-    model.pi.providerId === provenance.providerId && model.pi.modelId === provenance.modelId;
+  const live = provenance.mode === 'go';
+  const configMatches = proposalConfigMatches(provenance);
   const card = el('article', 'package-item stack-sm',
     el('div', 'row', badge(readable(p.state), p.state === 'open' ? 'warn' : 'ok'), badge(`Proposal rev ${p.revision}`, 'neutral'),
-      badge('Configured Pi test', 'info', 'spark')),
+      badge(live ? 'OpenCode Go · live' : 'Configured Pi test', 'info', 'spark')),
     el('h3', '', `Update requirement: ${target?.title ?? change.id}`),
     el('div', 'form-grid-2',
       el('div', 'sheet', el('div', 'sheet-body stack-xs', el('h4', '', 'Reviewed base requirement'),
@@ -4002,9 +4197,9 @@ function renderConfiguredProposal(p, change, baseMatches) {
           matches ? muted(artifactText(artifact)) : muted('The selected revision is no longer in the current canvas.'));
       }))),
     summaryList([
-      ['Invocation', mono(provenance.invocationId)],
-      ['Exact test model', mono(`${provenance.providerId} / ${provenance.modelId}`)],
-      ['Configuration', `rev ${provenance.configRevision} · profile ${provenance.profileId} @ rev ${provenance.profileRevision} · credential version ${provenance.credentialVersion}`],
+      [live ? 'Planning turn' : 'Invocation', mono(live ? provenance.turnId : provenance.invocationId)],
+      [live ? 'Exact live model' : 'Exact test model', mono(`${provenance.providerId} / ${provenance.modelId}`)],
+      ['Configuration', `rev ${provenance.configRevision} · profile ${provenance.profileId} @ rev ${provenance.profileRevision}${live ? '' : ` · credential version ${provenance.credentialVersion}`}`],
       ['Base revisions checked', base.map(ref => `${ref.id} @ rev ${ref.revision}`).join(' · ')],
       ['Effect if applied', 'Updates the existing requirement in the working draft. Does not approve the specification.'],
     ]),
@@ -4025,8 +4220,7 @@ function renderConfiguredProposal(p, change, baseMatches) {
           ['Statement', change.value?.statement], ['Acceptance criteria', arr(change.value?.acceptanceIds).join(', ')],
           ['Selected sources', sourceIds.join(', ')]],
         confirmLabel: 'Apply proposal',
-        run: () => mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions },
-          'Proposal applied to Studio draft.', { preserveOnError: true, sanitized: true }),
+        run: () => applyReviewedProposal(p),
       }), 'btn-primary btn-sm', 'check')));
     }
   }
@@ -4944,6 +5138,7 @@ window.addEventListener('hashchange', () => {
   clearPiSecret();
   if (location.hash === '#main') return;
   clearOneTimeDelivery();
+  for (const dlg of document.querySelectorAll('dialog[open]')) dlg.close();
   if (!model) return;
   const epoch = ++navEpoch;
   const route = currentRoute();
