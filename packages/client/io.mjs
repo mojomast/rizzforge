@@ -122,11 +122,57 @@ function checkStatus(got, expected, events) {
   throw new ClientError(5, 'Unexpected response status from the workspace API.');
 }
 
+const workflowProblems = new Set(['checkpointCard', 'createDecision', 'submitCard']);
+const fieldNames = new Set('expectedRevision attemptId fence text kind title context affected blockingCardIds options evidenceIds ownerRole deadline recommendationId evidence artifactIds requirements tests risks headSha mode repositoryId baseRef pullNumber outcome command artifactId revision type id label consequence'.split(' '));
+const corrections = new Map(Object.entries({
+  required: 'Supply this required field; consult rizzforge openapi for its shape.',
+  invalid_value: 'Use the value type and format in rizzforge openapi.',
+  unknown_field: 'Remove unknown keys; consult rizzforge openapi.',
+  local_evidence_only: 'Remove commit and repository fields from local-only evidence.',
+  incomplete_repository_tuple: 'Supply repositoryId, baseRef and pullNumber together.',
+  requirements_mismatch: 'Copy the exact requirementIds from card show.',
+  evidence_required: 'Attach distinct evidence artifact IDs and report at least one test result.',
+  missing_test_artifact: 'Reference an ID listed in evidence.artifactIds.',
+  invalid_options: 'Provide distinct options with id, label and consequence; any recommended ID must be listed.',
+  invalid_owner_role: 'Choose the eligible human role that owns this decision.',
+  target_required: 'Include a current affected target or a blocking card.',
+  invalid_blockers: 'List each blocking card once.',
+  duplicate_target: 'List each affected target once.',
+  unsupported_target: 'Use a card, attempt, batch or artifact target.',
+  invalid_checkpoint: 'Write a nonblank checkpoint without NUL characters.',
+}));
+const valueHints = new Map(Object.entries({
+  '$/evidence/headSha': 'Provide the exact lowercase 40-hex commit SHA, or explicitly use evidence.mode=local-only without repository fields.',
+  '$/evidence/requirements': 'Copy the exact requirementIds from card show.',
+  '$/evidence/artifactIds': 'Attach evidence artifact IDs, such as the verification checkpoint ID.',
+  '$/evidence/tests': 'Provide test objects with command, outcome and artifactId.',
+  '$/evidence/risks': 'Use a list of remaining risks, or [].',
+  '$/fence': 'Copy the latest fence as a JSON string, not a number.',
+  '$/expectedRevision': 'Read the card again and use its current integer revision.',
+}));
+async function workflowDiagnostic(response, op, token) {
+  if (!workflowProblems.has(op) || response.statusCode !== 422 ||
+      response.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/problem+json') return;
+  try {
+    const problem = parse(await readBytes(response, 8192));
+    if (!Array.isArray(problem?.fields) || hasToken(problem, token)) return;
+    const messages = [];
+    for (const field of problem.fields.slice(0, 4)) {
+      const path = field?.path;
+      if (typeof path !== 'string' || path.length > 128 || !/^\$(?:\/[a-zA-Z0-9]+)*$/.test(path) ||
+          !path.split('/').slice(1).every(part => fieldNames.has(part) || /^[0-9]{1,6}$/.test(part))) continue;
+      const hint = (['required', 'invalid_value'].includes(field.code) && valueHints.get(path)) || corrections.get(field.code);
+      if (hint && !hasToken([path, hint], token)) messages.push(`${path}: ${hint}`);
+    }
+    if (messages.length) return new ClientError(4, `API rejected the request (HTTP 422). ${messages.join(' ')}`);
+  } catch { /* Unrecognized or oversized problem; fall back to the status. */ }
+}
+
 export function api(origin, token) {
   return async (op, { params = {}, query = {}, body, key, after, history, signal } = {}) => {
     const { path, method, status } = operations[op];
     const url = new URL(path.replace(/\{([^}]+)\}/g, (_, name) => {
-      if (typeof params[name] !== 'string' || !id.test(params[name])) throw new ClientError(2, 'Invalid project or card ID.');
+      if (typeof params[name] !== 'string' || !id.test(params[name])) throw new ClientError(2, 'Invalid project, card or decision ID.');
       return params[name];
     }), origin);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
@@ -166,6 +212,8 @@ export function api(origin, token) {
         if (signal?.aborted || deadline.aborted) cancel();
         req.end(body);
       });
+      const diagnostic = await workflowDiagnostic(response, op, token);
+      if (diagnostic) throw diagnostic;
       checkStatus(response.statusCode, status, events);
       if (response.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== mime) {
         throw new ClientError(5, 'Unexpected response content type from the workspace API.');

@@ -15,8 +15,8 @@ const roleSets = {
 };
 const roleFor = new Map(Object.entries({
   listPlans: 'read', compilePlan: 'plan', releaseBatch: 'owner', getCard: 'read', listReadyCards: 'read',
-  claimCard: 'work', heartbeatCard: 'work', parkCard: 'work', commentOnCard: 'discuss', submitCard: 'work',
-  reviewCard: 'review', listDecisions: 'read', createDecision: 'discuss', answerDecision: 'answer',
+  claimCard: 'work', heartbeatCard: 'work', checkpointCard: 'work', parkCard: 'work', commentOnCard: 'discuss', submitCard: 'work',
+  reviewCard: 'review', listDecisions: 'read', getDecision: 'read', createDecision: 'discuss', answerDecision: 'answer',
 }));
 const operations = new Map(Object.values(api.paths).flatMap(path => Object.values(path))
   .filter(operation => roleFor.has(operation.operationId)).map(operation => [operation.operationId, operation]));
@@ -35,7 +35,7 @@ function fail(status, code, message, extras) {
 }
 const conflict = (code, message) => fail(409, code, message);
 const deny = () => fail(403, 'forbidden', 'Operation not granted.');
-const invalid = (code, message) => fail(422, code, message);
+const invalid = (code, message, ...paths) => fail(422, code, message, { fields: paths.map(path => ({ path, code, hint: message })) });
 const lookupCard = (store, cardId) => requireItem(own(store.cards, cardId));
 const lookupDecision = (store, decisionId) => requireItem(own(store.decisions, decisionId));
 
@@ -53,7 +53,7 @@ function demandCurrent(state, plan) {
 
 // Safe to call before idempotency lookup. Target grants must still be live in
 // the enclosing transaction; state preconditions are for first execution only.
-export function authorizeBoard({ op, params, actor, state }) {
+export function authorizeBoard({ op, params, actor, state, body }) {
   const operation = operations.get(op);
   if (!operation) return undefined;
   if (!actor?.projectId || params.projectId !== actor.projectId) fail(404, 'not_found', 'Object not found.');
@@ -66,7 +66,15 @@ export function authorizeBoard({ op, params, actor, state }) {
     const assignments = own(state.reviewAssignments, params.cardId);
     if (!Array.isArray(assignments) || !assignments.includes(actor.actorId)) deny();
   }
-  if (op === 'answerDecision' && lookupDecision(state.board ?? {}, params.decisionId).view.request.ownerRole !== actor.role) deny();
+  if (op === 'checkpointCard') {
+    const store = state.board ?? {};
+    lookupCard(store, params.cardId);
+    // Ownership remains true after the lease advances. Check it before a receipt replay;
+    // live revision and fence are checked only when actually creating a checkpoint.
+    const attempt = own(store.attempts, body?.attemptId);
+    if (!attempt || attempt.cardId !== params.cardId || attempt.actorId !== actor.actorId) deny();
+  }
+  if (op === 'answerDecision' && (actor.actorType !== 'human' || lookupDecision(state.board ?? {}, params.decisionId).view.request.ownerRole !== actor.role)) deny();
   return true;
 }
 
@@ -169,7 +177,7 @@ export function authorizeCardRetirement({ actor, params, state }) {
 function liveAttempt(ctx, store, card) {
   const { body, actor, now, state } = ctx;
   const attempt = currentAttempt(store, card);
-  if (card.view.state !== 'active' || !attempt || attempt.id !== body.attemptId || attempt.fence !== body.fence ||
+  if (card.view.state !== 'active' || !attempt || attempt.status !== 'active' || attempt.id !== body.attemptId || attempt.fence !== body.fence ||
       attempt.expiresAt <= now) conflict('stale_lease', 'Lease is no longer current.');
   if (attempt.actorId !== actor.actorId) deny();
   rev(card.view, body.expectedRevision);
@@ -307,23 +315,36 @@ function submit(ctx, store, card) {
   const attempt = liveAttempt(ctx, store, card);
   if (blockers(store, card).length) conflict('decision_pending', 'The card is waiting for a decision.');
   const evidence = body.evidence;
-  if (!evidence.headSha) invalid('exact_head_required', 'Submission needs an exact head SHA.');
+  const local = evidence.mode === 'local-only';
   const providerFields = ['repositoryId', 'baseRef', 'pullNumber'].filter(key => Object.hasOwn(evidence, key));
-  if (providerFields.length !== 0 && providerFields.length !== 3) invalid('incomplete_repository_tuple', 'Use all repository fields or none.');
+  if (local) {
+    const forbidden = [...providerFields, ...(Object.hasOwn(evidence, 'headSha') ? ['headSha'] : [])];
+    if (forbidden.length) invalid('local_evidence_only', 'Remove commit and repository fields from local-only evidence.', ...forbidden.map(key => `$/evidence/${key}`));
+  } else {
+    if (!evidence.headSha) invalid('exact_head_required', 'Use the exact 40-character lowercase commit SHA, or explicitly choose local-only with no repository fields.', '$/evidence/headSha');
+    if (providerFields.length !== 0 && providerFields.length !== 3) invalid('incomplete_repository_tuple', 'Supply repositoryId, baseRef and pullNumber together for repository-backed evidence.', ...['repositoryId', 'baseRef', 'pullNumber'].filter(key => !providerFields.includes(key)).map(key => `$/evidence/${key}`));
+  }
   const pkg = store.plans[card.view.planDigest].input.packages.find(p => p.id === card.view.packageId);
   const requirements = new Set(evidence.requirements);
   if (requirements.size !== evidence.requirements.length || requirements.size !== pkg.requirements.length || !pkg.requirements.every(req => requirements.has(req))) {
-    invalid('requirements_mismatch', 'Evidence must cover exactly the frozen package requirements.');
+    invalid('requirements_mismatch', 'Copy requirementIds from card show; include each exactly once.', '$/evidence/requirements');
   }
-  if (!evidence.artifactIds.length || !evidence.tests.length || new Set(evidence.artifactIds).size !== evidence.artifactIds.length) {
-    invalid('evidence_required', 'Provide distinct evidence artifacts and test results.');
-  }
-  const refs = Object.fromEntries(evidence.artifactIds.map(artifactId => [artifactId, digest(loadArtifact(state, actor, artifactId))]));
-  if (evidence.tests.some(test => !Object.hasOwn(refs, test.artifactId))) invalid('missing_test_artifact', 'Every test must reference an attached evidence artifact.');
+  if (!evidence.artifactIds.length || new Set(evidence.artifactIds).size !== evidence.artifactIds.length) invalid('evidence_required', 'Attach at least one distinct evidence artifact ID, such as a verification checkpoint.', '$/evidence/artifactIds');
+  if (!evidence.tests.length) invalid('evidence_required', 'Provide at least one test entry with its actual outcome and evidence artifact.', '$/evidence/tests');
+  const refs = Object.fromEntries(evidence.artifactIds.map(artifactId => {
+    const artifact = loadArtifact(state, actor, artifactId);
+    const bound = artifact.type === 'checkpoint' && own(state.checkpoints, artifactId) && artifact.content;
+    if (bound && (bound.cardId !== card.view.id || bound.attemptId !== attempt.id || bound.actorId !== actor.actorId)) {
+      fail(404, 'not_found', 'Object not found.');
+    }
+    return [artifactId, digest(artifact)];
+  }));
+  const unattachedTest = evidence.tests.findIndex(test => !Object.hasOwn(refs, test.artifactId));
+  if (unattachedTest !== -1) invalid('missing_test_artifact', 'Reference an ID included in evidence.artifactIds.', `$/evidence/tests/${unattachedTest}/artifactId`);
   card.submissions.push({ attemptId: attempt.id, actorId: actor.actorId, at: now, revision: card.view.revision + 1,
     evidence: structuredClone(evidence), evidenceDigest: digest({ evidence, artifacts: refs }), refs });
   attempt.status = 'submitted';
-  card.view.state = 'review';
+  card.view.state = local ? 'local_submitted' : 'review';
   card.view.activeAttemptId = null;
   touch(card, emit);
   return card.view;
@@ -356,22 +377,23 @@ function createDecision(ctx, store) {
   const { body, state, actor, emit, now } = ctx;
   const optionIds = new Set(body.options.map(o => o.id));
   if (!optionIds.size || optionIds.size !== body.options.length || (body.recommendationId && !optionIds.has(body.recommendationId))) {
-    invalid('invalid_options', 'Provide distinct options and a matching recommendation.');
+    if (!optionIds.size || optionIds.size !== body.options.length) invalid('invalid_options', 'Provide at least one option with a distinct ID, label and consequence.', '$/options');
+    invalid('invalid_options', 'Use an ID in options, or omit the recommendation.', '$/recommendationId');
   }
-  if (!roleSets.answer.includes(body.ownerRole)) invalid('invalid_owner_role', 'Decision must be routed to an eligible human role.');
-  if (!body.affected.length && !body.blockingCardIds.length) invalid('target_required', 'Decision needs a scoped target.');
+  if (!roleSets.answer.includes(body.ownerRole)) invalid('invalid_owner_role', 'Choose the eligible human role that owns this decision.', '$/ownerRole');
+  if (!body.affected.length && !body.blockingCardIds.length) invalid('target_required', 'Include a target with its current revision or a card that this decision blocks.', '$/affected', '$/blockingCardIds');
   const blockingCards = [...new Set(body.blockingCardIds)].map(cardId => lookupCard(store, cardId));
-  if (blockingCards.length !== body.blockingCardIds.length) invalid('invalid_blockers', 'Blocking card IDs must be distinct.');
+  if (blockingCards.length !== body.blockingCardIds.length) invalid('invalid_blockers', 'List each blocking card once.', '$/blockingCardIds');
   for (const card of blockingCards) {
     const attempt = currentAttempt(store, card);
     if (actor.role !== 'owner' && (attempt?.actorId !== actor.actorId || attempt.status !== 'active' || attempt.expiresAt <= now)) deny();
-    if (terminal(card) || ['canceled', 'merge_eligible'].includes(card.view.state)) conflict('card_not_blockable', 'Card has already passed review or settled.');
+    if (terminal(card) || ['canceled', 'local_submitted', 'merge_eligible'].includes(card.view.state)) conflict('card_not_blockable', 'Card is no longer blockable.');
   }
   const targets = new Set();
   for (const target of body.affected) {
     const { type, id, revision } = target;
     const key = `${type}:${id}`;
-    if (targets.has(key)) invalid('duplicate_target', 'Decision targets must be distinct.');
+    if (targets.has(key)) invalid('duplicate_target', 'List each target once.', '$/affected');
     targets.add(key);
     if (type === 'card') {
       rev(lookupCard(store, id).view, revision);
@@ -387,7 +409,7 @@ function createDecision(ctx, store) {
     } else if (type === 'artifact') {
       rev(loadArtifact(state, actor, id), revision);
     } else {
-      invalid('unsupported_target', 'Use a card, attempt, batch or artifact target.');
+      invalid('unsupported_target', 'Use a card, attempt, batch or artifact target.', '$/affected');
     }
   }
   for (const artifactId of body.evidenceIds) loadArtifact(state, actor, artifactId);
@@ -403,24 +425,24 @@ function answerDecision(ctx, store) {
   const { view } = decision;
   rev(view, body.expectedRevision);
   if (!['open', 'snoozed'].includes(view.state)) conflict('decision_closed', 'Decision is no longer open.');
-  if (!view.request.options.some(option => option.id === body.choiceId)) invalid('unknown_choice', 'Choose a listed option.');
+  if (!view.request.options.some(option => option.id === body.choiceId)) invalid('unknown_choice', 'Use a choiceId from request.options on the decision.', '$/choiceId');
   const sameScope = view.request.affected.some(target => target.type === body.scope) ||
     (body.scope === 'card' && view.request.blockingCardIds.length > 0) ||
     (body.scope === 'attempt' && view.request.blockingCardIds.length === 1 &&
       currentAttempt(store, lookupCard(store, view.request.blockingCardIds[0]))?.checkpoints?.at(-1)?.decisionId === view.id);
-  if (['project', 'workspace'].includes(body.scope)) invalid('scope_promotion_required', 'Broader policy needs separate authorization.');
-  if (!sameScope) invalid('scope_mismatch', 'Answer scope must match the affected work.');
+  if (['project', 'workspace'].includes(body.scope)) invalid('scope_promotion_required', 'Use work scope; broader policy needs separate authorization.', '$/scope');
+  if (!sameScope) invalid('scope_mismatch', 'Match the scope to the affected work.', '$/scope');
   if (body.scope === 'attempt' && view.request.blockingCardIds.some(cardId => {
     const attempt = currentAttempt(store, lookupCard(store, cardId));
     return !attempt || !(attempt.checkpoints?.at(-1)?.decisionId === view.id ||
       view.request.affected.some(target => target.type === 'attempt' && target.id === attempt.id));
-  })) invalid('scope_mismatch', 'Attempt answer cannot resolve unrelated card blockers.');
+  })) invalid('scope_mismatch', 'Attempt answers must refer to the current attempt for each blocking card.', '$/scope');
   if (body.scope === 'batch' && view.request.blockingCardIds.some(cardId =>
     !view.request.affected.some(target => target.type === 'batch' && target.id === lookupCard(store, cardId).batchId))) {
-    invalid('scope_mismatch', 'Batch answer cannot resolve blockers from an unrelated batch.');
+    invalid('scope_mismatch', 'A batch answer can only resolve blockers in that batch.', '$/scope');
   }
   if (decision.gate) {
-    if (body.scope !== 'batch') invalid('scope_mismatch', 'Wave gates require a batch answer.');
+    if (body.scope !== 'batch') invalid('scope_mismatch', 'Wave gates require a batch answer.', '$/scope');
     const batch = store.batches[decision.gate.batchId];
     demandCurrent(state, store.plans[batch.receipt.planDigest]);
     if (body.choiceId === 'pass' && batch.receipt.cardIds.some(cardId => !terminal(own(store.cards, cardId)))) {
@@ -463,12 +485,31 @@ function handle(ctx, store) {
     });
     return paginate(op, params, actor, store, entries);
   }
+  if (op === 'getDecision') {
+    const { view, answer } = lookupDecision(store, params.decisionId);
+    // Project readers can find the chosen option and accountable human; never expose the stored write body or internal inbox metadata.
+    return { ...view, ...(view.state === 'answered' && answer && {
+      answer: { choiceId: answer.choiceId, actorId: answer.actorId, answeredAt: at(answer.at) },
+    }) };
+  }
   if (op === 'createDecision') return createDecision(ctx, store);
   if (op === 'answerDecision') return answerDecision(ctx, store);
 
   const card = lookupCard(store, params.cardId);
   switch (op) {
-    case 'getCard': return visibleCard(state, store, card, actor, now);
+    case 'getCard': {
+      const pkg = store.plans[card.view.planDigest].input.packages.find(p => p.id === card.view.packageId);
+      return { ...visibleCard(state, store, card, actor, now), ...(pkg && { requirementIds: pkg.requirements }) };
+    }
+    case 'checkpointCard': {
+      const attempt = liveAttempt(ctx, store, card);
+      if (!body.text.trim() || body.text.includes('\0')) invalid('invalid_checkpoint', 'Provide nonblank checkpoint text without NUL characters.', '$/text');
+      const checkpointId = id('checkpoint');
+      (state.checkpoints ??= {})[checkpointId] = { id: checkpointId, type: 'checkpoint', title: 'Work checkpoint', revision: 1,
+        provenanceIds: [], content: { cardId: card.view.id, attemptId: attempt.id, fence: attempt.fence, text: body.text, actorId: actor.actorId } };
+      emit('card.changed', card.view.id, card.view.revision);
+      return { checkpointId };
+    }
     case 'claimCard': return claim(ctx, store, card);
     case 'heartbeatCard': {
       const attempt = liveAttempt(ctx, store, card);

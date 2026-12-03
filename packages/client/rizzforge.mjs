@@ -11,7 +11,9 @@ const usage = `Usage: rizzforge --origin URL --token-file PATH [--json] COMMAND 
   briefing current --project ID
   cards ready --project ID [--cursor VALUE] [--limit N]
   card show --project ID --card ID
-  card claim|heartbeat|comment|park|submit --project ID --card ID --body FILE|- --idempotency-key KEY
+  card claim|heartbeat|comment|checkpoint|park|submit --project ID --card ID --body FILE|- --idempotency-key KEY
+  decisions list --project ID [--cursor VALUE] [--limit N]
+  decision show --project ID --decision ID
   decision request --project ID --body FILE|- --idempotency-key KEY
   events watch --project ID --cursor-dir DIR [--after WATERMARK] [--limit N]
   events resync --project ID --cursor-dir DIR [--accept DIGEST]
@@ -32,16 +34,19 @@ const commands = new Map([
   ['card claim', ['claimCard', 'project', 'card', 'body', 'idempotency-key']],
   ['card heartbeat', ['heartbeatCard', 'project', 'card', 'body', 'idempotency-key']],
   ['card comment', ['commentOnCard', 'project', 'card', 'body', 'idempotency-key']],
+  ['card checkpoint', ['checkpointCard', 'project', 'card', 'body', 'idempotency-key']],
   ['card park', ['parkCard', 'project', 'card', 'body', 'idempotency-key']],
   ['card submit', ['submitCard', 'project', 'card', 'body', 'idempotency-key']],
   ['decision request', ['createDecision', 'project', 'body', 'idempotency-key']],
+  ['decision show', ['getDecision', 'project', 'decision']],
+  ['decisions list', ['listDecisions', 'project', 'cursor', 'limit']],
   ['events watch', ['streamEvents', 'project', 'cursor-dir', 'after', 'limit']],
   ['events resync', ['getEventSnapshot', 'project', 'cursor-dir', 'accept']],
 ]);
 
 function argumentsFor(args) {
   const global = ['origin', 'token-file', 'json'];
-  const options = Object.fromEntries([...global, 'project', 'card', 'body', 'idempotency-key', 'cursor', 'limit', 'cursor-dir', 'after', 'accept'].map(name => [name, { type: name === 'json' ? 'boolean' : 'string' }]));
+  const options = Object.fromEntries([...global, 'project', 'card', 'decision', 'body', 'idempotency-key', 'cursor', 'limit', 'cursor-dir', 'after', 'accept'].map(name => [name, { type: name === 'json' ? 'boolean' : 'string' }]));
   const { values: v, positionals, tokens } = parseArgs({ args, options, allowPositionals: true, tokens: true });
   const selected = commands.get(positionals.join(' '));
   if (!selected || positionals.some(word => word.includes(' '))) throw new Error();
@@ -55,7 +60,7 @@ function argumentsFor(args) {
   for (const name of ['origin', 'token-file', ...local.filter(name => !['cursor', 'limit', 'after', 'accept'].includes(name))]) {
     if (!v[name]) throw new Error();
   }
-  for (const name of ['project', 'card']) if (v[name] !== undefined && !id.test(v[name])) throw new Error();
+  for (const name of ['project', 'card', 'decision']) if (v[name] !== undefined && !id.test(v[name])) throw new Error();
   if (v['idempotency-key'] !== undefined && !/^[\x21-\x7e]{16,128}$/.test(v['idempotency-key'])) throw new Error();
   if (v.after !== undefined && (v.after.length > 4095 || !watermark.test(v.after))) throw new Error();
   if (v.accept !== undefined && !/^[a-f0-9]{64}$/.test(v.accept)) throw new Error();
@@ -86,7 +91,7 @@ async function main(args) {
   if (op === 'getMe') return write(await identity(call));
   if (op === 'streamEvents') return watch({ call, origin, token, projectId: v.project, dir: v['cursor-dir'], limit: Number(v.limit), after: v.after, write });
   if (op === 'getEventSnapshot') return resync({ call, origin, token, projectId: v.project, dir: v['cursor-dir'], accept: v.accept, write });
-  const params = { projectId: v.project, cardId: v.card };
+  const params = { projectId: v.project, cardId: v.card, decisionId: v.decision };
   const query = {};
   if (op === 'getBriefing') query.kind = 'project';
   if (v.limit) query.limit = v.limit;

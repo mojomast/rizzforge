@@ -2,7 +2,7 @@ import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {document} from '../../packages/contracts/index.mjs';
-import {body,resolve,staticPage,json} from './http.mjs';
+import {body,resolve,staticPage,json,workflowInput,rejectWorkflowInput} from './http.mjs';
 import {transaction,initStore,runDomain,fail} from './store.mjs';
 import {initIdentity,authenticate,handleIdentity} from './identity/index.mjs';
 import {discardSpentSetupFile} from './identity/bootstrap.mjs';
@@ -55,6 +55,7 @@ async function dispatch(c){
   c.actor=await authenticate(c);
   if(c.params.projectId&&c.params.projectId!==c.actor.projectId)fail(404,'not_found');
   if(!c.actor.scopes.includes(c.route.scope))fail(403,'scope_required');
+  if(workflowInput.has(c.op)&&c.route.input&&!c.route.input(c.body))rejectWorkflowInput(c.route.input.errors[0]);
   preparePi(c);
   authorizeDraft(c);
   if(c.op==='studioSample'&&c.actor.role!=='owner')fail(403,'owner_required');
@@ -101,6 +102,7 @@ async function dispatch(c){
 }
 async function serve(req,res,{origin:requestOrigin=origin}={}){
   const requestId=randomUUID();
+  let workflowFields=false;
   try{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -111,7 +113,8 @@ async function serve(req,res,{origin:requestOrigin=origin}={}){
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
     if(await studioAsset(req,res,path)||await staticPage(req,res,path))return;
     const matched=resolveContributor(req,url)??resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
-    if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
+    workflowFields=workflowInput.has(matched.op);
+    if(!workflowFields&&matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
     const ctx={...matched,method:req.method,path,body:payload,req,origin:requestOrigin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);
     const reply=await transaction(pool,async client=>{
@@ -129,7 +132,8 @@ async function serve(req,res,{origin:requestOrigin=origin}={}){
     const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;
     const code=status!==500&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(e.code)?e.code:'service_error';
     if(status===500)console.error(`request ${requestId}: internal error`);
-    if(!res.headersSent)json(res,status,{type:'about:blank',title:http.STATUS_CODES[status]||'Error',status,code,requestId},{'Content-Type':'application/problem+json'});else res.end();
+    const fields=workflowFields&&status===422&&e.fields?.length?e.fields:undefined;
+    if(!res.headersSent)json(res,status,{type:'about:blank',title:http.STATUS_CODES[status]||'Error',status,code,requestId,...(fields&&{fields})},{'Content-Type':'application/problem+json'});else res.end();
   }
 }
 const ingress=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?await startContributorIngress({pool,dispatch:serve,configFile:process.env.RIZZFORGE_CONTRIBUTOR_CONFIG}):null;

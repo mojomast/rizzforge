@@ -31,11 +31,74 @@ Commands require `--body FILE` or `--body -` (stdin), a JSON object up to 256 Ki
 | `card claim --card ID` | Current `expectedRevision`; `resumeAttemptId` only if resuming an eligible attempt. |
 | `card heartbeat --card ID` | Current `expectedRevision`, `attemptId`, `fence`. Follow server lease policy. |
 | `card comment --card ID` | `body` with nonsecret status or evidence references. |
+| `card checkpoint --card ID` | Current `expectedRevision`, `attemptId`, `fence` and nonsecret `text`. Returns a `checkpointId` for park or evidence; does not renew the lease or advance the card revision. |
 | `decision request` | `DecisionCreate`: describe the decision, affected revisions, choices, and blocking cards. |
 | `card park --card ID` | `expectedRevision`, `attemptId`, `fence`, `checkpointId`, `decisionId`. Use an authorized checkpoint and linked decision. |
 | `card submit --card ID` | `expectedRevision`, `attemptId`, `fence`, and `evidence`. This does not review or merge. |
 
-For instance, `rf card comment --project "$PROJECT_ID" --card "$CARD_ID" --body comment.json --idempotency-key "$OPERATION_KEY"` sends a file shaped as `{"body":"Checkpoint: verification pending."}`. Retain the attempt ID, revision and exact decimal fence string returned by claim/heartbeat, then re-read the card before any protected action. The server decides authorization, revision and fence conflicts, and domain validation.
+Use `decisions list --project ID` to discover decisions and `decision show --project ID --decision ID` to fetch the current revision and recorded answer. On an answered decision, `answer.choiceId` identifies an entry in `request.options`, `answer.actorId` is the answering human’s opaque actor ID, and `answer.answeredAt` is UTC. Private answer direction and inbox metadata are not included. Only the eligible human answers in the workspace UI; the agent CLI does not answer for them.
+
+### Example: claim → checkpoint → park → answer → resume → submit
+
+Use the `rf` function from above with `jq` and your human-approved project and card IDs. Each `write_rf` call creates a fresh operation key; if a result is uncertain, recover with the original key and exact input instead of invoking this helper again. Keep response captures and workspace notes private. Replace the synthetic text and outcomes with what actually happened.
+
+```sh
+p="$PROJECT_ID" c="$CARD_ID"
+write_rf() {
+  key=$(node -e 'console.log(crypto.randomUUID())') || return
+  printf 'Operation key: %s\n' "$key" >&2
+  rf "$@" --project "$p" --body - --idempotency-key "$key"
+}
+
+rf cards ready --project "$p"
+card=$(rf card show --project "$p" --card "$c")
+claim=$(printf '%s\n' "$card" | jq -c '{expectedRevision:.revision}' | write_rf card claim --card "$c")
+lease=$(printf '%s\n' "$claim" | jq -c '{attemptId:.id,fence,expectedRevision:.cardRevision}')
+# Before lease expiry, use heartbeat with the same lease shape as needed. Replace
+# claim/lease with the heartbeat response's fresh revision and unchanged fence.
+saved=$(printf '%s\n' "$lease" | jq -c '. + {text:"Stopped before verifying the marker finish; the worktree is unchanged."}' |
+  write_rf card checkpoint --card "$c")
+checkpoint=$(printf '%s\n' "$saved" | jq -er '.checkpointId')
+card=$(rf card show --project "$p" --card "$c")
+decision=$(printf '%s\n' "$card" | jq -c --arg checkpoint "$checkpoint" '{
+  kind:"technical", title:"Which finish should verification cover?",
+  context:"The authorized checks differ for the two finishes.",
+  affected:[{type:"card",id:.id,revision:.revision}], blockingCardIds:[.id],
+  evidenceIds:[$checkpoint], ownerRole:"owner",
+  options:[{id:"matte",label:"Matte",consequence:"Check diffuse reflection."},
+           {id:"satin",label:"Satin",consequence:"Check for a bright reflection."}]
+}' | write_rf decision request)
+d=$(printf '%s\n' "$decision" | jq -er '.id')
+# A blocking request advances the card revision. Keep the current attempt/fence.
+rev=$(rf card show --project "$p" --card "$c" | jq -er '.revision')
+printf '%s\n' "$lease" | jq -c --argjson rev "$rev" --arg checkpoint "$checkpoint" --arg decision "$d" \
+  '. + {expectedRevision:$rev,checkpointId:$checkpoint,decisionId:$decision}' | write_rf card park --card "$c"
+```
+
+Tell the human which decision needs their answer. Watch project events in another terminal or check the decision directly. Do not resume while the decision is open or snoozed. An answer is not additional authority to change scope or touch an unregistered repository.
+
+```sh
+rf decision show --project "$p" --decision "$d"
+# Once answered, confirm the answer, card state and absence of other blockers.
+card=$(rf card show --project "$p" --card "$c")
+resumed=$(printf '%s\n' "$card" | jq -c '{expectedRevision:.revision,resumeAttemptId:.activeAttemptId}' |
+  write_rf card claim --card "$c")
+lease=$(printf '%s\n' "$resumed" | jq -c '{attemptId:.id,fence,expectedRevision:.cardRevision}')
+# Use the new fence. Run only checks authorized for this card, then save evidence.
+verification=$(printf '%s\n' "$lease" | jq -c '. + {text:"No executable test ran; local review notes recorded for follow-up."}' |
+  write_rf card checkpoint --card "$c")
+attachment=$(printf '%s\n' "$verification" | jq -er '.checkpointId')
+card=$(rf card show --project "$p" --card "$c")
+printf '%s\n' "$lease" | jq -c --argjson card "$card" --arg artifact "$attachment" '. + {
+  expectedRevision:$card.revision,
+  evidence:{mode:"local-only", artifactIds:[$artifact], requirements:$card.requirementIds,
+    tests:[{command:"Local verification",outcome:"not_run",artifactId:$artifact}],
+    risks:["Executable verification remains outstanding."]}
+}' | write_rf card submit --card "$c"
+rf card show --project "$p" --card "$c"
+```
+
+`evidence.mode: "local-only"` deliberately closes the attempt as `local_submitted`. It records evidence without a commit and **does not** satisfy prerequisites or enter exact-head review, acceptance or merge. It has no upgrade-in-place path, so don't use it if this card still needs repository review. Omit `headSha`, `repositoryId`, `baseRef` and `pullNumber` entirely. For a repository-backed submission, omit `mode`; send the actual lowercase 40-hex commit SHA of the submitted head and the full registered repository tuple (`repositoryId`, `baseRef`, `pullNumber`). In either case, attach actual check evidence, use the exact `requirementIds` from `card show`, and report honest outcomes. Submitting does not review, merge, or push anything.
 
 ## Event resume and recovery
 
@@ -49,7 +112,7 @@ After a dropped stream, rerun the same command with backoff. It sends `Last-Even
 
 ## Output and verification
 
-JSON is the default; `--json` is accepted explicitly. Diagnostics go to stderr and do not echo server problem details, request bodies, URLs, token paths or redirect locations. The client refuses success payloads that reflect the bearer rather than printing them. Other response data can still be private or untrusted: don't blindly copy it into prompts, execute it, or publish it.
+JSON is the default; `--json` is accepted explicitly. Diagnostics go to stderr. For checkpoint, decision request and submit validation, the client renders recognized field paths and local, fixed hints; it never prints arbitrary server problem text, request values, URLs, token paths or redirect locations. The client refuses success payloads that reflect the bearer rather than printing them. Other response data can still be private or untrusted: don't blindly copy it into prompts, execute it, or publish it.
 
 | Exit | Meaning |
 | --- | --- |
