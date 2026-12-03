@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -25,8 +26,9 @@ import (
 // The work listener's authority is a fresh lookup through Hop, never a caller
 // header or the in-memory proof cache.
 type ContributorGatewayConfig struct {
-	Hop    LocalIngressConfig
-	Origin string
+	Hop            LocalIngressConfig
+	Origin         string
+	HostedRegionID tailcfg.DERPRegionID // Optional pin when GatewayConfig.Region is omitted.
 }
 
 var studioAssetRe = regexp.MustCompile(`^/studio-ui/(?:[A-Za-z0-9_-]+/){0,5}[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:js|css|woff2?|ttf|wasm|png|svg|txt)$`)

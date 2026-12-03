@@ -179,7 +179,7 @@ func start(ctx context.Context, dir *os.File, id tailcat.Identity, fp, contact, 
 		if errors.As(err, &status) && (int(status) == 401 || int(status) == 410) {
 			return errors.New("Invitation unavailable or expired. Ask the owner for a new invitation.")
 		}
-		return errors.New("Could not start enrollment. Verify the enrollment node is preauthorized and the private relay is available.")
+		return errors.New("Could not start enrollment. Ask the operator to verify your enrollment node and the Tailcat relay.")
 	}
 	if !fingerprint.MatchString(attempt.DeviceFingerprint) {
 		return errors.New("Invalid device fingerprint in enrollment response.")
@@ -266,7 +266,7 @@ func serve(ctx context.Context, dir *os.File, id tailcat.Identity) error {
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if c.Activate(call) != nil {
-		return errors.New("Cannot connect this device. Check the private relay and ask the owner to verify that access is still active.")
+		return errors.New("Cannot connect this device. Ask the operator to check the Tailcat relay and the owner to verify that access is still active.")
 	}
 	pairPath := ""
 	if a.Transport.Kind == "human" {

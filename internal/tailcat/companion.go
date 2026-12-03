@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"runtime"
 	"sync"
 	"time"
 
@@ -41,15 +42,25 @@ type Companion struct {
 
 func NewCompanion(cfg CompanionConfig) (*Companion, error) {
 	ci, err := tc.ParseAddr(cfg.Address)
-	if err != nil || len(ci.Region) == 0 || ci.PresharedKey.IsZero() || cfg.Gateway.IsZero() || ci.ServerPublic.NodePublic != cfg.Gateway || cfg.Identity.Node.IsZero() ||
+	if err != nil || ci.PresharedKey.IsZero() || cfg.Gateway.IsZero() || ci.ServerPublic.NodePublic != cfg.Gateway || cfg.Identity.Node.IsZero() ||
 		len(cfg.Identity.AppSeed) != ed25519.SeedSize || cfg.Workspace == "" || (cfg.Mode != Work && cfg.Mode != Enroll) {
 		return nil, errors.New("invalid companion configuration or gateway pin")
 	}
-	if cfg.Contributor != "" && (cfg.LocalIngress || (cfg.Contributor != "human" && cfg.Contributor != "agent") || len(ci.Region) != 1 || !localRegion(ci.Region[0]) || !bindingID.MatchString(cfg.Workspace)) {
+	hosted := cfg.Contributor != "" && ci.RegionID > 0 && len(ci.Region) == 0
+	if cfg.Contributor != "" && (runtime.GOOS != "linux" || cfg.LocalIngress || (cfg.Contributor != "human" && cfg.Contributor != "agent") ||
+		(!hosted && (ci.RegionID != 0 || len(ci.Region) != 1 || !localRegion(ci.Region[0]))) || !bindingID.MatchString(cfg.Workspace)) {
 		return nil, errors.New("invalid contributor configuration")
 	}
 	if cfg.LocalIngress && (len(ci.Region) != 1 || !localRegion(ci.Region[0]) || !bindingID.MatchString(cfg.Workspace)) {
 		return nil, errors.New("local ingress requires a Linux loopback relay")
+	}
+	if !hosted && len(ci.Region) == 0 {
+		return nil, errors.New("invalid companion configuration")
+	}
+	dialTimeout := 4 * time.Second
+	if hosted {
+		// A cold dial has to fetch the hosted map before joining the relay.
+		dialTimeout = 8 * time.Second
 	}
 	c := &Companion{cfg: cfg, client: &tc.Client{Key: cfg.Identity.Node, Server: cfg.Address, Logf: silent}}
 	c.transport = &http.Transport{
@@ -58,7 +69,7 @@ func NewCompanion(cfg CompanionConfig) (*Companion, error) {
 			if network != "tcp" || addr != upstreamHost+":80" {
 				return nil, errors.New("destination denied")
 			}
-			ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel()
 			conn, err := c.client.DialTCPPort(ctx, Port)
 			if err != nil {

@@ -10,11 +10,12 @@ export CONTRIBUTOR_TEST_BINARY="$work/rizzforge-net"
 export GOTOOLCHAIN=go1.27.4 GOPROXY=off
 go build -trimpath -o "$CONTRIBUTOR_TEST_BINARY" ./cmd/rizzforge-net
 sha256sum "$CONTRIBUTOR_TEST_BINARY" | cut -d' ' -f1
+direct(){ env -u TS_DEBUG_NEVER_DIRECT_UDP RIZZFORGE_F1_PATH=direct go test -v ./test/transport -run '^TestContributorDocker$' -count=1 -timeout=150s; }
+relay(){ TS_DEBUG_NEVER_DIRECT_UDP=true RIZZFORGE_F1_PATH=relay go test -v ./test/transport -run '^TestContributorDocker$' -count=1 -timeout="$1"; }
 case ${RIZZFORGE_CONTRIBUTOR_DOCKER_PATH:-both} in
-  direct|both) env -u TS_DEBUG_NEVER_DIRECT_UDP RIZZFORGE_F1_PATH=direct go test -v ./test/transport -run '^TestContributorDocker$' -count=1 -timeout=150s ;;
-  relay) ;;
-  *) echo 'Select direct, relay or both.' >&2; exit 2 ;;
+  direct) direct ;;
+  relay) relay 150s ;;
+  hosted) relay 200s ;;
+  both) direct; relay 150s ;;
+  *) echo 'Select direct, relay, hosted or both.' >&2; exit 2 ;;
 esac
-if [[ ${RIZZFORGE_CONTRIBUTOR_DOCKER_PATH:-both} != direct ]]; then
-  TS_DEBUG_NEVER_DIRECT_UDP=true RIZZFORGE_F1_PATH=relay go test -v ./test/transport -run '^TestContributorDocker$' -count=1 -timeout=150s
-fi
