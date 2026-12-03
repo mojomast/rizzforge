@@ -28,4 +28,5 @@ jobs:
           export CONTRIBUTOR_PLAYWRIGHT="$PWD/test/contributor-scale/node_modules/playwright-core/index.mjs"
           export CONTRIBUTOR_CHROMIUM="$(command -v google-chrome)"
           test -x "$CONTRIBUTOR_CHROMIUM"
+          CONSEQUENCE_PLAYWRIGHT="$CONTRIBUTOR_PLAYWRIGHT" CONSEQUENCE_CHROMIUM="$CONTRIBUTOR_CHROMIUM" node --test test/findings-consequence/browser.test.mjs
           RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/findings-shipped/run.sh
