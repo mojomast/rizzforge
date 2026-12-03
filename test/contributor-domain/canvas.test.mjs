@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {board} from '../../apps/api/board/index.mjs';
+import {studio} from '../../apps/api/studio.mjs';
+import {authorizeCanvas, applyCanvasProposal, mutateCanvas, readCanvas} from '../../apps/api/contributor/canvas.mjs';
+
+const scopes = ['workspace:read', 'spec:approve', 'plan:edit', 'proposal:apply', 'batch:release', 'card:claim', 'decision:request', 'decision:answer'];
+function context() {
+  const events = [];
+  return {state: {}, params: {projectId: 'synthetic_project'}, actor: {actorId: 'leader', actorType: 'human',
+    role: 'owner', deviceId: 'synthetic_device', workspaceId: 'synthetic_workspace', projectId: 'synthetic_project', scopes},
+    now: Date.parse('2026-01-01T00:00:00Z'), watermark: '0', events, emit(...event) { events.push(event); }};
+}
+const command = (ctx, value, via = 'human', expectedRevision = readCanvas(ctx).revision) =>
+  mutateCanvas({...ctx, body: {expectedRevision, via, command: value}});
+const add = (text = 'Synthetic note', type = 'note') => ({kind: 'add', type, text, x: 1, y: -2, width: 120, height: 80});
+const actor = (ctx, role, actorId = role, permissions = ['workspace:read']) =>
+  ({...ctx, actor: {...ctx.actor, role, actorId, scopes: permissions}});
+const spec = ctx => studio({...ctx, op: 'listSpecifications'}).items[0];
+function approve(ctx) {
+  const draft = spec(ctx);
+  return studio({...ctx, op: 'approveSpecification', params: {...ctx.params, specificationId: 'brief'},
+    body: {expectedRevision: draft.revision, snapshotDigest: draft.digest}});
+}
+
+test('normalized sketch commands, cross-editor CAS, attribution, cascades, and undo restores with a new revision', () => {
+  const ctx = context();
+  const initial = readCanvas(ctx);
+  assert.equal(initial.revision, 1);
+  assert.equal(ctx.state.canvas, undefined);
+  ctx.watermark = '20';
+  const contributor = actor(ctx, 'contributor');
+  const first = command(contributor, add('Synthetic note'), 'pi');
+  const [note] = first.elements;
+  assert.equal(first.watermark, '21');
+  assert.deepEqual(ctx.events.at(-1), ['artifact.updated', 'canvas', 2]);
+  assert.equal(first.history[0].actorId, 'contributor');
+  assert.equal(first.history[0].via, 'pi');
+  assert.equal(ctx.state.canvas.history[0].at, ctx.now);
+  assert.throws(() => command(ctx, add(), 'human', 1), {status: 409, code: 'stale_revision'});
+  const second = command(ctx, add('', 'ellipse'));
+  const ellipse = second.elements.find(e => e.type === 'ellipse');
+  const third = command(ctx, {...add('', 'arrow'), from: note.id, to: ellipse.id});
+  assert.equal(readCanvas(contributor).history[0].undoable, false, 'foreign arrow protects endpoint from an inverse delete');
+  const fourth = command(contributor, {kind: 'update', id: note.id, patch: {text: 'edited', group: 'batch_1', width: 92}});
+  assert.equal(fourth.elements.find(e => e.id === note.id).group, 'batch_1');
+  const removed = command(ctx, {kind: 'remove', id: note.id});
+  assert.deepEqual(removed.elements.map(e => e.id), [ellipse.id]);
+  assert.throws(() => command(contributor, {kind: 'update', id: note.id, patch: {x: 21}}), {status: 404});
+  assert.throws(() => command(contributor, {kind: 'undo', historyId: removed.history.at(-1).id}), {status: 403});
+  const restored = command(ctx, {kind: 'undo', historyId: removed.history.at(-1).id});
+  assert.equal(restored.elements.length, third.elements.length);
+  assert.ok(restored.elements.find(e => e.id === note.id).revision > fourth.elements.find(e => e.id === note.id).revision);
+  const ownUndo = command(contributor, {kind: 'undo', historyId: fourth.history.at(-1).id});
+  assert.equal(ownUndo.elements.find(e => e.id === note.id).text, note.text);
+  assert.equal(ownUndo.graphRevision, initial.graphRevision);
+});
+
+test('strict commands, scoped roles, pinned layout and independent positions', () => {
+  const ctx = context(), initial = readCanvas(ctx);
+  const [a, b] = initial.nodes.map(n => n.id);
+  const pin = command(ctx, {kind: 'position', id: a, x: 100, y: 150, pinned: true});
+  const result = command(ctx, {kind: 'arrange', positions: [{id: a, x: -10, y: 20}, {id: b, x: 3, y: 4}]}, 'pi');
+  assert.deepEqual(result.positions.find(p => p.id === a), pin.positions.find(p => p.id === a));
+  assert.deepEqual(result.positions.find(p => p.id === b), {id: b, x: 3, y: 4, pinned: false});
+  const candidates = [{...add(), x: 0.5}, {...add(), width: Infinity}, {...add(), height: 0},
+    {...add(), appState: {}}, add('<img>'), add('Resource: https://example.invalid/'), add('See //example.invalid'),
+    {kind: 'update', id: '__proto__', patch: {x: 0}}, {kind: 'update', id: 'missing', patch: {}},
+    {kind: 'update', id: a, patch: JSON.parse('{"__proto__": {}}')},
+    {kind: 'arrange', positions: [{id: a, x: 1, y: 1}, {id: a, x: 2, y: 1}]}];
+  const saved = structuredClone(ctx.state);
+  for (const proposal of candidates) assert.throws(() => command(ctx, proposal, 'pi'), {status: 422});
+  assert.throws(() => command(ctx, {kind: 'position', id: 'missing', x: 1, y: 2, pinned: false}), {status: 404});
+  assert.throws(() => command(ctx, {...add('', 'arrow'), from: a, to: b}), {status: 404});
+  assert.deepEqual(ctx.state, saved);
+  for (const role of ['reviewer', 'observer']) {
+    const session = actor(ctx, role);
+    assert.deepEqual(readCanvas(session).capabilities, {edit: false, facilitate: false});
+    assert.throws(() => command(session, add()), {status: 403});
+  }
+  assert.throws(() => readCanvas({...ctx, actor: {...ctx.actor, actorType: 'agent'}}), {status: 403});
+  assert.throws(() => readCanvas({...ctx, actor: {...ctx.actor, deviceId: null}}), {status: 403});
+  assert.throws(() => readCanvas({...ctx, params: {projectId: 'different_project'}}), {status: 404});
+  const inv = command(ctx, {kind: 'undo', historyId: result.history.at(-1).id});
+  assert.deepEqual(inv.positions, pin.positions);
+  for (const restricted of [actor(ctx, 'contributor'), actor(ctx, 'director', 'director', ['workspace:read', 'proposal:apply'])]) {
+    assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, via: 'pi', command: {kind: 'promote', id: 'not_real'}}}, true), {status: 403});
+    assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, via: 'pi', command: {kind: 'proposeEdge', from: a, to: b, type: 'decorative', graphRevision: 1}}}, true), {status: 403});
+    assert.throws(() => authorizeCanvas({...restricted, body: {expectedRevision: 1, via: 'pi', command: {kind: 'undo', historyId: result.history.at(-1).id}}}, true), {status: 403});
+  }
+});
+
+test('real board, approval and decision states project coherently; membership and ordering never reflow old nodes', () => {
+  const ctx = context();
+  studio({...ctx, op: 'studioSample', body: {}});
+  const draft = readCanvas(ctx), node = (v, id) => v.nodes.find(n => n.id === id);
+  assert.equal(node(draft, 'marker').status, 'draft');
+  assert.equal(draft.nodes.find(n => n.type === 'decision').status, 'open');
+  const approved = approve(ctx);
+  const approvedCanvas = readCanvas(ctx);
+  assert.equal(node(approvedCanvas, 'marker').status, 'approved');
+  assert.equal(node(approvedCanvas, 'brief').status, 'approved');
+  assert.equal(approvedCanvas.approvedDigest, approved.digest);
+  assert.deepEqual(approvedCanvas.positions.filter(p => draft.nodes.some(n => n.id === p.id)), draft.positions);
+  const plan = studio({...ctx, op: 'studioPlan', body: {}});
+  const batch = board({...ctx, op: 'releaseBatch', params: {...ctx.params, planId: `plan_${plan.planDigest}`, batchId: 'batch_fixture'},
+    body: {planDigest: plan.planDigest, expectedRevision: 1, wave: 1}});
+  const [cardId] = batch.cardIds;
+  const ready = readCanvas(ctx);
+  assert.equal(node(ready, cardId).status, 'ready');
+  assert.ok(ready.edges.some(e => e.type === 'materializes' && e.to === cardId));
+  const decision = board({...ctx, op: 'createDecision', body: {kind: 'product', title: 'Synthetic question', context: 'Wait for a decision.',
+    affected: [{type: 'card', id: cardId, revision: 1}], blockingCardIds: [cardId], evidenceIds: [], ownerRole: 'owner',
+    options: [{id: 'answer', label: 'Continue', consequence: 'Resume the waiting card.'}]}});
+  const blocked = readCanvas(ctx);
+  assert.equal(node(blocked, cardId).status, 'blocked');
+  assert.ok(blocked.edges.some(e => e.type === 'blocks' && e.from === decision.id && e.to === cardId));
+  board({...ctx, op: 'answerDecision', params: {...ctx.params, decisionId: decision.id},
+    body: {expectedRevision: 1, choiceId: 'answer', scope: 'card', direction: 'Synthetic decision.'}});
+  const again = readCanvas(ctx);
+  assert.equal(node(again, cardId).status, 'ready');
+  assert.equal(node(again, decision.id).status, 'answered');
+  assert.ok(!again.edges.some(e => e.type === 'blocks' && e.from === decision.id));
+  assert.deepEqual(again.positions, blocked.positions);
+  const attempt = board({...ctx, op: 'claimCard', params: {...ctx.params, cardId},
+    body: {expectedRevision: node(again, cardId).revision}});
+  const claimed = readCanvas(ctx);
+  assert.equal(node(claimed, cardId).status, 'active');
+  assert.deepEqual(claimed.positions, again.positions);
+  const expired = readCanvas({...ctx, now: Date.parse(attempt.leaseExpiresAt) + 1});
+  assert.equal(node(expired, cardId).status, 'ready');
+  assert.deepEqual(expired.positions, claimed.positions);
+  ctx.state.artifacts = Object.fromEntries(Object.entries(ctx.state.artifacts).reverse());
+  ctx.state.edges.reverse();
+  assert.deepEqual(readCanvas(ctx), claimed);
+  delete ctx.state.artifacts.field_check;
+  const less = readCanvas(ctx);
+  assert.deepEqual(less.positions, claimed.positions.filter(p => p.id !== 'field_check'));
+  assert.ok(!less.edges.some(e => e.from === 'field_check' || e.to === 'field_check'));
+});
+
+test('staged edges and sketches apply separately; stale sources, cycles and graph revisions are rejected', () => {
+  const ctx = context();
+  studio({...ctx, op: 'studioSample', body: {}});
+  const approved = approve(ctx);
+  const immutable = structuredClone(ctx.state.snapshots);
+  const edge = {kind: 'proposeEdge', from: 'guide', to: 'marker', type: 'depends_on', graphRevision: approved.revision};
+  const edgeStaged = command(ctx, edge, 'pi');
+  const [ep] = Object.values(ctx.state.proposals);
+  assert.deepEqual(ep.changes, [{type: 'propose_edge', from: edge.from, to: edge.to, relation: edge.type, graphRevision: approved.revision}]);
+  assert.ok(!edgeStaged.edges.some(e => e.from === 'guide' && e.to === 'marker'));
+  assert.throws(() => command(ctx, {...edge, from: 'marker', to: 'pilot'}), {status: 422, code: 'dependency_cycle'});
+  assert.throws(() => command(ctx, {...edge, from: 'field_note'}), {status: 422, code: 'invalid_edge_endpoints'});
+  assert.throws(() => applyCanvasProposal(actor(ctx, 'contributor'), ep), {status: 403});
+  applyCanvasProposal(ctx, ep);
+  assert.equal(ep.state, 'accepted');
+  assert.ok(ctx.state.edges.some(e => e.from === 'guide' && e.to === 'marker' && e.type === 'depends_on'));
+  assert.throws(() => command(ctx, edge), {status: 409, code: 'stale_revision'});
+  const sketch = command(ctx, add('New requirement')).elements[0];
+  command(ctx, {kind: 'promote', id: sketch.id});
+  const stale = Object.values(ctx.state.proposals).at(-1);
+  assert.deepEqual(stale.sourceIds, [sketch.id]);
+  assert.equal(stale.changes[0].sourceRevision, sketch.revision);
+  command(ctx, {kind: 'update', id: sketch.id, patch: {text: 'Rephrased'}});
+  assert.throws(() => applyCanvasProposal(ctx, stale), {status: 409, code: 'stale_proposal_source'});
+  command(ctx, {kind: 'promote', id: sketch.id});
+  const p = Object.values(ctx.state.proposals).at(-1);
+  applyCanvasProposal(ctx, p);
+  const created = Object.values(ctx.state.artifacts).find(a => a.title === 'Rephrased');
+  assert.deepEqual(created.provenanceIds, [sketch.id]);
+  assert.equal(created.content.source.proposalId, p.id);
+  assert.ok(!ctx.state.edges.some(e => e.to === sketch.id));
+  assert.deepEqual(ctx.state.snapshots, immutable);
+  assert.equal(ctx.state.approvedDigest, approved.digest);
+});
