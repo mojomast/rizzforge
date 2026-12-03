@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# Trusted operator on the Docker host. Never source protected deployment input.
+set +x
+set -euo pipefail
+export TMPDIR="$HOME/.cache/rizzforge-go/tmp"
+cd "$(dirname "$0")/../.."
+usage() {
+  cat >&2 <<'USAGE'
+Usage: run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE GRANT_ID
+       run.sh preflight NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
+       run.sh attach NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
+       run.sh stop NAME | resume NAME
+Keyless Pi without Go: infra/pi-test/run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE
+USAGE
+  exit 2
+}
+fail(){ printf 'rizzforge Go: %s\n' "$1" >&2; exit 1; }
+[[ $# -ge 2 ]] || usage
+action=$1 name=$2
+[[ $name =~ ^[a-z][a-z0-9-]{2,48}$ ]] || usage
+label=org.rizzforge.go.installation
+alloc_label=org.rizzforge.go.allocation
+role_label=org.rizzforge.go.role
+api=$name pi="$name-worker" worker="$name-go-worker" broker="$name-go-broker"
+data="$name-data" pi_sock="$name-socket" pi_key="$name-key"
+go_sock="$name-go-socket" broker_sock="$name-go-broker-socket" receipt="$name-go-receipts" egress="$name-go-egress"
+api_path=/run/rizzforge-go
+broker_path=/run/rizzforge-go-broker
+state_path=/var/lib/rizzforge-go
+key_path=/run/secrets/opencode-go-key
+grant_path=/run/secrets/opencode-go-grant
+safe=(--pull never --cap-drop ALL --security-opt no-new-privileges)
+sidecar=("${safe[@]}" --read-only --user 999:999 --memory 384m --cpus 1 --pids-limit 64)
+# Docker CLI can populate proxy env from ~/.docker/config.json. The broker must
+# connect directly (no proxy), and only to destinations fixed in its code.
+no_proxy=()
+for key in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY FTP_PROXY http_proxy https_proxy all_proxy no_proxy ftp_proxy; do
+  no_proxy+=(--env "$key=")
+done
+exists(){ docker "$1" inspect "$2" >/dev/null 2>&1; }
+clabel(){ docker container inspect -f "{{ index .Config.Labels \"$2\" }}" "$1"; }
+vlabel(){ docker volume inspect -f "{{ index .Labels \"$2\" }}" "$1"; }
+nlabel(){ docker network inspect -f "{{ index .Labels \"$2\" }}" "$1"; }
+owned() {
+  [[ $(clabel "$1" "$label") == "$name" && $(clabel "$1" "$alloc_label") == "$allocation" && $(clabel "$1" "$role_label") == "$2" ]]
+}
+check_volume() {
+  [[ $(vlabel "$1" "$label") == "$name" && $(vlabel "$1" "$alloc_label") == "$allocation" ]] || fail "Refusing unrelated volume: $1."
+}
+check_network() {
+  [[ $(nlabel "$egress" "$label") == "$name" && $(nlabel "$egress" "$alloc_label") == "$allocation" ]] || fail 'Refusing unrelated broker network.'
+}
+create_volume() {
+  docker volume create --label "$label=$name" --label "$alloc_label=$allocation" "$1" >/dev/null
+  check_volume "$1"
+}
+vol(){ printf 'type=volume,src=%s,dst=%s,volume-nocopy%s' "$1" "$2" "${3:-}"; }
+init_volume() {
+  docker run --rm "${safe[@]}" --cap-add CHOWN --network none --read-only --user 0:0 --entrypoint sh \
+    --mount "$(vol "$1" /init)" "$2" -ceu '
+      test -z "$(ls -A /init)"
+      umask 077
+      if [ "$1" = key ]; then
+        head -c 32 /dev/urandom >/init/rizzforge-pi-key
+        chmod 0400 /init/rizzforge-pi-key
+        chown 999:999 /init/rizzforge-pi-key
+      fi
+      chmod 0700 /init
+      chown 999:999 /init
+    ' init "${3:-dir}"
+}
+# Build from the exact installed image, not whatever a mutable input tag now
+# resolves to. Classic local builder avoids BuildKit registry resolution of
+# FROM tags. No RUN instruction has a network; the pinned base must be cached.
+build() {
+  local df=$1 target=${2:-} result build_args=()
+  [[ -z $target ]] || build_args+=(--target "$target")
+  result=$(DOCKER_BUILDKIT=0 docker build --pull=false --network none --force-rm --quiet --build-arg "RIZZFORGE_IMAGE=$source_tag" \
+    "${build_args[@]}" -f "$df/Dockerfile" "$df") || return 1
+  docker image inspect -f '{{.Id}}' "${result##*$'\n'}"
+}
+local_source() {
+  docker image inspect 'node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb' >/dev/null ||
+    fail 'Pinned Node base missing locally. Load/pull it explicitly before running this launcher.'
+  source_tag="rizzforge:go-source-$(cat /proc/sys/kernel/random/uuid)"
+  docker tag "$image" "$source_tag"
+  trap 'docker image rm "$source_tag" >/dev/null 2>&1 || :' EXIT
+}
+mark(){ role=(--label "$label=$name" --label "$alloc_label=$allocation" --label "$role_label=$1"); }
+running(){ [[ $(docker container inspect -f '{{.State.Running}}' "$1") == true ]]; }
+start_one(){ if ! running "$1"; then docker start "$1" >/dev/null; fi; }
+stop_one(){ if running "$1"; then docker stop "$1" >/dev/null; fi; }
+start_broker() {
+  if running "$broker"; then return 0; fi
+  # A crash (or SIGKILL) may leave an inode. Only touch the labelled runtime
+  # volume, never the receipt volume. A non-socket or active listener is fatal.
+  local broker_image
+  broker_image=$(docker container inspect -f '{{.Image}}' "$broker")
+  docker run --rm "${sidecar[@]}" --network none --entrypoint node \
+    --mount "$(vol "$broker_sock" "$broker_path")" "$broker_image" /app/apps/planner/opencode-go/clear-socket.mjs
+  start_one "$broker"
+}
+socket_up() {
+  # Connect, but send no protocol frame; this path cannot submit a turn.
+  docker exec "$1" node -e '
+const s = require("node:net").connect(process.argv[1]);
+s.once("connect", () => s.destroy());
+s.on("error", () => { process.exitCode = 1 });
+s.setTimeout(300, () => { process.exitCode = 1; s.destroy() });' "$2" >/dev/null 2>&1
+}
+wait_socket() {
+  for ((i=0;i<40;i++)); do
+    running "$1" || break
+    if socket_up "$1" "$2"; then return 0; fi
+    sleep .25
+  done
+  fail "Socket not ready in $1. Resources retained."
+}
+wait_api() {
+  for ((i=0;i<120;i++)); do
+    running "$api" || break
+    if curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:$port/readyz" >/dev/null 2>&1; then return 0; fi
+    sleep .25
+  done
+  fail 'API did not reach readiness. Resources retained.'
+}
+new_names() {
+  local c v
+  for c in "$api" "$pi" "$worker" "$broker"; do
+    if exists container "$c"; then fail "Container exists: $c. Use a fresh name or resume the original deployment."; fi
+  done
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do
+    if exists volume "$v"; then fail "Volume exists: $v. No existing volume is adopted."; fi
+  done
+  if exists network "$egress"; then fail "Network exists: $egress. Use a fresh name."; fi
+}
+load_installation() {
+  allocation=$(clabel "$api" "$alloc_label" 2>/dev/null) || fail 'Unknown Go installation.'
+  [[ $allocation =~ ^[a-f0-9-]{36}$ ]] && owned "$api" api && owned "$pi" pi || fail 'Not a matching launcher-owned installation. Existing pi-test installations are not adopted.'
+  port=$(docker container inspect -f '{{with (index .HostConfig.PortBindings "7410/tcp")}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$api")
+  [[ $port =~ ^127\.0\.0\.1:([0-9]+)$ ]] || fail 'Unexpected API port mapping.'
+  port=${BASH_REMATCH[1]}
+  grant_id=$(clabel "$api" org.rizzforge.go.grant-id)
+  image=$(docker container inspect -f '{{.Image}}' "$api")
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do check_volume "$v"; done
+  check_network
+  have_worker=0 have_broker=0
+  if exists container "$worker"; then
+    owned "$worker" worker || fail 'Refusing unrelated worker container.'
+    have_worker=1
+  fi
+  if exists container "$broker"; then
+    owned "$broker" broker || fail 'Refusing unrelated broker container.'
+    have_broker=1
+  fi
+}
+prepare_secrets() {
+  local source
+  for source in "$1" "$2"; do
+    [[ $source == /* && $source != *','* && $source != *$'\n'* && $source != *'"'* && -f $source && ! -L $source && -s $source ]] ||
+      fail 'Both protected inputs must be nonempty regular files at absolute paths (no symlinks, commas, quotes or newlines).'
+  done
+  secret_mounts=(--mount "type=bind,src=$1,dst=$key_path,readonly" --mount "type=bind,src=$2,dst=$grant_path,readonly")
+}
+
+case "$action" in
+start)
+  [[ $# == 5 && $3 =~ ^[1-9][0-9]{0,4}$ && $3 -le 65535 && $5 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || usage
+  port=$3 grant_id=$5
+  new_names
+  image=$(docker image inspect -f '{{.Id}}' -- "$4")
+  local_source
+  # These builds fail before allocating volumes if the image has no Go implementation.
+  pi_image=$(build infra/pi-test) || fail 'Pi worker image build failed.'
+  worker_image=$(build infra/opencode-go go-worker) || fail 'Go worker image build failed.'
+  broker_image=$(build infra/opencode-go broker) || fail 'Go broker image build failed.'
+  allocation=$(cat /proc/sys/kernel/random/uuid)
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do create_volume "$v"; done
+  for v in "$pi_sock" "$go_sock" "$broker_sock" "$receipt"; do init_volume "$v" "$pi_image"; done
+  init_volume "$pi_key" "$pi_image" key
+  docker network create --driver bridge --label "$label=$name" --label "$alloc_label=$allocation" "$egress" >/dev/null
+  check_network
+  mark pi
+  docker create "${sidecar[@]}" "${role[@]}" --network none --name "$pi" \
+    --mount "$(vol "$pi_sock" /run/rizzforge-pi)" "$pi_image" >/dev/null
+  mark api
+  docker create "${safe[@]}" "${role[@]}" --name "$api" --stop-timeout 60 \
+    --label "org.rizzforge.go.grant-id=$grant_id" --label "org.rizzforge.go.worker-image=$worker_image" --label "org.rizzforge.go.broker-image=$broker_image" \
+    -p "127.0.0.1:$port:7410" -e "RIZZFORGE_ORIGIN=http://127.0.0.1:$port" \
+    -e RIZZFORGE_PI_WORKER=socket -e "RIZZFORGE_GO_GRANT_ID=$grant_id" \
+    --mount "type=volume,src=$data,dst=/data" --mount "$(vol "$pi_sock" /run/rizzforge-pi ,readonly)" \
+    --mount "$(vol "$pi_key" /run/secrets ,readonly)" --mount "$(vol "$go_sock" "$api_path" ,readonly)" "$image" >/dev/null
+  start_one "$pi"
+  wait_socket "$pi" /run/rizzforge-pi/worker.sock
+  start_one "$api"
+  wait_api
+  printf 'Ready with no Go worker or broker: http://127.0.0.1:%s/setup (installation %s)\n' "$port" "$name"
+  ;;
+stop|resume)
+  [[ $# == 2 ]] || usage
+  load_installation
+  if [[ $action == stop ]]; then
+    stop_one "$api"
+    if ((have_worker)); then stop_one "$worker"; fi
+    if ((have_broker)); then stop_one "$broker"; fi
+    stop_one "$pi"
+  else
+    [[ $have_worker == "$have_broker" ]] || fail 'Incomplete attachment. Inspect and remove only the partial Go containers before attaching again.'
+    if ((have_broker)); then
+      start_broker
+      wait_socket "$broker" "$broker_path/broker.sock"
+      start_one "$worker"
+      wait_socket "$worker" "$api_path/worker.sock"
+      wait_socket "$worker" "$broker_path/broker.sock"
+    fi
+    start_one "$pi"
+    wait_socket "$pi" /run/rizzforge-pi/worker.sock
+    start_one "$api"
+    wait_api
+    if ((have_worker)); then wait_socket "$api" "$api_path/worker.sock"; fi
+  fi
+  ;;
+preflight|attach)
+  [[ $# == 4 ]] || usage
+  load_installation
+  ((have_worker == 0 && have_broker == 0)) || fail 'Go containers already exist. Use resume; attach never replaces a grant or removes receipts.'
+  prepare_secrets "$3" "$4"
+  worker_image=$(clabel "$api" org.rizzforge.go.worker-image)
+  broker_image=$(clabel "$api" org.rizzforge.go.broker-image)
+  docker image inspect "$worker_image" "$broker_image" >/dev/null
+  docker run --rm "${sidecar[@]}" --network none "${no_proxy[@]}" "${secret_mounts[@]}" \
+    --mount "$(vol "$receipt" "$state_path" ,readonly)" --entrypoint node "$broker_image" \
+    /app/apps/planner/opencode-go/offline-preflight.mjs "$grant_id"
+  if [[ $action == preflight ]]; then exit 0; fi
+  mark broker
+  docker create "${sidecar[@]}" "${role[@]}" "${no_proxy[@]}" --network "$egress" --name "$broker" \
+    --mount "$(vol "$broker_sock" "$broker_path")" --mount "$(vol "$receipt" "$state_path")" "${secret_mounts[@]}" "$broker_image" >/dev/null
+  mark worker
+  docker create "${sidecar[@]}" "${role[@]}" --network none --name "$worker" \
+    --mount "$(vol "$go_sock" "$api_path")" --mount "$(vol "$broker_sock" "$broker_path" ,readonly)" "$worker_image" >/dev/null
+  start_broker
+  wait_socket "$broker" "$broker_path/broker.sock"
+  start_one "$worker"
+  wait_socket "$worker" "$api_path/worker.sock"
+  wait_socket "$worker" "$broker_path/broker.sock"
+  if running "$api"; then wait_socket "$api" "$api_path/worker.sock"; fi
+  printf 'Go worker and broker attached to %s. No Ask was sent.\n' "$name"
+  ;;
+*) usage ;;
+esac
