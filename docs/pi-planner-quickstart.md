@@ -2,18 +2,9 @@
 
 This development preview runs the pinned Pi Agent with a deterministic model in a separate networkless Docker container. No provider account, key, or paid test is needed. The older Studio demo is a separate selection.
 
-### Start a fresh workspace (Linux, Docker, Bash and curl)
+### Start a fresh workspace
 
-```sh
-git clone --branch impl/pi-workspace-settings https://github.com/mojomast/rizzforge.git rizzforge-pi-preview
-cd rizzforge-pi-preview
-docker build --target production -t rizzforge:pi-preview .
-bash infra/pi-test/run.sh start rizzforge-pi-preview 7431 rizzforge:pi-preview
-# Run only in your private terminal. Paste this one-time value into the setup page.
-docker exec rizzforge-pi-preview cat /data/setup-token
-```
-
-Open **http://127.0.0.1:7431/setup**. Enter the setup token, your owner name and a project name. Use a separate browser profile if you already have a rizzforge workspace on loopback: cookies are scoped to hosts, not ports. If the port/name is in use, pick an unused pair. The launcher refuses existing container and volume names. No existing workspace needs to be stopped, migrated, or deleted.
+Follow the [canonical clean-checkout guide](../README.md#try-it-without-a-key), then open **http://127.0.0.1:7432/setup**. Enter the setup token, your owner name and a project name. Use a separate browser profile if you already have a rizzforge workspace on loopback: cookies are scoped to hosts, not ports. If the port/name is in use, pick an unused pair and adjust the URL. The launcher refuses existing container and volume names. No existing workspace needs to be stopped, migrated, or deleted.
 
 1. Open **Workspace settings → Pi planner**. Under **Saved profile**, choose **New profile**. Select **Atlas (test)** and model `atlas-small-v1`. Leave **Credential action** unchanged, choose **Save profile**, then **Activate profile**. **Check profile** is a separate, optional local check and does not generate a proposal. Don't enter a real provider key into a test connection.
 2. In **Studio**, create a requirement (e.g. “Preserve edits when reconnecting”) and an acceptance criterion (“An offline note reappears after reconnect”). Optionally add a source note. Under **Queue Pi invocation**, select those records, enter a **Planner prompt**, and choose **Queue invocation**. In the **Pi proposal queue**, inspect the exact model, links to sources and suggested change.
@@ -23,8 +14,8 @@ Open **http://127.0.0.1:7431/setup**. Enter the setup token, your owner name and
 Keep both data and keys between sessions:
 
 ```sh
-bash infra/pi-test/run.sh stop rizzforge-pi-preview
-bash infra/pi-test/run.sh resume rizzforge-pi-preview
+bash infra/pi-test/run.sh stop rizzforge-preview
+bash infra/pi-test/run.sh resume rizzforge-preview
 ```
 
 The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Default database backups exclude the separately generated credential-encryption key. Preserve that key volume separately if using write-only credentials; a DB restore by itself must not silently revive the binding. The worker has only the socket, a read-only filesystem, and no provider credentials or network. The API and its local DB remain the trusted preview deployment. Do not publish this preview on a public interface.

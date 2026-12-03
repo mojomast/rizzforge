@@ -7,25 +7,30 @@ rizzforge is for teams that plan software with people and coding agents. Start w
 
 **Status: self-hosted development preview, built from source.** The workspace, database, authorization, specification approval and board are local software. Pi proposals use a deterministic fixture; the GitHub review shown below is illustrative. The GitHub merge broker is disabled for real repositories. There is no published release image or hosted service. [Test results, external gates and pending license decision →](docs/status.md)
 
-## First run
+## Try it without a key
 
-**Contributor preview:** [Invite someone to Contributor Studio](docs/contributor-studio-quickstart.md) for shared chat, a guided design interview, Project map and Sketch with deterministic Pi.
+This is the canonical clean-checkout path. The isolated worker uses a deterministic test model, not a live provider. [Contributor Studio](docs/contributor-studio-quickstart.md) and [Pi planner](docs/pi-planner-quickstart.md) describe the next steps without creating a second installation.
 
-**Testing Pi provider and model settings?** Use the [clean-volume Pi planner quickstart](docs/pi-planner-quickstart.md). It starts the API and the isolated deterministic worker, and takes you from **Workspace settings → Pi planner** through an approved, downloaded specification. The single-container instructions below run the original demo.
-
-You need Git, Docker with Linux containers, a modern browser, and a free local port 8080. The build downloads pinned base images and locked packages. Evidence is for Linux/amd64. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.
+You need Linux/amd64, Git, Bash, curl, Docker with Linux containers, a modern browser, and a free local port 7432. The build downloads pinned base images and locked packages. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.
 
 ```sh
-git clone --branch ui/redesign-browser-experience https://github.com/mojomast/rizzforge.git
+git clone https://github.com/mojomast/rizzforge.git
 cd rizzforge
-docker build -t rizzforge:local .
-docker run -d --name rizzforge --stop-timeout 60 --cap-drop ALL \
-  --security-opt no-new-privileges \
-  --mount type=volume,src=rizzforge-data,dst=/data \
-  -p 127.0.0.1:8080:7410 rizzforge:local
+docker build --target production -t rizzforge:local .
+bash infra/pi-test/run.sh start rizzforge-preview 7432 rizzforge:local
 ```
 
-Open **<http://127.0.0.1:8080/setup>**. When the setup form is ready, run `docker exec rizzforge cat /data/setup-token` in your private terminal. Enter the one-time credential **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt. The same named volume preserves your workspace across restarts. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
+Open **<http://127.0.0.1:7432/setup>**. When the setup form is ready, retrieve the one-time credential privately with `docker exec rizzforge-preview cat /data/setup-token`; enter it **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt, screenshot or log. Stop with `bash infra/pi-test/run.sh stop rizzforge-preview` and resume with `bash infra/pi-test/run.sh resume rizzforge-preview`; named volumes preserve state. Use a separate browser profile for each workspace: ports do not isolate cookies. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
+
+Choose **Load Night garden demo** for synthetic data, or create your own artifacts. In **Workspace settings → Pi planner**, create and activate an Atlas (test) profile, then queue and inspect a proposal in Studio. Applying a proposal and approving a specification are separate human actions. The [planner walkthrough](docs/pi-planner-quickstart.md) includes snapshot export and limits.
+
+## Connect OpenCode Go
+
+OpenCode Go connection and grant/launcher instructions are forthcoming with their implementation; this checkout's deterministic worker does not send live model requests. Do not enter provider credentials into the test profile or assume a live model, spend limit, or connection is verified. Check the [release status](docs/status.md) before attempting a live-provider workflow.
+
+## Invite a remote contributor
+
+Remote access is opt-in and requires a separate disposable contributor host profile; the local Pi launcher above does not enable it. Follow the [operator host guide](docs/contributor-docker-host.md), then the [participant join guide](docs/contributor-private-join.md). Tailcat defaults to Tailscale's hosted relay map and best-effort relays, with no Tailscale account; an explicit private/offline loopback relay is available for rehearsal. These relays are transport, not a hosted rizzforge service. Independently verify fingerprints, privately deliver one-time material, and enroll humans and agents separately. The existing [synthetic browser screenshots](docs/contributor-studio-quickstart.md) show the preview; they are not evidence of a remote live run. Physical two-host and finalized-image evidence remain separate gates.
 
 ## Try one project
 
