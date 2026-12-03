@@ -19,12 +19,14 @@ fail(){ printf 'rizzforge Go: %s\n' "$1" >&2; exit 1; }
 [[ $# -ge 2 ]] || usage
 action=$1 name=$2
 [[ $name =~ ^[a-z][a-z0-9-]{2,48}$ ]] || usage
-[[ $EUID == 0 ]] || fail 'Run as root on the local Docker host.'
-lock_dir=/run/rizzforge-go-launcher-locks
-mkdir -m 0700 "$lock_dir" 2>/dev/null || :
-[[ -d $lock_dir && ! -L $lock_dir && $(stat -c '%u:%g:%a' "$lock_dir") == 0:0:700 ]] || fail 'Unsafe launcher lock directory.'
-exec 9>"$lock_dir/$name"
-flock -n 9 || fail 'An operator command is already running for this installation.'
+case "$action" in
+  start) [[ $# == 5 ]] || usage ;;
+  preflight|attach) [[ $# == 4 ]] || usage ;;
+  renew) [[ $# == 5 ]] || usage ;;
+  stop|resume) [[ $# == 2 ]] || usage ;;
+  *) usage ;;
+esac
+source infra/opencode-go/lock.sh
 label=org.rizzforge.go.installation
 alloc_label=org.rizzforge.go.allocation
 role_label=org.rizzforge.go.role
@@ -37,8 +39,6 @@ broker_path=/run/rizzforge-go-broker
 state_path=/var/lib/rizzforge-go
 selector_path=/run/rizzforge-go-selector
 generations_path=/run/rizzforge-go-generations
-key_path=/run/secrets/opencode-go-key
-grant_path=/run/secrets/opencode-go-grant
 safe=(--pull never --cap-drop ALL --security-opt no-new-privileges)
 sidecar=("${safe[@]}" --read-only --user 999:999 --memory 384m --cpus 1 --pids-limit 64)
 # Docker CLI can populate proxy env from ~/.docker/config.json. The broker must
@@ -47,6 +47,8 @@ no_proxy=()
 for key in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY FTP_PROXY http_proxy https_proxy all_proxy no_proxy ftp_proxy; do
   no_proxy+=(--env "$key=")
 done
+check_local_engine
+acquire_operator_lock "${4:-}"
 exists(){ docker "$1" inspect "$2" >/dev/null 2>&1; }
 clabel(){ docker container inspect -f "{{ index .Config.Labels \"$2\" }}" "$1"; }
 vlabel(){ docker volume inspect -f "{{ index .Labels \"$2\" }}" "$1"; }
@@ -118,7 +120,6 @@ local_source() {
     fail 'Pinned Node base missing locally. Load/pull it explicitly before running this launcher.'
   source_tag="rizzforge:go-source-$(cat /proc/sys/kernel/random/uuid)"
   docker tag "$image" "$source_tag"
-  trap 'docker image rm "$source_tag" >/dev/null 2>&1 || :' EXIT
 }
 mark(){ role=(--label "$label=$name" --label "$alloc_label=$allocation" --label "$role_label=$1"); }
 running(){ [[ $(docker container inspect -f '{{.State.Running}}' "$1") == true ]]; }
@@ -247,12 +248,19 @@ load_installation() {
   fi
 }
 prepare_secrets() {
-  local source
-  for source in "$1" "$2"; do
-    [[ $source == /* && $source != *','* && $source != *$'\n'* && $source != *'"'* && -f $source && ! -L $source && -s $source ]] ||
-      fail 'Both protected inputs must be nonempty regular files at absolute paths (no symlinks, commas, quotes or newlines).'
-  done
-  secret_mounts=(--mount "type=bind,src=$1,dst=$key_path,readonly" --mount "type=bind,src=$2,dst=$grant_path,readonly")
+  local import_volume="rizzforge.go.import.$lock_id"
+  docker volume create --driver local --label "org.rizzforge.go.operator-import=$lock_id" \
+    --label "org.rizzforge.go.operator-import-installation=$name" "$import_volume" >/dev/null ||
+    fail 'Cannot create the temporary protected import volume.'
+  [[ $(vlabel "$import_volume" org.rizzforge.go.operator-import) == "$lock_id" ]] || fail 'Refusing unrelated import volume.'
+  secret_volume=$import_volume
+  # Do not expose original paths or bytes as mount sources, CLI arguments,
+  # environment values, or in Docker's log store.
+  python3 infra/opencode-go/import-input.py "$1" "$2" |
+    docker run --rm -i "${safe[@]}" "${no_proxy[@]}" --cap-add CHOWN --network none --read-only --user 0:0 \
+      --log-driver none --no-healthcheck --mount "$(vol "$secret_volume" /import)" --entrypoint node "$broker_image" \
+      -e "$(cat infra/opencode-go/import-volume.cjs)" >/dev/null 2>&1 || fail 'Protected input import failed.'
+  secret_mounts=(--mount "$(vol "$secret_volume" /run/secrets ,readonly)")
 }
 
 case "$action" in

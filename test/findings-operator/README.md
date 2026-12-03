@@ -1,0 +1,9 @@
+# N5: local Docker-group operator fixture
+
+Run `bash test/findings-operator/socket-fixture.sh` from the checkout with the two pinned fixture bases cached. The bind mounts must be visible to the local Engine. The fixture uses a unique installation, exact-name/label cleanup, and no pull, prune, daemon restart, production workload or provider request. A synthetic API implements `/readyz`; synthetic workers and broker only open Unix sockets. The launcher, Docker CLI, Docker socket, managed generation operations, broker security checks and offline preflight are real. The Python runner uses a loopback probe in place of curl.
+
+Evidence environment: Linux `6.12.113+deb13-cloud-amd64`; Docker client and server `26.1.5+dfsg1`, local rootful, socket `0:989` mode `0660`, no rootless or user namespace options. The disposable runner had no user-namespace remapping: the test changed its actual UID/GID to `23456:23456`, with socket GID `989` supplementary. With supplementary groups removed the operator was refused. The two exact base image references are pinned in `socket-fixture.sh`.
+
+Results: `start`, `stop`, `resume`, `preflight`, `attach` and `renew` succeeded unprivileged. A root `resume` was excluded while nonroot held the reservation in `stop`; then a nonroot `resume` was excluded while root held it. Remote host and nondefault context overrides were refused. Symlink, hard-link and wrong-mode imports failed; root could still import legacy `999:999` files. The selected and prior protected generations had single-link `999:999`/`0400` files. No synthetic key or source path was found in the inspected workload configuration or captured launcher stdout. No fixture reservation or import volume remained after completion.
+
+Rootless/remapped daemons and live provider behavior were not exercised. Do not run old root-only launcher copies concurrently against the same installation; those revisions use a different lock.
