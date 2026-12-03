@@ -165,7 +165,7 @@ export async function confirmEnrollment(ctx, attemptId) {
   requestKey(ctx);
   const installation = await lockInstallation(ctx.client);
   const { invite, attempt } = await lockAttempt(ctx.client, attemptId);
-  if (!openInvite(invite) || !attempt || !live(attempt.expires_at) || !live(attempt.receipt_expires_at) ||
+  if (!openInvite(invite) || !attempt || attempt.transport_key !== 'local-dev' || !live(attempt.expires_at) || !live(attempt.receipt_expires_at) ||
     !has(hash(body.authorizationReceipt), attempt.receipt_hash) ||
     !proves(applicationKey(attempt.application_key), attempt.challenge, body.possessionProof)) fail(401, 'invalid_enrollment_proof');
   if (!await currentApproval(ctx.client, installation, attempt, invite) ||

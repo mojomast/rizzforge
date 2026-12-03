@@ -1,4 +1,5 @@
 import { day, fail, future, has, hash, json, live, minute, one, secret, tokenFormat, transcript } from './common.mjs';
+import {requireContributorActor} from '../transport/contributor.mjs';
 
 const read = ['workspace:read'];
 const contribute = [...read, 'card:comment', 'decision:request'];
@@ -29,7 +30,7 @@ export async function authenticate(ctx) {
   const { client } = ctx;
   const { kind, token } = presented(ctx.req);
   const row = await one(client, `SELECT a.id AS actor_id, a.display_name, a.actor_type, a.role, a.project_id, a.workspace_id,
-    d.id AS device_id, c.expires_at FROM identity_credentials c
+    d.id AS device_id, d.transport_only, c.expires_at FROM identity_credentials c
     JOIN identity_devices d ON d.id=c.device_id AND d.workspace_id=c.workspace_id
     JOIN identity_actors a ON a.id=d.actor_id AND a.workspace_id=d.workspace_id
     JOIN identity_projects p ON p.id=a.project_id AND p.workspace_id=a.workspace_id
@@ -45,7 +46,7 @@ export async function authenticate(ctx) {
   if (scope && !scopes.includes(scope)) fail(403, 'insufficient_scope');
   if (kind === 'human' && !['GET', 'HEAD', 'OPTIONS'].includes(ctx.method) &&
       !has(ctx.req.headers['x-csrf-token'], csrf(token))) fail(403, 'invalid_csrf');
-  return { actorId, actorType, deviceId, workspaceId, projectId, scopes, role, displayName:row.display_name };
+  return requireContributorActor(ctx,{ actorId, actorType, deviceId, workspaceId, projectId, scopes, role, displayName:row.display_name },row.transport_only);
 }
 
 export async function humanOwner(ctx) {

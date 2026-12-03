@@ -33,9 +33,9 @@ async function binding(client, workspace, peer, lock = false) {
 // (and at each SSE iteration), before authorizing a read or committing a write.
 // Never use client headers to select this branch; only the pinned listener can
 // attach attestation, and only for the exact request object passed to dispatch.
-export async function requireContributorActor(ctx,actor) {
+export async function requireContributorActor(ctx,actor,transportOnly=false) {
   const proof = attested.get(ctx.req);
-  if (!proof) return actor;
+  if (!proof) { if(transportOnly)fail(403,'tailcat_binding_required'); return actor; }
   const row = await binding(ctx.client,proof.workspace,proof.peer,true);
   if (!row || row.app !== proof.app || ['actorId','actorType','deviceId','workspaceId','projectId','role'].some(key=>row[key] !== actor[key])) {
     fail(403,'tailcat_binding_required');

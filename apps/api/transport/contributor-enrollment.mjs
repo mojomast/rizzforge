@@ -77,8 +77,8 @@ export async function confirmContributorEnrollment(ctx, transport, attemptId) {
   const actorId = id(), deviceId = id();
   await client.query(`INSERT INTO identity_actors (id,workspace_id,project_id,display_name,actor_type,role) VALUES ($1,$2,$3,$4,$5,$6)`,
     [actorId,workspace,invite.project_id,invite.display_name,kind,invite.role]);
-  const device = await one(client,`INSERT INTO identity_devices (id,workspace_id,actor_id,application_key,application_fingerprint,activated_at)
-    VALUES ($1,$2,$3,$4,$5,clock_timestamp()) ON CONFLICT (workspace_id,application_fingerprint) DO NOTHING RETURNING id`,
+  const device = await one(client,`INSERT INTO identity_devices (id,workspace_id,actor_id,application_key,application_fingerprint,activated_at,transport_only)
+    VALUES ($1,$2,$3,$4,$5,clock_timestamp(),true) ON CONFLICT (workspace_id,application_fingerprint) DO NOTHING RETURNING id`,
     [deviceId,workspace,actorId,attempt.application_key,attempt.device_fingerprint]);
   if (!device) fail(409,'device_key_already_registered');
   const binding = await one(client,`INSERT INTO identity_contributor_bindings (node_key,workspace_id,device_id,application_key,approval_attempt_id)

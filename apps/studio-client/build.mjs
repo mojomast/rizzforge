@@ -3,12 +3,13 @@ import {readdir,readFile,writeFile,cp,mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
+import {excalidrawOfflinePlugin} from './excalidraw-build.mjs';
 
 process.chdir(path.dirname(fileURLToPath(import.meta.url)));
 const out='dist';
 const bundle=await build({entryPoints:['chat.jsx','map.jsx','sketch.jsx','parity.jsx'],outdir:out,bundle:true,
   splitting:true,format:'esm',target:'es2022',metafile:true,minify:true,conditions:['production','browser'],
-  jsx:'automatic',define:{'process.env.NODE_ENV':'"production"','process.env.IS_PREACT':'false'},
+  jsx:'automatic',plugins:[excalidrawOfflinePlugin()],define:{'process.env.NODE_ENV':'"production"','process.env.IS_PREACT':'false'},
   chunkNames:'chunks/[name]-[hash]',assetNames:'assets/[name]-[hash]',legalComments:'eof',
   loader:{'.woff2':'file','.woff':'file','.ttf':'file','.png':'file','.svg':'file','.wasm':'file'}});
 // The font loader builds its font paths at runtime. Serve the pinned source

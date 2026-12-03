@@ -25,6 +25,7 @@ import {readConversation,mutateConversation} from './contributor/conversation.mj
 import {readCanvas,mutateCanvas,authorizeCanvas} from './contributor/canvas.mjs';
 import {authorizeCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
+import {initContributorSchema,startContributorIngress} from './transport/contributor.mjs';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -37,6 +38,7 @@ await migrateAuthority(migrations);
 await initPiSettings(migrations);
 await initPiJobs(migrations);
 await initChatTurns(migrations);
+await initContributorSchema(pool,migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
@@ -88,20 +90,20 @@ async function dispatch(c){
     if(change?.type==='propose_edge'||change?.type==='add_requirement')authorizeCanvasProposal(ctx);
     authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
-const server=http.createServer(async(req,res)=>{
+async function serve(req,res,{origin:requestOrigin=origin}={}){
   const requestId=randomUUID();
   try{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    if(req.headers.host!==new URL(origin).host)fail(403,'host_mismatch');
-    if(req.headers.origin&&req.headers.origin!==origin)fail(403,'origin_mismatch');
+    if(req.headers.host!==new URL(requestOrigin).host)fail(403,'host_mismatch');
+    if(req.headers.origin&&req.headers.origin!==requestOrigin)fail(403,'origin_mismatch');
     if(!req.url.startsWith('/')||req.url.startsWith('//'))fail(400,'invalid_url');
-    const url=new URL(req.url,origin),path=url.pathname;
+    const url=new URL(req.url,requestOrigin),path=url.pathname;
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
     if(await studioAsset(req,res,path)||await staticPage(req,res,path))return;
     const matched=resolveContributor(req,url)??resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
     if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
-    const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
+    const ctx={...matched,method:req.method,path,body:payload,req,origin:requestOrigin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);
     const reply=await transaction(pool,async client=>{
       const r=await dispatch({...ctx,client});
@@ -120,7 +122,9 @@ const server=http.createServer(async(req,res)=>{
     if(status===500)console.error(`request ${requestId}: internal error`);
     if(!res.headersSent)json(res,status,{type:'about:blank',title:http.STATUS_CODES[status]||'Error',status,code,requestId},{'Content-Type':'application/problem+json'});else res.end();
   }
-});
+}
+const ingress=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?await startContributorIngress({pool,dispatch:serve,configFile:process.env.RIZZFORGE_CONTRIBUTOR_CONFIG}):null;
+const server=http.createServer((req,res)=>serve(req,res));
 server.requestTimeout=15000;server.headersTimeout=10000;
 server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
-for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();stopPi();server.closeAllConnections();server.close(()=>pool.end());});
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();stopPi();ingress?.close();ingress?.closeAllConnections();server.closeAllConnections();server.close(()=>pool.end());});
