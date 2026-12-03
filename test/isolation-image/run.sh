@@ -54,7 +54,7 @@ capture_backup() {
 capture_backup initial
 if [[ $probe == 0 ]]; then
   if grep -qx './setup-token' "$work/cold-initial.manifest"; then
-    echo 'NOTE: pre-restart cold backup includes spent setup-token file (content not printed or read)'
+    echo 'FAIL: first cold backup includes spent setup-token file' >&2; exit 1
   fi
   docker start "$name" > "$work/start.stdout" 2> "$work/start.stderr"
   wait_healthy
