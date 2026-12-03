@@ -12,9 +12,11 @@ const flowNode = '.react-flow__node', flowEdge = '.react-flow__edge', viewport =
 const edgeIds = edges => edges.map(({type, from, to}) => `${type}:${from}:${to}`).sort();
 const coldPairs = 5, repeats = 20, updateRepeats = 20;
 const timeout = 15000;
+let nextReadinessProbe = 0;
 const faults = {csp: 0, cspConsole: 0, pageErrors: 0, externalRequests: 0};
 const round = n => Number(n.toFixed(1));
-const summarize = samples => {
+const summarize = (metric, samples, expected) => {
+  check(samples.length === expected && samples.every(Number.isFinite), `${metric}: exact number of finite timings`);
   const sorted = [...samples].sort((a,b) => a-b);
   const q = p => round(sorted[Math.ceil(sorted.length * p) - 1]);
   return {n: sorted.length, p50: q(.50), p95: q(.95), max: q(1), samples: samples.map(round)};
@@ -70,7 +72,8 @@ async function open(browser, reply) {
 // puts the timestamp beyond a render opportunity. This is not display capture.
 async function visibleGraph(page, size, expectedEdges) {
   let handle;
-  try {handle = await page.waitForFunction(async ({size, viewport, flowNode, flowEdge, expectedEdges}) => {
+  const probe = ++nextReadinessProbe;
+  try {handle = await page.waitForFunction(({probe, size, viewport, flowNode, flowEdge, expectedEdges}) => {
     function ready() {
       const view = document.querySelector(viewport);
       const control = document.querySelector('.react-flow__controls-zoomin');
@@ -85,10 +88,13 @@ async function visibleGraph(page, size, expectedEdges) {
         return d?.startsWith('M') && !/NaN|Infinity/.test(d);
       });
     }
-    if (!ready()) return false;
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return ready() && {now: performance.now(), click: window.scaleShowAllAt, svgEdges: expectedEdges.length};
-  }, {size, viewport, flowNode, flowEdge, expectedEdges});} catch (error) {
+    if (window.scaleReadyProbe !== probe) {
+      window.scaleReadyProbe = probe;
+      window.scaleReadyFrames = 0;
+    }
+    window.scaleReadyFrames = ready() ? window.scaleReadyFrames + 1 : 0;
+    return window.scaleReadyFrames >= 3 && {now: performance.now(), click: window.scaleShowAllAt, svgEdges: expectedEdges.length};
+  }, {probe, size, viewport, flowNode, flowEdge, expectedEdges}, {polling: 'raf'});} catch (error) {
     if (error?.name === 'TimeoutError') {
       const shape = await page.evaluate(({flowNode, flowEdge, viewport}) => ({
         map: Boolean(document.querySelector('.rf-map')),
@@ -290,10 +296,12 @@ async function main() {
       const logs = await docker('docker', ['logs', container], {maxBuffer: 16 * 1024 * 1024});
       fixture.clients.assertNoSecrets(logs.stdout + logs.stderr);
       const result = {image, nodes, edges, sketchElements: 0, defaults: [trimmed.size, branchEdges.length], blockerView, branchSvgEdges, fullSvgEdges,
-        browser: ownerBrowser.version(), runtime: versions.stdout.trim().split('\n'), coldBranchMs: summarize(branch),
-        coldShowAllMs: summarize(full), showAllTransitionMs: summarize(expand), panMs: summarize(pan), zoomMs: summarize(zoom),
-        affectedAuthorMs: summarize(author), affectedPeerMs: summarize(peer), writeRoundTripMs: summarize(post),
-        canvasReadMs: summarize(projectionTimes), canvasJsonBytes: canvasBytes, faults};
+        browser: ownerBrowser.version(), runtime: versions.stdout.trim().split('\n'), coldBranchMs: summarize('cold branch', branch, 2 * coldPairs),
+        coldShowAllMs: summarize('cold full map', full, 2 * coldPairs), showAllTransitionMs: summarize('expand', expand, 2 * coldPairs),
+        panMs: summarize('pan', pan, 2 * repeats), zoomMs: summarize('zoom', zoom, 2 * repeats),
+        affectedAuthorMs: summarize('author refresh', author, updateRepeats), affectedPeerMs: summarize('peer refresh', peer, updateRepeats),
+        writeRoundTripMs: summarize('write', post, updateRepeats), canvasReadMs: summarize('canvas GET', projectionTimes, repeats),
+        canvasJsonBytes: canvasBytes, faults};
       console.log(JSON.stringify(result));
       check(Object.values(faults).every(n => n === 0), 'no CSP violations, page errors, or external page requests');
     } finally {await peerBrowser.close();}
