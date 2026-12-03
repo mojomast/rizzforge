@@ -40,6 +40,7 @@ type GatewayConfig struct {
 	EnrollPeers  []key.NodePublic
 	WorkPeers    []Device
 	LocalIngress *LocalIngressConfig
+	Contributor  *ContributorGatewayConfig
 }
 
 type Device struct {
@@ -61,23 +62,27 @@ func (p challenge) transcript() []byte {
 
 type deviceState struct {
 	app            ed25519.PublicKey
+	kind, project  string
 	active, denied bool
 	session        [sha256.Size]byte
+	proofs         map[[sha256.Size]byte]time.Time
 	pending        challenge
 	expires        time.Time
 	conns          map[*tracked]struct{}
 }
 
 type Gateway struct {
-	cfg      GatewayConfig
-	server   *tc.Server
-	http     *http.Server
-	listener net.Listener
-	hop      *http.Transport
-	mu       sync.Mutex
-	stopMu   sync.Mutex // serializes upstream disconnect with shutdown
-	peers    map[key.NodePublic]*deviceState
-	closed   bool
+	cfg       GatewayConfig
+	server    *tc.Server
+	http      *http.Server
+	listener  net.Listener
+	hop       *http.Transport
+	mu        sync.Mutex
+	stopMu    sync.Mutex // serializes upstream disconnect with shutdown
+	peers     map[key.NodePublic]*deviceState
+	closed    bool
+	stopWatch context.CancelFunc
+	lookups   chan struct{}
 }
 
 func silent(string, ...any) {}
@@ -89,6 +94,17 @@ func StartGateway(ctx context.Context, c GatewayConfig) (*Gateway, error) {
 		return nil, errors.New("invalid gateway configuration")
 	}
 	g := &Gateway{cfg: c, peers: make(map[key.NodePublic]*deviceState)}
+	if c.Contributor != nil {
+		if c.LocalIngress != nil || !localRegion(c.Region) || !bindingID.MatchString(c.Workspace) || !browserOrigin(c.Contributor.Origin) || len(c.WorkPeers) != 0 || len(c.EnrollPeers) > 32 {
+			return nil, errors.New("invalid contributor gateway configuration")
+		}
+		var err error
+		g.hop, err = privateHop(c.Contributor.Hop)
+		if err != nil {
+			return nil, err
+		}
+		g.lookups = make(chan struct{}, 8)
+	}
 	if c.LocalIngress != nil {
 		if !localRegion(c.Region) || !bindingID.MatchString(c.Workspace) {
 			return nil, errors.New("local ingress requires a Linux loopback relay")
@@ -130,12 +146,20 @@ func StartGateway(ctx context.Context, c GatewayConfig) (*Gateway, error) {
 		return context.WithValue(ctx, peerContext{}, c.(*tracked))
 	}}
 	go g.http.Serve(&boundListener{Listener: l, g: g})
+	if c.Contributor != nil && c.Mode == Work {
+		watch, cancel := context.WithCancel(context.Background())
+		g.stopWatch = cancel
+		go g.watchBindings(watch)
+	}
 	return g, nil
 }
 
 func (g *Gateway) Address() tc.Addr { return g.server.TailcatAddr() }
 
 func (g *Gateway) admits(k key.NodePublic) bool {
+	if g.cfg.Contributor != nil && g.cfg.Mode == Work {
+		return g.checkBinding(context.Background(), k)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.peers[k]
@@ -154,6 +178,7 @@ func (g *Gateway) Revoke(k key.NodePublic) {
 	}
 	s.denied, s.active, s.pending = true, false, challenge{}
 	s.session = [sha256.Size]byte{}
+	s.proofs = nil
 	conns := make([]*tracked, 0, len(s.conns))
 	for c := range s.conns {
 		conns = append(conns, c)
@@ -181,6 +206,9 @@ func (g *Gateway) Close() {
 		return
 	}
 	g.closed = true
+	if g.stopWatch != nil {
+		g.stopWatch()
+	}
 	var conns []*tracked
 	for _, s := range g.peers {
 		for c := range s.conns {
@@ -234,6 +262,9 @@ func (l *boundListener) Accept() (net.Conn, error) {
 		}
 		g := l.g
 		peer, ok := g.server.PeerKey(c.RemoteAddr())
+		if ok && g.cfg.Contributor != nil && g.cfg.Mode == Work {
+			ok = g.admits(peer)
+		}
 		g.mu.Lock()
 		s := g.peers[peer]
 		if ok && !g.closed && s != nil && !s.denied && len(s.conns) < 16 {
@@ -278,6 +309,10 @@ func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 		g.activate(w, r, c.peer)
 		return
 	}
+	if g.cfg.Contributor != nil {
+		g.serveContributor(w, r, c)
+		return
+	}
 	if g.hop != nil {
 		g.serveLive(w, r, c)
 		return
@@ -309,8 +344,14 @@ func (g *Gateway) activeApplication(r *http.Request, peer key.NodePublic) (ed255
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.peers[peer]
-	if s != nil && s.active && !s.denied && !g.closed && subtle.ConstantTimeCompare(sum[:], s.session[:]) == 1 {
-		return s.app, true
+	if s != nil && s.active && !s.denied && !g.closed {
+		if g.cfg.Contributor != nil {
+			if time.Now().Before(s.proofs[sum]) {
+				return s.app, true
+			}
+		} else if subtle.ConstantTimeCompare(sum[:], s.session[:]) == 1 {
+			return s.app, true
+		}
 	}
 	return nil, false
 }
@@ -330,7 +371,7 @@ func (g *Gateway) activate(w http.ResponseWriter, r *http.Request, k key.NodePub
 	}
 	g.mu.Lock()
 	s := g.peers[k]
-	if s.denied || g.closed {
+	if s == nil || s.denied || g.closed {
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -352,7 +393,27 @@ func (g *Gateway) activate(w http.ResponseWriter, r *http.Request, k key.NodePub
 		var secret [32]byte
 		rand.Read(secret[:])
 		token = base64.RawURLEncoding.EncodeToString(secret[:])
-		s.session = sha256.Sum256([]byte(token))
+		digest := sha256.Sum256([]byte(token))
+		if g.cfg.Contributor == nil {
+			s.session = digest
+		} else {
+			if s.proofs == nil {
+				s.proofs = make(map[[sha256.Size]byte]time.Time)
+			}
+			var oldest [sha256.Size]byte
+			var expiry time.Time
+			for k, end := range s.proofs {
+				if !time.Now().Before(end) {
+					delete(s.proofs, k)
+				} else if expiry.IsZero() || end.Before(expiry) {
+					oldest, expiry = k, end
+				}
+			}
+			if len(s.proofs) >= 8 {
+				delete(s.proofs, oldest)
+			}
+			s.proofs[digest] = time.Now().Add(8 * time.Hour)
+		}
 		s.active = true
 	}
 	g.mu.Unlock()

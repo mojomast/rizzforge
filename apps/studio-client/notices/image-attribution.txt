@@ -1,0 +1,2 @@
+Font Awesome Free by Fonticons, Inc. (https://fontawesome.com/), icons under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Comparison sources: https://github.com/FortAwesome/Font-Awesome/blob/7d3d774145ac38663f6d1effc6def0334b68ab7e/svgs/solid/image.svg. Font Awesome Free solid image exact path; upstream resized and recolored. rizzforge extracts the Excalidraw SVG literal into a local file.

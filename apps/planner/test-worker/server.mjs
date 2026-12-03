@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
 import { createPiAdapter } from '../adapters.mjs';
 import { exact, fail, PlannerError } from '../domain.mjs';
+import { workerChat } from './chat.mjs';
 import {
   DEADLINE_MS, encode, frames, INPUT_LIMIT, isWorkerError, MAX_CONNECTIONS, modelStatement,
   OUTPUT_LIMIT, SOCKET_PATH, splitSelection, testInvocation, TURNS, turnFrame, validateTestCandidate,
@@ -37,6 +38,23 @@ async function serve(socket) {
   try {
     const { value } = await reader.next();
     active();
+    let turn = 0;
+    const beforeTurn = async () => {
+      active();
+      const nonce = randomBytes(16).toString('hex');
+      socket.write(encode({ type: 'before_turn', turn: ++turn, nonce }, OUTPUT_LIMIT));
+      const { value: permit } = await reader.next();
+      active();
+      if (!turnFrame(permit, 'permit', turn) || permit.nonce !== nonce) fail('provider_error');
+      if (turnDelayMs) await sleep(turnDelayMs, undefined, { signal });
+      active();
+    };
+    if (value?.type === 'chat') {
+      const result = await workerChat(value, signal, beforeTurn);
+      active();
+      socket.end(encode(result, OUTPUT_LIMIT));
+      return;
+    }
     if (!exact(value, ['type', 'providerId', 'modelId', 'selection', 'request', 'maxOutputTokens']) ||
         value.type !== 'invoke') fail('invalid_invocation');
     const { providerId, modelId, selection, request, maxOutputTokens } =
@@ -68,17 +86,7 @@ async function serve(socket) {
       },
     ]);
     const adapter = createPiAdapter({ model, streamFn: faux.provider.streamSimple, maxOutputTokens });
-    let turn = 0;
-    const { candidate, outputTokens } = await adapter.run({ selection, request, signal, async beforeTurn() {
-      active();
-      const nonce = randomBytes(16).toString('hex');
-      socket.write(encode({ type: 'before_turn', turn: ++turn, nonce }, OUTPUT_LIMIT));
-      const { value: permit } = await reader.next();
-      active();
-      if (!turnFrame(permit, 'permit', turn) || permit.nonce !== nonce) fail('provider_error');
-      if (turnDelayMs) await sleep(turnDelayMs, undefined, { signal });
-      active();
-    } });
+    const { candidate, outputTokens } = await adapter.run({ selection, request, signal, beforeTurn });
     active();
     if (turn !== TURNS || faux.state.callCount !== TURNS) fail('provider_error');
     // outputTokens is the sum of both actual faux stream usage estimates

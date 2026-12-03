@@ -2,6 +2,8 @@
 
 This branch delivers a source-built Linux development image. The release gates in [acceptance.md](acceptance.md) cover substantially more than a local demo. “Passed” below applies only to the stated evidence. No published image, hosted availability, commercial license, native companion support or real GitHub merge is claimed.
 
+**Contributor preview:** [try the owner → contributor journey](contributor-studio-quickstart.md) and [see the scoped browser, canvas, upgrade and Tailcat results](proofs/contributor-preview.md).
+
 | Gate | Full scenario | What was observed / what remains |
 | --- | --- | --- |
 | A01 Clean deploy | **Blocked** | Real clean-volume setup, one winner under concurrent redemption and persisted sessions. Published image, second-host denial and authorized forwarding are outstanding. [Container](proofs/f0.md) · [identity](proofs/t01.md) |

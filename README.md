@@ -9,6 +9,8 @@ rizzforge is for teams that plan software with people and coding agents. Start w
 
 ## First run
 
+**Contributor preview:** [Invite someone to Contributor Studio](docs/contributor-studio-quickstart.md) for shared chat, a guided design interview, Project map and Sketch with deterministic Pi.
+
 **Testing Pi provider and model settings?** Use the [clean-volume Pi planner quickstart](docs/pi-planner-quickstart.md). It starts the API and the isolated deterministic worker, and takes you from **Workspace settings → Pi planner** through an approved, downloaded specification. The single-container instructions below run the original demo.
 
 You need Git, Docker with Linux containers, a modern browser, and a free local port 8080. The build downloads pinned base images and locked packages. Evidence is for Linux/amd64. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.

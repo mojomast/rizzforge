@@ -9,6 +9,9 @@ const feedback = statusEl.parentElement;
 const PRIMARY_VIEWS = [
   { id: 'mission', label: 'Mission Control', glyph: 'radar' },
   { id: 'studio', label: 'Studio', glyph: 'canvas' },
+  { id: 'chat', label: 'Chat with Pi', glyph: 'spark' },
+  { id: 'map', label: 'Project map', glyph: 'layers' },
+  { id: 'sketch', label: 'Sketch', glyph: 'canvas' },
   { id: 'specification', label: 'Specification', glyph: 'file' },
   { id: 'plan', label: 'Plan & board', glyph: 'layers' },
   { id: 'people', label: 'People & devices', glyph: 'users' },
@@ -560,6 +563,7 @@ function stopEventSync({ resetPi = true } = {}) {
 }
 
 function forgetWorkspace(err) {
+  leaveIsland(true);
   stopEventSync();
   clearOneTimeDelivery();
   for (const dlg of document.querySelectorAll('dialog')) dlg.remove();
@@ -673,6 +677,9 @@ function restoreDraftFocus(saved) {
 }
 
 function renderPreservingDraftFocus({ forcePiStudio = false } = {}) {
+  if (studioIsland && studioIsland.key === islandKey(currentRoute().view)) {
+    studioIsland.refresh();renderTopBanner();updateConnectionChip();return;
+  }
   if (document.querySelector('dialog[open]')) {
     eventSync.pendingLiveRender = true;
     renderTopBanner();
@@ -1169,6 +1176,7 @@ function currentRoute() {
     return { view: seg1, sub };
   }
   // Empty project starts in Studio; active project with decisions/cards/windows defaults to Mission Control
+  if(session?.actor?.role==='contributor')return {view:'chat',sub:''};
   const hasOperationalWork = arr(model?.decisions).length > 0 || arr(model?.cards).length > 0 || arr(missionData?.cards).length > 0;
   return { view: hasOperationalWork ? 'mission' : 'studio', sub: '' };
 }
@@ -1491,6 +1499,56 @@ async function refreshWorkspace() {
   }, 'Project refreshed.', { refresh: false });
 }
 
+// Keep a mounted island alive on event invalidations. Scope and navigation
+// changes fence even a lazy import or an already-sent POST that resolves late.
+let studioIsland=null;
+let islandDrafts=new Map();
+const islandViews=new Set(['chat','map','sketch']);
+const islandAuthority=()=>JSON.stringify([session?.actor?.workspaceId,projectId,session?.actor?.actorId,session?.actor?.deviceId,session?.actor?.role,model?.authority?.role]);
+let draftAuthority='';
+const islandKey=view=>`${islandAuthority()}:${view}:${['map','sketch'].includes(view)?currentRoute().sub:''}`;
+function leaveIsland(clear=false){
+  const prev=studioIsland;studioIsland=null;prev?.destroy();if(clear)islandDrafts=new Map();
+}
+function islandContent(view){
+  const section=el('section','studio-island stack');section.dataset.island=view;
+  const nav=el('div','row',navAnchor('#studio','Studio','btn btn-sm'),navAnchor('#map','Project map','btn btn-sm'),navAnchor('#sketch','Sketch','btn btn-sm'));
+  const host=el('div','stack',muted('Opening workspace…'));
+  section.append(nav,host);
+  const key=islandKey(view), listeners=new Set(), components=[], styles=[];
+  const authority=islandAuthority();if(draftAuthority!==authority){islandDrafts=new Map();draftAuthority=authority;}
+  const state={key,refresh(){for(const fn of listeners)fn();if(!listeners.size)for(const c of components)c.update?.();},destroy(){for(const c of components)c.destroy?.();listeners.clear();for(const link of styles)link.remove();}};
+  studioIsland=state;
+  const active=()=>studioIsland===state&&key===islandKey(currentRoute().view);
+  const selectedRef=/^[A-Za-z0-9_-]{1,96}$/.test(currentRoute().sub)?currentRoute().sub:null;
+  const bridge={actor:Object.freeze({...session.actor}),selectedRef,model:()=>active()?{...model,selectedId:selectedRef??selectedId}:null,navigate:hash=>{if(active()&&/^#(?:studio|chat|map|sketch|specification|plan|mission)(?:\/[A-Za-z0-9_-]{1,96})?$/.test(hash))setHash(hash);},
+    drafts:islandDrafts,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},async request(suffix,body){
+      if(!active()||!['conversation','conversation/action','canvas','canvas/command'].includes(suffix))throw Error('Workspace changed.');
+      const data=await request(localPath(suffix),body);if(!active())throw Error('Workspace changed.');return data;
+    }};
+  async function mount(name,target){
+    try{
+      const css=document.createElement('link');css.rel='stylesheet';css.href=`/studio-ui/${name}.css`;styles.push(css);document.head.append(css);
+      if(name==='sketch')window.EXCALIDRAW_ASSET_PATH='/studio-ui/';
+      const mod=await import(`/studio-ui/${name}.js`);if(!active())return;
+      target.replaceChildren();const instance=mod.mount(target,bridge,view==='map'?'human':'pi');components.push(instance);return instance;
+    }catch{if(active())target.replaceChildren(el('p','state-banner warn','This workspace panel could not open. Refresh the page to try again.'));}
+  }
+  void mount(view,host);
+  if(view==='chat'){
+    const detail=el('details','sheet');const body=el('div','sheet-body');detail.append(el('summary','','Canvas commands with Pi'),body);section.append(detail);
+    let loaded;const load=()=>loaded??=mount('parity',body);
+    detail.addEventListener('toggle',()=>{if(detail.open&&active())void load();});
+    bridge.reviewCanvas=async text=>{if(!active())return;detail.open=true;const tools=await load();if(active())await tools?.reviewRequest?.(text);};
+  }
+  if(['map','chat'].includes(view)&&['owner','director'].includes(bridge.actor.role)){
+    const details=el('details','sheet');const form=el('div','sheet-body');
+    details.append(el('summary','',view==='map'?'Propose a graph change':'Propose a graph change with Pi'),form);section.append(details);
+    let loaded=false;details.addEventListener('toggle',()=>{if(details.open&&!loaded&&active()){loaded=true;void mount('semantic-tools',form);}});
+  }
+  return [section];
+}
+
 function render() {
   clearPiSecret();
   graphObserver?.disconnect();
@@ -1498,6 +1556,8 @@ function render() {
   if (!model) return;
 
   const route = currentRoute();
+  if(studioIsland && studioIsland.key===islandKey(route.view)){studioIsland.refresh();renderTopBanner();return;}
+  leaveIsland();
   const auth = getAuthority();
   const caps = getCapabilities();
   const counts = attentionCounts();
@@ -1514,6 +1574,7 @@ function render() {
       const next = switcher.value;
       await act(async () => {
         stopEventSync();
+        leaveIsland(true);
         projectId = next;
         windowReport = null;
         snapshotCache.clear();
@@ -1581,6 +1642,7 @@ function render() {
     plan: () => renderPlanAndBoard(),
     people: () => renderPeopleAndDevices(),
     settings: () => renderPiSettings(),
+    chat:()=>islandContent('chat'),map:()=>islandContent('map'),sketch:()=>islandContent('sketch'),
   }[route.view]();
 
   const mainNode = el('main', 'workspace-main', banners, ...content);
@@ -2991,7 +3053,10 @@ function renderPiSettings() {
   root.id = 'pi-settings';
   drawPiSettings(root);
   if (canManagePi()) queueMicrotask(() => { if (root.isConnected) loadPiSettings(); });
-  return [header, root];
+  const transport=el('section','sheet',el('div','sheet-head',el('h2','','Private contributor access')),el('div','sheet-body stack',
+    muted(getCapabilities().tailcat==='disabled'?'Local workspace. An operator can enable the private Tailcat profile for remote contributors.':'Private Tailcat profile is enabled. Use separate invites for each person and agent.'),
+    navAnchor('#people','Manage invitations and devices','btn btn-sm')));
+  return canManagePi()?[header,root,transport]:[header,root];
 }
 
 function paintPiSettings({ focus } = {}) {
@@ -3438,7 +3503,7 @@ function renderStudio(sub) {
   const edges = arr(model.edges);
   const auth = getAuthority();
 
-  const headerActions = el('div', 'row');
+  const headerActions = el('div', 'row',navAnchor('#chat','Chat with Pi','btn btn-primary'),navAnchor('#chat/next','Answer the next question','btn'));
   if (auth.canEditGraph) {
     headerActions.append(
       btn('New artifact', () => openArtifactModal(null), 'btn-primary', 'plus'),
@@ -3812,6 +3877,17 @@ function renderProposalCard(p) {
     : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
   const change = arr(p.changes)[0] || {};
   if (change.type === 'set_requirement') return renderConfiguredProposal(p, change, baseMatches);
+  if (['add_requirement','propose_edge','graph_operation'].includes(change.type)){
+    const edge=change.type==='propose_edge';
+    const semantic=change.type==='graph_operation';
+    const text=semantic?`${change.action.action}: ${change.action.title||change.action.type||change.action.artifactId}`:edge?`${change.from} → ${readable(change.relation)} → ${change.to}`:change.text;
+    const card=el('article','package-item stack-sm',el('div','row',badge(readable(p.state),'neutral'),badge(semantic?'Proposed graph edit':edge?'Proposed relationship':change.sourceKind==='interview'?'Interview recap':'From Sketch','neutral')),
+      el('h3','',semantic?'Review graph operation':edge?'Review relationship':change.title),el('p','prose',text),
+      el('p','muted',`Sources: ${sources.join(', ')}`),disclosure('Exact proposed change',codeBlock(change)));
+    card.dataset.piProposalId=p.id;
+    if(p.state==='open'&&auth.canApplyProposal)card.append(btn('Apply proposal',()=>confirmAction({title:'Apply this proposal?',description:'Apply to the working specification. Approval remains a separate action.',summaryRows:[['Proposed change',text]],confirmLabel:'Apply proposal',run:()=>mutate(apiPath(`proposals/${pathId(p.id)}/apply`),{expectedRevision:p.revision,baseRevisions:p.baseRevisions},'Proposal applied to the draft.')}),'btn-primary btn-sm'));
+    return card;
+  }
   const sourceArt = arr(model.artifacts).find(a => a.id === (change.sourceId || sources[0]));
 
   const card = el('article', 'package-item stack-sm',

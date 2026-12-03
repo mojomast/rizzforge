@@ -19,6 +19,13 @@ import {migrateAuthority} from '../workers/github/authority.mjs';
 import {resolvePi,preparePi} from './pi/http.mjs';
 import {initPiSettings,piSettings,readPiSettings,readPiSummary} from './pi/settings.mjs';
 import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
+import {studioAsset} from './contributor/assets.mjs';
+import {resolveContributor} from './contributor/http.mjs';
+import {readConversation,mutateConversation,authorizeConversation} from './contributor/conversation.mjs';
+import {readCanvas,mutateCanvas,authorizeCanvas} from './contributor/canvas.mjs';
+import {authorizeCanvasProposal} from './contributor/canvas-proposal.mjs';
+import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
+import {initContributorSchema,startContributorIngress} from './transport/contributor.mjs';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -30,9 +37,17 @@ await initIdentity(pool,migrations);await initStore(migrations);
 await migrateAuthority(migrations);
 await initPiSettings(migrations);
 await initPiJobs(migrations);
+await initChatTurns(migrations);
+await initContributorSchema(pool,migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
+// Long-lived advisory leadership must not occupy a request-pool connection.
+const schedulerUrl=process.env.DATABASE_URL?new URL(process.env.DATABASE_URL):null;
+schedulerUrl?.searchParams.set('application_name','rizzforge_chat_scheduler');
+const chatPool=new pg.Pool({connectionString:schedulerUrl?.href,application_name:'rizzforge_chat_scheduler',max:3,connectionTimeoutMillis:4000});
+chatPool.on('error',()=>console.error('chat database connection lost'));
+const stopChat = startChatScheduler(chatPool);
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
   if(!c.op)fail(404,'not_found');
@@ -44,11 +59,15 @@ async function dispatch(c){
   if(c.op==='studioSample'&&c.actor.role!=='owner')fail(403,'owner_required');
   if(['studioPropose','studioNote'].includes(c.op)&&(c.actor.actorType!=='human'||!['owner','contributor','director'].includes(c.actor.role)))fail(403,'editor_required');
   if(c.op==='studioPlan'&&!c.actor.scopes.includes('plan:edit'))fail(403,'scope_required');
-  if(c.op==='studioView'||c.op==='getBriefing')c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
+  if(['studioView','getBriefing','canvasRead','canvasCommand'].includes(c.op))c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
   const status=c.route.status||200;
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
+    if(ctx.op==='conversationRead')return readConversation(ctx);
+    if(ctx.op==='conversationAction')return mutateConversation(ctx);
+    if(ctx.op==='canvasRead')return readCanvas(ctx);
+    if(ctx.op==='canvasCommand')return mutateCanvas(ctx);
     if(ctx.op.startsWith('pi')){
       if(ctx.op==='piCreateJob'&&process.env.RIZZFORGE_PI_WORKER!=='socket')fail(503,'pi_worker_unavailable');
       return await piSettings(ctx)??await piJobs(ctx)??fail(404,'not_found');
@@ -56,6 +75,7 @@ async function dispatch(c){
     if(ctx.op==='studioView'){
       const view=studio(ctx);view.pi=await readPiSummary(ctx);
       view.capabilities.pi=view.pi.mode==='demo'?'fixture':view.pi.mode;
+      view.capabilities.tailcat=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?'private contributor profile':'disabled';
       return view;
     }
     if(ctx.op==='studioPropose'&&(await readPiSettings(ctx,{lock:true})).mode!=='demo')fail(409,'pi_config_changed');
@@ -70,22 +90,27 @@ async function dispatch(c){
     verifyRelease(ctx);
     const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
+  },ctx=>{
+    if(ctx.op==='conversationRead'||ctx.op==='conversationAction')authorizeConversation(ctx);
+    if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
+    const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
+    if(['propose_edge','add_requirement','graph_operation'].includes(change?.type))authorizeCanvasProposal(ctx);
+    authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
-const server=http.createServer(async(req,res)=>{
+async function serve(req,res,{origin:requestOrigin=origin}={}){
   const requestId=randomUUID();
   try{
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    if(req.headers.host!==new URL(origin).host)fail(403,'host_mismatch');
-    if(req.headers.origin&&req.headers.origin!==origin)fail(403,'origin_mismatch');
+    if(req.headers.host!==new URL(requestOrigin).host)fail(403,'host_mismatch');
+    if(req.headers.origin&&req.headers.origin!==requestOrigin)fail(403,'origin_mismatch');
     if(!req.url.startsWith('/')||req.url.startsWith('//'))fail(400,'invalid_url');
-    const url=new URL(req.url,origin),path=url.pathname;
+    const url=new URL(req.url,requestOrigin),path=url.pathname;
     if(req.method==='GET'&&['/livez','/healthz','/readyz'].includes(path)){if(path==='/readyz')await pool.query('SELECT 1');return json(res,200,{ok:true});}
-    if(await staticPage(req,res,path))return;
-    const matched=resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
+    if(await studioAsset(req,res,path)||await staticPage(req,res,path))return;
+    const matched=resolveContributor(req,url)??resolvePi(req,url)??resolveDecisionHttp(req,url)??resolveWindowHttp(req,url)??resolve(req,url),payload=await body(req);
     if(matched.route.input&&!matched.route.input(payload))fail(422,'invalid_input');
-    const ctx={...matched,method:req.method,path,body:payload,req,origin,pool,requestId};
+    const ctx={...matched,method:req.method,path,body:payload,req,origin:requestOrigin,pool,requestId};
     if(ctx.op==='streamEvents')return await stream(ctx,res);
     const reply=await transaction(pool,async client=>{
       const r=await dispatch({...ctx,client});
@@ -104,7 +129,9 @@ const server=http.createServer(async(req,res)=>{
     if(status===500)console.error(`request ${requestId}: internal error`);
     if(!res.headersSent)json(res,status,{type:'about:blank',title:http.STATUS_CODES[status]||'Error',status,code,requestId},{'Content-Type':'application/problem+json'});else res.end();
   }
-});
+}
+const ingress=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?await startContributorIngress({pool,dispatch:serve,configFile:process.env.RIZZFORGE_CONTRIBUTOR_CONFIG}):null;
+const server=http.createServer((req,res)=>serve(req,res));
 server.requestTimeout=15000;server.headersTimeout=10000;
 server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
-for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopPi();server.closeAllConnections();server.close(()=>pool.end());});
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();void chatPool.end();stopPi();ingress?.close();ingress?.closeAllConnections();server.closeAllConnections();server.close(()=>pool.end());});

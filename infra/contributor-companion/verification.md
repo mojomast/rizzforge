@@ -1,0 +1,11 @@
+# Private companion verification (disposable Linux)
+
+N3 base `f2ddcb3cfcf6f40ba42f78d4f72ccd011248431f`; tested client code `2e23f121884e7ceea0145bc7eeeba887e3827354`. Tailcat v0.8.0, Go 1.27.4, Node 20.19.6, Linux amd64, cached `postgres:17-bookworm` pinned to the digest in the N0 rehearsal. No external network or real credentials were used.
+
+| Check | Result |
+| --- | --- |
+| `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./cmd/rizzforge-join` with the N1/N2 seam (`ded4f0d`) | Passed. Exact loopback origin, exclusive state/output, private ownership/modes, link/FIFO rejection, anonymous-pipe input and size limit. |
+| `infra/contributor-companion/source.sh build "$PIN" "$DIR"` then `verify "$PIN" "$DIR"` and `rizzforge-join-linux-amd64 --help` | Passed with a disposable combined commit (`b6d3e52c5a87d5ca892afea4bd3f80ea0204f08f` from N1/N2 and N3 source). Verification rejected the artifact after a one-byte alteration. This is source verification, not signing. |
+| N0 rehearsal (`cc1f0de`) in a disposable copy, using the verified `rizzforge-join` binary for both participants | Passed in default and forced-no-direct-UDP configurations. Both did `prepare` → exact fingerprint-gated `start` → owner approval → `confirm` → `serve`; wrong fingerprints and repeated confirmations were denied. HTTP pairing produced the protected human session; a Studio note write required CSRF. The unchanged Node CLI `whoami` identified the separate agent device through its token file. Human revocation closed the active SSE response in 199 ms and 204 ms respectively, and the agent stayed authorized. |
+
+The journey replaced client setup in a scratch copy of `test/transport/contributor_test.go` and ran `bash infra/contributor-net/rehearsal.sh` with a cached DB image (`--pull never`). This fixture exercises the compiled entry point, the real owner API, Tailcat and the certificate-pinned test ingress; it does not prove the shipped product ingress or a Chromium journey. The altered harness did not measure per-request transport mode. Agent project list, OpenAPI and event consumption through the existing CLI were not tested in this fixture. Real split-host access, externally trusted distribution, and non-Linux users remain unverified.

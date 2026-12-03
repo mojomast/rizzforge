@@ -3,6 +3,8 @@
 **/.fixture-*
 **/.run.*
 **/node_modules
+**/studio-client/dist
+**/web/studio-ui
 **/.env
 **/.env.*
 **/.npmrc

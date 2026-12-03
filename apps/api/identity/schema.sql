@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS identity_audit (
 ALTER TABLE identity_installation ADD COLUMN IF NOT EXISTS owner_generation bigint NOT NULL DEFAULT 0;
 ALTER TABLE identity_actors ADD COLUMN IF NOT EXISTS authority_generation bigint NOT NULL DEFAULT 0;
 ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS authority_generation bigint NOT NULL DEFAULT 0;
+ALTER TABLE identity_devices ADD COLUMN IF NOT EXISTS transport_only boolean NOT NULL DEFAULT false;
 ALTER TABLE identity_attempts
   ADD COLUMN IF NOT EXISTS approval_owner_id text,
   ADD COLUMN IF NOT EXISTS approval_device_id text,
