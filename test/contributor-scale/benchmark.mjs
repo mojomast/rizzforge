@@ -9,6 +9,7 @@ const docker = promisify(execFile);
 const {RIZZFORGE_ORIGIN: origin, RIZZFORGE_TEST_CONTAINER: name, RIZZFORGE_IMAGE_ID: image, CHROMIUM_BIN} = process.env;
 const nodes = Number(process.env.RIZZFORGE_SCALE_NODES), edges = {30: 50, 150: 250}[nodes];
 const flowNode = '.react-flow__node', flowEdge = '.react-flow__edge', viewport = '.react-flow__viewport';
+const edgeIds = edges => edges.map(({type, from, to}) => `${type}:${from}:${to}`).sort();
 const coldPairs = 5, repeats = 20, updateRepeats = 20;
 const timeout = 15000;
 const faults = {csp: 0, cspConsole: 0, pageErrors: 0, externalRequests: 0};
@@ -67,15 +68,27 @@ async function open(browser, reply) {
 
 // Two RAF callbacks: first can observe a DOM change before paint; the second
 // puts the timestamp beyond a render opportunity. This is not display capture.
-async function visibleGraph(page, size) {
+async function visibleGraph(page, size, expectedEdges) {
   let handle;
-  try {handle = await page.waitForFunction(({size, viewport, flowNode}) => {
-    const view = document.querySelector(viewport);
-    const control = document.querySelector('.react-flow__controls-zoomin');
-    return Boolean(view?.style.transform && control?.getBoundingClientRect().width &&
-      document.querySelectorAll(flowNode).length === size &&
-      document.querySelector(`${flowNode} .rf-map-card`)?.getBoundingClientRect().width);
-  }, {size, viewport, flowNode});} catch (error) {
+  try {handle = await page.waitForFunction(async ({size, viewport, flowNode, flowEdge, expectedEdges}) => {
+    function ready() {
+      const view = document.querySelector(viewport);
+      const control = document.querySelector('.react-flow__controls-zoomin');
+      if (!view?.style.transform || !control?.getBoundingClientRect().width ||
+        document.querySelectorAll(flowNode).length !== size ||
+        !document.querySelector(`${flowNode} .rf-map-card`)?.getBoundingClientRect().width) return false;
+      const rendered = [...document.querySelectorAll(flowEdge)];
+      if (rendered.length !== expectedEdges.length) return false;
+      const ids = rendered.map(edge => edge.dataset.id).sort();
+      return ids.every((id, i) => id === expectedEdges[i]) && rendered.every(edge => {
+        const d = edge.querySelector('path.react-flow__edge-path')?.getAttribute('d');
+        return d?.startsWith('M') && !/NaN|Infinity/.test(d);
+      });
+    }
+    if (!ready()) return false;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return ready() && {now: performance.now(), click: window.scaleShowAllAt, svgEdges: expectedEdges.length};
+  }, {size, viewport, flowNode, flowEdge, expectedEdges});} catch (error) {
     if (error?.name === 'TimeoutError') {
       const shape = await page.evaluate(({flowNode, flowEdge, viewport}) => ({
         map: Boolean(document.querySelector('.rf-map')),
@@ -84,14 +97,11 @@ async function visibleGraph(page, size) {
         edges: document.querySelectorAll(flowEdge).length,
         blocked: [...document.querySelectorAll(`${flowNode} .rf-map-card`)].filter(el => el.textContent.endsWith('blocked')).length,
       }), {flowNode, flowEdge, viewport});
-      console.error('Map readiness timeout (expected nodes: %d): %j', size, shape);
+      console.error('Map readiness timeout (expected nodes: %d; edges: %d): %j', size, expectedEdges.length, shape);
     }
     throw error;
   }
-  await handle.dispose();
-  return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-    now: performance.now(), click: window.scaleShowAllAt, svgEdges: document.querySelectorAll('.react-flow__edge').length,
-  })))));
+  try {return await handle.jsonValue();} finally {await handle.dispose();}
 }
 
 const all = page => page.getByRole('button', {name: 'Show all artifacts'});
@@ -99,13 +109,13 @@ const outline = page => page.getByRole('region', {name: 'Artifact outline'});
 const lens = page => page.getByRole('button', {name: 'Show why this is blocked'});
 const snapshot = page => page.locator(flowNode).evaluateAll(items => items.map(item => [item.dataset.id, item.style.transform]).sort());
 
-async function load(page, branchNodes) {
+async function load(page, branchNodes, branchEdges, fullEdges) {
   const response = await page.goto(`${origin}/#map`, {waitUntil: 'commit'});
   check(response?.status() === 200 && response.headers()['content-security-policy'] ===
     "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", 'production document has exact strict CSP');
-  const branch = await visibleGraph(page, branchNodes);
+  const branch = await visibleGraph(page, branchNodes, branchEdges);
   await all(page).click(); // A trusted action verifies that the first view responds.
-  const full = await visibleGraph(page, nodes);
+  const full = await visibleGraph(page, nodes, fullEdges);
   check(Number.isFinite(full.click) && full.now >= full.click, 'trusted show-all delivery');
   return {branch: branch.now, branchSvgEdges: branch.svgEdges, full: full.now, fullSvgEdges: full.svgEdges, expand: full.now - full.click};
 }
@@ -165,43 +175,42 @@ async function waitForLive(page) {
   await page.waitForFunction(() => document.querySelector('#connection-status [title^="Event history"]'));
 }
 
-async function probeBlocker(page, fixture) {
+async function probeBlocker(page, fixture, fullEdges) {
   // Known blocked card; compare inspector discovery in full view versus
   // immediately isolated prerequisite trail. No inference about human seconds.
   const card = fixture.projection.nodes.find(n => n.id === fixture.cardId);
   const selectCard = outline(page).getByRole('button').filter({hasText: card.title}).filter({hasText: /card.*blocked/i});
   await selectCard.click();
   await all(page).click();
-  await visibleGraph(page, nodes);
+  await visibleGraph(page, nodes, fullEdges);
   const inspector = page.getByRole('region', {name: 'Artifact inspector'});
   await inspector.getByText(fixture.blockerTitle, {exact: false}).first().waitFor({state: 'visible'});
   await lens(page).click();
-  const before = fixture.projection;
-  const scopedIds = await page.locator(`${flowNode}[data-id="${fixture.blockerId}"]`).evaluate(() => true);
-  check(scopedIds, 'on shipped prerequisite view, decision itself is visible');
-  const after = await page.locator(flowNode).count(), afterEdges = await page.locator(flowEdge).count();
-  check(after === 3 && after < before.nodes.length && afterEdges <= 2 && afterEdges < before.edges.length, 'prerequisite trail reduces visual graph');
-  return [after, afterEdges];
+  const trail = fixture.projection.edges.filter(e => e.to === fixture.cardId && ['blocks', 'materializes'].includes(e.type));
+  check(trail.length === 2 && trail.some(e => e.type === 'blocks' && e.from === fixture.blockerId), 'exact server blocker trail');
+  await visibleGraph(page, 3, edgeIds(trail));
+  check(await page.locator(`${flowNode}[data-id="${fixture.blockerId}"]`).count() === 1, 'on shipped prerequisite view, decision itself is visible');
+  return [3, trail.length];
 }
 
-async function awaitTitle(page, selector, title) {
+async function awaitTitle(page, selector, title, fullEdges) {
   const handle = await page.waitForFunction(({selector, title}) => {
     const el = document.querySelector(selector);
     return el?.textContent === title && el.getBoundingClientRect().width > 0;
   }, {selector, title});
   await handle.dispose();
-  return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
-    resolve(performance.timeOrigin + performance.now())))));
+  const {now} = await visibleGraph(page, nodes, fullEdges);
+  return (await page.evaluate(() => performance.timeOrigin)) + now;
 }
 
-async function updates(first, second, fixture, authorMs, peerMs, postMs) {
+async function updates(first, second, fixture, fullEdges, authorMs, peerMs, postMs) {
   const before = await Promise.all([first, second].map(snapshot));
   check(isDeepStrictEqual(...before), 'same full graph geometry across two human browsers');
   let revision = fixture.projection.graphRevision;
   const titleSelector = `${flowNode}[data-id="${fixture.affected.artifactId}"] .rf-map-card strong`;
   for (let i = 0; i < updateRepeats; i++) {
     const title = `S5 affected package update ${i+1}`;
-    const wait = Promise.all([first, second].map(page => awaitTitle(page, titleSelector, title)));
+    const wait = Promise.all([first, second].map(page => awaitTitle(page, titleSelector, title, fullEdges)));
     // Browser clock starts immediately before a real same-origin mutation by an
     // authorized author. Both browsers observe the subsequent event/GET/render.
     const [result, [local, remote]] = await Promise.all([first.evaluate(async ({path, body, csrf}) => {
@@ -235,6 +244,8 @@ async function main() {
     const result = JSON.parse(body);
     projectionTimes.push(performance.now() - start);
     check(response.status === 200 && result.nodes.length === nodes && result.edges.length === edges, 'real canvas API size');
+    check(result.nodes.find(n => n.id === fixture.cardId)?.status === 'blocked' &&
+      result.nodes.find(n => n.id === fixture.blockerId)?.status === 'open', 'real canvas API preserves card and decision statuses');
     canvasBytes = Buffer.byteLength(body);
   }
   const browserLaunch = () => chromium.launch({executablePath: CHROMIUM_BIN, headless: true,
@@ -249,30 +260,36 @@ async function main() {
         if (edge.from === fixture.cardId) trimmed.add(edge.to);
         if (edge.to === fixture.cardId) trimmed.add(edge.from);
       }
-      const branchEdges = fixture.projection.edges.filter(e => trimmed.has(e.from) && trimmed.has(e.to)).length;
+      const branchEdges = edgeIds(fixture.projection.edges.filter(e => trimmed.has(e.from) && trimmed.has(e.to)));
+      const fullEdges = edgeIds(fixture.projection.edges);
+      check(trimmed.size === 4 && branchEdges.length === 4 && fullEdges.length === edges, 'exact server lens sizes');
       let blockerView;
       for (let i = 0; i < coldPairs; i++) {
         const first = await open(ownerBrowser, fixture.ownerReply);
         try {
           const second = await open(peerBrowser, fixture.contributorReply);
           try {
-            const loaded = await Promise.all([first.page, second.page].map(page => load(page, trimmed.size)));
+            const loaded = await Promise.all([first.page, second.page].map(page => load(page, trimmed.size, branchEdges, fullEdges)));
             for (const item of loaded) {branch.push(item.branch); branchSvgEdges.push(item.branchSvgEdges); full.push(item.full); fullSvgEdges.push(item.fullSvgEdges); expand.push(item.expand);}
             if (i === coldPairs - 1) {
               await Promise.all([first.page, second.page].map(waitForLive));
-              blockerView = await probeBlocker(second.page, fixture);
-              await all(second.page).click();
-              await visibleGraph(second.page, nodes);
+              blockerView = await probeBlocker(second.page, fixture, fullEdges);
+              await Promise.all([first.page, second.page].map(async page => {
+                await page.getByRole('button', {name: 'Focus branch', exact: true}).click();
+                await visibleGraph(page, trimmed.size, branchEdges);
+                await all(page).click();
+                await visibleGraph(page, nodes, fullEdges);
+              }));
               await gestures(first.page, pan, zoom);
               await gestures(second.page, pan, zoom);
-              await updates(first.page, second.page, fixture, author, peer, post);
+              await updates(first.page, second.page, fixture, fullEdges, author, peer, post);
             }
           } finally {await second.close();}
         } finally {await first.close();}
       }
       const logs = await docker('docker', ['logs', container], {maxBuffer: 16 * 1024 * 1024});
       fixture.clients.assertNoSecrets(logs.stdout + logs.stderr);
-      const result = {image, nodes, edges, sketchElements: 0, defaults: [trimmed.size, branchEdges], blockerView, branchSvgEdges, fullSvgEdges,
+      const result = {image, nodes, edges, sketchElements: 0, defaults: [trimmed.size, branchEdges.length], blockerView, branchSvgEdges, fullSvgEdges,
         browser: ownerBrowser.version(), runtime: versions.stdout.trim().split('\n'), coldBranchMs: summarize(branch),
         coldShowAllMs: summarize(full), showAllTransitionMs: summarize(expand), panMs: summarize(pan), zoomMs: summarize(zoom),
         affectedAuthorMs: summarize(author), affectedPeerMs: summarize(peer), writeRoundTripMs: summarize(post),

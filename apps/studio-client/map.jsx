@@ -14,6 +14,14 @@ const relationships = {
 };
 const typeLabel = value => ({work_package: 'Work package', requirement: 'Requirement', acceptance: 'Acceptance check', note: 'Note'}[value] ?? words(value));
 const words = value => String(value ?? '').replaceAll('_', ' ');
+// React Flow 12.12.1's public Node.handles positions are relative to the
+// node's absolute top-left, not to the viewport. Match the DOM Handle bounds
+// (the default 6px handle is centered over the corresponding card edge).
+const handleSize = 6;
+const artifactHandles = [
+  {id: 'in', type: 'target', position: Position.Left, x: -handleSize / 2},
+  {id: 'out', type: 'source', position: Position.Right, x: NODE_WIDTH - handleSize / 2},
+].map(handle => ({...handle, y: (NODE_HEIGHT - handleSize) / 2, width: handleSize, height: handleSize}));
 const initialId = (nodes, model) => nodes.find(n => n.id === model?.selectedId)?.id ??
   nodes.find(n => n.status === 'blocked')?.id ?? nodes.find(n => n.type === 'project')?.id ?? nodes[0]?.id;
 function destination(node) {
@@ -23,13 +31,15 @@ function destination(node) {
   return [`#studio/${encodeURIComponent(node.id)}`, 'Open artifact in Studio'];
 }
 const nodeTypes = {artifact: function Artifact({data}) {
-  return <div className="rf-map-card" title={data.title}>
-    <Handle type="target" position={Position.Left} isConnectable={false} />
-    <span>{typeLabel(data.type)}{data.pinned ? ' · Pinned' : ''}</span>
-    <strong>{data.title}</strong>
-    <span>{words(data.status)}</span>
-    <Handle type="source" position={Position.Right} isConnectable={false} />
-  </div>;
+  return <>
+    <div className="rf-map-card" title={data.title}>
+      <span>{typeLabel(data.type)}{data.pinned ? ' · Pinned' : ''}</span>
+      <strong>{data.title}</strong>
+      <span>{words(data.status)}</span>
+    </div>
+    {artifactHandles.map(({id, type, position, width, height}) =>
+      <Handle key={id} id={id} type={type} position={position} isConnectable={false} style={{width, height, boxSizing: 'border-box'}} />)}
+  </>;
 }};
 
 function boundsFor(items) {
@@ -97,11 +107,14 @@ function MapView({projection, busy, bridge, send}) {
   const visible = useMemo(() => lens === 'all' ? new Set(byId.keys()) : branchIds(projection, selectedId, lens === 'blocked'), [projection, byId, selectedId, lens]);
   const flowNodes = nodes.filter(n => visible.has(n.id)).map(n => {
     const {x, y, width, height, pinned} = points.get(n.id);
-    return {id: n.id, type: 'artifact', position: {x, y}, width, height, data: {...n, pinned}, selected: n.id === selectedId};
+    // The fixed dimensions and named handles initialize every edge on node
+    // adoption, including after lens changes or refreshed node objects.
+    return {id: n.id, type: 'artifact', position: {x, y}, width, height, measured: {width, height},
+      handles: artifactHandles, data: {...n, pinned}, selected: n.id === selectedId};
   });
   const flowEdges = edges.filter(e => visible.has(e.from) && visible.has(e.to) && (lens !== 'blocked' || ['depends_on', 'materializes', 'blocks'].includes(e.type))).map(e => ({
     id: `${e.type}:${e.from}:${e.to}`, source: e.type === 'depends_on' ? e.to : e.from,
-    target: e.type === 'depends_on' ? e.from : e.to, label: words(e.type), type: 'smoothstep',
+    target: e.type === 'depends_on' ? e.from : e.to, sourceHandle: 'out', targetHandle: 'in', label: words(e.type), type: 'smoothstep',
     markerEnd: e.type === 'decorative' ? undefined : {type: MarkerType.ArrowClosed},
   }));
   // A projection refresh updates data, not the local viewport. Capture the
