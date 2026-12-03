@@ -1,0 +1,2 @@
+# Reviewed upstream text is byte-pinned, including original CRLF/whitespace.
+*.txt -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

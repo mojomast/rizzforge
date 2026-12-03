@@ -1,0 +1,252 @@
+{
+  "texts": {
+    "excalidraw-LICENSE.txt": {
+      "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/LICENSE",
+      "sha256": "1352d204fdb90d5e482c13139d848bc2c9300a9a7de358a0a558a23e72d0d8be"
+    },
+    "Assistant-OFL.txt": {
+      "origin": "https://github.com/google/fonts/blob/659809eda7ec80537c26fcc286990c183a71dab0/ofl/assistant/OFL.txt",
+      "sha256": "7eaf6282cfab122b99ffd62a122fc27b6c3c8f2c65b56ff9b3a25badbc64887d"
+    },
+    "Assistant-copyright.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Assistant (Version 3.000). OpenType name table (decoded UTF-8). Name ID 0.",
+      "sha256": "fe37566cbbbf893c855b79e4dc4839835095c5bf2d41ec6149a4fac7b6a30d85"
+    },
+    "Cascadia-embedded-notice.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Cascadia (Version 2005.150). OpenType name table (decoded UTF-8). Name IDs 0 and 13.",
+      "sha256": "0a2e4280803b3d303c7cbaaeb5084cd3f73cee6668a2258b3616b87f108f9f6b"
+    },
+    "Cascadia-OFL.txt": {
+      "origin": "https://github.com/microsoft/cascadia-code/blob/0610f2df4356200adb93cb5bca2221b92ad6ee7e/LICENSE (v2005.15)",
+      "sha256": "51882cd3cdba4e16f220f44ddb08a635c38c44ea6e0975db2574f4be6f958238"
+    },
+    "ComicShanns-embedded-notice.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/ComicShanns (1.3.0). OpenType name table (decoded UTF-8). Name ID 0.",
+      "sha256": "144c4771343a7104f981d9a4d47bbdcd27459d5ef37641e805457e753923dfb0"
+    },
+    "Excalifont-OFL.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Excalifont (Version 1.000;Glyphs 3.2 (3227)). OpenType name table (decoded UTF-8). Name ID 0 and complete license field of https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Excalifont/index.ts.",
+      "sha256": "29e737f5542aff88dbd3dfe80cae8d108fc82afd1c0953046435b6fdeb19f973"
+    },
+    "Liberation-COPYING.txt": {
+      "origin": "https://archive.debian.org/debian/pool/main/t/ttf-liberation/ttf-liberation_1.05.2.20091019.orig.tar.bz2 : COPYING",
+      "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670"
+    },
+    "Liberation-license.txt": {
+      "origin": "https://archive.debian.org/debian/pool/main/t/ttf-liberation/ttf-liberation_1.05.2.20091019.orig.tar.bz2 : License.txt",
+      "sha256": "696c8257e24fbc158549191ab3e0ef2c5edc4582a3c3f0dd096e1efd281195bf"
+    },
+    "Liberation-embedded-notice.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Liberation (Version 1.05). OpenType name table (decoded UTF-8). Name IDs 0, 7, and 13.",
+      "sha256": "f4cb8c515b3c9ca4a3edcb42059eb9fa32d30a5458208c673a01dacd19c9c896"
+    },
+    "Lilita-OFL.txt": {
+      "origin": "https://github.com/google/fonts/blob/659809eda7ec80537c26fcc286990c183a71dab0/ofl/lilitaone/OFL.txt",
+      "sha256": "255d5debbb80eb2ea762644311f266a279e8778f00156655a516e2b7781a63e1"
+    },
+    "Lilita-copyright.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Lilita (Version 1.002). OpenType name table (decoded UTF-8). Name ID 0.",
+      "sha256": "c1435d1af36bdfb82ff89f443cfabebf2178a9545f683a4de5128cf1c20712f6"
+    },
+    "Nunito-OFL.txt": {
+      "origin": "https://github.com/google/fonts/blob/659809eda7ec80537c26fcc286990c183a71dab0/ofl/nunito/OFL.txt",
+      "sha256": "580df76c95a1ec5ab878ceb25bb3d85c6a076804e9c970c8c6972aea775fdf65"
+    },
+    "Nunito-copyright.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Nunito (Version 3.602). OpenType name table (decoded UTF-8). Name ID 0.",
+      "sha256": "f291a486b2625f444fa6b1297bd2705267667670aef17d86571883e8c7c4d5b6"
+    },
+    "Virgil-embedded-notice.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Virgil (Version 001.001). OpenType name table (decoded UTF-8). Name IDs 0 and 13.",
+      "sha256": "422e09a4eccc7750974e7755f5c7fab1934965be06ddefb4b4989c5491cb9468"
+    },
+    "Xiaolai-embedded-notice.txt": {
+      "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Xiaolai (Version 3.11;December 4, 2020;FontCreator 13.0.0.2613 64-bit). OpenType name table (decoded UTF-8). Name ID 0.",
+      "sha256": "15319d267938c3650dc21d9660cf7a09ef06ff1b1e34020a37805a24689304fa"
+    },
+    "Xiaolai-OFL.txt": {
+      "origin": "https://github.com/lxgw/Kose-Font/blob/21828241081eb0ecc1b4cb40bd9a1b253c09c488/License.txt (Xiaolai v3.110)",
+      "sha256": "e564f06d018e7b95bc3594c96a17f1d41865af4038c375e7aa974dd69df38602"
+    },
+    "Font-Awesome-LICENSE.txt": {
+      "origin": "https://github.com/FortAwesome/Font-Awesome/blob/7d3d774145ac38663f6d1effc6def0334b68ab7e/LICENSE.txt",
+      "sha256": "e779748dfe75e84f974df3c7bc07f842011a100159158b0f1f49b2f2a5a515cb"
+    },
+    "CC-BY-4.0.txt": {
+      "origin": "https://creativecommons.org/licenses/by/4.0/legalcode.txt",
+      "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411"
+    },
+    "Feather-LICENSE.txt": {
+      "origin": "https://github.com/feathericons/feather/blob/1b002399e8758fb2bccea4d07312dc9e0f43dcb8/LICENSE (v4.29.2)",
+      "sha256": "308028e93fcf84972523cdf6e616f73168546b4953895f516d01287f16fe7bee"
+    },
+    "Tabler-LICENSE.txt": {
+      "origin": "https://github.com/tabler/tabler-icons/blob/0b7fb9d8ec5409183546cef913f2851757ddceba/LICENSE (v2.47.0)",
+      "sha256": "896d3e36cb41d19f279ce9ffb085a9f0d96e58db59c18f042242ff6c7e78d50f"
+    },
+    "image-unavailable-attribution.txt": {
+      "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/renderer/renderElement.ts (rizzforge attribution record referencing upstream paths)",
+      "sha256": "005450e7afc7cb1be179bc7a1baf66b03e8a0ee11f5b257e7cba06fad725bead"
+    },
+    "image-attribution.txt": {
+      "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/renderer/renderElement.ts (rizzforge attribution record referencing upstream paths)",
+      "sha256": "0463591d7e406cad108b7da66d25bdd244b02aad14f9182ad5f055ecf17373a3"
+    }
+  },
+  "packages": {
+    "@excalidraw/excalidraw@0.18.1": {
+      "integrity": "sha512-6i5Gt7IDTOH//qa0Z315Ly5iVRhjWpu2whrlQFqkuwrkKUWgRsMk0P5qdE7bpyDpai7jeLeWYkyj1eVAfni1lw==",
+      "texts": [
+        "excalidraw-LICENSE.txt"
+      ],
+      "review": "Public release v0.18.1 source corroboration (font bytes and icon literals match); no npm gitHead or signed artifact-to-source attestation. Separate prebundled notices review below."
+    },
+    "fastdom@1.0.12": {
+      "integrity": "sha512-LB+xjSTEbjHE1cWsxu+tN2Xqr1kpi+V9aADI7sVM5ZMaXyYGPHULQMzpJMYqOTULK/73pUkWVzzObFRBkPr+hg==",
+      "texts": [],
+      "installed": [
+        {
+          "file": "README.md",
+          "sha256": "cc5669ab6f7741bb061c8a7244addc8e3af1f84ec7d2445744b59d0169a87d11"
+        }
+      ]
+    }
+  },
+  "assets": {
+    "integrity": "sha512-6i5Gt7IDTOH//qa0Z315Ly5iVRhjWpu2whrlQFqkuwrkKUWgRsMk0P5qdE7bpyDpai7jeLeWYkyj1eVAfni1lw==",
+    "iconSource": "dist/prod/chunk-K2UTITRG.js",
+    "iconSourceSha256": "72b54e8e9b3c17c69f1dd5e40203bfaed62313bc611b86ecb8a1625a12562e51",
+    "groups": [
+      {
+        "dir": "fonts/Assistant",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Assistant (Version 3.000).",
+        "texts": [
+          "Assistant-OFL.txt",
+          "Assistant-copyright.txt"
+        ],
+        "inventorySha256": "a26fc288c8fff49cd50903a1e0859cf3272dbf226f1e303b82355f4fc3d9fcc9"
+      },
+      {
+        "dir": "fonts/Cascadia",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Cascadia (Version 2005.150).",
+        "texts": [
+          "Cascadia-embedded-notice.txt",
+          "Cascadia-OFL.txt"
+        ],
+        "inventorySha256": "ed191482d07655d91b923bb0d65f7503ee780cf2df1175da81efdac6adfc5db1",
+        "review": "Embedded notice includes Microsoft product-use wording before the OFL terms; verify interpretation for this WOFF2 against Microsoft Cascadia Code v2005.15."
+      },
+      {
+        "dir": "fonts/ComicShanns",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/ComicShanns (1.3.0).",
+        "texts": [
+          "ComicShanns-embedded-notice.txt"
+        ],
+        "inventorySha256": "63243fe3931b622ee07f4fbfb4633d02f2ce947d73d0bf232df1ccc9ad9e255f"
+      },
+      {
+        "dir": "fonts/Excalifont",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Excalifont (Version 1.000;Glyphs 3.2 (3227)).",
+        "texts": [
+          "Excalifont-OFL.txt"
+        ],
+        "inventorySha256": "84e5c2f6affb0706af825bf03992437ad3b47e0db38d0a0c3b00e60320a65b9c"
+      },
+      {
+        "dir": "fonts/Liberation",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Liberation (Version 1.05).",
+        "texts": [
+          "Liberation-COPYING.txt",
+          "Liberation-license.txt",
+          "Liberation-embedded-notice.txt"
+        ],
+        "inventorySha256": "6dac2d268af120a82dca7bdbaa580d34c8af9075b0021ca5b186e1860cfc1d69",
+        "review": "Adjacent 1.05.2 source release is context only for the shipped 1.05 font; verify exact corresponding source, Red Hat trademark/exception terms and GPL distribution obligations, or remove/replace the asset."
+      },
+      {
+        "dir": "fonts/Lilita",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Lilita (Version 1.002).",
+        "texts": [
+          "Lilita-OFL.txt",
+          "Lilita-copyright.txt"
+        ],
+        "inventorySha256": "4ac46544fe4a61a0c1ea4c845942c7b3a5f250ebad55878936550018c588a1ef",
+        "review": "Google Fonts OFL file says Reserved Font Name Lilita; shipped 1.002 bytes say Lilita One. Both copyright/notice forms retained; verify exact release wording."
+      },
+      {
+        "dir": "fonts/Nunito",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Nunito (Version 3.602).",
+        "texts": [
+          "Nunito-OFL.txt",
+          "Nunito-copyright.txt"
+        ],
+        "inventorySha256": "ab7521bebaae7d1e4d0848ca76987eec37d80c54870a8f3177cbe511f0a143a6"
+      },
+      {
+        "dir": "fonts/Virgil",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Virgil (Version 001.001).",
+        "texts": [
+          "Virgil-embedded-notice.txt"
+        ],
+        "inventorySha256": "546dc07b0782a2a2c68c17199c77096e95e30d404043a87a834262e116aa39b3"
+      },
+      {
+        "dir": "fonts/Xiaolai",
+        "origin": "Excalidraw npm dist/prod/fonts, byte-identical to https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Xiaolai (Version 3.11;December 4, 2020;FontCreator 13.0.0.2613 64-bit).",
+        "texts": [
+          "Xiaolai-embedded-notice.txt",
+          "Xiaolai-OFL.txt"
+        ],
+        "inventorySha256": "2fa317d7ee3e21691fb7a8e888625fe36a9200b2697cbae145e3e370bed900a9"
+      },
+      {
+        "file": "excalidraw-icons/external-link.svg",
+        "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/components/hyperlink/helpers.ts -> pinned npm chunk -> offline adapter. Feather external-link path (v4.29.2 corroboration); size and stroke adapted upstream.",
+        "texts": [
+          "excalidraw-LICENSE.txt",
+          "Feather-LICENSE.txt"
+        ],
+        "inventorySha256": "13b304c4bd0ee717dacd256b725838de13936b6261efedcb0db5cd3bb8d0a780"
+      },
+      {
+        "file": "excalidraw-icons/image-unavailable.svg",
+        "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/renderer/renderElement.ts -> pinned npm chunk -> offline adapter. Font Awesome Free solid image and ban path geometry adapted/composited upstream.",
+        "texts": [
+          "excalidraw-LICENSE.txt",
+          "Font-Awesome-LICENSE.txt",
+          "CC-BY-4.0.txt",
+          "image-unavailable-attribution.txt"
+        ],
+        "inventorySha256": "18e2483508293fbf3eb1015aaa1dbc8720675d63a388234fe48904c4d35598f8",
+        "review": "Confirm public CC BY 4.0 attribution placement and modification indication for the Excalidraw adaptation; matched icon geometry, not exact upstream release provenance."
+      },
+      {
+        "file": "excalidraw-icons/image.svg",
+        "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/renderer/renderElement.ts -> pinned npm chunk -> offline adapter. Font Awesome Free solid image exact path; upstream resized and recolored.",
+        "texts": [
+          "excalidraw-LICENSE.txt",
+          "Font-Awesome-LICENSE.txt",
+          "CC-BY-4.0.txt",
+          "image-attribution.txt"
+        ],
+        "inventorySha256": "13fa15d9e42e223667664337f246f5ed6582a5faf161c6d42332dfb649970111",
+        "review": "Confirm public CC BY 4.0 attribution placement and modification indication for the Excalidraw adaptation; matched icon geometry, not exact upstream release provenance."
+      },
+      {
+        "file": "excalidraw-icons/shape-link.svg",
+        "origin": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/components/hyperlink/helpers.ts -> pinned npm chunk -> offline adapter. Tabler arrow-big-right-line paths (v2.47.0 corroboration); upstream resized and recolored.",
+        "texts": [
+          "excalidraw-LICENSE.txt",
+          "Tabler-LICENSE.txt"
+        ],
+        "inventorySha256": "f4b838582ff31ee23ae658a8637bdc3e7d65a035d9c4c97ed2e9c46c2ffd5006"
+      }
+    ]
+  },
+  "scopeGaps": [
+    {
+      "subject": "prebundled and inline content",
+      "reason": "Metafile attribution stops at npm dist inputs. Review Excalidraw, Mermaid, other prebundled code (including embedded JS/WASM) and remaining inline artwork for upstream obligations; retained legal comments are not a completeness guarantee."
+    }
+  ]
+}
