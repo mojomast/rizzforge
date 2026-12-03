@@ -9,6 +9,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 const origin = 'http://127.0.0.1:7410';
 const pinnedSource = 'sha256:f0e8d15a55432bb2ea4cbf0a4909b7525d9dfe2818910c4c6e201febf2b9f814';
 const initial = JSON.parse(readFileSync(new URL('../../contracts/examples/pi-settings.json', import.meta.url)));
+const sourceInitial = JSON.parse(readFileSync(new URL('../../contracts/examples/pi-settings-pr4.json', import.meta.url)));
 const prefix = `rizzforge-contributor-upgrade-${randomUUID()}`;
 const containers = [], volumes = [], secrets = [];
 const data = `${prefix}-data`, sockets = `${prefix}-sockets`;
@@ -168,7 +169,7 @@ async function seedConfiguredJob(id, old) {
   const prompt = 'Clarify how visitors can find each path marker at dusk.';
   const providerId = 'atlas-test', modelId = 'atlas-small-v1';
   const settings = get(id, 'read current owner Pi configuration', `${base}/settings`);
-  need(equal(settings, initial), 'source Pi configuration was not pristine');
+  need(equal(settings, sourceInitial), 'PR #4 Pi configuration was not pristine');
   const saved = post(id, `save keyless ${providerId} profile`, `${base}/profiles`, {
     expectedRevision: settings.revision, providerId, modelId, credential: { action: 'unchanged' },
   }, 200);
@@ -223,7 +224,7 @@ function assertPreserved(id, old, afterPost = false) {
   need(equal(actor, old.actor), 'session principal changed');
   const { base, jobs, job } = old;
   const settings = get(id, 'read preserved active settings before any Pi write', `${base}/pi/settings`);
-  need(equal(settings, old.settings), 'active profile, model or settings revision changed');
+  need(equal(settings, { ...old.settings, catalog: initial.catalog }), 'active profile, model or settings revision changed, or catalog is incorrect');
   const view = get(id, 'compare preserved specification and both open proposals', `${base}/view`);
   need(equal(view.pi, old.view.pi) && equal(view.specification, old.spec) && equal(view.proposals, old.view.proposals) &&
     equal(view.artifacts, old.view.artifacts) && equal(view.edges, old.view.edges) &&

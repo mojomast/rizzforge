@@ -240,6 +240,46 @@ async function assertConfiguredJobs(id, old, view) {
   console.log('PASS: two configured jobs settled with distinct pinned model provenance; legacy proposal was not job history');
 }
 
+async function assertGoSettings(id, { base }) {
+  const path = `${base}/pi`;
+  const prior = get(id, 'read active test configuration before saving Go', `${path}/settings`);
+  const list = get(id, 'read existing test job history before selecting Go', `${path}/invocations`);
+  const pair = { providerId: 'opencode-go', modelId: 'kimi-k3' };
+  const input = { expectedRevision: prior.revision, ...pair };
+  const rejected = post(id, 'reject any credential field at the Go HTTP boundary', `${path}/profiles`,
+    { ...input, credential: { action: 'unchanged' } }, 422);
+  need(rejected.code === 'invalid_fields', 'Go profile did not reject credential input');
+  const saved = post(id, 'save Go without a credential over HTTP', `${path}/profiles`, input, 200);
+  const profile = saved.profiles.find(p => p.providerId === pair.providerId);
+  const profileId = scopedId(profile?.id);
+  need(profileId && saved.revision === prior.revision + 1 && saved.mode === prior.mode && saved.activeProfileId === prior.activeProfileId &&
+    equal(profile, { id: profileId, revision: 1, ...pair, credentialState: 'broker_managed', credentialVersion: 0,
+      checkState: 'unchecked', entitlementState: 'not_verified' }), 'Go save changed selection or returned unexpected profile fields');
+  const binding = { expectedRevision: saved.revision, profileRevision: profile.revision };
+  // The check limiter is shared with the preceding test-profile checks.
+  await pause(1050);
+  const checked = post(id, 'check Go locally over HTTP', `${path}/profiles/${profileId}/check`, binding, 200);
+  need(equal(checked, { ...saved, profiles: saved.profiles.map(p => p.id === profileId ? { ...p, checkState: 'local_only' } : p) }),
+    'Go check did not report local-only readiness');
+  const activated = post(id, 'select Go over HTTP without provider access', `${path}/selection`, { ...binding, mode: 'go', profileId }, 200);
+  need(equal(activated, { ...checked, mode: 'go', revision: checked.revision + 1, activeProfileId: profileId }), 'unexpected Go selection response');
+  const studio = get(id, 'read safe Go projection in Studio', `${base}/view`);
+  need(equal(studio.pi, { mode: 'go', revision: activated.revision, ...pair }) && studio.capabilities.pi === 'go',
+    'Studio did not report the active Go model');
+  const denied = post(id, 'refuse legacy planning in Go mode', `${path}/invocations`,
+    { expectedRevision: activated.revision, selected: list.items[0].selected, prompt: 'Synthetic test planning request.' }, 409);
+  need(['pi_live_not_approved', 'pi_go_legacy_job'].includes(denied.code) &&
+    equal(get(id, 'compare legacy history after Go activation', `${path}/invocations`), list), 'Go changed legacy job history');
+  const conversation = `${base}/conversation`;
+  const before = get(id, 'read conversation before Go Ask without access', conversation);
+  const ask = post(id, 'refuse Go Ask without operator access rather than falling back', `${conversation}/action`,
+    { kind: 'ask', text: 'What should the team review next?' }, 503);
+  need(ask.code === 'pi_go_grant_unavailable' && equal(get(id, 'confirm failed Ask published no turn or message', conversation), before),
+    'unprovisioned Go Ask did not fail closed');
+  console.log('PASS: credential-free Go save, local check, explicit activation and safe Studio view through the networkless production API; legacy job and unprovisioned Ask refused');
+  return activated;
+}
+
 async function main() {
   const sourceOnly = process.argv[2] === '--source-only';
   need(process.argv.length === (sourceOnly ? 3 : 2), 'usage: node test/pi-upgrade/run.mjs [--source-only]');
@@ -278,10 +318,15 @@ async function main() {
   const candidate = await runtime(`${prefix}-new`, newImage, true);
   const view = assertUpgrade(candidate, old);
   await assertConfiguredJobs(candidate, old, view);
-  step = 'stop candidate and audit fixture material';
+  const activeGo = await assertGoSettings(candidate, old);
+  step = 'restart candidate on the same data volume';
   stopClean(candidate);
+  const restarted = await runtime(`${prefix}-restarted`, newImage, true);
+  need(equal(get(restarted, 'verify Go selection and check survive production restart', `${old.base}/pi/settings`), activeGo), 'Go settings changed across restart');
+  step = 'stop candidate and audit fixture material';
+  stopClean(restarted);
   docker(['stop', worker]);
-  auditLogs(source, candidate, worker);
+  auditLogs(source, candidate, restarted, worker);
   console.log('PASS: candidate stopped cleanly; no fixture credentials in runtime logs');
 }
 

@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { fail } from '../store.mjs';
 import { positiveInt, tokenId } from '../github/values.mjs';
 import { credentialAvailable, readMasterKey, sealCredential } from './secrets-local.mjs';
+import { GO_MODEL_ID as PI_GO_MODEL_ID, GO_PROVIDER_ID as PI_GO_PROVIDER_ID } from '../../planner/opencode-go/models.mjs';
 
 export { initPiSettings } from './settings-migration.mjs';
 
-export const PI_GO_PROVIDER_ID = 'opencode-go';
-export const PI_GO_MODEL_ID = 'kimi-k3';
+export { PI_GO_MODEL_ID, PI_GO_PROVIDER_ID };
 const catalog = [
   { providerId: 'atlas-test', label: 'Atlas (test)', modelIds: ['atlas-small-v1', 'atlas-precise-v1'], endpoint: 'local-deterministic', checkSupported: true },
   { providerId: 'cedar-test', label: 'Cedar (test)', modelIds: ['cedar-planner-v1'], endpoint: 'local-deterministic', checkSupported: true },
