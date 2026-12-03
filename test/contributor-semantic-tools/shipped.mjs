@@ -70,7 +70,7 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
     if (!r.url().startsWith(`${origin}/`)) problems.push('off-origin request');
     if (r.method() === 'POST') posts.push(new URL(r.url()).pathname);
   });
-  const tool = page.getByRole('region', {name:'Semantic graph proposals'});
+  const tool = page.getByRole('region', {name:'Deterministic single graph edit proposal'});
   const preview = tool.getByRole('button', {name:'Preview semantic proposal'});
   const confirm = tool.getByRole('button', {name:'Confirm and stage proposal'});
   const pick = tool.getByLabel('Semantic action');
@@ -79,10 +79,10 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
   const changes = () => tool.getByLabel('Before and after graph changes').textContent().then(JSON.parse);
   async function open(via) {
     await page.goto(`${origin}/#${via === 'pi' ? 'chat' : 'map'}`);
-    const summary = page.locator('summary').getByText(via === 'pi' ? 'Propose a graph change with Pi' : 'Propose a graph change', {exact:true});
+    const summary = page.locator('summary').getByText('Single graph edit proposal (no model)', {exact:true});
     await summary.waitFor();
     if (!(await summary.evaluate(node => node.closest('details').open))) await summary.click();
-    await tool.getByRole('heading', {name:'Propose a graph change'}).waitFor();
+    await tool.getByRole('heading', {name:'Propose one graph edit'}).waitFor();
     await tool.getByLabel('Semantic action').waitFor();
   }
 

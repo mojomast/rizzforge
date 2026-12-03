@@ -197,7 +197,7 @@ export function mount(host, bridge, via = 'pi') {
     renderedRevision === canvas.graphRevision;
   const confirmable = () => ready() && preview?.scope === mountedScope && preview.canvasRevision === canvas.revision &&
     preview.graphRevision === canvas.graphRevision;
-  const root = el('section', undefined, {class: 'semantic-tools', 'aria-label': 'Semantic graph proposals'});
+  const root = el('section', undefined, {class: 'semantic-tools', 'aria-label': 'Deterministic single graph edit proposal'});
   const labelVia = via === 'pi' ? 'Pi' : 'human';
   const status = el('p', '', {role: 'status'});
   const form = el('form', undefined, {novalidate: ''});
@@ -215,9 +215,10 @@ export function mount(host, bridge, via = 'pi') {
   const result = el('div', undefined, {class: 'semantic-result'});
   fields.append(label('Semantic action', action), dynamic, previewButton);
   form.append(fields);
-  root.append(el('h3', 'Propose a graph change'), el('p', via === 'pi'
-    ? 'A facilitator must review and stage this proposal via Pi. This form does not call a model, and chat replies cannot submit changes.'
-    : 'A facilitator must review and stage this proposal directly from the map.'), form, result, refresh, status);
+  root.append(el('h3', 'Propose one graph edit'),
+    el('p', 'This form does not call a model. Choose one edit and preview it before confirming.'),
+    el('p', 'A facilitator can stage this edit for review. Staging does not edit the working graph; a separate apply in Studio is required.'),
+    form, result, refresh, status);
   host.append(root);
 
   let read = () => ({});
