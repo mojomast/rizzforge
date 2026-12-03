@@ -10,6 +10,9 @@ const json = (body, status = 200, headers) => Response.json(body, { status, head
 const context = { workspaceId: 'ws', projectId: 'project', principalId: 'worker' };
 const key = { workspaceId: 'ws', projectId: 'project', id: 'intent-1', revision: 1 };
 
+export const approvedReview = (overrides = {}) => ({ id: 511, user: { id: 411, type: 'User', login: 'fixture-reviewer' },
+  state: 'APPROVED', commit_id: HEAD, submitted_at: '2026-01-01T11:59:00Z', ...overrides });
+
 export function fixture({ flags = {}, correlateReceipt } = {}) {
   const providerTime = Date.parse('2026-01-01T12:00:00Z');
   const s = { now: providerTime, external: true, active: true, mergeActive: true, calls: [], effects: [],
@@ -23,16 +26,25 @@ export function fixture({ flags = {}, correlateReceipt } = {}) {
   target.evidenceDigest = mergeEvidenceDigest(target, review, requiredChecks);
   s.gate = { target, stamp: s.stamp, approvalActive: true, approverKind: 'human', approverId: 'human', pause: false,
     authorized: true, workerPrincipalId: 'worker', policyVersion: 2, mode: 'manual_exact_head', review, requiredChecks,
-    rules: { repositoryId: '110', targetRef: 'main', strictChecks: true, noBypass: true, requiredIndependentReview: true,
-      targetPinned: true, queueRequired: false, immutableBaseRequired: false, appId: '12', installationId: '22', actorId: '32' } };
+    immutableBaseRequired: false, writer: { appId: '12', installationId: '22', actorId: '32' } };
   s.pr = { number: 4, base: { repo: { id: 110 }, ref: 'main', sha: BASE }, head: { sha: HEAD },
     user: { id: 410 }, state: 'open', merged: false, draft: false, mergeable: true };
+  s.reviews = [approvedReview()];
   s.runs = [{ name: 'ci', app: { id: 900 }, id: 888, head_sha: HEAD, status: 'completed', conclusion: 'success' }];
+  s.branch = { name: 'main', protected: true, commit: { sha: BASE } };
+  s.rulesets = [];
+  s.rules = [];
+  s.protection = { required_status_checks: { strict: true, contexts: ['ci'], checks: [{ context: 'ci', app_id: 900 }] },
+    enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false },
+    required_pull_request_reviews: { dismiss_stale_reviews: true, require_last_push_approval: true,
+      require_code_owner_reviews: false, required_approving_review_count: 1,
+      bypass_pull_request_allowances: { users: [], teams: [], apps: [] } } };
   s.record = { ...key, state: 'authorized', target: clone(target), workerPrincipalId: 'worker', approverId: 'human' };
   const maps = Object.fromEntries(['poll', 'merge'].map((purpose, index) => [purpose, { ...context, repositoryId: '110',
     active: true, purpose, revision: 'map-1', appId: `${11 + index}`, installationId: `${21 + index}`,
     actorId: `${31 + index}`, attribution: purpose === 'poll' ? 'shared' : 'dedicated' }]));
   s.maps = maps;
+  maps.poll.trustedCheckAppIds = ['900'];
   const loadMapping = async lookup => {
     const row = maps[lookup.purpose];
     if (!s.active || (lookup.purpose === 'merge' && !s.mergeActive)) return null;
@@ -56,7 +68,7 @@ export function fixture({ flags = {}, correlateReceipt } = {}) {
         repository_selection: flags.allRepos ? 'all' : 'selected', suspended_at: flags.suspended ? 'yesterday' : null });
     }
     if (path.endsWith('/access_tokens') && verb === 'POST') {
-      const mode = body.permissions.contents === 'write' ? 'merge' : 'poll';
+      const mode = body.permissions.contents === 'write' ? 'merge' : body.permissions.administration === 'read' ? 'policy' : 'poll';
       const fake = `fixture_session_${s.calls.length}`;
       sessions.set(fake, mode);
       await s.hooks.mint?.(mode);
@@ -72,14 +84,31 @@ export function fixture({ flags = {}, correlateReceipt } = {}) {
     if (!s.external) return json({ message: 'fixture provider detail' }, 404);
     if (path === '/installation/repositories') return json({ total_count: flags.wideToken ? 2 : 1,
       repositories: [{ id: flags.wrongRepo ? 999 : 110, full_name: s.fullName }] });
-    if (path === `/repos/${s.fullName}/pulls/4`) return json(s.pr);
-    if (path === `/repos/${s.fullName}/commits/${s.pr.head.sha}/check-runs`) {
-      assert.equal(mode, 'poll');
+    const repo = `/repos/${s.fullName}`;
+    if (path === `${repo}/pulls/4`) return json(s.pr);
+    if (path === `${repo}/pulls/4/reviews`) {
+      assert.equal(mode, 'policy');
+      assert.equal(verb, 'GET');
+      assert.equal(search, '?per_page=100');
+      return json(s.reviews, 200, s.reviewHeaders);
+    }
+    if (path === repo || [`${repo}/branches/main`, `${repo}/branches/main/protection`, `${repo}/rulesets`,
+      `${repo}/rules/branches/main`, `${repo}/commits/${s.pr.head.sha}/check-suites`].includes(path)) {
+      assert.equal(mode, 'policy');
+      if (path === repo) return json({ id: 110, full_name: s.fullName });
+      if (path === `${repo}/branches/main`) return json(s.branch);
+      if (path === `${repo}/branches/main/protection`) return json(s.protection);
+      if (path === `${repo}/rulesets`) return json(s.rulesets);
+      if (path === `${repo}/rules/branches/main`) return json(s.rules);
+      return json({ total_count: 1, check_suites: [{ id: 887 }] });
+    }
+    if (path === `${repo}/commits/${s.pr.head.sha}/check-runs`) {
+      assert.ok(mode === 'poll' || mode === 'policy');
       assert.equal(search, '?filter=all&per_page=100');
       if (flags.rateLimited) return json({}, 403, { 'retry-after': '10' });
       return json({ total_count: s.runs.length + (flags.partialChecks ? 1 : 0), check_runs: s.runs });
     }
-    if (path === `/repos/${s.fullName}/pulls/4/merge` && verb === 'PUT') {
+    if (path === `${repo}/pulls/4/merge` && verb === 'PUT') {
       assert.equal(mode, 'merge');
       assert.deepEqual(Object.keys(body).sort(), ['merge_method', 'sha']);
       await s.hooks.send?.();
@@ -128,7 +157,7 @@ export function fixture({ flags = {}, correlateReceipt } = {}) {
     await s.hooks.loadGate?.(args.phase);
     return { ...clone(s.gate), stamp: s.stamp };
   };
-  const newBroker = () => createMergeBroker({ provider, store, loadGate, clock, correlateReceipt });
+  const newBroker = (testProvider = provider) => createMergeBroker({ provider: testProvider, store, loadGate, clock, correlateReceipt });
   return { s, key: clone(key), context: clone(context), target: clone(target), provider, newBroker,
     mergeCalls: () => s.calls.filter(call => call.verb === 'PUT'), mintCalls: () => s.calls.filter(call => call.verb === 'POST') };
 }

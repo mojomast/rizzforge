@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { GitHubError } from './adapter.mjs';
-import { baseRef, decimal, digest, method, positiveInt, sha, tokenId, utc } from './values.mjs';
+import { verifyReviewSet } from './rules.mjs';
+import { baseRef, checkName, decimal, digest, method, positiveInt, sha, tokenId, utc } from './values.mjs';
 
 const deny = code => { throw new GitHubError(code); };
 const tupleKeys = ['repositoryId', 'pullNumber', 'targetRef', 'headSha', 'verifiedBaseSha',
@@ -25,32 +26,73 @@ function matchPull(t, pull) {
   if (pull?.repositoryId !== t.repositoryId || pull.pullNumber !== t.pullNumber || pull.targetRef !== t.targetRef) deny('pull_scope_changed');
   if (pull.headSha !== t.headSha) deny('head_changed');
   if (pull.baseSha !== t.verifiedBaseSha) deny('stale_base');
-  if (!pull.open || pull.merged || pull.draft || !pull.mergeable || !decimal(pull.authorId)) deny('pull_not_eligible');
+  if (pull.open !== true || pull.merged !== false || pull.draft !== false || pull.mergeable !== true ||
+      !decimal(pull.authorId)) deny('pull_not_eligible');
 }
 
-function checkEvidence(t, gate, observation) {
+const compareNames = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+const actorKeys = ['appId', 'installationId', 'actorId'];
+const identityKeys = [...actorKeys, 'revision', 'attribution', 'repositoryId', 'purpose'];
+const isActor = value => actorKeys.every(key => decimal(value?.[key]));
+const sameActor = (a, b) => actorKeys.every(key => a[key] === b[key]);
+const isolated = (writer, attestation) => !actorKeys.some(key => writer[key] === attestation.observer[key]) &&
+  !attestation.checks.some(check => writer.appId === check.appId);
+
+function checkSet(entries, reason) {
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length >= 100) deny(reason);
+  const names = new Set(), ids = new Set(), normalized = [];
+  for (const entry of entries) {
+    const { name, appId, runId } = entry ?? {};
+    if (!checkName(name) || !decimal(appId) || !decimal(runId) || names.has(name) || ids.has(runId)) deny(reason);
+    names.add(name);
+    ids.add(runId);
+    normalized.push({ name, appId, runId });
+  }
+  return normalized.sort(compareNames);
+}
+
+function sameChecks(a, b) {
+  return a.length === b.length && a.every((check, i) =>
+    ['name', 'appId', 'runId'].every(key => check[key] === b[i][key]));
+}
+
+function sameReviews(a, b) {
+  return a.length === b.length && a.every((review, i) =>
+    Object.keys(review).every(key => review[key] === b[i][key]));
+}
+
+function attest(t, observation) {
+  matchPull(t, observation?.pull);
+  const { pull, policy, observer } = observation;
+  if (policy?.profile !== 'classic_strict_v1' || policy.repositoryId !== t.repositoryId ||
+      policy.pullNumber !== t.pullNumber || policy.targetRef !== t.targetRef ||
+      policy.headSha !== t.headSha || policy.baseSha !== t.verifiedBaseSha ||
+      !positiveInt(policy.requiredApprovingReviewCount) || policy.requiredApprovingReviewCount > 6 ||
+      !isActor(observer) || !tokenId(observer.revision) || observer.repositoryId !== t.repositoryId ||
+      observer.purpose !== 'poll' || !['shared', 'dedicated'].includes(observer.attribution)) deny('provider_policy_incompatible');
+  const checks = checkSet(policy.requiredChecks, 'provider_policy_incompatible');
+  if (checks.some(check => check.appId === observer.appId)) deny('provider_policy_incompatible');
+  const reviews = verifyReviewSet(policy.reviews, t.headSha, pull.authorId);
+  if (!reviews) deny('provider_review_not_verified');
+  // Snapshot provider-derived values before exposing the observation to local authorization.
+  return { checks, reviews, reviewCount: policy.requiredApprovingReviewCount, authorId: pull.authorId,
+    observer: Object.fromEntries(identityKeys.map(key => [key, observer[key]])) };
+}
+
+function checkEvidence(t, gate, attestation, writer) {
   const { review, requiredChecks } = gate;
   if (review?.independent !== true || review.verdict !== 'approve' || review.active !== true ||
       ![review.id, review.submitterId, review.reviewerId].every(tokenId) || !positiveInt(review.revision) ||
       review.submitterId === review.reviewerId || review.headSha !== t.headSha || !digest(review.artifactDigest) ||
-      (review.reviewerProviderId != null && (!decimal(review.reviewerProviderId) ||
-        review.reviewerProviderId === observation.pull.authorId))) deny('review_not_eligible');
-  if (!Array.isArray(requiredChecks) || !requiredChecks.length || !Array.isArray(observation.checks)) deny('checks_missing');
-  const names = new Set();
-  const ids = new Set();
-  const checks = requiredChecks.map(required => {
-    const { name, appId, runId } = required ?? {};
-    if (typeof name !== 'string' || !name.length || name.length > 256 || !decimal(appId) || !decimal(runId) ||
-        names.has(name) || ids.has(runId)) deny('checks_missing');
-    names.add(name);
-    ids.add(runId);
-    // Reject same-producer duplicate/rerun ambiguity; never pick an older passing run.
-    const matching = observation.checks.filter(run => run.name === name && run.appId === appId);
-    if (matching.length !== 1 || matching[0].runId !== runId || matching[0].headSha !== t.headSha ||
-        matching[0].status !== 'completed' || matching[0].conclusion !== 'success') deny('check_not_verified');
-    return { name, appId, runId };
-  });
-  if (mergeEvidenceDigest(t, review, checks) !== t.evidenceDigest) deny('evidence_changed');
+      !decimal(review.reviewerProviderId) || [attestation.authorId, attestation.observer.actorId, writer.actorId]
+        .includes(review.reviewerProviderId)) deny('review_not_eligible');
+  // The signed worker grant binds one provider account to its local review.
+  // An unbound GitHub approval cannot fill a higher review minimum.
+  const matched = attestation.reviews.filter(entry => entry.reviewerProviderId === review.reviewerProviderId);
+  if (matched.length < attestation.reviewCount) deny('provider_review_not_verified');
+  if (!sameChecks(checkSet(requiredChecks, 'checks_missing'), attestation.checks)) deny('check_not_verified');
+  if (mergeEvidenceDigest(t, review, attestation.checks) !== t.evidenceDigest) deny('evidence_changed');
+  return matched[0];
 }
 
 export function createMergeBroker({ provider, store, loadGate, clock = Date.now, correlateReceipt }) {
@@ -81,12 +123,10 @@ export function createMergeBroker({ provider, store, loadGate, clock = Date.now,
         gate.workerPrincipalId !== intent.workerPrincipalId || !sameTarget(gate.target, intent.target) ||
         gate.pause !== false || gate.authorized !== true || gate.mode !== 'manual_exact_head' ||
         intent.approverId === gate.review?.submitterId) deny('approval_not_live');
-    const rules = gate.rules;
-    if (rules?.repositoryId !== intent.target.repositoryId || rules.targetRef !== intent.target.targetRef ||
-        rules.strictChecks !== true || rules.noBypass !== true || rules.requiredIndependentReview !== true ||
-        rules.targetPinned !== true || rules.queueRequired !== false || rules.immutableBaseRequired !== false ||
-        (writer && (rules.appId !== writer.appId || rules.installationId !== writer.installationId ||
-          rules.actorId !== writer.actorId))) deny('provider_policy_incompatible');
+    // Local policy requirements and writer assignment are not provider rule evidence.
+    if (gate.immutableBaseRequired !== false || !isActor(gate.writer)) deny('provider_policy_incompatible');
+    if (writer && !sameActor(gate.writer, writer)) deny('writer_not_isolated');
+    if (!(clock() < utc(intent.target.expiresAt))) deny('approval_expired');
     return gate;
   }
 
@@ -105,28 +145,32 @@ export function createMergeBroker({ provider, store, loadGate, clock = Date.now,
       let outcome;
       try {
         const preflight = await gateFor(intent, 'preflight');
-        const observation = await provider.poll(ctx, intent.target);
-        matchPull(intent.target, observation.pull);
-        checkEvidence(intent.target, preflight, observation);
+        const expectedWriter = Object.fromEntries(actorKeys.map(key => [key, preflight.writer[key]]));
+        const observation = await provider.poll(ctx, intent.target, { policy: true });
+        const initial = attest(intent.target, observation);
+        const initialReview = checkEvidence(intent.target, preflight, initial, expectedWriter);
+        if (!isolated(expectedWriter, initial)) deny('writer_not_isolated');
         const result = await provider.merge(ctx, intent.target, async (pull, writer) => {
-          if (armed || ![writer?.appId, writer?.installationId, writer?.actorId].every(decimal) ||
+          if (armed || !isActor(writer) ||
               !tokenId(writer.revision) || writer.repositoryId !== intent.target.repositoryId || writer.purpose !== 'merge' ||
-              writer.appId === observation.observer?.appId || writer.installationId === observation.observer?.installationId ||
-              writer.actorId === observation.observer?.actorId || writer.attribution !== 'dedicated') deny('writer_not_isolated');
+              writer.attribution !== 'dedicated' || !sameActor(expectedWriter, writer) ||
+              !isolated(writer, initial)) deny('writer_not_isolated');
           matchPull(intent.target, pull);
-          if (pull.authorId !== observation.pull.authorId) deny('pull_author_changed');
-          const fresh = await provider.poll(ctx, intent.target);
-          matchPull(intent.target, fresh.pull);
-          if (fresh.pull.authorId !== pull.authorId || fresh.observer?.revision !== observation.observer?.revision ||
-              fresh.observer?.appId !== observation.observer?.appId ||
-              fresh.observer?.installationId !== observation.observer?.installationId ||
-              fresh.observer?.actorId !== observation.observer?.actorId) deny('observation_changed');
+          if (pull.authorId !== initial.authorId) deny('pull_author_changed');
+          const fresh = await provider.poll(ctx, intent.target, { policy: true });
+          const current = attest(intent.target, fresh);
+          if (!isolated(writer, current)) deny('writer_not_isolated');
+          if (current.authorId !== initial.authorId || identityKeys.some(key => current.observer[key] !== initial.observer[key]) ||
+              current.reviewCount !== initial.reviewCount || !sameChecks(current.checks, initial.checks) ||
+              !sameReviews(current.reviews, initial.reviews)) deny('observation_changed');
           const gate = await gateFor(intent, 'dispatch', fresh, writer);
-          checkEvidence(intent.target, gate, fresh);
+          if(gate.authorityDigest!==preflight.authorityDigest)deny('approval_not_live');
+          const finalReview = checkEvidence(intent.target, gate, current, writer);
+          if (finalReview.reviewId !== initialReview.reviewId) deny('approval_not_live');
           // Atomically reauthorize against DB clock, bind the mapping and persist the one-shot send marker.
           writerIdentity = { actorId: writer.actorId, appId: writer.appId, installationId: writer.installationId };
           markerUncertain = true;
-          armed = await store.beginSend({ ...lease(intent), stamp: gate.stamp, writer }) === true;
+          armed = await store.beginSend({ ...lease(intent), stamp: gate.stamp, writer, authorityDigest:gate.authorityDigest }) === true;
           markerUncertain = false;
           if (!armed) deny('dispatch_denied');
         });

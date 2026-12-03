@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { join } from 'node:path';
@@ -195,14 +195,130 @@ function event(sequence, projectId = 'garden', workspaceId = me.workspaceId) {
 }
 const frame = e => `id: ${e.sequence}\r\nevent: ${e.type}\r\ndata: ${JSON.stringify(e)}\r\n\r\n`;
 const eventArgs = (dir, project = 'garden', ...rest) => ['events', 'watch', '--project', project, '--cursor-dir', dir, ...rest];
+const resyncArgs = (dir, project = 'garden', ...rest) => ['events', 'resync', '--project', project, '--cursor-dir', dir, ...rest];
+const snapshotPath = '/api/v1/projects/garden/event-snapshot';
+const historyHeader = 'rizzforge-event-history';
+const history = randomUUID();
+const cursorText = (sequence, eventHistory = history) => `${JSON.stringify({ sequence, history: eventHistory })}\n`;
+function sse(res, contentType = 'text/event-stream') {
+  res.writeHead(200, { 'Content-Type': contentType, [historyHeader]: history });
+}
+const sampleSnapshot = {
+  workspaceId: me.workspaceId, projectId: 'garden', sequence: '8',
+  cards: [{ id: 'mark', projectId: 'garden', packageId: 'shed', revision: 4, state: 'active', title: 'Check the marker',
+    planDigest: 'a'.repeat(64), activeAttemptId: 'try_1' }],
+  decisions: [{ id: 'd1', revision: 1, state: 'open', request: { kind: 'technical', title: 'Marker', context: 'Check marker placement.',
+    affected: [{ type: 'card', id: 'mark', revision: 4 }], blockingCardIds: ['mark'], options: [], evidenceIds: [], ownerRole: 'owner' } }],
+};
+
+test('410 requires explicit snapshot application and acknowledgement before watch resumes', async t => {
+  let current = me, watermark = '8', deny = false;
+  const calls = [];
+  const fx = await fixture(t, (req, res) => {
+    calls.push([req.method, req.url, req.headers['last-event-id'], req.headers[historyHeader]]);
+    if (req.url === '/api/v1/me') return json(res, current);
+    if (req.url === snapshotPath) {
+      if (deny) return json(res, {}, 403);
+      res.setHeader(historyHeader, history);
+      return json(res, { ...sampleSnapshot, sequence: watermark });
+    }
+    const after = req.headers['last-event-id'];
+    if (after === '1') return json(res, { code: 'resync_required' }, 410);
+    sse(res);
+    return res.end(after === '8' ? frame(event('8')) + frame(event('9')) : frame(event('1')));
+  });
+  const dir = join(fx.dir, 'cursors');
+  const watch = eventArgs(dir, 'garden', '--limit', '1');
+  const resync = resyncArgs(dir);
+  assert.equal(success(await fx.run(watch)).sequence, '1');
+  const [file] = await readdir(dir);
+  const stored = () => readFile(join(dir, file), 'utf8');
+  failure(await fx.run(watch), 4, /410.*events resync.*Cursor unchanged/);
+  assert.equal(await stored(), cursorText('1'));
+  assert.equal(calls.filter(([, url]) => url === snapshotPath).length, 0);
+
+  failure(await fx.run(resync, { closeOutput: true }), 5, /Could not write to stdout/);
+  assert.deepEqual(await readdir(dir), [file]);
+  const { snapshot, acceptanceDigest } = success(await fx.run(resync));
+  assert.deepEqual(snapshot, sampleSnapshot);
+  assert.match(acceptanceDigest, /^[a-f0-9]{64}$/);
+  const accept = [...resync, '--accept', acceptanceDigest];
+  assert.equal((await lstat(join(dir, `${file}.resync`))).mode & 0o777, 0o600);
+  assert.equal(await stored(), cursorText('1')); // Caller applies the snapshot before accepting.
+  failure(await fx.run(watch), 4, /410/);
+
+  current = { ...me, actorId: 'other' };
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  current = me;
+  failure(await fx.run(resyncArgs(dir, 'other', '--accept', acceptanceDigest)), 4, /No matching snapshot/);
+  deny = true;
+  failure(await fx.run(accept), 3, /HTTP 403/);
+  deny = false;
+  watermark = '7';
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  watermark = '10'; // decimal comparison, not lexicographic
+  failure(await fx.run(accept, { closeOutput: true }), 5, /Could not write to stdout/);
+  assert.equal(await stored(), cursorText('1'));
+  const otherHistory = randomUUID();
+  await writeFile(join(dir, file), cursorText('1', otherHistory));
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  assert.equal(await stored(), cursorText('1', otherHistory));
+  await writeFile(join(dir, file), cursorText('1'));
+  assert.deepEqual(success(await fx.run(accept)), { workspaceId: me.workspaceId, projectId: 'garden', sequence: '8' });
+  assert.equal(await stored(), cursorText('8'));
+  assert.deepEqual(await readdir(dir), [file]);
+  failure(await fx.run(accept), 4, /No matching snapshot/);
+  assert.equal(success(await fx.run(watch)).sequence, '9');
+  assert.deepEqual(calls.at(-1), ['GET', '/api/v1/projects/garden/events', '8', history]);
+  assert.equal(await stored(), cursorText('9'));
+  const snapshots = calls.filter(([, url]) => url === snapshotPath);
+  assert.ok(snapshots.every(([method, , after]) => method === 'GET' && after === undefined));
+  assert.deepEqual(snapshots.map(([, , , expected]) => expected), [undefined, undefined, history, history, history, history]);
+});
+
+test('bad snapshot responses leave no acknowledgement; zero watermark resumes exactly', async t => {
+  let i = 0;
+  const replies = [null, { workspaceId: 'other' }, { projectId: 'other' }, { sequence: '-1' }, { sequence: 8 },
+    { sequence: '01' }, { sequence: '9223372036854775808' }, { cards: null }, { cards: [{ ...sampleSnapshot.cards[0], projectId: 'other' }] },
+    { decisions: [{ id: 'incomplete' }] }, { cards: [...sampleSnapshot.cards, ...sampleSnapshot.cards] }, { unexpected: true }];
+  const fx = await fixture(t, (req, res, token) => {
+    if (req.url === '/api/v1/me') return json(res, me);
+    if (req.url !== snapshotPath) {
+      if (req.headers['last-event-id'] !== '0') return json(res, {}, 400);
+      sse(res);
+      return res.end(frame(event('1')));
+    }
+    const at = i++;
+    res.setHeader(historyHeader, history);
+    if (at === 0) return json(res, { detail: token }, 404);
+    if (at < replies.length) return json(res, { ...sampleSnapshot, ...replies[at] });
+    if (at === replies.length) return json(res, { ...sampleSnapshot, cards: [{ ...sampleSnapshot.cards[0], title: token }] });
+    if (at === replies.length + 1) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end('{"sequence":');
+    }
+    json(res, { ...sampleSnapshot, sequence: '0', cards: [], decisions: [] });
+  });
+  const dir = join(fx.dir, 'cursors');
+  const resync = resyncArgs(dir);
+  failure(await fx.run(resync), 3, /HTTP 404/);
+  for (let j = 1; j < replies.length; j++) failure(await fx.run(resync), 5, /Invalid event snapshot/);
+  for (let j = 0; j < 2; j++) failure(await fx.run(resync), 5, /invalid response/);
+  assert.deepEqual(await readdir(dir), []);
+  const { acceptanceDigest } = success(await fx.run(resync));
+  assert.equal(success(await fx.run([...resync, '--accept', acceptanceDigest])).sequence, '0');
+  const [file] = await readdir(dir);
+  assert.equal(await readFile(join(dir, file), 'utf8'), cursorText('0'));
+  assert.equal(success(await fx.run(eventArgs(dir, 'garden', '--limit', '1'))).sequence, '1');
+});
 
 test('watch reconnects on next invocation with exact cursor, filters duplicates, and isolates identity and project', async t => {
   let current = me;
   const after = [];
   const fx = await fixture(t, async (req, res) => {
     if (req.url === '/api/v1/me') return json(res, current);
-    after.push(req.headers['last-event-id']);
-    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    after.push([req.headers['last-event-id'], req.headers[historyHeader]]);
+    sse(res, 'text/event-stream; charset=utf-8');
     const project = req.url.includes('/other/') ? 'other' : 'garden';
     if (after.length === 1) {
       res.write('\uFEFF: hello\r');
@@ -220,7 +336,7 @@ test('watch reconnects on next invocation with exact cursor, filters duplicates,
   assert.equal(success(await fx.run(eventArgs(dir, 'other', '--limit', '1'))).projectId, 'other');
   current = { ...me, actorId: 'other_actor' };
   assert.equal(success(await fx.run(eventArgs(dir, 'garden', '--limit', '1'))).sequence, first);
-  assert.deepEqual(after, [undefined, first, undefined, undefined]);
+  assert.deepEqual(after, [[undefined, undefined], [first, history], [undefined, undefined], [undefined, undefined]]);
   assert.equal((await readdir(dir)).length, 3);
 });
 
@@ -228,9 +344,9 @@ test('expired and out-of-scope cursors fail without advancement; verified waterm
   const headers = [];
   const fx = await fixture(t, (req, res) => {
     if (req.url === '/api/v1/me') return json(res, me);
-    headers.push(req.headers['last-event-id']);
+    headers.push([req.headers['last-event-id'], req.headers[historyHeader]]);
     if (headers.length === 2) return json(res, { code: 'resync_required' }, 410);
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    sse(res);
     return res.end(frame(headers.length === 3 ? event(second, 'other') : event(headers.length === 1 ? first : second)));
   });
   const dir = join(fx.dir, 'cursors');
@@ -239,10 +355,10 @@ test('expired and out-of-scope cursors fail without advancement; verified waterm
   failure(await fx.run(args), 4, /410.*Cursor unchanged/);
   failure(await fx.run(args), 5, /invalid data/);
   const [file] = await readdir(dir);
-  assert.equal(await readFile(join(dir, file), 'utf8'), `${first}\n`);
+  assert.equal(await readFile(join(dir, file), 'utf8'), cursorText(first));
   const watermark = '9007199254740997';
   assert.equal(success(await fx.run([...args, '--after', watermark])).sequence, second);
-  assert.deepEqual(headers, [undefined, first, first, watermark]);
+  assert.deepEqual(headers, [[undefined, undefined], [first, history], [first, history], [watermark, history]]);
 });
 
 test('unsafe cursor storage or a closed output pipe cannot advance the cursor', async t => {
@@ -250,7 +366,7 @@ test('unsafe cursor storage or a closed output pipe cannot advance the cursor', 
   const fx = await fixture(t, (req, res) => {
     if (req.url === '/api/v1/me') return json(res, me);
     streams++;
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    sse(res);
     return res.end(frame(event(first)));
   });
   const dir = join(fx.dir, 'cursors');
@@ -263,4 +379,89 @@ test('unsafe cursor storage or a closed output pipe cannot advance the cursor', 
   failure(await fx.run(args, { closeOutput: true }), 5, /Could not write to stdout/);
   assert.equal(streams, 1);
   assert.deepEqual(await readdir(dir), []);
+});
+
+test('changed history invalidates the staged snapshot and saved cursor even at equal or higher watermarks', async t => {
+  let liveHistory = history, currentSequence = '8', enforce = true;
+  const calls = [];
+  const fx = await fixture(t, (req, res) => {
+    if (req.url === '/api/v1/me') return json(res, me);
+    const expected = req.headers[historyHeader];
+    calls.push([req.url, expected]);
+    if (enforce && expected && expected !== liveHistory) return json(res, { code: 'resync_required' }, 410);
+    if (liveHistory !== undefined) res.setHeader(historyHeader, liveHistory);
+    if (req.url === snapshotPath) return json(res, { ...sampleSnapshot, sequence: currentSequence });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end(frame(event('8')) + frame(event('9')) + frame(event('10')));
+  });
+  const dir = join(fx.dir, 'cursors');
+  const watch = eventArgs(dir, 'garden', '--limit', '1');
+  const resync = resyncArgs(dir);
+  assert.equal(success(await fx.run(watch)).sequence, '8');
+  const [file] = await readdir(dir);
+  const stored = () => readFile(join(dir, file), 'utf8');
+  const receipt = () => readFile(join(dir, `${file}.resync`), 'utf8');
+  const accept = [...resync, '--accept', success(await fx.run(resync)).acceptanceDigest];
+  const staged = await receipt();
+  const restarted = liveHistory = randomUUID();
+  for (const sequence of ['8', '9']) {
+    currentSequence = sequence;
+    failure(await fx.run(accept), 4, /410.*events resync/);
+    failure(await fx.run(watch), 4, /410.*events resync/);
+    assert.deepEqual(calls.slice(-2), [[snapshotPath, history], ['/api/v1/projects/garden/events', history]]);
+  }
+  // Do not trust a successful response if the server ignored the precondition.
+  enforce = false;
+  failure(await fx.run(accept), 4, /Event history changed/);
+  failure(await fx.run([...watch, '--after', '7']), 4, /Event history changed/);
+  for (const malformed of [undefined, 'not-a-uuid', [history, history]]) {
+    liveHistory = malformed;
+    failure(await fx.run(accept), 5, /Missing or invalid event history/);
+    failure(await fx.run(watch), 5, /Missing or invalid event history/);
+    failure(await fx.run(resync), 5, /Missing or invalid event history/);
+  }
+  assert.equal(await receipt(), staged);
+  assert.equal(await stored(), cursorText('8'));
+  liveHistory = restarted;
+  enforce = true;
+  const fresh = success(await fx.run(resync));
+  assert.equal(success(await fx.run([...resync, '--accept', fresh.acceptanceDigest])).sequence, '9');
+  assert.equal(await stored(), cursorText('9', restarted));
+  assert.equal(success(await fx.run(watch)).sequence, '10');
+});
+
+test('legacy plain cursor and receipt require fresh snapshot application without a blind resume', async t => {
+  let events = 0;
+  const fx = await fixture(t, (req, res) => {
+    if (req.url === '/api/v1/me') return json(res, me);
+    if (req.url === snapshotPath) {
+      res.setHeader(historyHeader, history);
+      return json(res, sampleSnapshot);
+    }
+    events++;
+    sse(res);
+    res.end(frame(event('9')));
+  });
+  const dir = join(fx.dir, 'cursors');
+  const watch = eventArgs(dir, 'garden', '--limit', '1');
+  const resync = resyncArgs(dir);
+  success(await fx.run(watch));
+  const [file] = await readdir(dir);
+  const cursorPath = join(dir, file), pendingPath = `${cursorPath}.resync`;
+  await writeFile(cursorPath, '7\n');
+  for (const args of [watch, [...watch, '--after', '0']]) {
+    failure(await fx.run(args), 4, /no history binding.*events resync.*Cursor unchanged/);
+  }
+  assert.equal(events, 1);
+  const staged = success(await fx.run(resync));
+  assert.equal(await readFile(cursorPath, 'utf8'), '7\n');
+  const pending = JSON.parse(await readFile(pendingPath, 'utf8'));
+  delete pending.history;
+  await writeFile(pendingPath, JSON.stringify(pending));
+  failure(await fx.run([...resync, '--accept', staged.acceptanceDigest]), 4, /No matching snapshot/);
+  assert.equal(await readFile(cursorPath, 'utf8'), '7\n');
+  const fresh = success(await fx.run(resync));
+  assert.equal(success(await fx.run([...resync, '--accept', fresh.acceptanceDigest])).sequence, '8');
+  assert.equal(await readFile(cursorPath, 'utf8'), cursorText('8'));
+  assert.equal(success(await fx.run(watch)).sequence, '9');
 });

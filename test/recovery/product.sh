@@ -5,15 +5,20 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 umask 077
 
+mode=${1:-smoke}
+[[ $# -le 1 && ( $mode == smoke || $mode == preview ) ]] || { echo 'Usage: product.sh [smoke|preview]' >&2; exit 2; }
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/rizzforge-product-restore.XXXXXXXX")
 name=${work##*/}
 source_volume=$name-source
 restore_volume=$name-restore
 tag=
+source_tag=
 cleanup() {
     docker rm -fv "$name-source" "$name-restored" >/dev/null 2>&1 || true
     docker volume rm "$source_volume" "$restore_volume" >/dev/null 2>&1 || true
     if [[ -n $tag ]]; then docker image rm "$tag" >/dev/null 2>&1 || true; fi
+    if [[ -n $source_tag ]]; then docker image rm "$source_tag" >/dev/null 2>&1 || true; fi
     if [[ -d $work/gpg ]]; then gpgconf --homedir "$work/gpg" --kill gpg-agent >/dev/null 2>&1 || true; fi
     rm -rf -- "$work"
 }
@@ -40,14 +45,38 @@ wait_for_health() {
 ref=${RIZZFORGE_TEST_IMAGE:-}
 if [[ -z $ref ]]; then
     tag="rizzforge:${name,,}"
-    docker build --target production -q -t "$tag" . >/dev/null
+    if [[ $mode == preview ]]; then
+        revision=$(git rev-parse HEAD)
+        git archive "$revision" | docker build --target production --label "org.opencontainers.image.revision=$revision" -q -t "$tag" - >/dev/null
+    else
+        docker build --target production -q -t "$tag" . >/dev/null
+    fi
     ref=$tag
 fi
 # An explicitly supplied image must already be local; resolve once for all invocations.
-image=$(docker image inspect -f '{{.Id}}' "$ref")
-[[ $(docker image inspect -f '{{json .Config.Cmd}}' "$image") == '["node","apps/api/server.mjs"]' ]] \
-    || fail 'image does not start the production API'
-docker image inspect -f 'Image {{.Id}} ({{.Os}}/{{.Architecture}})' "$image"
+resolve() {
+    local id
+    id=$(docker image inspect -f '{{.Id}}' "$1") || return
+    [[ $(docker image inspect -f '{{json .Config.Cmd}}' "$id") == '["node","apps/api/server.mjs"]' ]] \
+        || fail 'image does not start the production API'
+    printf '%s\n' "$id"
+}
+image=$(resolve "$ref")
+source_ref=${RIZZFORGE_UPGRADE_FROM:-$image}
+if [[ $mode == preview ]]; then
+    [[ -z ${RIZZFORGE_UPGRADE_FROM:-} ]] || fail 'preview builds its own pinned source image'
+    preview=26667f2b50da5b3baee81363c5136dd3ef0f6918
+    source_tag="rizzforge:${name,,}-old"
+    git archive "$preview" | docker build --target production --label "org.opencontainers.image.revision=$preview" -q -t "$source_tag" - >/dev/null
+    source_ref=$source_tag
+fi
+source_image=$(resolve "$source_ref")
+for side in source candidate; do
+    id=$image
+    [[ $side != source ]] || id=$source_image
+    printf '%s ' "$side"
+    docker image inspect -f '{{.Id}} ({{.Os}}/{{.Architecture}}), OCI revision={{with .Config.Labels}}{{index . "org.opencontainers.image.revision"}}{{else}}unlabelled{{end}}, repo digests={{json .RepoDigests}}' "$id"
+done
 
 options=(--network none --cap-drop ALL --security-opt no-new-privileges)
 helper=(docker run --rm "${options[@]}")
@@ -65,19 +94,25 @@ stop() {
 }
 probe() {
     # Run from inside the container so even the source needs no published port or egress.
-    docker exec -i "$1" node --input-type=module -e "$(<test/recovery/product.mjs)" "$2"
+    local script
+    if [[ $mode == preview ]]; then
+        script=$(cat test/e2e/device-helper.mjs; printf '\n'; cat test/recovery/preview.mjs)
+    else
+        script=$(<test/recovery/product.mjs)
+    fi
+    docker exec -i "$1" node --input-type=module -e "$script" "$2"
 }
 
 docker volume create "$source_volume" >/dev/null
 started=$(now)
-start "$name-source" "$source_volume" "${RIZZFORGE_UPGRADE_FROM:-$image}"
+start "$name-source" "$source_volume" "$source_image"
 phase 'production cold start to Docker readiness'
 docker exec "$name-source" node --version
 docker exec "$name-source" postgres --version
 
 started=$(now)
 probe "$name-source" seed </dev/null >"$work/baseline.json"
-phase 'concurrent one-time setup, approved snapshot, first wave, committed baseline'
+phase 'source-image HTTP journey and committed baseline'
 
 started=$(now)
 stop "$name-source"
@@ -86,7 +121,7 @@ wait_for_health "$name-source"
 probe "$name-source" verify <"$work/baseline.json"
 phase 'same-volume restart preserves committed state and removes spent setup file'
 
-if "${helper[@]}" --mount "type=volume,src=$source_volume,dst=/data" "$image" backup > /dev/null 2>"$work/live.err"; then
+if "${helper[@]}" --mount "type=volume,src=$source_volume,dst=/data" "$source_image" backup > /dev/null 2>"$work/live.err"; then
     fail 'live backup unexpectedly succeeded'
 fi
 grep -Fq 'data volume is already in use' "$work/live.err" || fail 'live backup did not report the volume lock'
@@ -101,7 +136,7 @@ export GNUPGHOME="$work/gpg"
 mkdir -m 700 "$GNUPGHOME"
 openssl rand -hex 32 >"$work/passphrase"
 gpg=(gpg --no-options --batch --quiet --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
-"${helper[@]}" --mount "type=volume,src=$source_volume,dst=/data" "$image" backup \
+"${helper[@]}" --mount "type=volume,src=$source_volume,dst=/data" "$source_image" backup \
     | "${gpg[@]}" --symmetric --cipher-algo AES256 --output "$work/backup.gpg" 3<"$work/passphrase"
 phase "encrypted cold backup ($(stat -c %s "$work/backup.gpg") bytes)"
 
@@ -114,9 +149,33 @@ rm -f -- "$work/restore.tar"
 start "$name-restored" "$restore_volume"
 probe "$name-restored" verify <"$work/baseline.json"
 phase 'fresh-volume restore to verified quarantined product state'
-if [[ -n ${RIZZFORGE_UPGRADE_FROM:-} ]];then echo 'PASS: matching-PostgreSQL-major application upgrade on quarantined backup copy';fi
+if [[ $mode == preview ]]; then
+    docker exec "$name-restored" node --version
+    docker exec "$name-restored" postgres --version
+    started=$(now)
+    # The mint CLI requires a TTY. Keep both its output and the probe's credential audit data private.
+    docker exec -t "$name-restored" node /app/apps/api/identity/recovery.mjs mint >"$work/recovery" 2>"$work/mint.err" \
+        || fail 'candidate owner recovery mint failed'
+    { cat "$work/baseline.json"; printf '\n'; cat "$work/recovery"; } \
+        | probe "$name-restored" advance >"$work/advanced.json"
+    phase 'restored owner recovery, worker replay, human unblock, fenced resume and superseded work retirement'
+elif [[ -n ${RIZZFORGE_UPGRADE_FROM:-} ]]; then
+    echo 'PASS: matching-PostgreSQL-major application upgrade on quarantined backup copy'
+fi
 
 stop "$name-restored"
+if [[ $mode == preview ]]; then
+    started=$(now)
+    docker start "$name-source" >/dev/null
+    wait_for_health "$name-source"
+    probe "$name-source" verify <"$work/baseline.json"
+    stop "$name-source"
+    phase 'unchanged old source after advancing the restored copy'
+fi
 docker logs "$name-source" >"$work/source.log" 2>&1
 docker logs "$name-restored" >"$work/restored.log" 2>&1
-node test/recovery/product.mjs audit "$work"
+if [[ $mode == preview ]]; then
+    node test/recovery/preview.mjs audit "$work"
+else
+    node test/recovery/product.mjs audit "$work"
+fi

@@ -77,8 +77,15 @@ async function replay(client, path, after, through) {
 
 const leaseOf = (attempt, expectedRevision = attempt.cardRevision) => ({ expectedRevision, attemptId: attempt.id, fence: attempt.fence });
 
-async function journey(clients, container) {
+async function journey(clients, container, t) {
   const { anonymous, remember } = clients;
+  const observePi = process.env.RIZZFORGE_A06_PI === '1';
+  const checkPi = async (boots, step) => {
+    if (!observePi) return;
+    const { stdout } = await docker(['exec', container, 'cat', '/data/.a06-pi-observations'], `read Pi ledger ${step}`);
+    check(stdout === 'api boot\npi prompt\ncontrol transport completed\n'.repeat(boots),
+      `${step}: expected exactly one positive-control Pi invocation per API boot and no others`);
+  };
   let secret;
   try { secret = (await readFile(`${process.env.RIZZFORGE_DATA}/setup-token`, 'utf8')).trim(); }
   catch { throw new Error('could not read the disposable setup token'); }
@@ -155,6 +162,7 @@ async function journey(clients, container) {
   const text = { kind: 'clarification', title: 'Confirm the marker finish', context: 'Use the staged dusk-route observations to choose the test marker.',
     affected: [], blockingCardIds: [cardId], evidenceIds: [checkpointId], ownerRole: 'owner',
     options: [{ id: 'matte', label: 'Use the matte marker', consequence: 'Continue the controlled fixture trial.' }] };
+  await checkPi(1, 'before requesting the blocker');
   const decision = await winner.client.expect('request a blocking human decision', 201, api + '/decisions', text);
   const card = () => owner.expect('read card', 200, cardPath);
   const beforePark = (await view()).watermark;
@@ -163,14 +171,25 @@ async function journey(clients, container) {
   });
   check(parked.state === 'parked' && parked.activeAttemptId === attempt.id, 'park must retain the attempt reservation');
   const independent = await winner.client.expect('claim independent work in freed slot', 201, independentPath + '/claim', independentClaim);
-  const beforeRestart = (await view()).watermark;
+  const afterPark = (await view()).watermark;
   const eventsPath = api + '/events';
-  const parkedEvents = await replay(owner, eventsPath, beforePark, beforeRestart);
+  const parkedEvents = await replay(owner, eventsPath, beforePark, afterPark);
   check(parkedEvents.length === 2 && parkedEvents[0].subjectId === cardId && parkedEvents[0].subjectRevision === parked.revision &&
     parkedEvents[1].subjectId === independentId && parkedEvents.every(e => e.type === 'card.changed' && e.actorId === winner.me.actorId),
   'stream must contain the committed park and independent claim');
   check(Date.parse(independent.leaseExpiresAt) - Date.parse(parkedEvents[1].occurredAt) === 120000, 'lease is anchored to the database event clock');
 
+  const inboxPath = `${base}/decision-inbox`;
+  const decisionPath = `${inboxPath}/${decision.id}`;
+  const inboxItem = async () => (await owner.expect('read decision inbox', 200, inboxPath)).groups
+    .flatMap(group => group.items).find(item => item.decision.id === decision.id);
+  const snoozed = await owner.expect('snooze the parked blocker', 200, decisionPath + '/snooze', {
+    expectedRevision: decision.revision, until: new Date(Date.now() + 10000).toISOString(),
+  });
+  const beforeRestart = (await view()).watermark;
+  const waitingEvents = [...parkedEvents, ...await replay(owner, eventsPath, afterPark, beforeRestart)];
+  check(snoozed.state === 'snoozed', 'blocker should be snoozed before restart');
+  await checkPi(1, 'after park and snooze');
   await docker(['restart', container], 'restart parked fixture', 75000);
   await until('fixture readiness after restart', 30000, async () => {
     try { await anonymous.expect('probe readiness', 200, '/readyz'); return true; } catch { return false; }
@@ -181,43 +200,63 @@ async function journey(clients, container) {
     'owner session and approved snapshot must survive restart');
   check((await card()).state === 'parked' && (await card()).activeAttemptId === attempt.id, 'parked reservation must survive restart');
   const survived = (await owner.expect('read durable decisions', 200, api + '/decisions')).items.find(d => d.id === decision.id);
-  check(survived?.state === 'open' && survived.revision === decision.revision && survived.request.evidenceIds.includes(checkpointId),
-    'open decision and its checkpoint must survive restart');
+  check(survived?.state === 'snoozed' && survived.revision === snoozed.revision && survived.request.evidenceIds.includes(checkpointId),
+    'unanswered decision and its checkpoint must survive restart');
   const restartEvents = await replay(owner, eventsPath, beforePark, beforeRestart);
-  check(isDeepStrictEqual(restartEvents, parkedEvents), 'committed events must replay identically after restart');
+  check(isDeepStrictEqual(restartEvents, waitingEvents), 'committed events must replay identically after restart');
+  await checkPi(2, 'after restart while still unanswered');
   const resumePath = cardPath + '/claim';
   const reservation = async () => ({ expectedRevision: (await card()).revision, resumeAttemptId: attempt.id });
   await winner.client.expect('deny resume before decision', 409, resumePath, await reservation(), { code: 'decision_pending' });
+  await until('server clock reaches snooze deadline', 15000, async () => (await inboxItem())?.reopenDue);
+  const reopened = await owner.expect('reopen the due, unanswered blocker', 200, decisionPath + '/reopen', { expectedRevision: snoozed.revision });
+  check(reopened.state === 'open', 'due reopen must not answer the blocker');
+
+  const headSha = '1'.repeat(40);
+  // Both sample wave-one packages implement quiet_path. This same project
+  // artifact, frozen requirement and exact-head payload later pass live submit.
+  const evidence = { repositoryId: '987654321', baseRef: 'main', pullNumber: 12, headSha, artifactIds: [checkpointId],
+    requirements: ['quiet_path'], tests: [{ command: 'fixture dusk-route marker inspection', outcome: 'passed', artifactId: checkpointId }],
+    risks: ['Synthetic report; no verified provider evidence.'] };
+  const independentCard = () => owner.expect('read independent lease state', 200, independentPath);
+  // Wait on the actual server projection, leaving the blocker unanswered
+  // throughout. No fake clock, SQL ageing or reassignment before stale submit.
+  await until('independent lease expiry', 145000, async () => (await independentCard()).state === 'ready', 1000);
+  const expired = await independentCard();
+  const beforeStale = (await view()).watermark;
+  check(expired.state === 'ready' && expired.activeAttemptId === null && expired.revision === independent.cardRevision,
+    'expired card should project as ready without a new revision or replacement lease');
+  await winner.client.expect('deny renewal of expired lease', 409, independentPath + '/heartbeat', leaseOf(independent), { code: 'stale_lease' });
+  await winner.client.expect('deny valid evidence from expired lease before reassignment', 409, independentPath + '/submit',
+    { ...leaseOf(independent), evidence }, { code: 'stale_lease' });
+  check(isDeepStrictEqual(await independentCard(), expired) && (await view()).watermark === beforeStale,
+    'stale renewal and submit must not change card state or append an event');
+  t.diagnostic('A06: expired lease renewal and valid submission denied before reassignment; card and event watermark unchanged');
+  await winner.client.expect('still deny resume after unanswered wait', 409, resumePath, await reservation(), { code: 'decision_pending' });
+  await checkPi(2, 'after snooze expiry, reopen and unanswered lease-length wait');
+  if (observePi) t.diagnostic('A06: two Pi controls reached SDK transport (one per API boot); zero other Pi invocations through the unanswered wait');
+
   const answerPath = `${api}/decisions/${decision.id}/answer`;
-  const answer = { expectedRevision: decision.revision, choiceId: 'matte', scope: 'attempt' };
+  const answer = { expectedRevision: reopened.revision, choiceId: 'matte', scope: 'attempt' };
   await reviewer.client.expect('deny reviewer answering owner decision', 403, answerPath, answer, { code: 'scope_required' });
   await owner.expect('deny implicit project-wide answer', 422, answerPath, { ...answer, scope: 'project' }, { code: 'scope_promotion_required' });
   const answerKey = randomUUID();
   const answered = await owner.expect('answer the parked decision', 201, answerPath, answer, { key: answerKey });
   const answerReplay = await owner.expect('retry the same answer', 201, answerPath, answer, { key: answerKey });
-  check(answered.state === 'answered' && answered.revision === decision.revision + 1 && isDeepStrictEqual(answerReplay, answered),
+  check(answered.state === 'answered' && answered.revision === reopened.revision + 1 && isDeepStrictEqual(answerReplay, answered),
     'answer retry must return the original committed decision');
   await owner.expect('reject a second answer under a fresh key', 409, answerPath, answer, { code: 'revision_conflict' });
-  const answerEvents = await replay(owner, eventsPath, beforeRestart, (await view()).watermark);
+  const answerEvents = await replay(owner, eventsPath, beforeStale, (await view()).watermark);
   const decisionEvents = answerEvents.filter(e => e.type === 'decision.changed');
   check(decisionEvents.length === 1 && decisionEvents[0].subjectId === decision.id && decisionEvents[0].actorId === me.actorId &&
     decisionEvents[0].subjectRevision === answered.revision, 'one human answer must emit exactly one decision event');
   await loser.client.expect('deny other agent taking parked reservation', 403, resumePath, await reservation(), { code: 'forbidden' });
 
-  // Let the independent lease expire through the actual server clock. No sleep
-  // based on client wall time, database edits, or lease configuration overrides.
-  await until('independent lease expiry', 145000, async () =>
-    (await owner.expect('read independent lease state', 200, independentPath)).state === 'ready', 1000);
-  await winner.client.expect('deny renewal of expired lease', 409, independentPath + '/heartbeat', leaseOf(independent), { code: 'stale_lease' });
   const resumed = await winner.client.expect('resume the parked attempt', 201, resumePath, await reservation());
   check(resumed.id === attempt.id && resumed.cardId === cardId && /^\d+$/.test(resumed.fence) && /^\d+$/.test(attempt.fence) &&
     BigInt(resumed.fence) > BigInt(attempt.fence), 'resume must retain attempt ID and advance the fence');
   await winner.client.expect('deny renewal with pre-park fence', 409, cardPath + '/heartbeat', leaseOf(attempt, resumed.cardRevision), { code: 'stale_lease' });
 
-  const headSha = '1'.repeat(40);
-  const evidence = { repositoryId: '987654321', baseRef: 'main', pullNumber: 12, headSha, artifactIds: [checkpointId],
-    requirements: ['quiet_path'], tests: [{ command: 'fixture dusk-route marker inspection', outcome: 'passed', artifactId: checkpointId }],
-    risks: ['Synthetic report; no verified provider evidence.'] };
   await winner.client.expect('deny submit with pre-park fence', 409, cardPath + '/submit', { ...leaseOf(attempt, resumed.cardRevision), evidence }, { code: 'stale_lease' });
   const submitted = await winner.client.expect('submit exact-head fixture evidence', 200, cardPath + '/submit', { ...leaseOf(resumed), evidence });
   check(submitted.state === 'review', 'fixture submission must require human review');
@@ -294,12 +333,12 @@ async function journey(clients, container) {
   await owner.expect('release the revised plan', 201, nextPath, nextWave);
 }
 
-test('shipped container: approved plan to parked recovery and exact-head fixture review', { timeout: 270000 }, async () => {
+test('shipped container: approved plan to parked recovery and exact-head fixture review', { timeout: 270000 }, async t => {
   const origin = process.env.RIZZFORGE_ORIGIN;
   const clients = fixtureClients(origin);
   const container = await fixtureContainer(origin);
   try {
-    await journey(clients, container);
+    await journey(clients, container, t);
   } finally {
     const { stdout, stderr } = await docker(['logs', container], 'capture fixture logs privately');
     clients.assertNoSecrets(stdout + stderr);

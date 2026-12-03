@@ -5,6 +5,8 @@ import { operations } from '../contracts/operations.mjs';
 
 export const id = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/;
 export const sequence = /^[1-9][0-9]*$/;
+export const watermark = /^(0|[1-9][0-9]*)$/;
+export const isEventHistory = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export class ClientError extends Error {
@@ -107,18 +109,21 @@ export async function inputBody(path, token) {
   }
 }
 
-function checkStatus(got, expected, stream) {
+export const resyncRequired = reason => new ClientError(4,
+  `${reason}; use events resync with the same project and cursor directory. Cursor unchanged.`);
+
+function checkStatus(got, expected, events) {
   if (got === expected) return;
   if (got >= 300 && got <= 399) throw new ClientError(5, 'Redirect refused.');
   if ([401, 403, 404].includes(got)) throw new ClientError(3, `Authentication, access, or resource unavailable (HTTP ${got}).`);
-  if (stream && got === 410) throw new ClientError(4, 'Event cursor expired (HTTP 410); obtain a fresh authorized snapshot and watermark. Cursor unchanged.');
+  if (events && got === 410) throw resyncRequired('Event cursor or snapshot cannot resume (HTTP 410)');
   if (got === 429 || got === 503) throw new ClientError(5, `Service temporarily unavailable (HTTP ${got}); back off before retrying.`);
   if (got >= 400 && got < 500) throw new ClientError(4, `API rejected the request (HTTP ${got}); check input and current state.`);
   throw new ClientError(5, 'Unexpected response status from the workspace API.');
 }
 
 export function api(origin, token) {
-  return async (op, { params = {}, query = {}, body, key, after, signal } = {}) => {
+  return async (op, { params = {}, query = {}, body, key, after, history, signal } = {}) => {
     const { path, method, status } = operations[op];
     const url = new URL(path.replace(/\{([^}]+)\}/g, (_, name) => {
       if (typeof params[name] !== 'string' || !id.test(params[name])) throw new ClientError(2, 'Invalid project or card ID.');
@@ -126,11 +131,13 @@ export function api(origin, token) {
     }), origin);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     const stream = op === 'streamEvents';
+    const events = stream || op === 'getEventSnapshot';
     const mime = stream ? 'text/event-stream' : 'application/json';
     const headers = { Accept: mime, Authorization: `Bearer ${token}` };
     if (body) Object.assign(headers, { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Idempotency-Key': key });
     if (after) headers['Last-Event-ID'] = after;
-    if (hasToken([decodeURIComponent(url.pathname), Array.from(url.searchParams.values()), key, after], token)) {
+    if (history) headers['Rizzforge-Event-History'] = history;
+    if (hasToken([decodeURIComponent(url.pathname), Array.from(url.searchParams.values()), key, after, history], token)) {
       throw new ClientError(2, 'Keep credentials out of request parameters.');
     }
     const deadline = AbortSignal.timeout(stream ? 30_000 : 15_000);
@@ -159,14 +166,22 @@ export function api(origin, token) {
         if (signal?.aborted || deadline.aborted) cancel();
         req.end(body);
       });
-      checkStatus(response.statusCode, status, stream);
+      checkStatus(response.statusCode, status, events);
       if (response.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== mime) {
         throw new ClientError(5, 'Unexpected response content type from the workspace API.');
       }
-      if (stream) return response;
+      let receivedHistory;
+      if (events) {
+        receivedHistory = response.headers['rizzforge-event-history'];
+        if (!isEventHistory(receivedHistory) || hasToken(receivedHistory, token)) {
+          throw new ClientError(5, 'Missing or invalid event history in the workspace response. Cursor unchanged.');
+        }
+        if (history && receivedHistory !== history) throw resyncRequired('Event history changed');
+      }
+      if (stream) return { stream: response, history: receivedHistory };
       const result = parse(await readBytes(response, 8 * 1024 * 1024));
       if (!object(result) || hasToken(result, token)) throw new Error();
-      return result;
+      return events ? { snapshot: result, history: receivedHistory } : result;
     } catch (err) {
       response?.destroy();
       if (err instanceof ClientError) throw err;

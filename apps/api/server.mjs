@@ -12,8 +12,9 @@ import {graph,authorizeGraph} from './graph.mjs';
 import {mission} from './mission.mjs';
 import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
-import {stream} from './events.mjs';
+import {eventHistory,eventSnapshot,stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
+import {migrateAuthority} from '../workers/github/authority.mjs';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -22,6 +23,8 @@ const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:12,connect
 pool.on('error',()=>console.error('database connection lost'));
 const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
 await initIdentity(pool,migrations);await initStore(migrations);
+await migrateAuthority(migrations);
+if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
@@ -38,8 +41,13 @@ async function dispatch(c){
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
+    if(ctx.op==='getMergeIntent'){
+      const result=await ctx.client.query('SELECT id,revision,state,target FROM rf_merge_intent WHERE w=$1 AND p=$2 AND id=$3',
+        [ctx.actor.workspaceId,ctx.actor.projectId,ctx.params.intentId]);
+      return result.rows[0]??fail(404,'not_found');
+    }
     verifyRelease(ctx);
-    const result=await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
+    const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
   },ctx=>{authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
@@ -66,6 +74,7 @@ const server=http.createServer(async(req,res)=>{
       const code=reply.body?.code||'request_denied';
       return json(res,reply.status,{type:'about:blank',title:http.STATUS_CODES[reply.status],status:reply.status,code,requestId},{...reply.headers,'Content-Type':'application/problem+json'});
     }
+    if(ctx.op==='getEventSnapshot')res.setHeader('Rizzforge-Event-History',eventHistory);
     json(res,reply.status,reply.body,reply.headers);
   }catch(e){
     const status=Number.isInteger(e.status)&&e.status>=400&&e.status<600?e.status:500;

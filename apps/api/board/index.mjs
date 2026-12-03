@@ -346,7 +346,7 @@ function review(ctx, store, card) {
     }
     if (submission.evidence.tests.some(test => test.outcome !== 'passed')) conflict('verification_incomplete', 'Passing evidence is required for fixture acceptance.');
   }
-  card.reviews.push({ ...structuredClone(body), at: now, actorId: actor.actorId, attemptId: submission.attemptId, submissionRevision: submission.revision });
+  card.reviews.push({ ...structuredClone(body), at: now, actorId: actor.actorId, deviceId: actor.deviceId ?? null, attemptId: submission.attemptId, submissionRevision: submission.revision });
   card.view.state = body.verdict === 'rework' ? 'ready' : submission.evidence.repositoryId ? 'merge_eligible' : 'accepted';
   touch(card, emit);
   return card.view;

@@ -16,7 +16,9 @@ RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=participants RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_IMAGE="$image" bash test/interop/run.sh
 RIZZFORGE_OWNER_RECOVERY_IMAGE="$image" node --test test/owner-recovery/container.test.mjs
+RIZZFORGE_OWNERSHIP_IMAGE="$image" node --test test/ownership/container.test.mjs
 RIZZFORGE_TEST_IMAGE="$image" bash test/recovery/product.sh
+RIZZFORGE_TEST_IMAGE="$image" bash test/recovery/product.sh preview
 docker build -q --target recovery-fixture -t rizzforge:f0-recovery .
 bash test/recovery/run.sh
 echo 'Local self-hosted checks passed. External release gates: see docs/status.md.'
