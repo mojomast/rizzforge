@@ -30,7 +30,7 @@ type readFile struct {
 	Target, Bearer, LastEventID string
 }
 
-const usage = "usage: rizzforge-net keygen|gateway|companion|t02-read private-file"
+const usage = "usage: rizzforge-net keygen|gateway|companion|t02-read|contributor-* private-file"
 
 func openCompanion(f companionFile) (*tailcat.Companion, error) {
 	if err := tailcat.ReadPrivate(f.IdentityFile, &f.Config.Identity); err != nil {
@@ -58,6 +58,10 @@ func run(ctx context.Context, args []string) error {
 			f.Enroll.Identity.Node.Public() == f.Work.Identity.Node.Public() || f.Enroll.Identity.PSK.Equal(f.Work.Identity.PSK) {
 			return errors.New("gateway identities must be distinct")
 		}
+		contributor := f.Work.Contributor != nil
+		if contributor != (f.Enroll.Contributor != nil) || (contributor && (!contributorEnabled() || f.Enroll.Contributor.Origin != f.Work.Contributor.Origin || f.Enroll.Contributor.Hop.ClientKeyFile == f.Work.Contributor.Hop.ClientKeyFile || f.Enroll.Contributor.Hop.ClientCertFile == f.Work.Contributor.Hop.ClientCertFile)) {
+			return errors.New("contributor gateway disabled or invalid")
+		}
 		live := f.Work.LocalIngress != nil
 		if live != (f.Enroll.LocalIngress != nil) || (live && os.Getenv("RIZZFORGE_T02_LOCAL") != "1") {
 			return errors.New("local ingress disabled")
@@ -78,7 +82,9 @@ func run(ctx context.Context, args []string) error {
 		if err := tailcat.WritePrivate(f.WorkAddressFile, w.Address()); err != nil {
 			return err
 		}
-		if live {
+		if contributor {
+			fmt.Println("contributor gateways listening")
+		} else if live {
 			fmt.Println("t02 gateways listening")
 		} else {
 			fmt.Println("f1 gateways listening")
@@ -88,7 +94,7 @@ func run(ctx context.Context, args []string) error {
 		if err := tailcat.ReadPrivate(args[1], &f); err != nil {
 			return err
 		}
-		if f.Config.LocalIngress {
+		if f.Config.LocalIngress || f.Config.Contributor != "" {
 			return errors.New("local ingress requires t02-read")
 		}
 		c, err := openCompanion(f)
@@ -145,6 +151,8 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("local ingress stream interrupted")
 		}
 		return nil
+	case "contributor-start", "contributor-confirm", "contributor-listen", "contributor-agent-credential":
+		return runContributor(ctx, args[0], args[1])
 	default:
 		return errors.New(usage)
 	}

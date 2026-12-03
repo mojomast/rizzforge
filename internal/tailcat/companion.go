@@ -25,6 +25,7 @@ type CompanionConfig struct {
 	Identity     Identity
 	Address      tc.Addr
 	Gateway      key.NodePublic // Obtain independently via trusted configuration.
+	Contributor  string         // opt-in purpose: human or agent; set on enrollment as well.
 	LocalIngress bool           // T02 native client, no loopback browser listener.
 }
 
@@ -44,12 +45,15 @@ func NewCompanion(cfg CompanionConfig) (*Companion, error) {
 		len(cfg.Identity.AppSeed) != ed25519.SeedSize || cfg.Workspace == "" || (cfg.Mode != Work && cfg.Mode != Enroll) {
 		return nil, errors.New("invalid companion configuration or gateway pin")
 	}
+	if cfg.Contributor != "" && (cfg.LocalIngress || (cfg.Contributor != "human" && cfg.Contributor != "agent") || len(ci.Region) != 1 || !localRegion(ci.Region[0]) || !bindingID.MatchString(cfg.Workspace)) {
+		return nil, errors.New("invalid contributor configuration")
+	}
 	if cfg.LocalIngress && (len(ci.Region) != 1 || !localRegion(ci.Region[0]) || !bindingID.MatchString(cfg.Workspace)) {
 		return nil, errors.New("local ingress requires a Linux loopback relay")
 	}
 	c := &Companion{cfg: cfg, client: &tc.Client{Key: cfg.Identity.Node, Server: cfg.Address, Logf: silent}}
 	c.transport = &http.Transport{
-		MaxIdleConns: 4, MaxConnsPerHost: 16, IdleConnTimeout: 2 * time.Second, ResponseHeaderTimeout: 3 * time.Second, MaxResponseHeaderBytes: 16 << 10,
+		DisableCompression: cfg.Contributor != "", MaxIdleConns: 4, MaxConnsPerHost: 16, IdleConnTimeout: 2 * time.Second, ResponseHeaderTimeout: 3 * time.Second, MaxResponseHeaderBytes: 16 << 10,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if network != "tcp" || addr != upstreamHost+":80" {
 				return nil, errors.New("destination denied")
@@ -140,7 +144,7 @@ func (c *Companion) PathMode(ctx context.Context) string {
 }
 
 func (c *Companion) Listen() (string, error) {
-	if c.cfg.LocalIngress {
+	if c.cfg.LocalIngress || c.cfg.Contributor != "" {
 		return "", errors.New("local ingress requires native reads")
 	}
 	if c.listener != nil {
