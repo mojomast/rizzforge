@@ -396,9 +396,9 @@ async function loadPeopleData() {
 
 function decisionAuthoritySig(item, auth) {
   const r = item.decision?.request || {};
-  const scopes = responseScopesFor(item).map(([s]) => s).join(',');
-  const canAct = item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
-  return `${auth.role}|${auth.actorId}|${canAct}|${item.canSnooze !== false}|${Boolean(item.canAnswerArtifact)}|${r.ownerRole || ''}|${scopes}`;
+  const scopes = responseScopesFor(item);
+  return JSON.stringify([auth.role, auth.actorId, canActOnDecision(item, auth, scopes), item.canSnooze !== false,
+    Boolean(item.canAnswerArtifact), r.ownerRole, scopes]);
 }
 
 function decisionEvidenceSig(item) {
@@ -412,15 +412,16 @@ function decisionEvidenceSig(item) {
 function decisionFingerprint(item, auth) {
   const d = item.decision;
   const r = d.request || {};
-  const opts = arr(r.options).map(o => `${o.id}:${o.label}:${o.consequence}`).join('|');
-  const blockers = arr(item.blockingCardIds?.length ? item.blockingCardIds : r.blockingCardIds).join(',');
+  const blockers = arr(item.blockingCardIds?.length ? item.blockingCardIds : r.blockingCardIds);
+  const evidenceSig = decisionEvidenceSig(item);
+  const authoritySig = decisionAuthoritySig(item, auth);
   return {
     revision: d.revision,
     state: d.state,
-    evidenceSig: decisionEvidenceSig(item),
-    authoritySig: decisionAuthoritySig(item, auth),
-    optionsSig: opts,
-    full: `${d.revision}||${d.state}||${blockers}||${opts}||${decisionEvidenceSig(item)}||${decisionAuthoritySig(item, auth)}`,
+    evidenceSig,
+    authoritySig,
+    full: JSON.stringify([d.revision, d.state, blockers, r.title, r.context, r.affected, r.recommendationId,
+      arr(r.options).map(o => [o.id, o.label, o.consequence]), evidenceSig, authoritySig]),
   };
 }
 
@@ -451,11 +452,14 @@ function reconcileDrafts() {
   for (const [id, draft] of decisionDrafts.entries()) {
     const item = decisions.find(d => d.decision.id === id);
     if (!item || item.decision.state === 'answered') {
+      draft.confirmation?.dialog.close();
       decisionDrafts.delete(id);
       continue;
     }
     const fp = decisionFingerprint(item, auth);
+    if (draft.confirmation && draft.confirmation.fingerprint !== fp.full) draft.confirmation.dialog.close();
     if (!draft.dirty) {
+      draft.choiceId = item.decision.request?.recommendationId || '';
       draft.seenRevision = fp.revision;
       draft.seenState = fp.state;
       draft.seenEvidenceSig = fp.evidenceSig;
@@ -1208,7 +1212,7 @@ function allDecisions() {
       reopenDue: false,
       createdAt: null,
       sourceActorId: null,
-      answer: null,
+      answer: d.answer ?? null,
       snooze: null,
       canSnooze: canAct,
       canAnswerArtifact: canAct && artifactOnly,
@@ -1813,6 +1817,11 @@ function responseScopesFor(item) {
   return scopes;
 }
 
+function canActOnDecision(item, auth, scopes = responseScopesFor(item)) {
+  const r = item.decision.request || {};
+  return item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
+}
+
 function renderMissionInboxView() {
   const items = allDecisions();
   // Prioritize decisions that actively block cards above non-blocking artifact decisions so leads see urgent blockers first.
@@ -1882,7 +1891,8 @@ function renderDecisionCard(item) {
   const r = d.request || {};
   const auth = getAuthority();
   const scopes = responseScopesFor(item);
-  const canAct = item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
+  const canAct = canActOnDecision(item, auth, scopes);
+  const options = arr(r.options);
 
   const fp = decisionFingerprint(item, auth);
   let draft = decisionDrafts.get(d.id);
@@ -1907,7 +1917,8 @@ function renderDecisionCard(item) {
     };
     decisionDrafts.set(d.id, draft);
   }
-  if (draft.scope && !scopes.some(([s]) => s === draft.scope)) draft.scope = scopes[0]?.[0] || '';
+  if (!scopes.some(([s]) => s === draft.scope)) draft.scope = scopes[0]?.[0] || '';
+  if (!options.some(o => o.id === draft.choiceId)) draft.choiceId = '';
 
   const card = el('article', `decision-card ${d.state === 'snoozed' ? 'snoozed' : ''}`.trim());
   card.dataset.decisionId = d.id;
@@ -1964,51 +1975,73 @@ function renderDecisionCard(item) {
 
   // 3. OPTIONS
   const optionsList = el('ul', 'option-list');
-  const radioName = `choice-${d.id}`;
-  const consequencePreview = el('div', 'check-answers-box');
+  const radioName = `choice-${pathId(d.id)}`;
+  const optionsHeading = el('span', 'stage-eyebrow', '3 · Options');
+  optionsHeading.id = `${radioName}-heading`;
+  const optionGroup = el('div', '', optionsList);
+  optionGroup.setAttribute('role', 'radiogroup');
+  optionGroup.setAttribute('aria-labelledby', optionsHeading.id);
+  const livePreview = el('div');
+  livePreview.setAttribute('role', 'status');
+  livePreview.setAttribute('aria-atomic', 'true');
+  const consequencePreview = el('div', 'check-answers-box', el('span', 'label-caps', 'Check what happens if you act'), livePreview);
+  const submitBtn = el('button', 'btn btn-primary', 'Record decision');
+  submitBtn.type = 'submit';
+  const hasFreshReview = () => !draft.requiresFreshReview || (draft.freshConfirmed && draft.acknowledgedFingerprint === fp.full);
+  const selectedOption = () => options.find(o => o.id === draft.choiceId);
+  const updateSubmit = () => { submitBtn.disabled = !selectedOption() || !hasFreshReview(); };
 
-  const updateConsequenceBox = () => {
-    const chosen = arr(r.options).find(o => o.id === draft.choiceId);
-    const scopeLabel = scopes.find(([s]) => s === draft.scope)?.[1] || 'Select scope';
+  const consequenceRows = (chosen, scope) => {
+    const scopeLabel = scopes.find(([s]) => s === scope)?.[1] || 'No response scope available';
     const blocksEffect = blockingIds.length
       ? `Clears this blocker on ${blockingIds.length} card${blockingIds.length === 1 ? '' : 's'} so a parked agent can resume with a fresh lease.`
       : 'Records your decision against the listed revision without changing project policy.';
-    consequencePreview.replaceChildren(
-      el('span', 'label-caps', 'Check what happens if you act'),
-      summaryList([
-        ['Selected option', chosen ? chosen.label : el('span', 'muted', 'Choose an option above')],
-        ['Consequence', chosen ? chosen.consequence : el('span', 'muted', 'Select an option to preview its consequence')],
-        ['Applies to', `${scopeLabel} · decision rev ${d.revision}`],
-        ['Operational effect', blocksEffect],
-        ['Authority limit', 'Does not authorize a GitHub merge or modify workspace/project policy.'],
-      ]));
+    return [
+      ['Selected option', chosen ? chosen.label : el('span', 'muted', 'Choose an option above')],
+      ['Consequence', chosen ? chosen.consequence : el('span', 'muted', 'Select an option to preview its consequence')],
+      ['Applies to', `${scopeLabel} · decision rev ${d.revision}`],
+      ['Operational effect', blocksEffect],
+      ['Authority limit', 'Does not authorize a GitHub merge or modify workspace/project policy.'],
+    ];
   };
+  const updateConsequenceBox = () => livePreview.replaceChildren(summaryList(consequenceRows(selectedOption(), draft.scope)));
 
-  for (const opt of arr(r.options)) {
+  const syncOption = () => {
+    if (!canAct) return;
+    const choiceId = optionsList.querySelector('input:checked')?.value || '';
+    if (draft.choiceId === choiceId) return;
+    draft.choiceId = choiceId;
+    draft.dirty = true;
+    for (const radio of optionsList.querySelectorAll('input')) radio.closest('label').classList.toggle('selected', radio.checked);
+    updateConsequenceBox();
+    updateSubmit();
+  };
+  optionsList.addEventListener('input', syncOption);
+  optionsList.addEventListener('change', syncOption);
+  for (const [index, opt] of options.entries()) {
     const radio = el('input');
     radio.type = 'radio';
     radio.name = radioName;
     radio.value = opt.id;
     radio.checked = draft.choiceId === opt.id;
     radio.disabled = !canAct;
+    radio.autocomplete = 'off';
+    radio.dataset.draftField = `decision:${d.id}:choice:${opt.id}`;
+    const label = el('strong', '', opt.label);
+    const consequence = el('span', 'muted', opt.consequence);
+    label.id = `${radioName}-label-${index}`;
+    consequence.id = `${radioName}-consequence-${index}`;
+    radio.setAttribute('aria-labelledby', label.id);
+    radio.setAttribute('aria-describedby', consequence.id);
     const row = el('label', `option-choice ${radio.checked ? 'selected' : ''}`.trim(),
       radio,
       el('div', 'stack-xs',
-        el('div', 'row', el('strong', '', opt.label), opt.id === r.recommendationId && badge('Recommended', 'ok')),
-        el('span', 'muted', opt.consequence)));
-    radio.addEventListener('change', () => {
-      draft.choiceId = opt.id;
-      draft.dirty = true;
-      for (const li of optionsList.querySelectorAll('.option-choice')) li.classList.remove('selected');
-      row.classList.add('selected');
-      updateConsequenceBox();
-    });
+        el('div', 'row', label, opt.id === r.recommendationId && badge('Recommended', 'ok')),
+        consequence));
     optionsList.append(el('li', '', row));
   }
 
-  const stage3 = el('div', 'decision-stage',
-    el('span', 'stage-eyebrow', '3 · Options'),
-    optionsList);
+  const stage3 = el('div', 'decision-stage', optionsHeading, optionGroup);
 
   // 4. EVIDENCE
   const evidenceIds = arr(r.evidenceIds);
@@ -2026,6 +2059,7 @@ function renderDecisionCard(item) {
   // 5. CONSEQUENCES & RESPONSE
   const stage5 = el('div', 'decision-stage consequence-stage', el('span', 'stage-eyebrow', '5 · Consequences & response'));
   updateConsequenceBox();
+  updateSubmit();
   stage5.append(consequencePreview);
 
   if (draft.error) {
@@ -2036,10 +2070,6 @@ function renderDecisionCard(item) {
       btn('Refresh latest state', () => refreshWorkspace(), 'btn-sm', 'refresh')));
   }
 
-  const submitBtn = el('button', 'btn btn-primary', 'Record decision');
-  submitBtn.type = 'submit';
-  if (draft.requiresFreshReview && !draft.freshConfirmed) submitBtn.disabled = true;
-
   if (draft.requiresFreshReview) {
     const freshCheck = el('input');
     freshCheck.type = 'checkbox';
@@ -2048,7 +2078,7 @@ function renderDecisionCard(item) {
     freshCheck.addEventListener('change', () => {
       draft.freshConfirmed = freshCheck.checked;
       draft.acknowledgedFingerprint = freshCheck.checked ? fp.full : null;
-      submitBtn.disabled = !draft.freshConfirmed;
+      updateSubmit();
     });
     stage5.append(el('div', 'state-banner warn',
       el('div', 'stack-xs',
@@ -2099,55 +2129,43 @@ function renderDecisionCard(item) {
     }
     form.append(actionRow);
 
-    form.addEventListener('submit', async e => {
+    form.addEventListener('submit', e => {
       e.preventDefault();
+      if (!card.isConnected || busy || draft.confirmation?.dialog.open) return;
+      syncOption();
+      const chosen = selectedOption();
+      if (!chosen || !hasFreshReview() || !scopes.some(([scope]) => scope === draft.scope)) return;
       draft.dirty = true;
-      if (!draft.choiceId) {
-        draft.error = 'Choose one of the listed options before recording your decision.';
-        draft.errorCode = null;
-        draft.requestId = null;
-        render();
-        return;
-      }
-      if (draft.requiresFreshReview && !draft.freshConfirmed) {
-        draft.error = 'Confirm that you reviewed the updated revision before submitting.';
-        draft.errorCode = null;
-        draft.requestId = null;
-        render();
-        return;
-      }
-      const chosenScope = draft.scope || scopes[0]?.[0];
-      const payload = { expectedRevision: d.revision, choiceId: draft.choiceId, scope: chosenScope };
-      if (draft.direction.trim()) payload.direction = draft.direction.trim();
-      const endpoint = chosenScope === 'artifact'
-        ? localPath(`decision-inbox/${pathId(d.id)}/answer`)
-        : apiPath(`decisions/${pathId(d.id)}/answer`);
-
-      draft.error = null;
-      draft.errorCode = null;
-      draft.requestId = null;
-      const ok = await act(async () => {
-        try {
-          await request(endpoint, payload);
-          decisionDrafts.delete(d.id);
-        } catch (err) {
-          draft.error = err.message;
-          draft.errorCode = err.code || null;
-          draft.requestId = err.requestId || null;
-          if (err.status === 409 || err.status === 412 || err.status === 403) {
-            draft.requiresFreshReview = true;
-            draft.freshConfirmed = false;
-            draft.acknowledgedFingerprint = null;
-            draft.changeSummary = err.status === 403
-              ? 'Your authorization changed; check your session role before retrying.'
-              : 'The server revision moved ahead while you were drafting.';
-            needsRefresh = true;
+      const payload = { expectedRevision: d.revision, choiceId: chosen.id, scope: draft.scope };
+      const direction = draft.direction.trim();
+      if (direction) payload.direction = direction;
+      const origin = location.hash;
+      const authority = islandAuthority();
+      const dialog = openDialog('Confirm decision answer', 'Review the exact answer below before recording it.', (dlg, cancelBtn) => {
+        const confirm = btn('Confirm answer', async () => {
+          if (!dlg.open || !dlg.isConnected || busy || location.hash !== origin || authority !== islandAuthority()) return;
+          dlg.close();
+          const latest = allDecisions().find(row => row.decision.id === d.id);
+          const latestAuth = getAuthority();
+          if (needsRefresh || !latest || !['open', 'snoozed'].includes(latest.decision.state) ||
+              !canActOnDecision(latest, latestAuth) || decisionFingerprint(latest, latestAuth).full !== fp.full ||
+              decisionDrafts.get(d.id) !== draft || !hasFreshReview() ||
+              draft.choiceId !== payload.choiceId || draft.scope !== payload.scope || draft.direction.trim() !== direction) {
+            announce('', 'The decision or draft changed. Review the latest details before confirming again.');
+            return;
           }
-          render();
-          throw err;
-        }
-      }, 'Decision recorded.', { refresh: true, preserveOnError: true });
-      if (!ok) renderTopBanner();
+          await recordDecisionAnswer(d.id, payload, draft);
+        }, 'btn-primary');
+        return el('div', 'stack', el('div', 'check-answers-box', summaryList([
+          ['Decision', r.title || d.id],
+          ...consequenceRows(chosen, payload.scope),
+          ['Additional direction', direction || 'None'],
+        ])), el('div', 'modal-actions', cancelBtn, confirm));
+      });
+      draft.confirmation = { dialog, fingerprint: fp.full };
+      dialog.addEventListener('close', () => {
+        if (draft.confirmation?.dialog === dialog) delete draft.confirmation;
+      });
     });
     stage5.append(form);
   } else {
@@ -2177,10 +2195,42 @@ function renderDecisionCard(item) {
   return card;
 }
 
+async function recordDecisionAnswer(id, payload, draft) {
+  const endpoint = payload.scope === 'artifact'
+    ? localPath(`decision-inbox/${pathId(id)}/answer`)
+    : apiPath(`decisions/${pathId(id)}/answer`);
+  draft.error = null;
+  draft.errorCode = null;
+  draft.requestId = null;
+  const ok = await act(async () => {
+    try {
+      await request(endpoint, payload);
+      decisionDrafts.delete(id);
+    } catch (err) {
+      draft.error = err.message;
+      draft.errorCode = err.code || null;
+      draft.requestId = err.requestId || null;
+      if (err.status === 409 || err.status === 412 || err.status === 403) {
+        draft.requiresFreshReview = true;
+        draft.freshConfirmed = false;
+        draft.acknowledgedFingerprint = null;
+        draft.changeSummary = err.status === 403
+          ? 'Your authorization changed; check your session role before retrying.'
+          : 'The server revision moved ahead while you were drafting.';
+        needsRefresh = true;
+      }
+      render();
+      throw err;
+    }
+  }, 'Decision recorded.', { refresh: true, preserveOnError: true });
+  if (!ok) renderTopBanner();
+}
+
 function renderAnsweredDecision(item) {
   const d = item.decision;
   const r = d.request || {};
   const ans = item.answer;
+  const recordedOption = arr(r.options).find(o => o.id === ans?.choiceId);
   const auth = getAuthority();
   const canProposeKnowledge = inbox && ['clarification', 'product', 'technical'].includes(r.kind) && (!r.ownerRole || r.ownerRole === auth.role);
 
@@ -2188,11 +2238,12 @@ function renderAnsweredDecision(item) {
   const stage = el('div', 'decision-stage',
     el('div', 'row-between',
       el('div', 'row', badge('Answered', 'ok', 'check'), badge(readable(r.kind), 'neutral'), badge(`Rev ${d.revision}`, 'neutral')),
-      ans?.at && el('span', 'muted', stamp(ans.at))),
+      (ans?.at || ans?.answeredAt) && el('span', 'muted', stamp(ans.at || ans.answeredAt))),
     el('h3', '', r.title || d.id),
     ans && summaryList([
-      ['Recorded choice', r.options?.find(o => o.id === ans.choiceId)?.label || ans.choiceId],
-      ['Scope', readable(ans.scope)],
+      ['Recorded choice', recordedOption?.label || ans.choiceId],
+      recordedOption && ['Consequence', recordedOption.consequence],
+      ans.scope && ['Scope', readable(ans.scope)],
       ans.direction && ['Direction', ans.direction],
       ans.actorId && ['Answered by', mono(ans.actorId)],
     ]),
