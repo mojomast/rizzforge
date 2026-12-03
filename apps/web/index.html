@@ -3,16 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>rizzforge — Workspace</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <a class="skip" href="#main">Skip to main content</a>
-  <div id="app"><main id="main" tabindex="-1"><p class="startup">Opening rizzforge…</p></main></div>
-  <div id="status" class="flash" role="status" aria-live="polite"></div>
-  <div id="error" class="flash danger" role="alert"></div>
-  <noscript>rizzforge needs JavaScript to open the workspace.</noscript>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div id="app">
+    <main id="main" tabindex="-1" class="boot-state">
+      <p class="muted">Opening rizzforge…</p>
+    </main>
+  </div>
+  <div class="live-region-stack">
+    <div id="status" class="toast toast-status" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="error" class="toast toast-alert" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  </div>
+  <noscript>
+    <main class="gate-shell"><div class="sheet"><h1>JavaScript required</h1><p>Enable JavaScript to use the rizzforge workspace.</p></div></main>
+  </noscript>
 </body>
 </html>

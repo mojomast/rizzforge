@@ -57,7 +57,11 @@ function cardView(ctx, card, assignments, owner, devices, blockerIds) {
       evidence: evidenceView(s.evidence), review: r ? { verdict: r.verdict, findings: [...r.findings],
         reviewerId: r.actorId, reviewedAt: new Date(r.at).toISOString() } : null };
   });
-  return { id, title, packageId, revision, state: status, awaiting, blockerIds, submissions, pending, acceptBlockers, stale,
+  const reviewReason = !awaiting || pending ? null : stale ? 'stale_plan'
+    : !actor.scopes.includes('card:review') ? 'missing_scope'
+    : !distinct ? 'submitter_cannot_self_review'
+    : !assignments.includes(actor.actorId) ? 'not_assigned' : 'unavailable';
+  return { id, title, packageId, revision, state: status, awaiting, blockerIds, submissions, pending, acceptBlockers, stale, reviewReason,
     ...(owner && { assignments: assignments.map(id => ({ id, name: devices.find(d => d.id === id)?.name ?? id,
       eligible: current?.actorId !== id && devices.some(d => d.id === id) })) }) };
 }
@@ -84,8 +88,10 @@ function windowView(ctx, devices) {
   return { policyVersion: localPolicy && canAuthorize ? LOCAL_WINDOW_POLICY_VERSION : null, canAuthorize, batches,
     agents: canAuthorize ? devices.filter(d => d.type === 'agent').map(({ id, name }) => ({ id, name })) : [],
     items: windows.sort((a, b) => b.startsAt - a.startsAt || a.id.localeCompare(b.id)).map(w => ({ id: w.id,
-      state: statusAt(w, now), revision: w.revision, current: state.windows.currentId === w.id,
-      startsAt: new Date(w.startsAt).toISOString(), endsAt: new Date(w.expiresAt).toISOString(), batchIds: [...w.batchIds] })) };
+      state: statusAt(w, now), mode: w.mode, revision: w.revision, current: state.windows.currentId === w.id,
+      startsAt: new Date(w.startsAt).toISOString(), endsAt: new Date(w.expiresAt).toISOString(),
+      maxClaims: w.maxClaims, claimsUsed: w.claims.length, maxParallel: w.maxParallel,
+      agentIds: [...w.agentIds], batchIds: [...w.batchIds] })) };
 }
 
 export async function mission(ctx) {

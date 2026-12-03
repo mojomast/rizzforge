@@ -49,7 +49,7 @@ async function until(fn, label, ms = 7000) {
   assert.fail(label);
 }
 
-test('two Chromium sessions merge, retry an ACK, restart, and stop on lost access', {skip:!testConfigured, timeout:90000}, async t => {
+test('two Chromium sessions merge, recover events past retention and restart, and stop on lost access', {skip:!testConfigured, timeout:150000}, async t => {
   const owner = auth(await ok('/internal/setup', {setupSecret:(await readFile(setupFile,'utf8')).trim(), displayName:'Synthetic owner', projectName:'Synthetic draft project'}));
   const {projectId} = owner.actor;
   const peer = await enroll(owner, 'contributor');
@@ -57,6 +57,8 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
   assert.ok(owner.actor.actorId !== peer.actor.actorId && owner.actor.deviceId !== peer.actor.deviceId);
   const studio = `/internal/projects/${projectId}`;
   const api = `${studio}/artifacts/field_note/draft`;
+  const events = `/api/v1/projects/${projectId}`;
+  const historyHeader = 'rizzforge-event-history';
   const url = `${origin}/draft?projectId=${projectId}&artifactId=field_note`;
   await ok(studio + '/sample', {}, owner);
   const {body:baseline} = await ok(studio + '/view', undefined, owner);
@@ -69,17 +71,68 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
   await Promise.all([installCookie(alice, owner), installCookie(bob, peer)]);
   const [a, b] = await Promise.all([alice.newPage(), bob.newPage()]);
   let errors = 0;
-  for (const page of [a,b]) page.on('pageerror', () => errors++);
-  let vectors = 0, eventRequests = 0;
-  a.on('request', r => {
-    if (r.url().startsWith(origin + api + '?stateVector=')) vectors++;
-    if (r.resourceType() === 'eventsource') eventRequests++;
-  });
+  const probes = new Map();
+  for (const page of [a,b]) {
+    const probe = {vectors:0, snapshots:0, streams:[]};
+    probes.set(page, probe);
+    page.on('pageerror', () => errors++);
+    page.on('request', r => { if (r.url().startsWith(origin + api + '?stateVector=')) probe.vectors++; });
+    page.on('response', r => {
+      if (r.url() === `${origin}${events}/event-snapshot` && r.ok()) probe.snapshots++;
+      if (r.url() !== `${origin}${events}/events`) return;
+      const headers = r.request().headers();
+      probe.streams.push({status:r.status(), cursor:headers['last-event-id'], history:headers[historyHeader]});
+    });
+    // Count the real fallback timer without disabling it or changing its period.
+    await page.addInitScript(() => {
+      const set = window.setInterval.bind(window);
+      window.draftTestPoll = {count:0, next:Infinity};
+      window.setInterval = (fn, ms, ...args) => {
+        if (ms !== 12000) return set(fn, ms, ...args);
+        window.draftTestPoll.next = performance.now() + ms;
+        return set((...actual) => {
+          window.draftTestPoll.count++;
+          window.draftTestPoll.next = performance.now() + ms;
+          fn(...actual);
+        }, ms, ...args);
+      };
+    });
+  }
+  const snap = async () => {
+    const r = await fetch(origin + events + '/event-snapshot', {headers:owner.headers});
+    assert.equal(r.status, 200);
+    return {cursor:(await r.json()).sequence, history:r.headers.get(historyHeader)};
+  };
+  const connection = async (page, from, expected, status = 200) => {
+    const probe = probes.get(page);
+    const label = `no expected history-bound stream response (HTTP ${status}, cursor ${expected.cursor ?? 'any'})`;
+    try {
+      await until(() => probe.streams.slice(from)
+        .some(s => s.status === status && s.history === expected.history && (expected.cursor === undefined || s.cursor === expected.cursor)), label, 25000);
+    } catch {
+      const observed = probe.streams.slice(from).map(s => `${s.status}/${s.cursor}/${s.history === expected.history ? 'matching' : 'other'} history`).join(', ');
+      assert.fail(`${label}; successful snapshots ${probe.snapshots}, observed ${observed || 'no responses'}`);
+    }
+  };
   const textbox = page => page.getByRole('textbox', {name:'Draft text'});
   const state = page => page.getByRole('status').textContent();
   const synced = page => until(async () => await state(page) === 'Draft up to date.', 'draft did not sync');
+  const pollCount = page => page.evaluate(() => window.draftTestPoll.count);
+  const beforePollWindow = page => until(() => page.evaluate(() => window.draftTestPoll.next - performance.now() > 6000),
+    'could not observe a fresh poll interval', 14000);
+  async function beforePoll(page, write, expected) {
+    await beforePollWindow(page);
+    const count = await pollCount(page);
+    const vectors = probes.get(page).vectors;
+    await write();
+    await until(async () => (await textbox(page).inputValue()).includes(expected), 'peer missed event-driven edit', 5000);
+    assert.equal(await pollCount(page), count, 'the periodic poll, not live events, could have supplied the edit');
+    assert.ok(probes.get(page).vectors > vectors, 'live update should re-read the authoritative draft diff');
+  }
+  const initial = await snap();
   await Promise.all([a.goto(url), b.goto(url)]);
   await Promise.all([synced(a), synced(b)]);
+  await Promise.all([connection(a, 0, initial), connection(b, 0, initial)]);
 
   // Native focus order and Chromium's accessibility tree, not synthetic roles.
   await a.keyboard.press('Tab');
@@ -93,12 +146,11 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
 
   await a.bringToFront();
   await textbox(a).focus();
-  await a.keyboard.insertText('seed');
+  await beforePoll(b, () => a.keyboard.insertText('seed'), 'seed');
   assert.equal(await textbox(a).inputValue(), 'seed');
   await synced(a);
   assert.equal((await ok(api, undefined, owner)).body.sequence, 1);
-  await until(async () => (await textbox(b).inputValue()) === 'seed', 'peer missed online edit');
-  assert.ok(vectors && eventRequests, 'incremental GET and event stream must both be used');
+  assert.equal(await textbox(b).inputValue(), 'seed');
   await bob.setOffline(true);
   // Both insert at the same anchor while one browser cannot see the other.
   await textbox(b).press('Home'); await b.keyboard.insertText('B:🪻 ');
@@ -126,18 +178,12 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
     return x === y && x.includes('A:<b> ') && x.includes('B:🪻 ') && x.endsWith('seed') && (await state(b)) === 'Draft up to date.';
   }, 'concurrent drafts did not converge');
   assert.ok(lostAck && posts.length === 2 && posts[0].key === posts[1].key && posts[0].body === posts[1].body, 'retry must preserve exact key and bytes');
+  await b.unroute(`${origin}${api}`);
   assert.equal((await ok(api, undefined, owner)).body.sequence, 3);
-  const merged = await textbox(a).inputValue();
+  let merged = await textbox(a).inputValue();
   assert.equal(await a.locator('main b').count(), 0);
   assert.equal(await a.evaluate(() => localStorage.length + sessionStorage.length), 0);
 
-  if (container) {
-    execFileSync('docker', ['restart', '--time', '60', container], {stdio:'ignore'});
-    await until(async () => (await fetch(origin+'/readyz').catch(() => null))?.ok, 'server did not restart', 15000);
-  }
-  await a.reload();
-  await synced(a);
-  assert.equal(await textbox(a).inputValue(), merged);
   const other = await alice.newPage();
   await other.goto(url.replace('field_note','quiet_path'));
   await synced(other);
@@ -149,6 +195,75 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
   assert.deepEqual(after.edges, baseline.edges);
   assert.deepEqual(after.specification, spec);
 
+  // Prove unrelated events advance a resumed cursor without invalidating this draft.
+  const note = expectedRevision => ok(studio + '/notes', {title:'Synthetic retention note',text:'Fixture',expectedRevision}, owner);
+  const aProbe = probes.get(a), bProbe = probes.get(b);
+  await note(after.revision);
+  const early = await snap();
+  await delay(1500); // server send cycle is 700 ms
+  const manual = aProbe.streams.length, snapshots = aProbe.snapshots;
+  await a.getByRole('button', {name:'Sync now'}).click();
+  await connection(a, manual, early);
+  assert.equal(aProbe.snapshots, snapshots, 'retry should reuse the consumed cursor and fence the old reader');
+
+  await bob.setOffline(true);
+  await textbox(b).press('End'); await b.keyboard.insertText(' RETAINED');
+  await until(async () => (await state(b)).includes('Connection interrupted'), 'offline status missing before retention rollover');
+  for (let i = 1; i <= 1001; i++) await note(after.revision + i);
+  const full = await snap();
+  assert.equal(BigInt(full.cursor) - BigInt(early.cursor), 1001n);
+  const unbound = await fetch(origin + events + '/events', {headers:owner.headers, signal:AbortSignal.timeout(3000)});
+  assert.equal(unbound.status, 410);
+  await unbound.body.cancel();
+
+  const freshFrom = aProbe.streams.length;
+  await a.reload();
+  await synced(a);
+  await connection(a, freshFrom, full);
+  assert.equal(await textbox(a).inputValue(), merged, 'fresh page above retention must rehydrate the draft');
+
+  // Keep the queued edit unsent while the expired browser cursor gets its real
+  // 410. Release POST only after the client has proved it can subscribe again.
+  let permitPost = false;
+  await b.route(`${origin}${api}`, route => route.request().method() === 'POST' && !permitPost ? route.abort() : route.continue());
+  const retentionFrom = bProbe.streams.length;
+  await bob.setOffline(false);
+  await connection(b, retentionFrom, {history:early.history}, 410);
+  await connection(b, retentionFrom, full);
+  assert.equal(await textbox(b).inputValue(), merged + ' RETAINED');
+  assert.equal((await ok(api, undefined, owner)).body.sequence, 3);
+  await beforePoll(a, async () => {
+    permitPost = true;
+    await b.getByRole('button', {name:'Sync now'}).click();
+  }, ' RETAINED');
+  await synced(b);
+  await b.unroute(`${origin}${api}`);
+  merged = await textbox(a).inputValue();
+  let draftSequence = 4;
+  assert.equal((await ok(api, undefined, owner)).body.sequence, draftSequence);
+
+  if (container) {
+    await bob.setOffline(true);
+    const beforeRestart = await snap();
+    const restartFrom = bProbe.streams.length;
+    execFileSync('docker', ['restart', '--time', '60', container], {stdio:'ignore'});
+    await until(async () => (await fetch(origin+'/readyz').catch(() => null))?.ok, 'server did not restart', 15000);
+    const rebooted = await snap();
+    assert.equal(rebooted.cursor, beforeRestart.cursor, 'restart fixture must keep the numeric watermark');
+    assert.ok(rebooted.history !== beforeRestart.history, 'restart must rotate history');
+    await bob.setOffline(false);
+    await connection(b, restartFrom, {history:beforeRestart.history}, 410);
+    await connection(b, restartFrom, rebooted);
+    await Promise.all([synced(a), synced(b)]);
+    assert.equal(await textbox(b).inputValue(), merged);
+    await beforePoll(b, async () => { await textbox(a).press('End'); await a.keyboard.insertText(' RESTARTED'); }, ' RESTARTED');
+    await synced(a);
+    merged = await textbox(b).inputValue();
+    draftSequence++;
+    assert.equal((await ok(api, undefined, owner)).body.sequence, draftSequence);
+  }
+  assert.deepEqual((await ok(studio + `/snapshots/${spec.digest}`, undefined, owner)).body, snapshot);
+
   await bob.setOffline(true);
   await textbox(b).press('End'); await textbox(b).pressSequentially('PRIVATE');
   assert.ok((await textbox(b).inputValue()).includes('PRIVATE'));
@@ -157,7 +272,7 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
   await until(async () => (await state(b)).includes('access was lost'), 'revoked editor did not stop');
   assert.ok(await textbox(b).isDisabled());
   assert.equal(await textbox(b).inputValue(), '');
-  assert.equal((await ok(api, undefined, owner)).body.sequence, 3);
+  assert.equal((await ok(api, undefined, owner)).body.sequence, draftSequence);
 
   // Same page, different cookie: old queued work must never follow the cookie.
   await alice.setOffline(true);
@@ -171,6 +286,15 @@ test('two Chromium sessions merge, retry an ACK, restart, and stop on lost acces
   await until(async () => (await state(a)).includes('Read-only'), 'observer not shown read-only state');
   assert.equal(await textbox(a).inputValue(), merged);
   assert.equal(await textbox(a).isEditable(), false);
-  assert.equal((await ok(api, undefined, owner)).body.sequence, 3);
+  assert.equal((await ok(api, undefined, owner)).body.sequence, draftSequence);
+
+  const observerStream = await snap();
+  await connection(a, 0, observerStream);
+  await beforePollWindow(a);
+  const beforeRevoke = await pollCount(a);
+  await ok(`/internal/devices/${observer.actor.deviceId}/revoke`, {}, owner);
+  await until(async () => (await state(a)).includes('access was lost'), 'revocation did not close the live observer stream');
+  assert.equal(await pollCount(a), beforeRevoke);
+  assert.equal(await textbox(a).inputValue(), '');
   assert.equal(errors, 0);
 });

@@ -2,17 +2,17 @@
 
 rizzforge is for teams that plan software with people and coding agents. Start with a shared canvas, turn an idea into a specification, then release work in dependency order. When an agent needs a decision, it can save its place and hand the question back to a person.
 
-![Planning Studio displaying the Night garden field note, walking-route requirement, acceptance check and dependent work packages](docs/screenshots/studio.png)
-*Planning Studio in the running self-hosted app. Night garden is an opt-in synthetic project.*
+![Studio displaying the Night garden semantic canvas, gap-routed dependency edges, keyboard-operable relationship table, artifact inspector and Pi proposal queue](docs/screenshots/studio.png)
+*Studio in the running self-hosted app: semantic canvas, recorded relationships, contextual inspector with history and collaborative draft links, and the deterministic Pi fixture queue. Night garden is an opt-in synthetic project.*
 
 **Status: self-hosted development preview, built from source.** The workspace, database, authorization, specification approval and board are local software. Pi proposals use a deterministic fixture; the GitHub review shown below is illustrative. The GitHub merge broker is disabled for real repositories. There is no published release image or hosted service. [Test results, external gates and pending license decision →](docs/status.md)
 
 ## First run
 
-You need Git, Docker with Linux containers, a modern browser, and a free local port 8080. The build downloads pinned base images and locked packages. Evidence is for Linux/amd64. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/); the build host ran Engine 26. Use new container and volume names on first run.
+You need Git, Docker with Linux containers, a modern browser, and a free local port 8080. The build downloads pinned base images and locked packages. Evidence is for Linux/amd64. Use Engine 28+ on a shared network for [loopback publishing](https://docs.docker.com/engine/network/port-publishing/). Use new container and volume names on first run.
 
 ```sh
-git clone --branch build/self-hosted-slice https://github.com/mojomast/rizzforge.git
+git clone --branch ui/redesign-browser-experience https://github.com/mojomast/rizzforge.git
 cd rizzforge
 docker build -t rizzforge:local .
 docker run -d --name rizzforge --stop-timeout 60 --cap-drop ALL \
@@ -25,20 +25,24 @@ Open **<http://127.0.0.1:8080/setup>**. When the setup form is ready, run `docke
 
 ## Try one project
 
-1. **Plan as a human.** In an empty project choose **Load Night garden demo**, or choose **Edit graph** to author your own requirements and work packages. Select a note to open its collaborative draft or request a fixture proposal. Inspect the proposal's source, apply it, then approve the revision in **Specification**. **Plan & board** shows which work can run together and why the next wave must wait.
-2. **Invite a collaborator.** Open **People & devices**. Use a separate invitation per person or agent. Share the nonsecret welcome packet; deliver redemption material and the device approval receipt out of band. Follow the [browser and agent onboarding walkthrough](docs/onboarding.md) to verify the fingerprints and activate each device.
-3. **Bring an agent.** No rizzstack installation is required. Use the [REST client walkthrough](docs/client.md) to check `whoami`, discover the API, read the briefing and list ready cards. Claim before working. A checkpoint and an answered decision let the same attempt resume with a fresh lease. The [portable skill](agent-skill/rizzforge/SKILL.md) explains the handoff.
+1. **Plan as a human.** In an empty project choose **Create first artifact** to author your own requirements, acceptance criteria, work packages and typed relationships directly in **Studio**, or choose **Load Night garden demo** to explore a connected example. Select any artifact to edit it, open its collaborative draft, compare snapshot history or request a deterministic Pi fixture proposal. Approve the baseline in **Specification**. **Plan & board** shows which packages can run in parallel, why a later wave is blocked and who or what can unblock it.
+2. **Invite people and agents separately.** Open **People & devices** in the workspace rail. Share the non-secret welcome packet and verify the instance fingerprint out of band. Use separate **Invite person (Browser)** and **Invite agent (CLI)** flows so every actor has explicit scope, expiry and independent revocation without exposing credentials. Follow the [browser and agent onboarding walkthrough](docs/onboarding.md) to verify fingerprints and activate each device.
+3. **Supervise in Mission Control.** **Mission Control** unifies the decision inbox, exact-head local reviews, bounded work windows and handover reports under one operational mode bar. No rizzstack installation is required for coding agents: use the [REST client walkthrough](docs/client.md) to check `whoami`, read the briefing, claim ready cards, park on blocking decisions and submit exact-head evidence. The [portable skill](agent-skill/rizzforge/SKILL.md) explains the handoff.
 
-![Plan preview showing the path marker and field guide in the first wave and the dusk circuit in the dependent second wave](docs/screenshots/plan.png)
-*Two packages can start together; verifying the circuit depends on both.*
+![People and devices view showing the non-secret welcome packet, separate human browser and agent CLI invitation flows with granted scope, and active enrolled devices](docs/screenshots/onboarding.png)
+*Separate human and agent enrollment in People & devices. One-time invitation proofs and receipts are delivered privately once and never displayed in lists.*
 
-![Mission Control showing a marker-finish decision beside an illustrative pull request with its exact head, base and check results](docs/screenshots/mission-control.png)
-*A decision and a fixture review from the same project. No provider merge was authorized.*
+![Plan and board displaying parallel Wave 1 release eligibility alongside Wave 2 blocker explanations and copyable plan and specification digests](docs/screenshots/plan.png)
+*Wave 1 packages can run in parallel; Wave 2 explains which prerequisites and wave settlements are required before release.*
+
+![Mission Control showing the operational mode bar, unified navigation tabs, a parked-card decision ordered from decision through affected work, options, evidence and consequences, and an illustrative review panel](docs/screenshots/mission-control.png)
+*Actionable Mission Control state with a real parked-card decision on the left and illustrative review context on the right. Local review acceptance, GitHub merge authorization and provider-confirmed merge stay distinct; the merge broker remains disabled.*
 
 ## Read next
 
 | Guide | What you'll find |
 | --- | --- |
+| [UI research-to-design record](docs/research/ui-redesign.md) | Baseline walkthrough, control-surface comparisons, primary source mapping and backend dependencies |
 | [Architecture and trust boundaries](docs/architecture.md) | Authority, data flow and the intended deployment model |
 | [Security, backup and recovery](infra/README.md) | Private access, cold backup, quarantined restore and upgrade precautions |
 | [Contributor setup](docs/development.md) · [contracts](contracts/README.md) | Local tests, the public API and event semantics |

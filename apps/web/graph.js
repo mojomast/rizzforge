@@ -4,6 +4,8 @@ const pairs = new Map([['verifies', ['acceptance', 'requirement']], ['implements
   ['depends_on', ['work_package', 'work_package']], ['derived_from', ['requirement', 'note']], ['decorative', []]]);
 const workLists = ['ownedPaths', 'resources', 'capabilities'];
 let session, base, view, canEdit = false, busy = false, stale = true;
+let drag, proposal, outcome;
+const editable = () => canEdit && !busy && !stale;
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? undefined : {
@@ -36,6 +38,9 @@ function availability() {
   $('refresh').disabled = busy;
   for (const id of ['artifact-fields', 'link-fields']) $(id).disabled = !canEdit || busy;
   for (const button of document.querySelectorAll('form button[type="submit"]')) button.disabled = stale;
+  $('drag-board').hidden = !canEdit || stale;
+  $('submit-link').disabled = !editable() || !proposal || !!outcome || proposal.body.expectedRevision !== view.revision;
+  $('discard-link').disabled = busy;
 }
 
 function options(select, first, nodes, wanted = select.value) {
@@ -66,9 +71,92 @@ function loadEditor() {
 }
 
 function linkOptions(reset = false) {
-  const [fromType, toType] = pairs.get($('relation').value);
-  options($('from'), 'Choose a source', view.artifacts.filter(a => !fromType || a.type === fromType), reset ? '' : undefined);
-  options($('to'), 'Choose a target', view.artifacts.filter(a => (!toType || a.type === toType) && a.id !== $('from').value), reset ? '' : undefined);
+  const [sources, targets] = endpoints($('relation').value);
+  options($('from'), 'Choose a source', sources, reset ? '' : undefined);
+  options($('to'), 'Choose a target', targets.filter(a => a.id !== $('from').value), reset ? '' : undefined);
+}
+
+function endpoints(type) {
+  const [fromType, toType] = pairs.get(type);
+  return [fromType, toType].map(wanted => view.artifacts.filter(a => !wanted || a.type === wanted));
+}
+
+const artifactLabel = a => `${a.title} (${a.id})`;
+
+function renderDrag() {
+  drag = undefined;
+  const type = $('relation').value;
+  const [sources, targets] = endpoints(type);
+  for (const [list, artifacts, isSource] of [[$('drag-sources'), sources, true], [$('drag-targets'), targets, false]]) {
+    list.replaceChildren(...artifacts.map(a => {
+      const card = document.createElement('li');
+      card.classList.add('node-card');
+      if (types.has(a.type)) card.classList.add(`type-${a.type}`);
+      const label = document.createElement('span');
+      label.className = 'node-type';
+      label.textContent = types.get(a.type) ?? a.type;
+      const title = document.createElement('strong');
+      title.className = 'node-title';
+      title.textContent = artifactLabel(a);
+      card.append(label, title);
+      if (isSource) {
+        card.draggable = true;
+        card.addEventListener('dragstart', e => {
+          if (!editable() || !e.dataTransfer) { e.preventDefault(); return; }
+          drag = {type, from: a.id, expectedRevision: view.revision};
+          e.dataTransfer.effectAllowed = 'link';
+          e.dataTransfer.setData('application/x-rizzforge-link', 'link');
+        });
+        card.addEventListener('dragend', () => { drag = undefined; });
+      } else {
+        const canDrop = e => editable() && drag?.from !== a.id && drag?.type === type &&
+          drag.expectedRevision === view.revision && e.dataTransfer?.types.includes('application/x-rizzforge-link');
+        card.addEventListener('dragover', e => {
+          if (!canDrop(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'link';
+        });
+        card.addEventListener('drop', e => {
+          if (!canDrop(e)) return;
+          e.preventDefault();
+          const {from} = drag;
+          drag = undefined;
+          preview(type, from, a.id);
+        });
+      }
+      return card;
+    }));
+    if (!artifacts.length) list.append(item('No artifacts of this type.'));
+  }
+}
+
+function preview(type, from, to) {
+  if (!editable() || from === to) return;
+  const [sources, targets] = endpoints(type);
+  const source = sources.find(a => a.id === from), target = targets.find(a => a.id === to);
+  if (!source || !target) return;
+  const relation = $('relation').selectedOptions[0].textContent;
+  const body = Object.freeze({action: 'addEdge', type, from, to, expectedRevision: view.revision});
+  proposal = Object.freeze({body,
+    edge: `${artifactLabel(source)} — ${relation.toLowerCase()} → ${artifactLabel(target)}`});
+  outcome = undefined;
+  $('status').textContent = '';
+  $('error').textContent = '';
+  renderReview();
+  availability();
+  $('link-review-heading').focus();
+}
+
+function renderReview() {
+  $('link-review').hidden = !proposal;
+  if (!proposal) return;
+  $('link-review-heading').textContent = outcome?.title ?? 'Link proposal preview';
+  $('link-review-edge').textContent = proposal.edge;
+  $('link-review-base').textContent = `Based on graph revision ${proposal.body.expectedRevision}`;
+  $('link-review-note').textContent = outcome?.note ?? (proposal.body.expectedRevision !== view.revision
+    ? 'The graph has changed. Preview the link again at the new revision before submitting.'
+    : 'Preview only. Submit to validate and save the link to the draft. This does not approve the graph.');
+  $('link-review-error').textContent = outcome?.reason ?? '';
 }
 
 function item(text) {
@@ -79,7 +167,9 @@ function item(text) {
 
 function render(reset = false) {
   $('project').textContent = `${view.project.name} · Graph revision ${view.revision} · Specification ${view.specification.state}${canEdit ? '' : ' · Read only'}`;
-  const labels = new Map(view.artifacts.map(a => [a.id, `${a.title} (${a.id})`]));
+  const approved = view.snapshots.find(s => s.isCurrent);
+  $('approved-summary').textContent = approved ? `Revision ${approved.revision} · ${approved.digest}` : 'No graph snapshot has been approved yet.';
+  const labels = new Map(view.artifacts.map(a => [a.id, artifactLabel(a)]));
   $('artifacts').replaceChildren(...view.artifacts.map(a => {
     const li = item(`${types.get(a.type) ?? a.type}: ${labels.get(a.id)} · revision ${a.revision}`);
     const details = document.createElement('p');
@@ -90,16 +180,21 @@ function render(reset = false) {
     return li;
   }));
   if (!view.artifacts.length) $('artifacts').append(item('No artifacts yet.'));
+  $('saved-links-heading').textContent = `Saved graph links · Revision ${view.revision} (${view.specification.state})`;
   $('links').replaceChildren(...view.edges.map(e => item(`${labels.get(e.from) ?? e.from} — ${e.type.replaceAll('_', ' ')} → ${labels.get(e.to) ?? e.to}`)));
   if (!view.edges.length) $('links').append(item('No links yet.'));
   options($('artifact-id'), 'Create a new artifact', view.artifacts.filter(a => types.has(a.type)), reset ? '' : undefined);
   loadEditor();
   linkOptions(reset);
+  renderDrag();
+  renderReview();
 }
 
 async function refresh() {
   busy = true;
   stale = true;
+  drag = proposal = outcome = undefined;
+  renderReview();
   availability();
   $('status').textContent = 'Loading…';
   $('error').textContent = '';
@@ -116,6 +211,7 @@ async function refresh() {
     canEdit = false;
     $('status').textContent = '';
     $('project').textContent = 'Project graph unavailable.';
+    $('approved-summary').textContent = 'Approval history unavailable. Reload to try again.';
     $('error').textContent = message(err);
   } finally {
     busy = false;
@@ -123,8 +219,8 @@ async function refresh() {
   }
 }
 
-async function save(body) {
-  if (!canEdit || busy || stale) return;
+async function save(body, isProposal = false) {
+  if (!editable()) return;
   busy = true;
   const focus = document.activeElement;
   availability();
@@ -132,25 +228,33 @@ async function save(body) {
   $('error').textContent = '';
   let saved;
   try {
-    saved = await request(`${base}/graph`, {...body, expectedRevision: view.revision});
+    saved = await request(`${base}/graph`, {expectedRevision: view.revision, ...body});
     view = await request(`${base}/view`);
+    if (isProposal) outcome = {title: 'Link saved to draft', note: `Saved at revision ${saved.revision}. Approve a graph separately in Studio.`};
     render();
     $('status').textContent = `Saved at graph revision ${saved.revision}.`;
   } catch (err) {
     stale = !!saved || !err.status || err.status >= 500 || [401, 403].includes(err.status) || err.code === 'stale_revision';
     $('status').textContent = saved ? 'Saved, but the latest graph could not be loaded. Reload before editing again.' : '';
-    $('error').textContent = message(err);
+    if (isProposal) {
+      outcome = saved ? {title: 'Link saved to draft', note: 'Reload to see the saved draft.', reason: message(err)} :
+        !err.status || err.status >= 500
+          ? {title: 'Proposal outcome unknown', note: 'Reload and check the graph before retrying.', reason: message(err)}
+          : {title: 'Link proposal rejected', note: 'This rejection is shown only here; no link or approval was saved by this proposal.', reason: message(err)};
+      renderReview();
+    } else $('error').textContent = message(err);
   } finally {
     busy = false;
     availability();
-    if (document.activeElement === document.body) (stale ? $('refresh') : focus)?.focus();
+    if (isProposal) $('link-review-heading').focus();
+    else if (document.activeElement === document.body) (stale ? $('refresh') : focus)?.focus();
   }
 }
 
 $('refresh').addEventListener('click', refresh);
 $('artifact-id').addEventListener('change', loadEditor);
 $('artifact-type').addEventListener('change', () => packageFields());
-$('relation').addEventListener('change', () => linkOptions());
+$('relation').addEventListener('change', () => { linkOptions(); renderDrag(); });
 $('from').addEventListener('change', () => linkOptions());
 $('artifact-form').addEventListener('submit', e => {
   e.preventDefault();
@@ -167,6 +271,18 @@ $('artifact-form').addEventListener('submit', e => {
 });
 $('link-form').addEventListener('submit', e => {
   e.preventDefault();
-  void save({action: e.submitter?.value ?? 'addEdge', type: $('relation').value, from: $('from').value, to: $('to').value});
+  const {value: type} = $('relation'), {value: from} = $('from'), {value: to} = $('to');
+  if (e.submitter?.value === 'removeEdge') void save({action: 'removeEdge', type, from, to});
+  else preview(type, from, to);
+});
+$('submit-link').addEventListener('click', () => {
+  if (!proposal || outcome || proposal.body.expectedRevision !== view.revision) return;
+  void save(proposal.body, true);
+});
+$('discard-link').addEventListener('click', () => {
+  proposal = outcome = undefined;
+  renderReview();
+  availability();
+  (stale ? $('refresh') : $('relation')).focus();
 });
 void refresh();

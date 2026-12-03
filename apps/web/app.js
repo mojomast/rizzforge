@@ -1,518 +1,4212 @@
+// rizzforge unified workspace application
+// Strict CSP safe: zero inline styles, zero innerHTML, zero web storage.
+
 const app = document.querySelector('#app');
-const status = document.querySelector('#status');
-const error = document.querySelector('#error');
-const tabs = [
-  ['studio', 'Studio', 'canvas'], ['specification', 'Specification', 'file'],
-  ['plan', 'Plan & board', 'layers'], ['mission', 'Mission Control', 'radar'],
+const statusEl = document.querySelector('#status');
+const errorEl = document.querySelector('#error');
+const feedback = statusEl.parentElement;
+
+const PRIMARY_VIEWS = [
+  { id: 'mission', label: 'Mission Control', glyph: 'radar' },
+  { id: 'studio', label: 'Studio', glyph: 'canvas' },
+  { id: 'specification', label: 'Specification', glyph: 'file' },
+  { id: 'plan', label: 'Plan & board', glyph: 'layers' },
+  { id: 'people', label: 'People & devices', glyph: 'users' },
 ];
-const icons = {
-  brand: 'M12 2 21 7v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10 M8 5l9 5v5',
-  canvas: 'M4 4h6v6H4z M14 14h6v6h-6z M14 4h6v6h-6z M7 10v7h7 M10 7h4',
+
+const MISSION_TABS = [
+  { id: 'inbox', label: 'Decision inbox' },
+  { id: 'reviews', label: 'Reviews' },
+  { id: 'windows', label: 'Work windows & handover' },
+  { id: 'merges', label: 'Merge & provider status' },
+];
+
+const ARTIFACT_TYPES = [
+  ['note', 'Source note'],
+  ['requirement', 'Requirement'],
+  ['acceptance', 'Acceptance criterion'],
+  ['work_package', 'Work package'],
+];
+
+const RELATION_SPECS = new Map([
+  ['derived_from', { label: 'derived from', from: 'requirement', to: 'note', help: 'Requirement derived from a source note' }],
+  ['verifies', { label: 'verifies', from: 'acceptance', to: 'requirement', help: 'Acceptance criterion verifies a requirement' }],
+  ['implements', { label: 'implements', from: 'work_package', to: 'requirement', help: 'Work package implements a requirement' }],
+  ['depends_on', { label: 'depends on', from: 'work_package', to: 'work_package', help: 'Dependent work package waits for prerequisite package' }],
+  ['decorative', { label: 'decorative', from: null, to: null, help: 'Visual note only — never creates a planning dependency' }],
+]);
+
+const ROLE_DESCRIPTIONS = {
+  human_device: {
+    director: 'Approve specs, edit graph, release waves, answer decisions, review work, authorize windows',
+    contributor: 'Read workspace, edit notes & drafts, comment, request decisions',
+    reviewer: 'Read workspace, comment, request decisions, review assigned submissions',
+    observer: 'Read-only access to workspace, drafts, plans, and board',
+  },
+  agent_device: {
+    implementer: 'Claim ready cards, checkpoint, submit evidence — cannot approve specs, release waves, or review',
+    contributor: 'Claim ready cards, checkpoint, submit evidence, comment, request decisions',
+    reviewer: 'Read workspace, comment, review assigned cards (cannot self-review or dispatch merges)',
+    planner: 'Read workspace, comment, request decisions — cannot claim cards or release waves',
+    observer: 'Read-only API & briefing access',
+  },
+};
+
+const ICONS = {
+  brand: 'M12 2 21 7v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+  canvas: 'M4 4h6v6H4z M14 4h6v6h-6z M14 14h6v6h-6z M7 10v7h7 M10 7h4',
   file: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   layers: 'M12 3 3 8l9 5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
-  radar: 'M12 3a9 9 0 1 0 9 9 M12 7a5 5 0 1 0 5 5 M12 12l8-8 M19 3l2 2',
-  spark: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z',
-  arrow: 'M4 12h15m-6-6 6 6-6 6',
+  radar: 'M12 3a9 9 0 1 0 9 9 M12 7a5 5 0 1 0 5 5 M12 12l7-7',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1 M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 19v-1a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
   plus: 'M12 5v14M5 12h14',
   refresh: 'M20 11a8 8 0 1 0-2 6 M20 4v7h-7',
-  shield: 'M12 3 4 6v6c0 5 4 8 8 9 4-1 8-4 8-9V6z M8 12l3 3 5-6',
-  note: 'M4 4h16v12h-5l-4 4H4z M8 8h8 M8 12h5',
-  check: 'M4 12l5 5L20 6',
+  copy: 'M9 9h10v10H9z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  check: 'M5 12l5 5L19 7',
+  warn: 'M12 3 2 20h20z M12 9v5 M12 17h.01',
+  shield: 'M12 3 4 6v6c0 5 4 8 8 9 4-1 8-4 8-9V6z M9 12l2 2 4-4',
+  pause: 'M8 5h3v14H8z M13 5h3v14h-3z',
+  spark: 'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',
+  arrow: 'M4 12h15m-6-6 6 6-6 6',
+  link: 'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1.5 1.5 M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1.5-1.5',
+  edit: 'M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M12 6v6l4 2',
+  external: 'M14 3h7v7 M10 14 21 3 M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5',
 };
+
+// DOM builders (strictly safe textContent / createElement)
 const el = (tag, cls, ...children) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
-  node.append(...children.flat().filter(x => x !== null && x !== undefined && x !== false));
+  node.append(...children.flat(Infinity).filter(x => x !== null && x !== undefined && x !== false));
   return node;
 };
 const svgEl = (tag, attrs) => {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
   return node;
 };
 const icon = name => {
-  const svg = svgEl('svg', { viewBox:'0 0 24 24', fill:'none', stroke:'currentColor', 'stroke-width':1.65, 'stroke-linecap':'round', 'stroke-linejoin':'round', 'aria-hidden':'true' });
-  svg.append(svgEl('path', { d:icons[name] || icons.file }));
+  const svg = svgEl('svg', { class: 'icon', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+  svg.append(svgEl('path', { d: ICONS[name] || ICONS.file }));
   return svg;
 };
-const button = (label, action, cls = '', glyph) => {
-  const b = el('button', `btn ${cls}`, glyph && icon(glyph), label);
+const btn = (label, onClick, cls = '', glyph) => {
+  const b = el('button', `btn ${cls}`.trim(), glyph && icon(glyph), label);
   b.type = 'button';
-  b.addEventListener('click', action);
+  if (onClick) b.addEventListener('click', onClick);
   return b;
 };
-const pill = (label, tone = '') => el('span', `pill ${tone}`, label);
-const hint = text => el('p', 'muted', text);
-const mono = text => el('code', '', text);
-const pageLink=(text,href)=>{const a=el('a','btn quiet',text);a.href=href;return a;};
-const empty = (title, text, glyph = 'canvas') => el('div', 'empty', icon(glyph), el('h3', '', title), hint(text));
-const field = (label, control) => el('label', 'field', el('span', '', label), control);
-const readable = text => String(text ?? '').replace(/[_-]/g, ' ');
-const arr = value => Array.isArray(value) ? value : [];
-const json = value => el('pre', 'data', JSON.stringify(value, null, 2));
-const sectionHead = (title, subtitle, right) => el('div', 'section-head', el('div', '', el('h2', '', title), subtitle && hint(subtitle)), right);
-const pathId = value => encodeURIComponent(String(value));
-const local = suffix => `/internal/projects/${pathId(projectId)}/${suffix}`;
-const api = suffix => `/api/v1/projects/${pathId(projectId)}/${suffix}`;
-let session, projects = [], projectId, model, selectedId, busy = false, needsRefresh = false, graphObserver;
+const badge = (label, tone = '', glyph) => el('span', `badge ${tone ? `badge-${tone}` : ''}`.trim(), glyph && icon(glyph), label);
+const muted = text => el('p', 'muted', text);
+const mono = text => el('code', 'mono', String(text ?? ''));
+const arr = v => (Array.isArray(v) ? v : []);
+const readable = s => String(s ?? '').replace(/[_-]/g, ' ');
+const pathId = v => encodeURIComponent(String(v));
+const stamp = iso => {
+  if (!iso) return 'Unknown time';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+};
+const field = (labelText, control, hintText) => el('label', 'field', el('span', '', labelText), hintText && el('span', 'field-hint', hintText), control);
+const navAnchor = (href, label, cls = '') => { const a = el('a', cls, label); a.href = href; return a; };
+const disclosure = (summary, ...children) => el('details', 'disclosure', el('summary', '', summary), ...children);
+const codeBlock = value => el('pre', 'code-block mono', typeof value === 'string' ? value : JSON.stringify(value, null, 2));
 
-function announce(text = '', problem = '') {
-  status.textContent = text;
-  error.textContent = problem;
+function copyRow(label, value) {
+  const copyBtn = btn('Copy', async () => {
+    try {
+      await navigator.clipboard.writeText(String(value));
+      announce(`Copied ${label.toLowerCase()}.`);
+    } catch {
+      announce('', `Could not copy ${label.toLowerCase()} automatically; select the text to copy.`);
+    }
+  }, 'btn-sm btn-quiet', 'copy');
+  copyBtn.setAttribute('aria-label', `Copy ${label}`);
+  return el('div', 'copy-field',
+    el('span', 'label-caps', label),
+    el('div', 'copy-row', mono(value || 'Not available'), value && copyBtn));
 }
-async function request(path, body) {
-  const headers = { Accept:'application/json' };
-  const options = { headers, cache:'no-store', credentials:'same-origin', redirect:'error' };
-  if (body !== undefined) {
-    options.method = 'POST';
-    headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = crypto.randomUUID();
-    // Setup is unauthenticated; later writes use the in-memory session token.
-    if (session?.csrf) headers['x-csrf-token'] = session.csrf;
-    options.body = JSON.stringify(body);
+
+function summaryList(rows) {
+  const dl = el('dl', 'summary-list');
+  for (const [k, v] of rows.filter(Boolean)) {
+    dl.append(el('div', 'summary-row', el('dt', '', k), el('dd', '', v)));
   }
-  const res = await fetch(path, options);
+  return dl;
+}
+
+// Application state
+let session = null;
+let projects = [];
+let projectId = null;
+let model = null;
+let inbox = null;        // GET /internal/projects/:id/decision-inbox
+let missionData = null;  // GET /internal/projects/:id/mission
+let peopleData = null;   // Owner: welcome-packet, invitations, attempts, devices
+let windowReport = null; // { windowId, kind, data }
+let selectedId = null;
+let inspectorTab = 'details'; // 'details' | 'history'
+let studioSubView = 'canvas'; // 'canvas' | 'relationships'
+let invitePurpose = 'human_device';
+let oneTimeDelivery = null;   // { note, material, timer }
+let busy = false;
+let needsRefresh = false;
+let remoteUpdateNotice = false;
+let offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+let graphObserver = null;
+let snapshotCache = new Map();
+let navEpoch = 0;
+
+// Resilient authenticated event sync (snapshot + cursor + Rizzforge-Event-History)
+const EVENT_BACKOFF_MS = [500, 1000, 2000, 4000, 8000, 10000];
+const DECIMAL_SEQ_RE = /^(0|[1-9]\d{0,18})$/;
+const HISTORY_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const MAX_SEQ_BIGINT = 9223372036854775807n;
+
+const eventSync = {
+  status: 'idle',          // 'idle' | 'connecting' | 'live' | 'reconnecting' | 'resyncing' | 'auth_required' | 'unavailable'
+  projectId: null,
+  cursor: null,            // decimal string watermark ("0", "12", ...)
+  history: null,           // Rizzforge-Event-History header bound to cursor
+  lastEventType: null,
+  lastEventAt: null,
+  lastResyncAt: null,
+  lastResyncReason: null,  // 'initial' | 'resync_required' | 'history_changed' | 'manual'
+  reconnectAttempt: 0,
+  nextRetryMs: 0,
+  lastErrorCode: null,
+  lastRequestId: null,
+  lastErrorMessage: null,
+  controller: null,
+  retryTimer: null,
+  refreshTimer: null,
+  epoch: 0,
+  resyncInFlight: false,
+  pendingLiveRender: false,
+};
+
+// Authoritative provider merge intents retrieved via GET /api/v1/projects/:id/merge-intents/:intentId
+const mergeIntents = new Map();
+const pendingIntents = new Map();
+let refreshRunning = false;
+let pendingEvent = null;
+let projectionQueue = Promise.resolve();
+
+// In-memory draft preservation across recoverable errors, disconnects & fresh review checks
+const decisionDrafts = new Map();
+const reviewDrafts = new Map();
+
+const localPath = suffix => `/internal/projects/${pathId(projectId)}/${suffix}`;
+const apiPath = suffix => `/api/v1/projects/${pathId(projectId)}/${suffix}`;
+
+function isValidWatermark(v) {
+  return typeof v === 'string' && DECIMAL_SEQ_RE.test(v) && BigInt(v) <= MAX_SEQ_BIGINT;
+}
+
+function announce(ok = '', err = '') {
+  statusEl.textContent = ok;
+  errorEl.textContent = err;
+}
+
+function getAuthority() {
+  if (model?.authority) return model.authority;
+  const actor = session?.actor || {};
+  const scopes = arr(actor.scopes);
+  const has = s => !scopes.length ? actor.role === 'owner' : scopes.includes(s);
+  const human = !actor.actorType || actor.actorType === 'human';
+  const lead = human && ['owner', 'director'].includes(actor.role);
+  return {
+    role: actor.role || 'member',
+    actorType: actor.actorType || 'human',
+    actorId: actor.actorId || '',
+    canEditNotes: human && ['owner', 'director', 'contributor'].includes(actor.role),
+    canEditGraph: lead && has('plan:edit'),
+    canApplyProposal: has('proposal:apply'),
+    canApproveSpec: has('spec:approve'),
+    canCompilePlan: has('plan:edit'),
+    canReleaseBatch: lead && has('batch:release'),
+    canRetireWork: lead && has('batch:release'),
+    canReview: human && ['owner', 'director', 'reviewer'].includes(actor.role) && has('card:review'),
+    canAuthorizeWindow: lead && has('window:authorize') && has('batch:release'),
+    canManagePeople: human && actor.role === 'owner',
+  };
+}
+
+function getCapabilities() {
+  return model?.capabilities || {
+    workspace: 'live',
+    pi: 'fixture',
+    githubMergeBroker: 'disabled',
+    tailcat: 'disabled',
+  };
+}
+
+function friendlyError(status, code, data) {
+  const map = {
+    project_not_empty: 'The Night garden synthetic demo can only be loaded into an empty project.',
+    no_work_packages: 'Add at least one work package in Studio and approve the specification before compiling a plan.',
+    approval_required: 'Approve the current specification baseline before compiling a plan.',
+    scope_required: 'Your current session does not have permission for this action.',
+    forbidden: 'Your session or role is not authorized for this action.',
+    stale_revision: 'The project changed since this view loaded. Refresh to review the latest revision before retrying.',
+    revision_conflict: 'This record changed on the server. Refresh to review the latest revision; your draft is preserved.',
+    submission_mismatch: 'A newer submission or evidence head replaced what you reviewed. Refresh and review the current head before submitting.',
+    evidence_changed: 'A submitted evidence attachment changed after submission. Request rework or ask for a fresh submission.',
+    verification_incomplete: 'All submitted tests must pass before local acceptance.',
+    decision_pending: 'Resolve the blocking decision first before accepting or claiming.',
+    wave_blocked: 'Earlier wave cards or gates are not settled yet.',
+    prior_work_reserved: 'Retire or settle active/parked reservations from the superseded plan before releasing this plan.',
+    dependency_cycle: 'That dependency would create a cycle. Choose a different prerequisite.',
+    duplicate_edge: 'That relationship already exists.',
+    invalid_edge_endpoints: 'Choose two distinct artifacts whose types match the selected relation.',
+    window_already_configured: 'An active or paused authorization window already exists.',
+    window_transition_denied: 'This window can no longer change state. Refresh to check its latest status.',
+    ineligible_window_agent: 'One of the selected agents is no longer active or eligible.',
+    not_found: 'The requested project, artifact, card, or actor is no longer available.',
+    invalid_snooze_until: 'Choose a future snooze time.',
+    snooze_not_due: 'This decision is not due to reopen yet.',
+    plan_not_superseded: 'Only reservations from a superseded plan can be retired.',
+    resync_required: 'The event cursor or API history expired. Replacing the stale snapshot and refreshing workspace views.',
+    invalid_cursor: 'The event stream cursor was rejected. Replacing the snapshot before resuming.',
+    capability_unavailable: 'This capability is disabled in the self-hosted local preview.',
+    enrollment_not_approvable: 'This pending enrollment can no longer be approved — after a workspace ownership change, issue a fresh invitation from the current owner.',
+    invalid_activation_grant: 'This activation receipt is no longer valid — request a fresh invitation from the current owner.',
+  };
+  if (status === 401) return 'Your session expired or was revoked. Open pairing or owner recovery to sign in again.';
+  if (map[code]) return map[code];
+  const joined = [data?.title, data?.detail || (code && readable(code))].filter(x => typeof x === 'string').join(' — ');
+  return joined || (status ? `Request failed (HTTP ${status}).` : 'Network connection failed. Check that the local server is running and try again.');
+}
+
+function errorTag(code, requestId) {
+  const parts = [];
+  if (code) parts.push(`code: ${code}`);
+  if (requestId) parts.push(`request: ${requestId}`);
+  return parts.length ? ` (${parts.join(' · ')})` : '';
+}
+
+async function request(path, body, { idempotencyKey } = {}) {
+  const epoch = eventSync.epoch;
+  const headers = { Accept: 'application/json' };
+  const opts = { headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error' };
+  if (body !== undefined) {
+    opts.method = 'POST';
+    headers['Content-Type'] = 'application/json';
+    headers['Idempotency-Key'] = idempotencyKey || crypto.randomUUID();
+    if (session?.csrf) headers['x-csrf-token'] = session.csrf;
+    opts.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch {
+    const err = new Error('Network connection failed. Your draft is preserved; retry when online.');
+    err.status = 0;
+    err.code = 'network_error';
+    throw err;
+  }
   const data = await res.json().catch(() => null);
+  if (epoch !== eventSync.epoch) throw new Error('Workspace changed during the request.');
   if (!res.ok) {
-    const friendly = { project_not_empty:'The Night garden demo requires an empty project.', no_work_packages:'This specification has no work packages. Try the Night garden demo in an empty project.', approval_required:'Approve the current specification before compiling a plan.', scope_required:'This session does not have permission for that action.' };
-    const message = friendly[data?.code] || [data?.title, data?.detail || (data?.code && readable(data.code))].filter(x => typeof x === 'string').join(' — ');
-    const failure = new Error(message || `Request failed (${res.status}).`);
-    failure.status = res.status;
-    throw failure;
+    const code = typeof data?.code === 'string' ? data.code : '';
+    const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
+    const err = new Error(friendlyError(res.status, code, data));
+    err.status = res.status;
+    err.code = code;
+    err.requestId = requestId;
+    if (res.status === 401 && projectId) forgetWorkspace(err);
+    throw err;
   }
   return data;
 }
-async function loadView() {
-  model = await request(local('view'));
-  needsRefresh = false;
-  if (!arr(model.artifacts).some(a => a.id === selectedId)) selectedId = arr(model.artifacts)[0]?.id;
+
+function loadAllData(options = {}) {
+  const epoch = eventSync.epoch;
+  const next = projectionQueue.then(() => {
+    if (epoch !== eventSync.epoch) throw new Error('Workspace changed during refresh.');
+    return readProjections(options);
+  });
+  projectionQueue = next.catch(() => {});
+  return next;
 }
-async function act(operation, success, { refresh = true, focus = '#main' } = {}) {
-  if (busy) return;
-  const target = document.activeElement;
+
+async function readProjections({ includePeople = false, refreshOpenReport = true } = {}) {
+  const nextModel = await request(localPath('view'));
+  if (nextModel.project?.id !== projectId || (session?.actor?.actorId && nextModel.authority?.actorId !== session.actor.actorId)) {
+    forgetWorkspace({code:'scope_changed'});
+    throw new Error('Workspace identity changed. Reopen the workspace.');
+  }
+  model = nextModel;
+  needsRefresh = false;
+  remoteUpdateNotice = false;
+  if (!arr(model.artifacts).some(a => a.id === selectedId)) {
+    selectedId = arr(model.artifacts)[0]?.id ?? null;
+  }
+  const auth = getAuthority();
+  const [inboxRes, missionRes] = await Promise.all([
+    request(localPath('decision-inbox')).catch(err => (err.status === 404 || err.status === 403 ? null : Promise.reject(err))),
+    (auth.canReview || auth.canAuthorizeWindow || auth.role === 'owner' || auth.role === 'director')
+      ? request(localPath('mission')).catch(err => (err.status === 404 || err.status === 403 ? null : Promise.reject(err)))
+      : Promise.resolve(null),
+  ]);
+  inbox = inboxRes;
+  missionData = missionRes;
+
+  if (refreshOpenReport && windowReport?.windowId) {
+    try {
+      const data = await request(localPath(`windows/${pathId(windowReport.windowId)}/${windowReport.kind}`));
+      windowReport = { ...windowReport, data };
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) windowReport = null;
+    }
+  }
+
+  // Reconcile preserved drafts against fresh server revisions, evidence, and authority
+  const newlyFlagged = reconcileDrafts();
+
+  if ((includePeople || currentRoute().view === 'people') && auth.canManagePeople) {
+    await loadPeopleData();
+  }
+  return { newlyFlagged };
+}
+
+async function loadPeopleData() {
+  try {
+    const [packet, invitations, attempts, devices] = await Promise.all([
+      request('/internal/welcome-packet'),
+      request('/internal/invitations'),
+      request('/internal/enrollment-attempts'),
+      request('/internal/devices'),
+    ]);
+    peopleData = { packet, invitations: arr(invitations.items), attempts: arr(attempts.items), devices: arr(devices.items), error: null };
+  } catch (err) {
+    peopleData = { packet: null, invitations: [], attempts: [], devices: [], error: `${err.message}${errorTag(err.code, err.requestId)}` };
+  }
+}
+
+function decisionAuthoritySig(item, auth) {
+  const r = item.decision?.request || {};
+  const scopes = responseScopesFor(item).map(([s]) => s).join(',');
+  const canAct = item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
+  return `${auth.role}|${auth.actorId}|${canAct}|${item.canSnooze !== false}|${Boolean(item.canAnswerArtifact)}|${r.ownerRole || ''}|${scopes}`;
+}
+
+function decisionEvidenceSig(item) {
+  const ids = arr(item.decision?.request?.evidenceIds);
+  return ids.map(eid => {
+    const art = arr(model?.artifacts).find(a => a.id === eid);
+    return art ? `${eid}@r${art.revision}:${artifactText(art).length}` : `${eid}@missing`;
+  }).join(',');
+}
+
+function decisionFingerprint(item, auth) {
+  const d = item.decision;
+  const r = d.request || {};
+  const opts = arr(r.options).map(o => `${o.id}:${o.label}:${o.consequence}`).join('|');
+  const blockers = arr(item.blockingCardIds?.length ? item.blockingCardIds : r.blockingCardIds).join(',');
+  return {
+    revision: d.revision,
+    state: d.state,
+    evidenceSig: decisionEvidenceSig(item),
+    authoritySig: decisionAuthoritySig(item, auth),
+    optionsSig: opts,
+    full: `${d.revision}||${d.state}||${blockers}||${opts}||${decisionEvidenceSig(item)}||${decisionAuthoritySig(item, auth)}`,
+  };
+}
+
+function reviewFingerprint(card, auth) {
+  const latest = card.submissions?.[0];
+  const latestHead = card.pending?.headSha ?? latest?.evidence?.headSha ?? '';
+  const latestRev = card.pending?.expectedRevision ?? card.revision;
+  const latestDigest = card.pending?.evidenceDigest ?? '';
+  const testsSig = arr(latest?.evidence?.tests).map(t => `${t.command}:${t.outcome}:${t.artifactId}`).join(',');
+  const blockersSig = arr(card.acceptBlockers).join('|');
+  const evidenceSig = `${latestDigest}||${testsSig}||${blockersSig}`;
+  const authoritySig = `${auth.role}|${auth.actorId}|${auth.canReview}|${Boolean(card.pending)}|${card.reviewReason || ''}`;
+  return {
+    headSha: latestHead,
+    revision: latestRev,
+    evidenceDigest: latestDigest,
+    evidenceSig,
+    authoritySig,
+    full: `${latestHead}||${latestRev}||${evidenceSig}||${authoritySig}`,
+  };
+}
+
+function reconcileDrafts() {
+  const auth = getAuthority();
+  const decisions = allDecisions();
+  const newlyFlagged = [];
+
+  for (const [id, draft] of decisionDrafts.entries()) {
+    const item = decisions.find(d => d.decision.id === id);
+    if (!item || item.decision.state === 'answered') {
+      decisionDrafts.delete(id);
+      continue;
+    }
+    const fp = decisionFingerprint(item, auth);
+    if (!draft.dirty) {
+      draft.seenRevision = fp.revision;
+      draft.seenState = fp.state;
+      draft.seenEvidenceSig = fp.evidenceSig;
+      draft.seenAuthoritySig = fp.authoritySig;
+      draft.seenFingerprint = fp.full;
+      continue;
+    }
+    if (fp.full !== (draft.observedFingerprint ?? draft.seenFingerprint)) {
+      draft.observedFingerprint = fp.full;
+      draft.acknowledgedFingerprint = null;
+      const reasons = [];
+      if (draft.seenRevision != null && fp.revision !== draft.seenRevision) {
+        reasons.push(`Revision changed from rev ${draft.seenRevision} to rev ${fp.revision}`);
+      } else if (draft.seenState && fp.state !== draft.seenState) {
+        reasons.push(`Decision state changed from ${readable(draft.seenState)} to ${readable(fp.state)}`);
+      }
+      if (draft.seenEvidenceSig !== undefined && fp.evidenceSig !== draft.seenEvidenceSig) {
+        reasons.push('Referenced evidence changed');
+      }
+      if (draft.seenAuthoritySig !== undefined && fp.authoritySig !== draft.seenAuthoritySig) {
+        reasons.push('Your authorization or response scope changed');
+      }
+      if (!reasons.length) reasons.push('Decision details or options changed');
+      const wasRequired = draft.requiresFreshReview;
+      draft.requiresFreshReview = true;
+      draft.freshConfirmed = false;
+      draft.changeSummary = `${reasons.join('; ')}.`;
+      if (!wasRequired) newlyFlagged.push(`decision ${id}`);
+    }
+  }
+
+  const reviewCards = arr(missionData?.cards);
+  for (const [cardId, draft] of reviewDrafts.entries()) {
+    const card = reviewCards.find(c => c.id === cardId);
+    if (!card && draft.dirty) {
+      // The authenticated project remains accessible, but a local assignment
+      // can disappear. Keep only the user's unsent response, never a usable
+      // authorization. A later assignment requires confirmation even at H.
+      draft.observedFingerprint = 'not-assigned';
+      draft.requiresFreshReview = true;
+      draft.freshConfirmed = false;
+      draft.acknowledgedFingerprint = null;
+      draft.changeSummary = 'Your review assignment changed.';
+      continue;
+    }
+    if (!card || (!card.awaiting && !draft.dirty)) {
+      reviewDrafts.delete(cardId);
+      continue;
+    }
+    const fp = reviewFingerprint(card, auth);
+    if (!draft.dirty) {
+      draft.seenHeadSha = fp.headSha;
+      draft.seenRevision = fp.revision;
+      draft.seenEvidenceDigest = fp.evidenceDigest;
+      draft.seenEvidenceSig = fp.evidenceSig;
+      draft.seenAuthoritySig = fp.authoritySig;
+      draft.seenFingerprint = fp.full;
+      continue;
+    }
+    if (fp.full !== (draft.observedFingerprint ?? draft.seenFingerprint)) {
+      draft.observedFingerprint = fp.full;
+      draft.acknowledgedFingerprint = null;
+      const reasons = [];
+      if (draft.seenHeadSha && fp.headSha && draft.seenHeadSha !== fp.headSha) {
+        reasons.push(`Submitted head changed from ${draft.seenHeadSha.slice(0, 10)}… to ${fp.headSha.slice(0, 10)}…`);
+      }
+      if (draft.seenRevision != null && fp.revision !== draft.seenRevision) {
+        reasons.push(`Card revision changed from rev ${draft.seenRevision} to rev ${fp.revision}`);
+      }
+      if (draft.seenEvidenceSig !== undefined && fp.evidenceSig !== draft.seenEvidenceSig) {
+        reasons.push('Submitted evidence digest or check provenance changed');
+      }
+      if (draft.seenAuthoritySig !== undefined && fp.authoritySig !== draft.seenAuthoritySig) {
+        reasons.push('Your review authority or assignment changed');
+      }
+      if (!reasons.length) reasons.push('Submission state changed');
+      const wasRequired = draft.requiresFreshReview;
+      draft.requiresFreshReview = true;
+      draft.freshConfirmed = false;
+      draft.changeSummary = `${reasons.join('; ')}.`;
+      if (!wasRequired) newlyFlagged.push(`review ${card.title}`);
+    }
+  }
+
+  return newlyFlagged;
+}
+
+// ---------- RESILIENT EVENT SNAPSHOT, CURSOR & STREAM ENGINE ----------
+
+function stopEventSync() {
+  eventSync.epoch++;
+  pendingIntents.clear();
+  pendingEvent = null;
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  if (eventSync.refreshTimer) { clearTimeout(eventSync.refreshTimer); eventSync.refreshTimer = null; }
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+    eventSync.controller = null;
+  }
+}
+
+function forgetWorkspace(err) {
+  stopEventSync();
+  clearOneTimeDelivery();
+  for (const dlg of document.querySelectorAll('dialog')) dlg.remove();
+  decisionDrafts.clear(); reviewDrafts.clear(); mergeIntents.clear(); snapshotCache.clear();
+  graphObserver?.disconnect(); graphObserver = null;
+  session = projectId = model = inbox = missionData = windowReport = peopleData = selectedId = null;
+  projects = [];
+  Object.assign(eventSync, {status:'auth_required', history:null, cursor:null, projectId:null, pendingLiveRender:false});
+  announce('', 'Live updates stopped. Sign in to open the workspace again.' + errorTag(err.code, err.requestId));
+  renderGate('Session required', 'Your session expired, was revoked, or changed identity. Private workspace data was cleared.', true);
+}
+
+function applyEventSnapshot(snapshot, history, reason) {
+  if (!snapshot || snapshot.projectId !== projectId || snapshot.workspaceId !== session?.actor?.workspaceId || !HISTORY_RE.test(history) || !isValidWatermark(snapshot.sequence) ||
+      !Array.isArray(snapshot.cards) || !Array.isArray(snapshot.decisions)) {
+    throw new Error('Invalid event snapshot received from server.');
+  }
+  eventSync.projectId = projectId;
+  eventSync.history = history;
+  eventSync.lastResyncAt = new Date().toISOString();
+  eventSync.lastResyncReason = reason;
+  if (model) {
+    model.cards = snapshot.cards;
+    model.decisions = snapshot.decisions;
+    model.watermark = snapshot.sequence;
+  }
+  snapshotCache.clear();
+  eventSync.cursor = snapshot.sequence;
+}
+
+async function fetchEventSnapshot({ expectedHistory } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (expectedHistory) headers['Rizzforge-Event-History'] = expectedHistory;
+  const res = await fetch(apiPath('event-snapshot'), {
+    headers,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const code = typeof data?.code === 'string' ? data.code : '';
+    const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
+    const err = new Error(friendlyError(res.status, code, data));
+    err.status = res.status;
+    err.code = code;
+    err.requestId = requestId;
+    throw err;
+  }
+  const history = res.headers.get('Rizzforge-Event-History') || null;
+  return { snapshot: data, history };
+}
+
+async function fetchAuthoritativeMergeIntent(intentId, eventSequence = null) {
+  if (!projectId || !intentId) return null;
+  const epoch = eventSync.epoch;
+  try {
+    const data = await request(apiPath(`merge-intents/${pathId(intentId)}`));
+    const record = {
+      id: data.id,
+      revision: data.revision,
+      state: data.state,
+      target: data.target,
+      fetchedAt: new Date().toISOString(),
+      eventSequence,
+      status: 200,
+      errorCode: null,
+      requestId: null,
+      errorMessage: null,
+    };
+    mergeIntents.set(data.id, record);
+    return record;
+  } catch (err) {
+    if (epoch !== eventSync.epoch) return null;
+    const record = {
+      id: intentId,
+      revision: null,
+      state: null,
+      target: null,
+      fetchedAt: new Date().toISOString(),
+      eventSequence,
+      status: err.status || 0,
+      errorCode: err.code || 'lookup_failed',
+      requestId: err.requestId || null,
+      errorMessage: err.message,
+    };
+    mergeIntents.set(intentId, record);
+    return record;
+  }
+}
+
+function captureDraftFocus() {
+  const active = document.activeElement;
+  if (!active || !active.dataset?.draftField) return null;
+  const info = { field: active.dataset.draftField };
+  if (typeof active.selectionStart === 'number') {
+    info.start = active.selectionStart;
+    info.end = active.selectionEnd;
+  }
+  return info;
+}
+
+function restoreDraftFocus(saved) {
+  if (!saved?.field) return;
+  const target = document.querySelector(`[data-draft-field="${CSS.escape(saved.field)}"]`);
+  if (!target) return;
+  target.focus({ preventScroll: true });
+  if (typeof saved.start === 'number' && typeof target.setSelectionRange === 'function') {
+    try { target.setSelectionRange(saved.start, saved.end ?? saved.start); } catch { /* ignore */ }
+  }
+}
+
+function renderPreservingDraftFocus() {
+  if (document.querySelector('dialog[open]')) {
+    eventSync.pendingLiveRender = true;
+    renderTopBanner();
+    updateConnectionChip();
+    return;
+  }
+  eventSync.pendingLiveRender = false;
+  const saved = captureDraftFocus();
+  render();
+  restoreDraftFocus(saved);
+}
+
+async function performFullResync(reason, { errorCode = null, requestId = null, epoch = eventSync.epoch } = {}) {
+  if (!projectId || epoch !== eventSync.epoch || eventSync.resyncInFlight) return;
+  eventSync.resyncInFlight = true;
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  if (eventSync.refreshTimer) { clearTimeout(eventSync.refreshTimer); eventSync.refreshTimer = null; }
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+    eventSync.controller = null;
+  }
+
+  eventSync.status = 'resyncing';
+  eventSync.lastResyncReason = reason;
+  eventSync.lastErrorCode = errorCode;
+  eventSync.lastRequestId = requestId;
+  renderTopBanner();
+  updateConnectionChip();
+  if (reason === 'resync_required' || reason === 'history_changed') {
+    announce(`Event history or cursor expired${errorTag(errorCode, requestId)}. Replacing stale snapshot and refreshing workspace…`);
+  }
+
+  try {
+    // 1. Re-verify session & authority so role/scope changes or revocation (401) are caught immediately
+    const freshSession = await request('/internal/session').catch(err => {
+      if (err.status === 401) return { authenticated: false, _err: err };
+      throw err;
+    });
+    if (epoch !== eventSync.epoch) return;
+    if (!freshSession?.csrf || freshSession.authenticated === false) {
+      forgetWorkspace(freshSession?._err || {code:'authentication_required'});
+      return;
+    }
+    if (['workspaceId','projectId','actorId','deviceId'].some(k => freshSession.actor?.[k] !== session?.actor?.[k])) {
+      forgetWorkspace({code:'scope_changed'});
+      return;
+    }
+    session = freshSession;
+
+    // 2. Fetch fresh authoritative event snapshot (no stale Rizzforge-Event-History header)
+    const { snapshot, history } = await fetchEventSnapshot();
+    if (epoch !== eventSync.epoch) return;
+    applyEventSnapshot(snapshot, history, reason);
+
+    // 3. Invalidate cached snapshots & refresh affected views + tracked merge intents
+    snapshotCache.clear();
+    const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
+    if (epoch !== eventSync.epoch) return;
+    if (mergeIntents.size) {
+      await Promise.all([...mergeIntents.keys()].map(id => fetchAuthoritativeMergeIntent(id, eventSync.cursor)));
+    }
+    if (epoch !== eventSync.epoch) return;
+
+    eventSync.reconnectAttempt = 0;
+    eventSync.nextRetryMs = 0;
+    eventSync.lastErrorCode = null;
+    eventSync.lastRequestId = null;
+    eventSync.lastErrorMessage = null;
+    needsRefresh = false;
+    remoteUpdateNotice = false;
+
+    renderPreservingDraftFocus();
+    if (newlyFlagged.length) {
+      announce('', `Workspace resynchronized, but ${newlyFlagged.join(', ')} changed. Fresh review is required before submitting.`);
+    } else {
+      announce('Workspace resynchronized from a fresh event snapshot.');
+    }
+  } catch (err) {
+    if (epoch !== eventSync.epoch) return;
+    if (err.status === 401) {
+      forgetWorkspace(err);
+      return;
+    }
+    if (err.status === 403 || err.status === 404) {
+      // Per contract: never switch projects on 404
+      eventSync.status = 'unavailable';
+      eventSync.lastErrorCode = err.code || (err.status === 404 ? 'not_found' : 'forbidden');
+      eventSync.lastRequestId = err.requestId || null;
+      eventSync.lastErrorMessage = err.message;
+      renderTopBanner();
+      updateConnectionChip();
+      return;
+    }
+    scheduleReconnect(epoch, {
+      reason: 'resync_failed',
+      errorCode: err.code || 'network_error',
+      requestId: err.requestId || null,
+      message: err.message,
+      needsSnapshotResync: true,
+    });
+    return;
+  } finally {
+    eventSync.resyncInFlight = false;
+  }
+
+  if (epoch === eventSync.epoch && eventSync.status !== 'auth_required' && eventSync.status !== 'unavailable') {
+    openEventStream(epoch);
+  }
+}
+
+function scheduleReconnect(epoch, { reason = 'disconnected', errorCode = null, requestId = null, message = null, needsSnapshotResync = false } = {}) {
+  if (epoch !== eventSync.epoch) return;
+  const wasLiveOrConnecting = eventSync.status === 'live' || eventSync.status === 'connecting';
+  eventSync.status = 'reconnecting';
+  eventSync.lastErrorCode = errorCode;
+  eventSync.lastRequestId = requestId;
+  eventSync.lastErrorMessage = message;
+  const delayMs = EVENT_BACKOFF_MS[Math.min(eventSync.reconnectAttempt, EVENT_BACKOFF_MS.length - 1)];
+  eventSync.reconnectAttempt++;
+  eventSync.nextRetryMs = delayMs;
+  renderTopBanner();
+  updateConnectionChip();
+  if (wasLiveOrConnecting) {
+    announce('', `Live updates interrupted${errorTag(errorCode, requestId)}. Reconnecting automatically; unsent drafts are preserved.`);
+  }
+  if (eventSync.retryTimer) clearTimeout(eventSync.retryTimer);
+  eventSync.retryTimer = setTimeout(() => {
+    eventSync.retryTimer = null;
+    if (epoch !== eventSync.epoch || offline) return;
+    if (needsSnapshotResync || !eventSync.cursor) {
+      performFullResync(reason === 'resync_failed' ? 'resync_required' : 'reconnect', { epoch });
+    } else {
+      openEventStream(epoch);
+    }
+  }, delayMs);
+}
+
+async function readSseFrames(body, onFrame, signal) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  let frame = { data: [] };
+  let line = '';
+  let skipLF = false;
+
+  const processLine = current => {
+    if (current === '') {
+      if (frame.data.length) onFrame(frame);
+      frame = { data: [] };
+      return;
+    }
+    if (current.startsWith(':')) return; // heartbeat or comment
+    const colon = current.indexOf(':');
+    const field = colon === -1 ? current : current.slice(0, colon);
+    const value = colon === -1 ? '' : current.slice(colon + 1).replace(/^ /, '');
+    if (field === 'data') frame.data.push(value);
+    else if (field === 'id') frame.id = value;
+    else if (field === 'event') frame.event = value;
+  };
+
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      for (let i = 0; i < chunk.length; i++) {
+        const ch = chunk[i];
+        if (skipLF) {
+          skipLF = false;
+          if (ch === '\n') continue;
+        }
+        if (ch !== '\r' && ch !== '\n') {
+          line += ch;
+          continue;
+        }
+        skipLF = ch === '\r';
+        processLine(line);
+        line = '';
+      }
+    }
+  } finally {
+    try { await reader.cancel(); } catch { /* ignore */ }
+  }
+}
+
+function scheduleLiveProjectionRefresh(event, epoch) {
+  if (epoch !== eventSync.epoch) return;
+  pendingEvent = event;
+  if (event.type === 'merge.changed' && event.subjectId) pendingIntents.set(event.subjectId, event.sequence);
+  if (eventSync.refreshTimer || refreshRunning) return;
+  eventSync.refreshTimer = setTimeout(async () => {
+    eventSync.refreshTimer = null;
+    if (epoch !== eventSync.epoch) return;
+    if (busy || eventSync.resyncInFlight) { scheduleLiveProjectionRefresh(pendingEvent, epoch); return; }
+    refreshRunning = true;
+    pendingEvent = null;
+    try {
+      const dirty = [...pendingIntents];
+      pendingIntents.clear();
+      for (const [id, seq] of dirty) await fetchAuthoritativeMergeIntent(id, seq);
+      if (epoch !== eventSync.epoch) return;
+      const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
+      if (epoch !== eventSync.epoch) return;
+      renderPreservingDraftFocus();
+      if (newlyFlagged.length) {
+        announce('', `Live update received (${readable(event.type)}): ${newlyFlagged.join(', ')} changed — fresh review required before submitting.`);
+      } else {
+        announce(`Live update applied (${readable(event.type)}).`);
+      }
+    } catch (err) {
+      if (epoch !== eventSync.epoch) return;
+      if (err.status === 401) {
+        eventSync.status = 'auth_required';
+        eventSync.lastErrorCode = err.code || 'authentication_required';
+        eventSync.lastRequestId = err.requestId || null;
+        renderTopBanner();
+        updateConnectionChip();
+        announce('', `Live updates stopped: session expired or revoked${errorTag(err.code, err.requestId)}.`);
+      } else {
+        // Keep the bound cursor on a transport drop. The next authenticated
+        // stream decides whether this is a restart/retention 410 or a retry.
+        remoteUpdateNotice = true;
+        eventSync.controller?.abort();
+        scheduleReconnect(epoch, {reason:'refresh_failed', errorCode:'refresh_failed'});
+      }
+    } finally {
+      refreshRunning = false;
+      if (pendingEvent && projectId) scheduleLiveProjectionRefresh(pendingEvent, eventSync.epoch);
+    }
+  }, 120);
+}
+
+async function openEventStream(epoch) {
+  if (!projectId || epoch !== eventSync.epoch || offline) return;
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+  }
+  const controller = new AbortController();
+  eventSync.controller = controller;
+  const previousStatus = eventSync.status;
+  if (previousStatus === 'idle') {
+    eventSync.status = 'connecting';
+    updateConnectionChip();
+  }
+
+  const headers = {
+    Accept: 'text/event-stream',
+    'Last-Event-ID': eventSync.cursor ?? '0',
+  };
+  if (eventSync.history) headers['Rizzforge-Event-History'] = eventSync.history;
+
+  let res;
+  try {
+    res = await fetch(apiPath('events'), {
+      headers,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'error',
+      signal: controller.signal,
+    });
+  } catch {
+    if (controller.signal.aborted || epoch !== eventSync.epoch) return;
+    scheduleReconnect(epoch, { reason: 'network_error', errorCode: 'network_error', message: 'Could not reach the event stream.' });
+    return;
+  }
+
+  if (controller.signal.aborted || epoch !== eventSync.epoch) return;
+
+  if (res.status === 410) {
+    const problem = await res.json().catch(() => null);
+    await performFullResync('resync_required', {
+      errorCode: problem?.code || 'resync_required',
+      requestId: problem?.requestId || null,
+      epoch,
+    });
+    return;
+  }
+
+  if (res.status === 401) {
+    const problem = await res.json().catch(() => null);
+    if (!controller.signal.aborted && epoch === eventSync.epoch) forgetWorkspace(problem || {code:'authentication_required'});
+    return;
+  }
+
+  if (res.status === 403 || res.status === 404) {
+    const problem = await res.json().catch(() => null);
+    // Per contract: on 404 do not switch to another project.
+    eventSync.status = 'unavailable';
+    eventSync.lastErrorCode = problem?.code || (res.status === 404 ? 'not_found' : 'forbidden');
+    eventSync.lastRequestId = problem?.requestId || null;
+    eventSync.lastErrorMessage = friendlyError(res.status, problem?.code, problem);
+    renderTopBanner();
+    updateConnectionChip();
+    if (res.status === 403) {
+      announce('', `Live updates unavailable: ${eventSync.lastErrorMessage}${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}`);
+    }
+    return;
+  }
+
+  if (!res.ok || !res.body) {
+    const problem = await res.json().catch(() => null);
+    scheduleReconnect(epoch, {
+      reason: 'http_error',
+      errorCode: problem?.code || `http_${res.status}`,
+      requestId: problem?.requestId || null,
+      message: friendlyError(res.status, problem?.code, problem),
+    });
+    return;
+  }
+
+  const streamHistory = res.headers.get('Rizzforge-Event-History') || null;
+  if (!HISTORY_RE.test(streamHistory) || streamHistory !== eventSync.history || !/^text\/event-stream(?:;|$)/i.test(res.headers.get('Content-Type') || '')) {
+    try { controller.abort(); } catch { /* ignore */ }
+    await performFullResync('history_changed', { errorCode: 'history_changed', epoch });
+    return;
+  }
+
+  const recovered = previousStatus === 'reconnecting' || previousStatus === 'resyncing';
+  eventSync.status = 'live';
+  eventSync.reconnectAttempt = 0;
+  eventSync.nextRetryMs = 0;
+  eventSync.lastErrorCode = null;
+  eventSync.lastRequestId = null;
+  eventSync.lastErrorMessage = null;
+  renderTopBanner();
+  updateConnectionChip();
+  if (recovered) {
+    if (remoteUpdateNotice) scheduleLiveProjectionRefresh({type:'project.changed'}, epoch);
+    statusEl.textContent = 'Live updates restored.';
+    if (previousStatus === 'reconnecting' && errorEl.textContent.includes('Live updates interrupted')) {
+      errorEl.textContent = '';
+    }
+  }
+
+  try {
+    await readSseFrames(res.body, frame => {
+      if (epoch !== eventSync.epoch) return;
+      let payload;
+      try { payload = JSON.parse(frame.data.join('\n')); } catch { return; }
+      if (!payload || payload.projectId !== projectId || payload.workspaceId !== session?.actor?.workspaceId ||
+          !isValidWatermark(frame.id) || frame.id !== payload.sequence || frame.event !== payload.type) throw new Error('Invalid scoped change notification',{cause:'invalid_frame'});
+      const seq = frame.id;
+      if (eventSync.cursor && BigInt(seq) <= BigInt(eventSync.cursor)) return;
+      if (BigInt(seq) !== BigInt(eventSync.cursor) + 1n) throw new Error('Noncontiguous change notification',{cause:'invalid_frame'});
+      eventSync.cursor = seq;
+      eventSync.lastEventType = payload.type || frame.event || 'project.changed';
+      eventSync.lastEventAt = payload.occurredAt || new Date().toISOString();
+      updateConnectionChip();
+
+      // Provider events always retrieve authoritative merge status
+      if (eventSync.lastEventType === 'merge.changed' && payload.subjectId) {
+        scheduleLiveProjectionRefresh(payload, epoch);
+        return;
+      }
+      // Refresh automatically when server sequence moves ahead of loaded model watermark
+      const currentWatermark = isValidWatermark(model?.watermark) ? BigInt(model.watermark) : -1n;
+      if (BigInt(seq) > currentWatermark) {
+        scheduleLiveProjectionRefresh(payload, epoch);
+      }
+    }, controller.signal);
+  } catch (err) {
+    if (controller.signal.aborted || epoch !== eventSync.epoch) return;
+    scheduleReconnect(epoch, { reason: 'stream_error', errorCode: 'stream_disconnected', message: 'Event stream interrupted.', needsSnapshotResync:err.cause === 'invalid_frame' });
+    return;
+  }
+
+  // Stream ended unexpectedly (e.g., server restart or proxy drop)
+  if (!controller.signal.aborted && epoch === eventSync.epoch) {
+    scheduleReconnect(epoch, { reason: 'stream_closed', errorCode: 'stream_closed', message: 'Event stream closed.' });
+  }
+}
+
+async function startEventSync() {
+  stopEventSync();
+  if (!projectId) return;
+  const epoch = eventSync.epoch;
+  eventSync.status = 'connecting';
+  eventSync.projectId = projectId;
+  eventSync.cursor = null;
+  eventSync.history = null;
+  eventSync.reconnectAttempt = 0;
+  eventSync.nextRetryMs = 0;
+  eventSync.lastErrorCode = null;
+  eventSync.lastRequestId = null;
+  eventSync.lastErrorMessage = null;
+  updateConnectionChip();
+
+  try {
+    const { snapshot, history } = await fetchEventSnapshot();
+    if (epoch !== eventSync.epoch) return;
+    applyEventSnapshot(snapshot, history, 'initial');
+    const loaded = await loadAllData();
+    if (epoch !== eventSync.epoch) return;
+    if (loaded.newlyFlagged.length || !document.activeElement?.closest('form')) renderPreservingDraftFocus();
+  } catch (err) {
+    if (epoch !== eventSync.epoch) return;
+    if (err.status === 401) {
+      forgetWorkspace(err);
+      return;
+    }
+    if (err.status === 403 || err.status === 404) {
+      // Minimal fixtures or unauthorized event routes fall back to manual refresh without switching projects.
+      eventSync.status = 'unavailable';
+      eventSync.lastErrorCode = err.code || (err.status === 404 ? 'not_found' : 'forbidden');
+      eventSync.lastRequestId = err.requestId || null;
+      eventSync.lastErrorMessage = err.message;
+      renderTopBanner();
+      updateConnectionChip();
+      return;
+    }
+    scheduleReconnect(epoch, {
+      reason: 'initial_snapshot_failed',
+      errorCode: err.code || 'network_error',
+      requestId: err.requestId || null,
+      message: err.message,
+      needsSnapshotResync: true,
+    });
+    return;
+  }
+
+  openEventStream(epoch);
+}
+
+function reconnectEventSyncNow({ forceResync = false } = {}) {
+  if (!projectId) return;
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  eventSync.reconnectAttempt = 0;
+  const epoch = eventSync.epoch;
+  if (forceResync || !eventSync.cursor) {
+    performFullResync('manual', { epoch });
+  } else {
+    openEventStream(epoch);
+  }
+}
+
+async function act(operation, successMsg, { refresh = true, focus = null, preserveOnError = false } = {}) {
+  if (busy) return false;
+  const opener = document.activeElement;
   busy = true;
   app.setAttribute('aria-busy', 'true');
   announce('Working…');
   try {
     await operation();
     if (refresh) {
-      try { await loadView(); render(); }
-      catch { needsRefresh = true; announce('', `${success} Could not refresh the project. Use Refresh before making another change.`); return; }
+      try {
+        await loadAllData();
+        render();
+      } catch {
+        needsRefresh = true;
+        render();
+        announce('', `${successMsg} Could not refresh automatically — select Refresh before making another change.`);
+        return false;
+      }
     }
-    announce(success);
-    document.querySelector(focus)?.focus();
+    announce(successMsg);
+    if (focus) document.querySelector(focus)?.focus();
+    return true;
   } catch (err) {
     const conflict = err.status === 409 || err.status === 412;
     if (conflict && refresh) needsRefresh = true;
-    announce('', conflict ? `${err.message} Refresh before retrying; review the latest revision.` : err.message);
-    target?.focus();
+    const msg = `${err.message}${errorTag(err.code, err.requestId)}`;
+    announce('', msg);
+    if (conflict && !preserveOnError) render();
+    if (opener?.isConnected) opener.focus();
+    return false;
   } finally {
     busy = false;
     app.removeAttribute('aria-busy');
   }
 }
-function mutate(path, body, success) {
-  if (needsRefresh) { announce('', 'Refresh and review the latest project state before making another change.'); return; }
-  return act(() => request(path, body), success);
-}
-function main(...children) {
-  const node = el('main', '', ...children);
-  node.id = 'main'; node.tabIndex = -1;
-  return node;
-}
-function brand() { return el('div', 'brand', el('span', 'brand-mark', icon('brand')), 'rizzforge'); }
 
-function setup() {
-  const secret = el('input'); secret.name = 'setupSecret'; secret.type = 'password'; secret.required = true; secret.autocomplete = 'off';
-  const name = el('input'); name.name = 'displayName'; name.required = true; name.maxLength = 100; name.autocomplete = 'name';
-  const project = el('input'); project.name = 'projectName'; project.required = true; project.maxLength = 128; project.autocomplete = 'off';
-  const submit = el('button', 'btn primary', 'Create workspace', icon('arrow'));
-  const form = el('form', 'form stack', field('One-time setup credential', secret), field('Your display name', name), field('First project name', project), submit);
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    if (busy || !name.value.trim() || !project.value.trim()) return;
-    await act(async () => {
-      try { await request('/internal/setup', { setupSecret:secret.value, displayName:name.value.trim(), projectName:project.value.trim() }); }
-      finally { secret.value = ''; }
-      const ready = await initialize();
-      if (!ready) throw new Error('Setup returned successfully, but the workspace is not accessible. Reopen this page to check the session.');
-    }, 'Workspace created.', { refresh:false });
+function mutate(path, body, successMsg, opts = {}) {
+  if (needsRefresh && !opts.allowStale) {
+    announce('', 'Refresh and review the latest project revision before making another change.');
+    return Promise.resolve(false);
+  }
+  return act(() => request(path, body), successMsg, opts);
+}
+
+// Routing
+function currentRoute() {
+  const raw = (location.hash || '').replace(/^#/, '');
+  const [seg1, seg2] = raw.split('/');
+  if (PRIMARY_VIEWS.some(v => v.id === seg1)) {
+    return { view: seg1, sub: seg2 ? decodeURIComponent(seg2) : '' };
+  }
+  // Empty project starts in Studio; active project with decisions/cards/windows defaults to Mission Control
+  const hasOperationalWork = arr(model?.decisions).length > 0 || arr(model?.cards).length > 0 || arr(missionData?.cards).length > 0;
+  return { view: hasOperationalWork ? 'mission' : 'studio', sub: '' };
+}
+
+function setHash(hash) {
+  if (location.hash !== hash) location.hash = hash;
+  else render();
+}
+
+function allDecisions() {
+  if (inbox?.groups) {
+    return inbox.groups.flatMap(g => g.items.map(item => ({ ...item, groupId: g.id, groupKind: g.kind })));
+  }
+  const auth = getAuthority();
+  return arr(model?.decisions).map(d => {
+    const r = d.request || {};
+    const artifactOnly = ['product', 'clarification', 'technical'].includes(r.kind)
+      && arr(r.affected).length === 1 && r.affected[0].type === 'artifact' && !arr(r.blockingCardIds).length;
+    const canAct = ['open', 'snoozed'].includes(d.state) && (!r.ownerRole || r.ownerRole === auth.role);
+    return {
+      decision: d,
+      persistedState: d.state,
+      reopenDue: false,
+      createdAt: null,
+      sourceActorId: null,
+      answer: null,
+      snooze: null,
+      canSnooze: canAct,
+      canAnswerArtifact: canAct && artifactOnly,
+      blockingCardIds: d.state === 'answered' ? [] : arr(r.blockingCardIds),
+      otherBlockers: [],
+      groupId: d.id,
+      groupKind: r.kind,
+    };
   });
-  app.replaceChildren(main(el('div', 'setup', el('section', 'setup-art', brand(), el('div', 'setup-story', el('span', 'eyebrow', 'SELF-HOSTED WORKSPACE'), el('h2', '', 'From first idea', el('br'), 'to reviewed work.'), hint('A shared studio for product decisions, specifications and execution.')), el('div', 'setup-orbit', icon('brand'))), el('section', 'setup-form', el('span', 'eyebrow', '01 / OWNER SETUP'), el('h1', '', 'Create your workspace'), hint('Use the one-time credential retrieved locally from the server. Do not share or paste it into an agent prompt.'), form))));
-  const recovery=document.createElement('details'),grant=el('input');grant.type='password';grant.required=true;grant.autocomplete='off';
-  const recoverForm=el('form','form stack',field('Local recovery grant',grant),el('button','btn secondary','Restore owner session'));
-  recoverForm.addEventListener('submit',e=>{e.preventDefault();act(async()=>{try{await request('/internal/recover',{recoveryGrant:grant.value});}finally{grant.value='';}await initialize();},'Owner session restored.',{refresh:false});});
-  recovery.append(el('summary','','Recover an existing owner session'),hint('Retrieve a short-lived recovery grant in your private Docker terminal.'),recoverForm);form.after(recovery);
 }
-function unavailable(title, text) {
-  app.replaceChildren(main(el('div', 'gate panel', brand(), el('h1', '', title), hint(text), button('Try again', () => initialize(), '', 'refresh'))));
+
+function attentionCounts() {
+  const decisions = allDecisions().filter(item => ['open', 'snoozed'].includes(item.decision.state));
+  const awaitingReviews = arr(missionData?.cards).filter(c => c.awaiting);
+  return {
+    openDecisions: decisions.length,
+    awaitingReviews: awaitingReviews.length,
+    total: decisions.length + awaitingReviews.length,
+  };
 }
-async function initialize() {
-  try {
-    session = await request('/internal/session').catch(err => { if (err.status === 401) return null; throw err; });
-    if (!session?.csrf || session.authenticated === false) {
-      if (session?.setupRequired === false) unavailable('Session required', 'Open this workspace through an authorized browser session.');
-      else if (location.pathname === '/setup' || session?.setupRequired === true) setup();
-      else {
-        const link = el('a', 'btn primary', 'Open owner setup'); link.href = '/setup';
-        app.replaceChildren(main(el('div', 'gate panel', brand(), el('h1', '', 'Session required'), hint('Pair an invited device, or go to setup if you are creating the first owner.'),pageLink('Pair a device','/connect.html'),link)));
-      }
-      return false;
+
+// Modal Dialog (accessible, focus restoration, Escape closes)
+function openDialog(title, description, buildBody) {
+  const dlg = el('dialog', 'modal-sheet');
+  const heading = el('h2', '', title);
+  heading.id = `dlg-${crypto.randomUUID().slice(0, 8)}`;
+  dlg.setAttribute('aria-labelledby', heading.id);
+  const cancelBtn = btn('Cancel', () => dlg.close(), 'btn-quiet');
+  dlg.append(el('div', 'stack-sm', heading, description && muted(description)), buildBody(dlg, cancelBtn));
+  const opener = document.activeElement;
+  dlg.addEventListener('close', () => {
+    dlg.remove();
+    if (eventSync.pendingLiveRender) {
+      eventSync.pendingLiveRender = false;
+      renderPreservingDraftFocus();
+      return;
     }
-    projects = arr((await request('/api/v1/projects'))?.items);
-    if (!projects.length) { unavailable('No projects available', 'This session has no projects to open.'); return false; }
-    projectId = projects.find(p => p.id === projectId)?.id ?? projects[0].id;
-    await loadView();
-    if (location.pathname === '/setup') history.replaceState(null, '', `/${location.hash || '#studio'}`);
-    selectLinkedArtifact();
-    render();
-    return true;
-  } catch (err) { unavailable('Could not open the workspace', err.message); return false; }
+    if (opener?.isConnected && (document.activeElement === document.body || !document.activeElement)) {
+      opener.focus();
+    }
+  });
+  document.body.append(dlg);
+  dlg.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
+    const controls = [...dlg.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
+      .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length);
+    const edge = event.shiftKey ? controls[0] : controls.at(-1);
+    if (edge && document.activeElement === edge) {
+      event.preventDefault();
+      (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+    }
+  });
+  dlg.showModal();
+  return dlg;
 }
-function currentTab() { return tabs.find(([id]) => `#${id}` === location.hash.split('/')[0])?.[0] || 'studio'; }
-function selectLinkedArtifact() {
-  const encoded = /^#studio\/([^/]+)$/.exec(location.hash)?.[1];
-  if (!encoded) return false;
-  let id;
-  try { id = decodeURIComponent(encoded); } catch { return false; }
-  if (!arr(model.artifacts).some(a => a.id === id)) return false;
-  selectedId = id;
-  return true;
+
+function confirmAction({ title, description, summaryRows, confirmLabel, confirmTone = 'btn-primary', run }) {
+  openDialog(title, description, (dlg, cancelBtn) => {
+    const content = el('div', 'stack');
+    if (summaryRows?.length) content.append(el('div', 'check-answers-box', summaryList(summaryRows)));
+    const confirmBtn = btn(confirmLabel, () => { dlg.close(); run(); }, confirmTone);
+    content.append(el('div', 'modal-actions', cancelBtn, confirmBtn));
+    return content;
+  });
 }
-function navItem(id, title, glyph, active) {
-  const link = el('a', 'nav-link', icon(glyph), el('span', '', title));
-  link.href = `#${id}`;
-  if (active) link.setAttribute('aria-current', 'page');
-  return link;
+
+// ---------- SETUP & SIGNED-OUT GATES ----------
+
+function brandNode() {
+  return el('div', 'brand', el('span', 'brand-mark', icon('brand')), 'rizzforge');
 }
-function top(title, num, subtitle, actions, chips = []) {
-  return el('header', 'page-head', el('div', 'eyebrow', el('span', 'index', num), title), el('div', 'hero-row', el('div', '', el('h1', '', title), hint(subtitle)), el('div', 'actions', actions)),
-    chips.length ? el('div', 'hero-meta', chips) : null);
+
+function renderSetup() {
+  app.before(feedback);
+  document.title = 'rizzforge — Owner setup';
+  const secretInput = el('input');
+  secretInput.name = 'setupSecret';
+  secretInput.type = 'password';
+  secretInput.required = true;
+  secretInput.autocomplete = 'off';
+
+  const nameInput = el('input');
+  nameInput.name = 'displayName';
+  nameInput.required = true;
+  nameInput.maxLength = 100;
+  nameInput.autocomplete = 'name';
+  nameInput.placeholder = 'e.g. Project lead';
+
+  const projectInput = el('input');
+  projectInput.name = 'projectName';
+  projectInput.required = true;
+  projectInput.maxLength = 128;
+  projectInput.autocomplete = 'off';
+  projectInput.placeholder = 'e.g. Night garden';
+
+  const submitBtn = el('button', 'btn btn-primary', 'Create workspace', icon('arrow'));
+  submitBtn.type = 'submit';
+
+  const setupForm = el('form', 'form-stack',
+    field('One-time setup credential', secretInput, 'Retrieve privately from the running container. Never paste into an agent prompt.'),
+    field('Your display name', nameInput, 'Shown on specifications, decisions, and audit history.'),
+    field('First project name', projectInput, 'You can author from scratch or load the synthetic Night garden demo next.'),
+    el('div', 'row', submitBtn));
+
+  setupForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (busy || !nameInput.value.trim() || !projectInput.value.trim()) return;
+    await act(async () => {
+      try {
+        await request('/internal/setup', {
+          setupSecret: secretInput.value,
+          displayName: nameInput.value.trim(),
+          projectName: projectInput.value.trim(),
+        });
+      } finally {
+        secretInput.value = '';
+      }
+      const ready = await initialize();
+      if (!ready) throw new Error('Setup succeeded, but the workspace session could not be verified. Reload to continue.');
+    }, 'Workspace created.', { refresh: false });
+  });
+
+  const grantInput = el('input');
+  grantInput.name = 'recoveryGrant';
+  grantInput.type = 'password';
+  grantInput.required = true;
+  grantInput.autocomplete = 'off';
+  const recoverBtn = el('button', 'btn', 'Restore owner session');
+  recoverBtn.type = 'submit';
+  const recoverForm = el('form', 'form-stack',
+    field('Local recovery grant', grantInput, 'Mint a short-lived recovery grant in your private Docker terminal.'),
+    el('div', 'row', recoverBtn));
+  recoverForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    await act(async () => {
+      try { await request('/internal/recover', { recoveryGrant: grantInput.value }); }
+      finally { grantInput.value = ''; }
+      await initialize();
+    }, 'Owner session restored.', { refresh: false });
+  });
+
+  const guide = el('section', 'sheet',
+    el('div', 'sheet-head', el('div', 'stack-xs', el('span', 'label-caps', 'First run guide'), el('h2', '', 'Self-hosted workspace setup'))),
+    el('div', 'sheet-body stack',
+      el('ol', 'step-list',
+        el('li', '', el('strong', '', 'Retrieve the one-time setup token '), 'in your private terminal without sharing it with any agent:'),
+        el('li', '', el('strong', '', 'Create your owner session & first project '), 'using the form on this page.'),
+        el('li', '', el('strong', '', 'Author or explore: '), 'create artifacts from scratch in Studio or opt into the synthetic Night garden sample, then invite people and coding agents separately.')),
+      copyRow('Private terminal command', 'docker exec rizzforge cat /data/setup-token'),
+      el('div', 'state-banner neutral',
+        el('div', 'stack-xs',
+          el('strong', '', 'Local capability boundary'),
+          el('span', '', 'Workspace, database, approvals, and board run locally. Pi proposals use a deterministic fixture; GitHub merge dispatch and Tailcat remote ingress are disabled.'))),
+      el('p', 'muted', 'Have an invitation instead? ', navAnchor('/connect.html', 'Enroll or pair a browser device'))));
+
+  const formCard = el('section', 'sheet',
+    el('div', 'sheet-head', el('div', 'stack-xs', el('span', 'label-caps', 'Step 1 of 2'), el('h1', '', 'Create your workspace'))),
+    el('div', 'sheet-body stack',
+      setupForm,
+      disclosure('Recover an existing owner session', recoverForm)));
+
+  const mainNode = el('main', 'setup-shell', el('header', 'row-between', brandNode(), badge('Self-hosted local preview', 'neutral')), el('div', 'setup-grid', guide, formCard));
+  mainNode.id = 'main';
+  mainNode.tabIndex = -1;
+  app.replaceChildren(mainNode);
 }
+
+function renderGate(title, message, showSetup = false) {
+  app.before(feedback);
+  document.title = `rizzforge — ${title}`;
+  const actions = el('div', 'row');
+  if (showSetup) {
+    actions.append(navAnchor('/connect.html', 'Pair an invited device', 'btn btn-primary'), navAnchor('/setup', 'Owner setup & recovery', 'btn'));
+  } else {
+    actions.append(btn('Try again', () => initialize(), 'btn-primary', 'refresh'), navAnchor('/connect.html', 'Device pairing', 'btn'));
+  }
+  const mainNode = el('main', 'gate-shell',
+    brandNode(),
+    el('section', 'sheet',
+      el('div', 'sheet-head', el('h1', '', title)),
+      el('div', 'sheet-body stack', el('p', 'secondary', message), actions)));
+  mainNode.id = 'main';
+  mainNode.tabIndex = -1;
+  app.replaceChildren(mainNode);
+}
+
+// ---------- UNIFIED SHELL ----------
+
+function connectionBadge() {
+  if (offline) return badge('Offline', 'danger', 'warn');
+  if (eventSync.status === 'auth_required') return badge('Session expired', 'danger', 'warn');
+  if (eventSync.status === 'reconnecting') return badge('Updates interrupted', 'danger', 'warn');
+  if (eventSync.status === 'resyncing') return badge('Resyncing…', 'warn', 'refresh');
+  if (needsRefresh) return badge('Stale', 'warn', 'warn');
+  if (eventSync.status === 'live') {
+    const label = eventSync.cursor != null ? `Live · seq ${eventSync.cursor}` : 'Live updates';
+    const b = badge(label, 'ok');
+    b.title = eventSync.history ? `Event history ${eventSync.history}` : 'Authenticated live event stream connected';
+    return b;
+  }
+  if (eventSync.status === 'connecting') return badge('Connecting…', 'neutral');
+  if (eventSync.status === 'unavailable') return badge('Manual refresh', 'neutral');
+  return badge('Local live', 'ok');
+}
+
+function updateConnectionChip() {
+  const host = document.querySelector('#connection-status');
+  if (host) host.replaceChildren(connectionBadge());
+  const modeStream = document.querySelector('#mission-stream-status');
+  if (modeStream) modeStream.replaceChildren(renderStreamMetric());
+}
+
+function renderStreamMetric() {
+  const label = offline ? 'Browser offline'
+    : eventSync.status === 'live' ? `Live stream (seq ${eventSync.cursor ?? '0'})`
+    : eventSync.status === 'reconnecting' ? `Interrupted (retry #${eventSync.reconnectAttempt})`
+    : eventSync.status === 'resyncing' ? 'Replacing stale snapshot…'
+    : eventSync.status === 'auth_required' ? 'Session expired — reauthenticate'
+    : eventSync.status === 'unavailable' ? 'Manual refresh only'
+    : 'Connecting…';
+  return el('span', 'mode-metric', el('span', 'muted', 'Updates:'), el('strong', 'mono', label));
+}
+
+function renderTopBanner() {
+  const host = document.querySelector('#global-banners');
+  if (!host) return;
+  host.replaceChildren();
+  if (offline) {
+    host.append(el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Browser offline — live updates stopped'),
+        el('span', '', 'Changes cannot be saved until connection to the local server returns. Unsent drafts remain in memory on this page.')),
+      btn('Retry connection', () => { reconnectEventSyncNow({ forceResync: true }); }, 'btn-sm')));
+  } else if (eventSync.status === 'auth_required') {
+    host.append(el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Live updates stopped — session expired or revoked'),
+        el('span', '', `Reauthenticate before submitting changes${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}. Unsent drafts remain visible on this page so you can copy them.`)),
+      el('div', 'row',
+        navAnchor('/connect.html', 'Pair / sign in', 'btn btn-sm btn-primary'),
+        navAnchor('/setup', 'Owner recovery', 'btn btn-sm'))));
+  } else if (eventSync.status === 'reconnecting') {
+    const secs = Math.max(1, Math.round((eventSync.nextRetryMs || 1000) / 1000));
+    host.append(el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Live updates interrupted'),
+        el('span', '', `Event stream disconnected${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}. Reconnecting automatically (attempt ${eventSync.reconnectAttempt}, next retry in ~${secs}s). Unsent drafts are preserved.`)),
+      el('div', 'row',
+        btn('Reconnect now', () => reconnectEventSyncNow(), 'btn-sm btn-primary', 'refresh'),
+        btn('Resync snapshot', () => reconnectEventSyncNow({ forceResync: true }), 'btn-sm'))));
+  } else if (eventSync.status === 'resyncing') {
+    host.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Replacing stale snapshot'),
+        el('span', '', `Event history changed or cursor expired${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}. Fetching authoritative snapshot and refreshing affected views while preserving unsent drafts…`)),
+      badge('Resyncing', 'warn')));
+  } else if (eventSync.status === 'unavailable' && eventSync.lastErrorCode && eventSync.lastErrorCode !== 'not_found') {
+    host.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Live event updates unavailable'),
+        el('span', '', `${eventSync.lastErrorMessage || 'Could not subscribe to project events.'}${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)} Use Refresh to check for updates.`)),
+      btn('Retry stream', () => startEventSync(), 'btn-sm', 'refresh')));
+  }
+  if (needsRefresh) {
+    host.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Project revision changed — refresh required'),
+        el('span', '', 'Inspect the latest server state before submitting another write. Any unsent decision or review drafts stay preserved.')),
+      btn('Refresh now', () => refreshWorkspace(), 'btn-sm btn-primary', 'refresh')));
+  } else if (remoteUpdateNotice) {
+    host.append(el('div', 'state-banner info',
+      el('div', 'stack-xs',
+        el('strong', '', 'New workspace activity recorded'),
+        el('span', '', 'Another participant or agent updated this project. Refresh to load the latest state.')),
+      btn('Load updates', () => refreshWorkspace(), 'btn-sm btn-primary', 'refresh')));
+  }
+}
+
+async function refreshWorkspace() {
+  await act(async () => {
+    snapshotCache.clear();
+    const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
+    if (mergeIntents.size) {
+      await Promise.all([...mergeIntents.keys()].map(id => fetchAuthoritativeMergeIntent(id, eventSync.cursor)));
+    }
+    renderPreservingDraftFocus();
+    if (eventSync.status === 'reconnecting' || eventSync.status === 'unavailable') {
+      reconnectEventSyncNow({ forceResync: false });
+    }
+    if (newlyFlagged.length) {
+      announce('', `Project refreshed, but ${newlyFlagged.join(', ')} changed — fresh review required before submitting.`);
+    }
+  }, 'Project refreshed.', { refresh: false });
+}
+
 function render() {
   graphObserver?.disconnect();
   graphObserver = null;
   if (!model) return;
-  const view = currentTab();
-  const actor = session.actor;
-  const display = session.displayName || (typeof actor === 'string' ? actor : actor?.displayName || actor?.name) || 'Workspace member';
-  const rail = el('aside', 'rail', brand(), el('div', 'rail-caption', 'WORKSPACE'), el('div', 'project-chip', el('span', 'project-mark', icon('layers')), el('div', '', el('strong', '', model.project.name), el('small', '', 'Project workspace'))), el('div', 'rail-caption', 'WORKBENCH'), el('nav', 'primary-nav', tabs.map(([id, label, glyph]) => navItem(id, label, glyph, id === view))), el('div', 'identity', el('span', 'avatar', display.slice(0, 1).toUpperCase()), el('div', '', el('strong', '', display), el('small', '', 'Signed in'))));
-  rail.querySelector('nav').setAttribute('aria-label', 'Workspace views');
-  rail.querySelector('nav').append(pageLink('People & devices','/connect.html'));
-  if(actor?.scopes?.includes('plan:edit'))rail.querySelector('nav').append(pageLink('Edit graph','/graph.html'));
-  if(actor?.scopes?.includes('card:review'))rail.querySelector('nav').append(pageLink('Reviews & windows','/review.html'));
-  const switcher = el('select');
+
+  const route = currentRoute();
+  const auth = getAuthority();
+  const caps = getCapabilities();
+  const counts = attentionCounts();
+  const displayName = session?.actor?.displayName || session?.displayName || 'Workspace member';
+
+  // Left navigation rail
+  const projectBlock = el('div', 'rail-project', el('span', 'label-caps', 'Project'), el('strong', '', model.project.name));
   if (projects.length > 1) {
-    for (const p of projects) { const option = el('option', '', p.name); option.value = p.id; switcher.append(option); }
-    switcher.value = projectId;
+    const switcher = el('select');
     switcher.setAttribute('aria-label', 'Switch project');
+    for (const p of projects) switcher.append(new Option(p.name, p.id));
+    switcher.value = projectId;
     switcher.addEventListener('change', async () => {
       const next = switcher.value;
       await act(async () => {
-        const nextModel = await request(`/internal/projects/${pathId(next)}/view`);
-        projectId = next; model = nextModel; needsRefresh = false; selectedId = arr(model.artifacts)[0]?.id;
-        history.replaceState(null, '', `#${currentTab()}`); render();
-      }, 'Project opened.', { refresh:false });
-      if (switcher.isConnected) switcher.value = projectId;
+        stopEventSync();
+        projectId = next;
+        windowReport = null;
+        snapshotCache.clear();
+        mergeIntents.clear();
+        decisionDrafts.clear();
+        reviewDrafts.clear();
+        await loadAllData();
+        render();
+        startEventSync();
+      }, 'Project opened.', { refresh: false });
     });
+    projectBlock.append(switcher);
   }
-  const refresh = button('Refresh', () => act(async () => { await loadView(); render(); }, 'Project refreshed.', { refresh:false }), 'quiet', 'refresh');
-  const bar = el('div', 'topbar', el('div', 'crumb', 'Workspace', el('span', '', '/'), projects.length > 1 ? switcher : el('strong', '', model.project.name)), el('div', 'top-actions', model.fixture && pill('Synthetic demo', 'warn'), refresh));
-  const body = { studio, specification, plan, mission }[view]();
-  app.replaceChildren(el('div', 'shell', rail, el('div', 'workspace', bar, main(...body))));
-  document.title = `rizzforge — ${tabs.find(([id]) => id === view)[1]}`;
-}
-window.addEventListener('hashchange', () => {
-  if (location.hash === '#main') return;
-  if (model) {
-    if (selectLinkedArtifact() && document.querySelector('#inspector')) renderInspector();
-    else render();
-    document.querySelector(location.hash.startsWith('#studio/') && document.querySelector('#inspector') ? '#inspector h2' : '#main')?.focus();
-  }
-});
 
-function dialog(title, detail, content) {
-  const d = el('dialog', 'panel');
-  const heading = el('h2', '', title); heading.id = 'dialog-title';
-  d.setAttribute('aria-labelledby', heading.id);
-  const cancel = button('Cancel', () => d.close(), 'quiet');
-  d.append(heading, hint(detail), content(d, cancel));
-  const opener = document.activeElement;
-  d.addEventListener('close', () => { d.remove(); if (opener?.isConnected && document.activeElement === document.body) opener.focus(); });
-  document.body.append(d); d.showModal();
-  return d;
+  const nav = el('nav', 'rail-nav');
+  nav.setAttribute('aria-label', 'Workspace');
+  for (const item of PRIMARY_VIEWS) {
+    const link = el('a', 'nav-link',
+      el('span', 'nav-link-main', icon(item.glyph), item.label),
+      item.id === 'mission' && counts.total > 0 && el('span', 'nav-count', String(counts.total)));
+    link.href = `#${item.id}`;
+    if (route.view === item.id) link.setAttribute('aria-current', 'page');
+    nav.append(link);
+  }
+
+  const capStrip = el('div', 'capability-strip',
+    el('span', 'label-caps', 'Capabilities'),
+    el('div', 'cap-row', el('span', '', 'Local board'), el('span', 'cap-state live', caps.workspace)),
+    el('div', 'cap-row', el('span', '', 'Pi planner'), el('span', 'cap-state fixture', caps.pi)),
+    el('div', 'cap-row', el('span', '', 'GitHub merge'), el('span', 'cap-state unavailable', caps.githubMergeBroker)),
+    el('div', 'cap-row', el('span', '', 'Tailcat'), el('span', 'cap-state unavailable', caps.tailcat)));
+
+  const identityBox = el('div', 'identity-box',
+    el('strong', '', displayName),
+    el('span', 'muted', `${readable(auth.role)} · ${auth.actorType}`),
+    navAnchor('/connect.html', 'Device pairing & session'));
+
+  const rail = el('aside', 'rail', brandNode(), projectBlock, nav, el('div', 'rail-footer', capStrip, identityBox));
+
+  // Compact top bar with live connection status chip
+  const viewMeta = PRIMARY_VIEWS.find(v => v.id === route.view) || PRIMARY_VIEWS[0];
+  const connectionHost = el('span', '', connectionBadge());
+  connectionHost.id = 'connection-status';
+  const topbar = el('header', 'topbar',
+    el('div', 'crumb',
+      el('strong', '', model.project.name),
+      el('span', '', '/'),
+      el('span', '', viewMeta.label),
+      badge(`rev ${model.revision}`, 'neutral'),
+      model.fixture && badge('Synthetic demo', 'warn')),
+    el('div', 'row',
+      connectionHost,
+      btn('Refresh', () => refreshWorkspace(), 'btn-sm', 'refresh')));
+
+  const banners = el('div', 'stack-sm');
+  banners.id = 'global-banners';
+
+  const content = {
+    mission: () => renderMissionControl(route.sub),
+    studio: () => renderStudio(route.sub),
+    specification: () => renderSpecification(),
+    plan: () => renderPlanAndBoard(),
+    people: () => renderPeopleAndDevices(),
+  }[route.view]();
+
+  const mainNode = el('main', 'workspace-main', banners, ...content);
+  mainNode.id = 'main';
+  mainNode.tabIndex = -1;
+
+  app.replaceChildren(el('div', 'shell', rail, el('div', 'workspace-col', topbar, feedback, mainNode)));
+  renderTopBanner();
+  document.title = `rizzforge — ${viewMeta.label}`;
 }
-function confirmWrite(title, detail, label, run) {
-  dialog(title, detail, (d, cancel) => el('div', 'actions dialog-actions', cancel, button(label, () => { d.close(); run(); }, 'primary')));
+
+// ============================================================================
+// VIEW 1: MISSION CONTROL (Inbox, Reviews, Work Windows & Handover, Merges)
+// ============================================================================
+
+function currentWindow() {
+  const items = arr(missionData?.windows?.items);
+  return items.find(w => w.current) || items[0] || null;
 }
-function noteForm() {
-  dialog('Add a source note', 'Save a note to the shared semantic canvas at the current project revision.', (d, cancel) => {
-    const title = el('input'); title.required = true; title.maxLength = 256;
-    const text = el('textarea'); text.required = true; text.maxLength = 12000; text.rows = 6;
-    const form = el('form', 'form stack', field('Title', title), field('Note', text), el('div', 'actions dialog-actions', cancel, el('button', 'btn primary', 'Save note')));
+
+function renderMissionModeBar() {
+  const win = currentWindow();
+  const counts = attentionCounts();
+  const auth = getAuthority();
+
+  let modeLabel = 'Supervised local (no active window)';
+  let modeClass = '';
+  let stateBadge = badge('Manual / supervised', 'neutral');
+  const metrics = [];
+
+  if (win) {
+    const modeText = win.mode === 'implementation-only' ? 'Local implementation window' : 'Manual local window';
+    modeLabel = modeText;
+    if (win.state === 'active') { modeClass = 'active'; stateBadge = badge('Active window', 'ok', 'clock'); }
+    else if (win.state === 'paused') { modeClass = 'paused'; stateBadge = badge('Paused — new claims blocked', 'warn', 'pause'); }
+    else if (win.state === 'scheduled') { modeClass = 'active'; stateBadge = badge('Scheduled window', 'info', 'clock'); }
+    else { modeClass = 'expired'; stateBadge = badge(readable(win.state), 'neutral'); }
+
+    if (typeof win.claimsUsed === 'number' && typeof win.maxClaims === 'number') {
+      metrics.push(el('span', 'mode-metric', el('span', 'muted', 'Claims:'), el('strong', 'mono', `${win.claimsUsed} / ${win.maxClaims}`)));
+    }
+    if (typeof win.maxParallel === 'number') {
+      metrics.push(el('span', 'mode-metric', el('span', 'muted', 'Max parallel:'), el('strong', 'mono', String(win.maxParallel))));
+    }
+    metrics.push(el('span', 'mode-metric', el('span', 'muted', 'Expires:'), el('strong', '', stamp(win.endsAt))));
+  } else {
+    metrics.push(el('span', 'muted', 'Agents claim cards under live board rules until a bounded window is opened.'));
+  }
+  const streamHost = el('span', '', renderStreamMetric());
+  streamHost.id = 'mission-stream-status';
+  metrics.push(streamHost);
+
+  const actions = el('div', 'row');
+  if (win && win.current && ['active', 'scheduled'].includes(win.state) && missionData?.windows?.canAuthorize) {
+    actions.append(btn('Pause new claims', () => confirmAction({
+      title: 'Pause new agent claims?',
+      description: 'New claims are blocked immediately. Work already in flight or awaiting reconciliation is preserved and can finish or report in handover.',
+      summaryRows: [
+        ['Window ID', mono(win.id)],
+        ['Revision', mono(`rev ${win.revision}`)],
+        ['Current mode', modeLabel],
+        ['Effect on in-flight work', 'Preserved — active leases are not canceled and continue to reconcile'],
+      ],
+      confirmLabel: 'Pause new claims',
+      confirmTone: 'btn-warn',
+      run: () => mutate(apiPath(`windows/${pathId(win.id)}/pause`), { expectedRevision: win.revision }, 'New claims paused. Work already in flight is preserved.'),
+    }), 'btn-warn btn-sm', 'pause'));
+  } else if (auth.canAuthorizeWindow) {
+    actions.append(navAnchor('#mission/windows', win ? 'Inspect window & handover' : 'Open work window', 'btn btn-sm'));
+  }
+
+  return el('section', `mode-bar ${modeClass}`.trim(),
+    el('div', 'stack-xs',
+      el('div', 'row',
+        stateBadge,
+        el('strong', '', modeLabel),
+        counts.openDecisions > 0 && badge(`${counts.openDecisions} decision${counts.openDecisions === 1 ? '' : 's'} awaiting action`, 'warn'),
+        counts.awaitingReviews > 0 && badge(`${counts.awaitingReviews} review${counts.awaitingReviews === 1 ? '' : 's'} awaiting human`, 'info')),
+      el('div', 'mode-metrics', ...metrics),
+      win?.state === 'paused' && el('p', 'muted', 'New claims are stopped. Existing active attempts and submitted reviews continue normally until settled or expired.')),
+    actions);
+}
+
+function renderMissionControl(sub) {
+  const tab = MISSION_TABS.some(t => t.id === sub) ? sub : 'inbox';
+  const counts = attentionCounts();
+  const win = currentWindow();
+  const mergeEligibleCount = arr(model.cards).filter(c => c.state === 'merge_eligible').length;
+
+  const header = el('div', 'view-header',
+    el('div', 'view-header-title',
+      el('h1', '', 'Mission Control'),
+      el('p', '', 'See what needs your decision or review, what work it blocks, and the exact scope before you act.')),
+    el('div', 'row',
+      badge('Local board: live', 'ok'),
+      badge('GitHub merge: unavailable', 'neutral')));
+
+  const subnav = el('nav', 'subnav');
+  subnav.setAttribute('aria-label', 'Mission Control sections');
+  for (const t of MISSION_TABS) {
+    const countLabel = t.id === 'inbox' && counts.openDecisions ? ` (${counts.openDecisions})`
+      : t.id === 'reviews' && counts.awaitingReviews ? ` (${counts.awaitingReviews})`
+      : t.id === 'merges' && mergeEligibleCount ? ` (${mergeEligibleCount})` : '';
+    const link = el('a', 'subnav-tab', `${t.label}${countLabel}`);
+    link.href = `#mission/${t.id}`;
+    if (t.id === tab) link.setAttribute('aria-current', 'page');
+    subnav.append(link);
+  }
+
+  let body;
+  if (tab === 'inbox') body = renderMissionInboxView();
+  else if (tab === 'reviews') body = renderMissionReviewsView();
+  else if (tab === 'windows') body = renderMissionWindowsView();
+  else body = renderMissionMergesView();
+
+  return [header, renderMissionModeBar(), subnav, body];
+}
+
+// --- Mission Tab 1: Decision Inbox (Strict 5-part order + Draft Preservation) ---
+
+function responseScopesFor(item) {
+  const r = item.decision.request || {};
+  const affected = arr(r.affected);
+  if (item.canAnswerArtifact) {
+    return [['artifact', 'This artifact revision (no policy or merge authority)']];
+  }
+  const scopes = [];
+  if (affected.some(a => a.type === 'attempt') || arr(r.blockingCardIds).length === 1) {
+    if (affected.some(a => a.type === 'attempt')) scopes.push(['attempt', 'Current parked attempt only']);
+  }
+  if (affected.some(a => a.type === 'card') || arr(r.blockingCardIds).length > 0) {
+    scopes.push(['card', 'Blocked card(s) only']);
+  }
+  if (affected.some(a => a.type === 'batch')) {
+    scopes.push(['batch', 'This released wave batch']);
+  }
+  return scopes;
+}
+
+function renderMissionInboxView() {
+  const items = allDecisions();
+  // Prioritize decisions that actively block cards above non-blocking artifact decisions so leads see urgent blockers first.
+  const openItems = items
+    .filter(i => ['open', 'snoozed'].includes(i.decision.state))
+    .sort((a, b) => Number(arr(b.blockingCardIds).length > 0) - Number(arr(a.blockingCardIds).length > 0));
+  const answeredItems = items.filter(i => i.decision.state === 'answered');
+  const knowledge = arr(inbox?.knowledge);
+
+  const primaryCol = el('div', 'stack');
+  if (openItems.length) {
+    for (const item of openItems) primaryCol.append(renderDecisionCard(item));
+  } else {
+    primaryCol.append(el('div', 'empty-state',
+      el('h2', '', 'No decisions waiting on you'),
+      muted('When an agent parks a card on a question or a wave gate requires sign-off, it appears here with its affected work, options, evidence, and consequences.')));
+  }
+
+  if (answeredItems.length) {
+    primaryCol.append(disclosure(`Answered decisions (${answeredItems.length})`,
+      el('div', 'stack', answeredItems.map(renderAnsweredDecision))));
+  }
+
+  if (knowledge.length) {
+    primaryCol.append(renderKnowledgeSection(knowledge));
+  }
+
+  // Right companion column: live review summary + illustrative/provider context
+  const sideCol = el('aside', 'stack');
+  sideCol.setAttribute('aria-label', 'Review and merge summary');
+  const awaiting = arr(missionData?.cards).filter(c => c.awaiting);
+
+  const reviewSummary = el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs', el('h2', '', 'Reviews awaiting human'), muted('Exact-head local board reviews')),
+      navAnchor('#mission/reviews', 'Open reviews', 'btn btn-sm')),
+    el('div', 'sheet-body stack-sm',
+      awaiting.length
+        ? awaiting.map(c => el('div', 'package-item',
+          el('div', 'row-between', el('strong', '', c.title), badge(c.pending ? 'Actionable' : readable(c.reviewReason || 'assigned check'), c.pending ? 'info' : 'neutral')),
+          el('span', 'mono muted', c.submissions?.[0]?.evidence?.headSha ? `Head ${c.submissions[0].evidence.headSha.slice(0, 12)}…` : c.packageId),
+          navAnchor('#mission/reviews', 'Inspect submission & verdict')))
+        : muted('No live board submissions are awaiting review right now.')));
+  sideCol.append(reviewSummary);
+
+  // Surface authoritative merge intent updates retrieved via merge.changed
+  if (mergeIntents.size) {
+    sideCol.append(el('section', 'sheet',
+      el('div', 'sheet-head',
+        el('div', 'stack-xs', el('h2', '', 'Authoritative merge status'), muted('Retrieved from GET /merge-intents/{id}')),
+        navAnchor('#mission/merges', 'Inspect all', 'btn btn-sm')),
+      el('div', 'sheet-body stack-sm', [...mergeIntents.values()].map(renderAuthoritativeMergeIntentCard))));
+  }
+
+  // Show illustrative review context clearly labeled when synthetic demo is loaded
+  if (arr(model.mergeReviews).length) {
+    sideCol.append(renderIllustrativeMergePanel(model.mergeReviews));
+  } else {
+    sideCol.append(renderProviderBoundaryCard());
+  }
+
+  return el('div', 'mission-layout', primaryCol, sideCol);
+}
+
+function renderDecisionCard(item) {
+  const d = item.decision;
+  const r = d.request || {};
+  const auth = getAuthority();
+  const scopes = responseScopesFor(item);
+  const canAct = item.canSnooze !== false && scopes.length > 0 && arr(r.options).length > 0 && (!r.ownerRole || r.ownerRole === auth.role);
+
+  const fp = decisionFingerprint(item, auth);
+  let draft = decisionDrafts.get(d.id);
+  if (!draft) {
+    draft = {
+      choiceId: r.recommendationId || '',
+      scope: scopes[0]?.[0] || '',
+      direction: '',
+      dirty: false,
+      seenRevision: fp.revision,
+      seenState: fp.state,
+      seenEvidenceSig: fp.evidenceSig,
+      seenAuthoritySig: fp.authoritySig,
+      seenFingerprint: fp.full,
+      acknowledgedFingerprint: null,
+      error: null,
+      errorCode: null,
+      requestId: null,
+      requiresFreshReview: false,
+      freshConfirmed: false,
+      changeSummary: null,
+    };
+    decisionDrafts.set(d.id, draft);
+  }
+  if (draft.scope && !scopes.some(([s]) => s === draft.scope)) draft.scope = scopes[0]?.[0] || '';
+
+  const card = el('article', `decision-card ${d.state === 'snoozed' ? 'snoozed' : ''}`.trim());
+  card.dataset.decisionId = d.id;
+
+  // 1. THE DECISION
+  const stage1 = el('div', 'decision-stage',
+    el('div', 'row-between',
+      el('span', 'stage-eyebrow', '1 · Decision'),
+      el('div', 'row',
+        badge(item.reopenDue ? 'Reopen due' : readable(d.state), d.state === 'open' || item.reopenDue ? 'warn' : 'neutral', 'warn'),
+        badge(readable(r.kind || 'decision'), 'neutral'),
+        badge(`Rev ${d.revision}`, 'neutral'),
+        r.ownerRole && badge(`Owner role: ${r.ownerRole}`, r.ownerRole === auth.role ? 'info' : 'neutral'))),
+    el('h2', '', r.title || d.id),
+    r.context && el('p', 'prose', r.context),
+    r.deadline && el('p', 'muted', `Deadline: ${stamp(r.deadline)}`),
+    item.snooze && d.state === 'snoozed' && el('p', 'muted', `Snoozed until ${stamp(item.snooze.until)}`));
+
+  // 2. AFFECTED WORK (what it blocks)
+  const blockingIds = arr(item.blockingCardIds?.length ? item.blockingCardIds : r.blockingCardIds);
+  const otherBlockersMap = new Map(arr(item.otherBlockers).map(b => [b.cardId, b.count]));
+  const affectedList = el('ul', 'plain-list');
+
+  for (const cid of blockingIds) {
+    const c = arr(model.cards).find(x => x.id === cid);
+    const meta = model.cardMeta?.[cid];
+    const extra = otherBlockersMap.get(cid) || 0;
+    affectedList.append(el('li', 'package-item',
+      el('div', 'row-between',
+        el('strong', '', c ? c.title : cid),
+        el('div', 'row',
+          c && badge(readable(c.state), c.state === 'parked' ? 'warn' : 'neutral'),
+          extra > 0 && badge(`+${extra} other blocker${extra === 1 ? '' : 's'}`, 'warn'))),
+      el('span', 'muted', c
+        ? `Blocks execution of card ${c.id} (rev ${c.revision})${meta?.attemptActorId ? ` · parked by ${meta.attemptActorId}` : ''}.`
+        : `Blocks card ${cid}.`),
+      navAnchor('#plan', 'View on Plan & board')));
+  }
+  for (const ref of arr(r.affected)) {
+    const isCardAlreadyListed = ref.type === 'card' && blockingIds.includes(ref.id);
+    if (isCardAlreadyListed) continue;
+    const targetNode = ref.type === 'artifact' ? artifactLink(ref.id) : mono(ref.id);
+    affectedList.append(el('li', 'row',
+      badge(readable(ref.type), 'neutral'),
+      targetNode,
+      el('span', 'muted mono', `rev ${ref.revision}`)));
+  }
+
+  const stage2 = el('div', 'decision-stage',
+    el('span', 'stage-eyebrow', '2 · Affected work'),
+    affectedList.children.length
+      ? affectedList
+      : muted('No cards are currently parked on this decision; answering records direction for the referenced scope.'));
+
+  // 3. OPTIONS
+  const optionsList = el('ul', 'option-list');
+  const radioName = `choice-${d.id}`;
+  const consequencePreview = el('div', 'check-answers-box');
+
+  const updateConsequenceBox = () => {
+    const chosen = arr(r.options).find(o => o.id === draft.choiceId);
+    const scopeLabel = scopes.find(([s]) => s === draft.scope)?.[1] || 'Select scope';
+    const blocksEffect = blockingIds.length
+      ? `Clears this blocker on ${blockingIds.length} card${blockingIds.length === 1 ? '' : 's'} so a parked agent can resume with a fresh lease.`
+      : 'Records your decision against the listed revision without changing project policy.';
+    consequencePreview.replaceChildren(
+      el('span', 'label-caps', 'Check what happens if you act'),
+      summaryList([
+        ['Selected option', chosen ? chosen.label : el('span', 'muted', 'Choose an option above')],
+        ['Consequence', chosen ? chosen.consequence : el('span', 'muted', 'Select an option to preview its consequence')],
+        ['Applies to', `${scopeLabel} · decision rev ${d.revision}`],
+        ['Operational effect', blocksEffect],
+        ['Authority limit', 'Does not authorize a GitHub merge or modify workspace/project policy.'],
+      ]));
+  };
+
+  for (const opt of arr(r.options)) {
+    const radio = el('input');
+    radio.type = 'radio';
+    radio.name = radioName;
+    radio.value = opt.id;
+    radio.checked = draft.choiceId === opt.id;
+    radio.disabled = !canAct;
+    const row = el('label', `option-choice ${radio.checked ? 'selected' : ''}`.trim(),
+      radio,
+      el('div', 'stack-xs',
+        el('div', 'row', el('strong', '', opt.label), opt.id === r.recommendationId && badge('Recommended', 'ok')),
+        el('span', 'muted', opt.consequence)));
+    radio.addEventListener('change', () => {
+      draft.choiceId = opt.id;
+      draft.dirty = true;
+      for (const li of optionsList.querySelectorAll('.option-choice')) li.classList.remove('selected');
+      row.classList.add('selected');
+      updateConsequenceBox();
+    });
+    optionsList.append(el('li', '', row));
+  }
+
+  const stage3 = el('div', 'decision-stage',
+    el('span', 'stage-eyebrow', '3 · Options'),
+    optionsList);
+
+  // 4. EVIDENCE
+  const evidenceIds = arr(r.evidenceIds);
+  const evidenceList = el('ul', 'plain-list');
+  for (const eid of evidenceIds) {
+    const art = arr(model.artifacts).find(a => a.id === eid);
+    evidenceList.append(el('li', 'package-item',
+      el('div', 'row-between', art ? artifactLink(art.id) : mono(eid), art && badge(`${readable(art.type)} · rev ${art.revision}`, 'neutral')),
+      art && artifactText(art) && el('p', 'muted', artifactText(art))));
+  }
+  const stage4 = el('div', 'decision-stage',
+    el('span', 'stage-eyebrow', '4 · Evidence'),
+    evidenceIds.length ? evidenceList : muted('No evidence artifacts attached to this decision request.'));
+
+  // 5. CONSEQUENCES & RESPONSE
+  const stage5 = el('div', 'decision-stage consequence-stage', el('span', 'stage-eyebrow', '5 · Consequences & response'));
+  updateConsequenceBox();
+  stage5.append(consequencePreview);
+
+  if (draft.error) {
+    stage5.append(el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Could not record decision — your draft is preserved'),
+        el('span', '', `${draft.error}${errorTag(draft.errorCode, draft.requestId)}`)),
+      btn('Refresh latest state', () => refreshWorkspace(), 'btn-sm', 'refresh')));
+  }
+
+  const submitBtn = el('button', 'btn btn-primary', 'Record decision');
+  submitBtn.type = 'submit';
+  if (draft.requiresFreshReview && !draft.freshConfirmed) submitBtn.disabled = true;
+
+  if (draft.requiresFreshReview) {
+    const freshCheck = el('input');
+    freshCheck.type = 'checkbox';
+    freshCheck.dataset.draftField = `decision:${d.id}:fresh`;
+    freshCheck.checked = Boolean(draft.freshConfirmed);
+    freshCheck.addEventListener('change', () => {
+      draft.freshConfirmed = freshCheck.checked;
+      draft.acknowledgedFingerprint = freshCheck.checked ? fp.full : null;
+      submitBtn.disabled = !draft.freshConfirmed;
+    });
+    stage5.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Fresh review required before submitting'),
+        el('span', '', `${draft.changeSummary || 'Revision, evidence, or authorization changed since you drafted this response.'} Inspect the current details above before confirming.`),
+        el('label', 'check-label', freshCheck, 'I reviewed the updated decision revision, evidence, and authority and still want to record this response.'))));
+  }
+
+  const scopeSelect = el('select');
+  scopeSelect.dataset.draftField = `decision:${d.id}:scope`;
+  for (const [val, lbl] of scopes) scopeSelect.append(new Option(lbl, val));
+  scopeSelect.value = draft.scope;
+  scopeSelect.addEventListener('change', () => {
+    draft.scope = scopeSelect.value;
+    draft.dirty = true;
+    updateConsequenceBox();
+  });
+
+  const dirInput = el('textarea');
+  dirInput.rows = 2;
+  dirInput.maxLength = 16000;
+  dirInput.dataset.draftField = `decision:${d.id}:direction`;
+  dirInput.placeholder = 'Optional clarifying direction recorded alongside your choice…';
+  dirInput.value = draft.direction;
+  dirInput.addEventListener('input', () => {
+    draft.direction = dirInput.value;
+    draft.dirty = true;
+  });
+
+  if (canAct) {
+    const form = el('form', 'form-stack');
+    if (scopes.length > 1) {
+      form.append(field('Response scope', scopeSelect));
+    }
+    form.append(field('Additional direction (optional)', dirInput));
+
+    const actionRow = el('div', 'row', submitBtn);
+
+    if (inbox && item.canSnooze) {
+      if (item.reopenDue) {
+        actionRow.append(btn('Reopen now', () => mutate(localPath(`decision-inbox/${pathId(d.id)}/reopen`), { expectedRevision: d.revision }, 'Decision reopened.'), 'btn-sm'));
+      } else if (d.state === 'open') {
+        actionRow.append(btn('Snooze 1 hour', () => {
+          const until = new Date(Date.now() + 3600_000).toISOString();
+          mutate(localPath(`decision-inbox/${pathId(d.id)}/snooze`), { expectedRevision: d.revision, until }, 'Decision snoozed for 1 hour.');
+        }, 'btn-sm btn-quiet', 'clock'));
+      }
+    }
+    form.append(actionRow);
+
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (busy || !title.value.trim() || !text.value.trim()) return;
-      const payload = { title:title.value.trim(), text:text.value.trim(), expectedRevision:model.revision };
-      const path = local('notes');
-      d.close();
-      await mutate(path, payload, 'Note saved.');
+      draft.dirty = true;
+      if (!draft.choiceId) {
+        draft.error = 'Choose one of the listed options before recording your decision.';
+        draft.errorCode = null;
+        draft.requestId = null;
+        render();
+        return;
+      }
+      if (draft.requiresFreshReview && !draft.freshConfirmed) {
+        draft.error = 'Confirm that you reviewed the updated revision before submitting.';
+        draft.errorCode = null;
+        draft.requestId = null;
+        render();
+        return;
+      }
+      const chosenScope = draft.scope || scopes[0]?.[0];
+      const payload = { expectedRevision: d.revision, choiceId: draft.choiceId, scope: chosenScope };
+      if (draft.direction.trim()) payload.direction = draft.direction.trim();
+      const endpoint = chosenScope === 'artifact'
+        ? localPath(`decision-inbox/${pathId(d.id)}/answer`)
+        : apiPath(`decisions/${pathId(d.id)}/answer`);
+
+      draft.error = null;
+      draft.errorCode = null;
+      draft.requestId = null;
+      const ok = await act(async () => {
+        try {
+          await request(endpoint, payload);
+          decisionDrafts.delete(d.id);
+        } catch (err) {
+          draft.error = err.message;
+          draft.errorCode = err.code || null;
+          draft.requestId = err.requestId || null;
+          if (err.status === 409 || err.status === 412 || err.status === 403) {
+            draft.requiresFreshReview = true;
+            draft.freshConfirmed = false;
+            draft.acknowledgedFingerprint = null;
+            draft.changeSummary = err.status === 403
+              ? 'Your authorization changed; check your session role before retrying.'
+              : 'The server revision moved ahead while you were drafting.';
+            needsRefresh = true;
+          }
+          render();
+          throw err;
+        }
+      }, 'Decision recorded.', { refresh: true, preserveOnError: true });
+      if (!ok) renderTopBanner();
+    });
+    stage5.append(form);
+  } else {
+    const why = r.ownerRole && r.ownerRole !== auth.role
+      ? `Routed to role "${r.ownerRole}". Your current role is "${auth.role}" — you can inspect evidence but cannot submit the answer.`
+      : 'No supported response scope is available for this decision in the current state.';
+    stage5.append(el('div', 'state-banner neutral', el('span', '', why)));
+    if (draft.dirty && draft.direction.trim()) {
+      stage5.append(el('div', 'state-banner warn',
+        el('div', 'stack-xs',
+          el('strong', '', 'Preserved unsent direction draft'),
+          el('span', '', 'You no longer have submission authority for this decision, so your text is kept below for copying:'),
+          codeBlock(draft.direction))));
+    }
+  }
+
+  // Audit details (inspectable & copyable full identifiers)
+  const auditRows = el('div', 'stack-sm',
+    copyRow('Decision ID', d.id),
+    copyRow('Decision revision', String(d.revision)),
+    item.sourceActorId && copyRow('Requested by actor', item.sourceActorId),
+    model.watermark && copyRow('Project event watermark', model.watermark),
+    eventSync.history && copyRow('Event history incarnation', eventSync.history));
+  stage5.append(disclosure('Inspect audit & revision identifiers', auditRows));
+
+  card.append(stage1, stage2, stage3, stage4, stage5);
+  return card;
+}
+
+function renderAnsweredDecision(item) {
+  const d = item.decision;
+  const r = d.request || {};
+  const ans = item.answer;
+  const auth = getAuthority();
+  const canProposeKnowledge = inbox && ['clarification', 'product', 'technical'].includes(r.kind) && (!r.ownerRole || r.ownerRole === auth.role);
+
+  const card = el('article', 'decision-card answered');
+  const stage = el('div', 'decision-stage',
+    el('div', 'row-between',
+      el('div', 'row', badge('Answered', 'ok', 'check'), badge(readable(r.kind), 'neutral'), badge(`Rev ${d.revision}`, 'neutral')),
+      ans?.at && el('span', 'muted', stamp(ans.at))),
+    el('h3', '', r.title || d.id),
+    ans && summaryList([
+      ['Recorded choice', r.options?.find(o => o.id === ans.choiceId)?.label || ans.choiceId],
+      ['Scope', readable(ans.scope)],
+      ans.direction && ['Direction', ans.direction],
+      ans.actorId && ['Answered by', mono(ans.actorId)],
+    ]),
+    canProposeKnowledge && btn('Propose advisory knowledge', () => openKnowledgeModal(d, ans), 'btn-sm', 'plus'),
+    disclosure('Audit identifiers', el('div', 'stack-sm', copyRow('Decision ID', d.id), copyRow('Revision', String(d.revision)))));
+  card.append(stage);
+  return card;
+}
+
+function openKnowledgeModal(d, ans) {
+  openDialog('Propose advisory knowledge', 'Propose a reusable note from this answered decision. Knowledge stays advisory until separately approved by an owner or director.', (dlg, cancelBtn) => {
+    const textInput = el('textarea');
+    textInput.required = true;
+    textInput.rows = 4;
+    textInput.maxLength = 4000;
+    textInput.value = `${d.request?.title}: ${d.request?.options?.find(o => o.id === ans?.choiceId)?.label || ans?.choiceId || ''}`;
+    const submit = el('button', 'btn btn-primary', 'Submit proposal');
+    submit.type = 'submit';
+    const form = el('form', 'form-stack',
+      field('Advisory note', textInput),
+      el('div', 'modal-actions', cancelBtn, submit));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!textInput.value.trim()) return;
+      dlg.close();
+      await mutate(localPath(`decision-inbox/${pathId(d.id)}/propose-knowledge`), { expectedRevision: d.revision, text: textInput.value.trim() }, 'Advisory knowledge proposed.');
     });
     return form;
   });
 }
 
-function artifactText(a) {
-  const c = a.content || {};
-  return [c.text, c.summary, c.statement, c.description, c.scenario, c.objective, c.body].find(v => typeof v === 'string');
+function renderKnowledgeSection(knowledge) {
+  const auth = getAuthority();
+  const canApprove = auth.canApplyProposal && ['owner', 'director'].includes(auth.role);
+  return el('section', 'sheet',
+    el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Advisory knowledge'), muted('Separate proposal and approval lifecycle derived from answered decisions.'))),
+    el('div', 'sheet-body stack-sm',
+      knowledge.map(k => el('div', 'package-item',
+        el('div', 'row-between',
+          badge(readable(k.state), k.state === 'approved' ? 'ok' : k.state === 'proposed' ? 'warn' : 'neutral'),
+          el('span', 'mono muted', `rev ${k.revision} · ${k.id}`)),
+        el('p', 'prose', k.text),
+        k.state === 'proposed' && canApprove && btn('Approve knowledge', () => mutate(
+          localPath(`decision-inbox/knowledge/${pathId(k.id)}/approve`),
+          { expectedRevision: k.revision }, 'Advisory knowledge approved.'), 'btn-sm btn-primary', 'check')))));
 }
-const glyphFor = a => /acceptance|evidence/.test(a.type) ? 'check' : /requirement/.test(a.type) ? 'file' : 'note';
-const toneFor = a => /acceptance|evidence/.test(a.type) ? 'violet' : /requirement/.test(a.type) ? 'green' : 'blue';
-const artifactName = id => arr(model.artifacts).find(a => a.id === id)?.title ?? id;
-function artifactLink(id) {
-  if (!arr(model.artifacts).some(a => a.id === id)) return el('span', 'muted', `${id} (not in current canvas)`);
-  const link = el('a', 'inline-link', artifactName(id)); link.href = `#studio/${pathId(id)}`;
-  link.addEventListener('click', e => {
-    if (location.hash === link.hash) { e.preventDefault(); document.querySelector('#inspector h2')?.focus(); }
+
+// --- Mission Tab 2: Live Board Reviews (Exact-head + Stale Recovery) ---
+
+function findAuthoritativeIntentForSubmission(submission) {
+  const head = submission?.evidence?.headSha;
+  if (!head) return null;
+  for (const intent of mergeIntents.values()) {
+    if (intent.status === 200 && intent.target?.headSha === head) return intent;
+  }
+  return null;
+}
+
+function renderVerificationLadder(card, submission) {
+  const hasRepo = Boolean(submission?.evidence?.repository);
+  const localDone = ['accepted', 'merge_eligible', 'integrated'].includes(card.state);
+  const localLabel = localDone ? 'Accepted locally' : card.awaiting ? 'Awaiting human review' : readable(card.state);
+  const intent = findAuthoritativeIntentForSubmission(submission);
+
+  let authCls = 'unavailable';
+  let authLabel = hasRepo ? (card.state === 'merge_eligible' ? 'Locally eligible · Broker disabled' : 'Unavailable here') : 'Local-only work';
+  let authNote = hasRepo ? 'Merge broker disabled; acceptance does not authorize GitHub merge' : 'No repository tuple attached';
+  if (intent) {
+    if (['authorized', 'dispatching', 'merged'].includes(intent.state)) {
+      authCls = 'live';
+      authLabel = `Intent ${readable(intent.state)} (rev ${intent.revision})`;
+      authNote = `Authoritative merge intent ${intent.id} for exact head ${intent.target.headSha.slice(0, 10)}…`;
+    } else if (intent.state === 'reconciling') {
+      authCls = 'current';
+      authLabel = `Reconciling (rev ${intent.revision})`;
+      authNote = 'PR reservation held; reconciliation is non-terminal and may persist indefinitely';
+    } else {
+      authCls = 'unavailable';
+      authLabel = `Intent ${readable(intent.state)} (rev ${intent.revision})`;
+      authNote = `Merge intent ${intent.id} did not authorize a merge`;
+    }
+  }
+
+  let providerCls = 'unavailable';
+  let providerLabel = card.state === 'integrated' ? 'Recorded integrated' : 'Not observed';
+  let providerNote = 'Requires live GitHub App & provider reconciliation';
+  if (intent?.state === 'merged') {
+    providerCls = 'live';
+    providerLabel = 'Provider-confirmed merged';
+    providerNote = `Confirmed via authoritative merge intent ${intent.id} (PR #${intent.target.pullNumber})`;
+  } else if (intent?.state === 'reconciling') {
+    providerCls = 'current';
+    providerLabel = 'Reconciling — not confirmed';
+    providerNote = 'Awaiting definitive provider outcome; do not treat local review as settled';
+  }
+
+  return el('ol', 'verification-ladder',
+    el('li', `ladder-step ${localDone ? 'live' : 'current'}`,
+      el('span', 'label-caps', '1 · Local evidence'),
+      el('strong', '', localLabel),
+      el('span', 'muted', 'Human review against exact submitted head & frozen attachments')),
+    el('li', `ladder-step ${authCls}`,
+      el('span', 'label-caps', '2 · GitHub merge auth'),
+      el('strong', '', authLabel),
+      el('span', 'muted', authNote)),
+    el('li', `ladder-step ${providerCls}`,
+      el('span', 'label-caps', '3 · Provider merge'),
+      el('strong', '', providerLabel),
+      el('span', 'muted', providerNote)));
+}
+
+function renderMissionReviewsView() {
+  const auth = getAuthority();
+  if (!missionData) {
+    return el('div', 'state-banner neutral',
+      el('div', 'stack-xs',
+        el('strong', '', 'Review queue unavailable for this session'),
+        el('span', '', auth.canReview
+          ? 'Could not load the mission review projection from the server. Refresh to try again.'
+          : 'Your role does not have review queue access. Owners see the full queue; reviewers see assigned cards.')));
+  }
+
+  const awaiting = arr(missionData.cards).filter(c => c.awaiting);
+  const reviewed = arr(missionData.cards).filter(c => !c.awaiting);
+
+  const root = el('div', 'stack');
+  root.append(el('section', 'stack',
+    el('div', 'row-between',
+      el('h2', '', `Awaiting review (${awaiting.length})`),
+      el('span', 'muted', `Projection as of ${stamp(missionData.asOf)}`)),
+    awaiting.length
+      ? awaiting.map(c => renderReviewCard(c, missionData.reviewers))
+      : el('div', 'empty-state', el('h3', '', 'No submissions awaiting review'), muted('When an agent submits exact-head evidence for a card, it appears here for assignment and distinct human review.'))));
+
+  if (reviewed.length) {
+    root.append(el('section', 'stack',
+      el('h2', '', `Reviewed history (${reviewed.length})`),
+      reviewed.map(c => renderReviewCard(c, missionData.reviewers))));
+  }
+  return root;
+}
+
+function renderReviewCard(c, reviewers) {
+  const latest = c.submissions?.[0];
+  const auth = getAuthority();
+  const card = el('article', 'sheet');
+  card.dataset.reviewCardId = c.id;
+
+  const head = el('div', 'sheet-head',
+    el('div', 'stack-xs',
+      el('div', 'row',
+        badge(readable(c.state), c.state === 'accepted' || c.state === 'integrated' ? 'ok' : c.stale ? 'danger' : c.awaiting ? 'info' : 'neutral'),
+        badge(`Card rev ${c.revision}`, 'neutral'),
+        c.stale && badge('Superseded plan', 'danger', 'warn')),
+      el('h3', '', c.title),
+      el('span', 'muted mono', `Package ${c.packageId}`)),
+    c.blockerIds?.length > 0 && navAnchor('#mission/inbox', `${c.blockerIds.length} open decision blocker${c.blockerIds.length === 1 ? '' : 's'}`, 'btn btn-warn btn-sm'));
+
+  const body = el('div', 'sheet-body stack');
+  body.append(renderVerificationLadder(c, latest));
+
+  // Submissions & check provenance
+  for (let i = 0; i < arr(c.submissions).length; i++) {
+    const s = c.submissions[i];
+    const e = s.evidence;
+    const isLatest = i === 0;
+    const subContent = el('div', 'stack-sm',
+      copyRow('Exact submitted head SHA', e.headSha),
+      summaryList([
+        ['Submitted by', mono(s.submittedBy)],
+        ['Submitted at', stamp(s.submittedAt)],
+        ['Repository tuple', e.repository
+          ? `${e.repository.id} · PR #${e.repository.pullNumber} · base ${e.repository.baseRef} (submitter-reported — NOT verified with GitHub)`
+          : 'Local only — no repository tuple; GitHub merge unavailable'],
+        ['Requirements covered', arr(e.requirements).join(', ') || 'None'],
+        ['Attached evidence IDs', arr(e.artifactIds).length ? arr(e.artifactIds).map(id => mono(id)) : 'None'],
+      ]),
+      el('div', 'stack-xs',
+        el('span', 'label-caps', 'Submitter-reported test provenance'),
+        arr(e.tests).length
+          ? el('ul', 'plain-list', e.tests.map(t => el('li', 'row',
+            badge(readable(t.outcome), t.outcome === 'passed' ? 'ok' : 'danger'),
+            mono(t.command),
+            el('span', 'muted', 'evidence:'),
+            mono(t.artifactId))))
+          : muted('No test results attached.')),
+      el('div', 'stack-xs',
+        el('span', 'label-caps', 'Reported risks'),
+        arr(e.risks).length ? el('ul', 'plain-list', e.risks.map(rk => el('li', '', rk))) : muted('None reported.')));
+
+    if (s.review) {
+      subContent.append(el('div', 'state-banner ok',
+        el('div', 'stack-xs',
+          el('strong', '', `Recorded local review: ${readable(s.review.verdict)}`),
+          el('span', '', `By ${s.review.reviewerId} at ${stamp(s.review.reviewedAt)}`),
+          arr(s.review.findings).length > 0 && el('p', 'prose', s.review.findings.join('\n')))));
+    }
+    const det = disclosure(`Submission r${s.revision}${isLatest ? ' (latest)' : ''} · ${s.review ? readable(s.review.verdict) : 'not reviewed'}`, subContent);
+    if (isLatest) det.open = true;
+    body.append(det);
+  }
+
+  // Owner assignment form
+  if (c.awaiting && reviewers) {
+    const assignedText = arr(c.assignments).length
+      ? c.assignments.map(a => `${a.name}${a.eligible ? '' : ' (ineligible)'}`).join(', ')
+      : 'None assigned yet';
+    const candidates = reviewers.filter(r => r.id !== latest?.submittedBy);
+    const assignBox = el('div', 'package-item stack-sm',
+      el('div', 'row-between', el('strong', '', 'Assigned reviewer'), el('span', 'muted', assignedText)));
+    if (candidates.length) {
+      const sel = el('select');
+      sel.required = true;
+      sel.append(new Option('Choose an active distinct human reviewer', ''));
+      for (const r of candidates) sel.append(new Option(`${r.name} (${r.id})`, r.id));
+      const assignBtn = el('button', 'btn btn-sm', 'Assign reviewer');
+      assignBtn.type = 'submit';
+      const form = el('form', 'row', field('Assign distinct human reviewer', sel), assignBtn);
+      form.addEventListener('submit', e => {
+        e.preventDefault();
+        if (!sel.value) return;
+        mutate(localPath(`cards/${pathId(c.id)}/assign-review`), { reviewerId: sel.value }, 'Reviewer assigned.');
+      });
+      assignBox.append(form);
+    } else {
+      assignBox.append(muted('No eligible distinct human has an active device. Enroll a reviewer in People & devices first.'));
+    }
+    body.append(assignBox);
+  }
+
+  // Server-projected accept blockers
+  if (c.awaiting && arr(c.acceptBlockers).length) {
+    body.append(el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Local acceptance blocked'),
+        el('ul', 'plain-list', c.acceptBlockers.map(b => el('li', '', b))))));
+  }
+
+  // Distinct assigned reviewer form with draft preservation & fresh-review enforcement
+  const rfp = reviewFingerprint(c, auth);
+  let existingDraft = reviewDrafts.get(c.id);
+  if (c.awaiting && c.pending) {
+    const { cardId, ...tuple } = c.pending;
+    let draft = existingDraft;
+    if (!draft) {
+      draft = {
+        verdict: '',
+        findings: '',
+        dirty: false,
+        seenHeadSha: rfp.headSha,
+        seenRevision: rfp.revision,
+        seenEvidenceDigest: rfp.evidenceDigest,
+        seenEvidenceSig: rfp.evidenceSig,
+        seenAuthoritySig: rfp.authoritySig,
+        seenFingerprint: rfp.full,
+        acknowledgedFingerprint: null,
+        error: null,
+        errorCode: null,
+        requestId: null,
+        requiresFreshReview: false,
+        freshConfirmed: false,
+        changeSummary: null,
+      };
+      reviewDrafts.set(c.id, draft);
+    }
+
+    const reviewBox = el('div', 'check-answers-box stack-sm');
+    reviewBox.append(
+      el('h4', '', 'Record local human review for this exact head'),
+      copyRow('Evidence digest (exact tuple)', tuple.evidenceDigest));
+
+    if (draft.error) {
+      reviewBox.append(el('div', 'state-banner danger',
+        el('div', 'stack-xs',
+          el('strong', '', 'Review not recorded — your findings draft is preserved'),
+          el('span', '', `${draft.error}${errorTag(draft.errorCode, draft.requestId)}`)),
+        btn('Refresh latest submission', () => refreshWorkspace(), 'btn-sm', 'refresh')));
+    }
+
+    const submitBtn = el('button', 'btn btn-primary', 'Record local review');
+    submitBtn.type = 'submit';
+    if (draft.requiresFreshReview && !draft.freshConfirmed) submitBtn.disabled = true;
+
+    if (draft.requiresFreshReview) {
+      const freshCheck = el('input');
+      freshCheck.type = 'checkbox';
+      freshCheck.dataset.draftField = `review:${c.id}:fresh`;
+      freshCheck.checked = Boolean(draft.freshConfirmed);
+      freshCheck.addEventListener('change', () => {
+        draft.freshConfirmed = freshCheck.checked;
+        draft.acknowledgedFingerprint = freshCheck.checked ? rfp.full : null;
+        submitBtn.disabled = !draft.freshConfirmed;
+      });
+      reviewBox.append(el('div', 'state-banner warn',
+        el('div', 'stack-xs',
+          el('strong', '', 'Submission, evidence, or authorization changed — fresh review required'),
+          el('span', '', `${draft.changeSummary || 'The reviewed head, evidence, or revision changed.'} Verify the new head SHA and test provenance above before submitting.`),
+          el('label', 'check-label', freshCheck, 'I reviewed the updated submission head, evidence digest, and authority.'))));
+    }
+
+    const verdictSelect = el('select');
+    verdictSelect.required = true;
+    verdictSelect.dataset.draftField = `review:${c.id}:verdict`;
+    verdictSelect.append(new Option('Choose verdict', ''), new Option('Request rework (returns card to ready)', 'rework'));
+    if (!arr(c.acceptBlockers).length) {
+      verdictSelect.append(new Option(latest?.evidence?.repository
+        ? 'Accept local board evidence (marks merge_eligible — does NOT merge on GitHub)'
+        : 'Accept local work (completes card locally)', 'accept'));
+    }
+    verdictSelect.value = draft.verdict;
+    verdictSelect.addEventListener('change', () => {
+      draft.verdict = verdictSelect.value;
+      draft.dirty = true;
+    });
+
+    const findingsArea = el('textarea');
+    findingsArea.rows = 3;
+    findingsArea.maxLength = 16000;
+    findingsArea.dataset.draftField = `review:${c.id}:findings`;
+    findingsArea.placeholder = 'Record observed verification findings or required rework…';
+    findingsArea.value = draft.findings;
+    findingsArea.addEventListener('input', () => {
+      draft.findings = findingsArea.value;
+      draft.dirty = true;
+    });
+
+    const form = el('form', 'form-stack',
+      field('Verdict', verdictSelect),
+      field('Review findings', findingsArea),
+      el('p', 'muted', 'Submitting binds your verdict to exact head ' + tuple.headSha.slice(0, 12) + '… and revision ' + tuple.expectedRevision + '. No external merge is dispatched.'),
+      el('div', 'row', submitBtn));
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      draft.dirty = true;
+      if (!verdictSelect.value) return;
+      if (draft.requiresFreshReview && !draft.freshConfirmed) return;
+      const note = findingsArea.value.trim();
+      draft.error = null;
+      draft.errorCode = null;
+      draft.requestId = null;
+      await act(async () => {
+        try {
+          await request(apiPath(`cards/${pathId(cardId)}/reviews`), {
+            ...tuple,
+            verdict: verdictSelect.value,
+            findings: note ? [note] : [],
+          });
+          reviewDrafts.delete(c.id);
+        } catch (err) {
+          draft.error = err.message;
+          draft.errorCode = err.code || null;
+          draft.requestId = err.requestId || null;
+          if ([409, 412, 403].includes(err.status)) {
+            draft.requiresFreshReview = true;
+            draft.freshConfirmed = false;
+            draft.acknowledgedFingerprint = null;
+            draft.changeSummary = err.code === 'submission_mismatch'
+              ? 'A newer submission replaced the head you were reviewing.'
+              : err.status === 403
+                ? 'Your review assignment or permission changed.'
+                : 'The card revision changed on the server.';
+            needsRefresh = true;
+          }
+          render();
+          throw err;
+        }
+      }, 'Local human review recorded. No GitHub merge was authorized.', { refresh: true, preserveOnError: true });
+    });
+
+    reviewBox.append(form);
+    body.append(reviewBox);
+  } else if (c.awaiting || existingDraft?.dirty) {
+    const reasonCopy = !c.awaiting
+      ? 'This card is no longer awaiting review on the server.'
+      : ({
+        stale_plan: 'This submission belongs to a superseded plan and cannot be reviewed against the current baseline.',
+        submitter_cannot_self_review: 'Independent review required: the actor who submitted this work cannot review it.',
+        not_assigned: 'Assign a distinct active human reviewer above before recording a verdict.',
+        missing_scope: 'Your session lacks card:review permission.',
+      }[c.reviewReason] || 'Only a distinct, currently assigned human can record a review verdict.');
+    body.append(el('div', 'state-banner neutral', el('span', '', reasonCopy)));
+    if (existingDraft?.dirty && existingDraft.findings?.trim()) {
+      body.append(el('div', 'state-banner warn',
+        el('div', 'stack-xs',
+          el('strong', '', 'Preserved unsent review findings'),
+          el('span', '', 'Your review authority or the card state changed, so your unsent findings are preserved below for copying:'),
+          codeBlock(existingDraft.findings))));
+    }
+  }
+
+  body.append(disclosure('Audit identifiers', el('div', 'stack-sm', copyRow('Card ID', c.id), copyRow('Package ID', c.packageId))));
+  card.append(head, body);
+  return card;
+}
+
+// --- Mission Tab 3: Work Windows & Handover ---
+
+function renderMissionWindowsView() {
+  const w = missionData?.windows;
+  if (!w) {
+    return el('div', 'state-banner neutral',
+      el('div', 'stack-xs',
+        el('strong', '', 'Work windows require owner or director authority'),
+        el('span', '', 'Only project owners and directors can open, pause, or inspect bounded local authorization windows.')));
+  }
+
+  const root = el('div', 'stack');
+  const current = w.items.find(i => i.current && !['stopped', 'expired'].includes(i.state));
+
+  // Create window section
+  const controlsSheet = el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', 'Local authorization window'),
+        muted('Bounds which enrolled agents can claim which released batches, with hard claim and time limits. Review stays human; GitHub merge remains disabled.'))));
+  const controlsBody = el('div', 'sheet-body stack');
+
+  if (current) {
+    controlsBody.append(el('div', 'state-banner info',
+      el('span', '', `A current window (${current.id}, ${readable(current.state)}) is active or paused. A new window can be created after it expires at ${stamp(current.endsAt)}.`)));
+  } else if (w.policyVersion === null) {
+    controlsBody.append(el('div', 'state-banner neutral',
+      el('span', '', 'Built-in local window creation is unavailable under the current operator policy or session authority.')));
+  } else if (!w.batches.length) {
+    controlsBody.append(el('div', 'empty-state',
+      el('h3', '', 'Release a wave first'),
+      muted('A local authorization window binds to already released batches from the current approved plan.'),
+      el('div', 'row', navAnchor('#plan', 'Go to Plan & board', 'btn btn-sm'))));
+  } else {
+    controlsBody.append(buildWindowCreateForm(w));
+  }
+  controlsSheet.append(controlsBody);
+  root.append(controlsSheet);
+
+  // Recorded windows list
+  const listSheet = el('section', 'sheet',
+    el('div', 'sheet-head', el('h2', '', `Recorded windows (${w.items.length})`)),
+    el('div', 'sheet-body stack',
+      w.items.length ? w.items.map(item => renderWindowItem(item, w.canAuthorize))
+        : el('div', 'empty-state', el('h3', '', 'No windows recorded'), muted('Open a bounded local window above to control unattended claims and inspect runway/handover reports.'))));
+  root.append(listSheet);
+
+  if (windowReport) {
+    root.append(renderWindowReportCard(windowReport));
+  }
+  return root;
+}
+
+function buildWindowCreateForm(w) {
+  const startInput = el('input');
+  startInput.type = 'datetime-local';
+  const durationInput = el('input');
+  durationInput.type = 'number'; durationInput.required = true; durationInput.min = '1'; durationInput.max = '720'; durationInput.value = '60';
+  const claimsInput = el('input');
+  claimsInput.type = 'number'; claimsInput.required = true; claimsInput.min = '1'; claimsInput.max = '128'; claimsInput.value = '2';
+
+  const batchChecks = w.batches.map(b => {
+    const cb = el('input'); cb.type = 'checkbox'; cb.name = 'batches'; cb.value = b.id; cb.checked = w.batches.length === 1;
+    return el('label', 'check-label', cb, `Wave ${b.wave} — ${b.cards.map(c => c.title).join(', ')} (${b.id})`);
   });
-  return link;
+  const agentChecks = w.agents.map(a => {
+    const cb = el('input'); cb.type = 'checkbox'; cb.name = 'agents'; cb.value = a.id;
+    return el('label', 'check-label', cb, `${a.name} (${a.id})`);
+  });
+
+  const submitBtn = el('button', 'btn btn-primary', 'Open local window');
+  submitBtn.type = 'submit';
+  const form = el('form', 'form-stack',
+    el('div', 'form-grid-2',
+      field('Start time (local; blank means now)', startInput),
+      field('Duration (minutes)', durationInput),
+      field('Maximum new claims', claimsInput)),
+    el('fieldset', 'stack-sm', el('legend', '', 'Released batches in scope'), ...batchChecks),
+    el('fieldset', 'stack-sm', el('legend', '', 'Eligible active agents (leave empty for manual-only mode)'),
+      ...(agentChecks.length ? agentChecks : [muted('No active agent devices enrolled yet. Leave unchecked to open a manual window, or enroll an agent in People & devices.')])),
+    el('div', 'row', submitBtn));
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const batchIds = fd.getAll('batches');
+    const agentIds = fd.getAll('agents');
+    const starts = startInput.value ? new Date(startInput.value).getTime() : Date.now();
+    if (!Number.isFinite(starts) || !batchIds.length) {
+      announce('', 'Choose at least one released batch and a valid start time.');
+      return;
+    }
+    const endsAt = new Date(starts + Number(durationInput.value) * 60_000).toISOString();
+    mutate(apiPath('windows'), {
+      startsAt: new Date(starts).toISOString(),
+      endsAt,
+      agentIds,
+      batchIds,
+      repositoryIds: [],
+      mergeMode: 'none',
+      maxClaims: Number(claimsInput.value),
+      policyVersion: w.policyVersion,
+    }, 'Local authorization window opened.');
+  });
+  return form;
 }
-function details(summary, content) { return el('details', 'details', el('summary', '', summary), content); }
-function graph(artifacts, edges) {
-  const canvas = el('div', 'canvas');
-  const backdrop = svgEl('svg', { class:'graph-lines', 'aria-hidden':'true' });
-  const map = new Map();
+
+function renderWindowItem(item, canAuthorize) {
+  const tone = item.state === 'active' ? 'ok' : item.state === 'paused' ? 'warn' : item.state === 'scheduled' ? 'info' : 'neutral';
+  const actions = el('div', 'row',
+    btn('Runway preview', () => loadWindowReport(item.id, 'preview'), 'btn-sm'),
+    btn('Handover report', () => loadWindowReport(item.id, 'handover'), 'btn-sm'));
+  if (canAuthorize && item.current && ['scheduled', 'active'].includes(item.state)) {
+    actions.append(btn('Pause new claims', () => mutate(
+      apiPath(`windows/${pathId(item.id)}/pause`),
+      { expectedRevision: item.revision },
+      'Paused new claims. Work already in flight is preserved.'), 'btn-warn btn-sm', 'pause'));
+  }
+
+  return el('article', 'package-item stack-sm',
+    el('div', 'row-between',
+      el('div', 'row',
+        badge(readable(item.state), tone),
+        item.current && badge('Current', 'info'),
+        item.mode && badge(readable(item.mode), 'neutral'),
+        badge(`Rev ${item.revision}`, 'neutral')),
+      actions),
+    summaryList([
+      ['Schedule', `${stamp(item.startsAt)} → ${stamp(item.endsAt)}`],
+      ['Claim budget', typeof item.claimsUsed === 'number' ? `${item.claimsUsed} used / ${item.maxClaims} max (${item.maxParallel} max parallel)` : 'Inspect preview or handover for claim accounting'],
+      ['Batches', arr(item.batchIds).join(', ')],
+      ['Window ID', mono(item.id)],
+    ]));
+}
+
+async function loadWindowReport(windowId, kind) {
+  await act(async () => {
+    const data = await request(localPath(`windows/${pathId(windowId)}/${kind}`));
+    windowReport = { windowId, kind, data };
+    render();
+  }, `Loaded window ${kind}.`, { refresh: false, focus: '#window-report-heading' });
+}
+
+function renderWindowReportCard({ kind, data }) {
+  const w = data.window;
+  const heading = el('h2', '', kind === 'preview' ? 'Estimated runway preview' : 'Window handover report');
+  heading.id = 'window-report-heading';
+  heading.tabIndex = -1;
+
+  const body = el('div', 'sheet-body stack');
+  body.append(summaryList([
+    ['Window ID', mono(w.id)],
+    ['State & mode', `${readable(w.status)} · ${readable(w.mode)}`],
+    ['Claim accounting', `${w.claims.used} used · ${w.claims.remaining} remaining · max ${w.maxParallel} parallel`],
+    ['Active window', `${stamp(w.startsAt)} → ${stamp(w.expiresAt)} (as of ${stamp(w.asOf)})`],
+    w.watermark && ['Event watermark', mono(w.watermark)],
+  ]));
+
+  const renderRunwayList = rows => arr(rows).length
+    ? el('ul', 'plain-list', rows.map(row => el('li', 'package-item',
+      el('div', 'row-between',
+        el('strong', 'mono', row.packageId),
+        badge(readable(row.availability), row.availability === 'ready' ? 'ok' : row.availability === 'active' ? 'info' : 'warn')),
+      el('span', 'muted', `${row.effortMinutes == null ? 'Unknown effort' : `${row.effortMinutes} min estimate`}${row.blockedByPackages?.length ? ` · Needs: ${row.blockedByPackages.join(', ')}` : ''}${row.reasons?.length ? ` · ${row.reasons.map(readable).join('; ')}` : ''}`))))
+    : muted('None recorded.');
+
+  if (kind === 'preview') {
+    const f = data.forecast;
+    if (data.policyIssue) body.append(el('div', 'state-banner warn', el('span', '', `Policy issue: ${readable(data.policyIssue)}`)));
+    body.append(
+      el('div', 'state-banner neutral',
+        el('div', 'stack-xs',
+          el('strong', '', `Estimate: ${f.estimatedCardCount.min}–${f.estimatedCardCount.max} cards (${f.confidence} confidence — not a guarantee)`),
+          el('span', '', f.unknownEffortPackageIds.length ? `Unknown effort: ${f.unknownEffortPackageIds.join(', ')}` : 'All packages in scope have effort estimates.'),
+          el('ul', 'plain-list', arr(f.assumptions).map(a => el('li', 'muted', `• ${a}`))))),
+      el('h3', '', 'Selected work runway'),
+      renderRunwayList(data.packages));
+  } else {
+    body.append(
+      w.status === 'paused' && el('div', 'state-banner warn',
+        el('span', '', 'New claims are paused. Active claims listed below were already in flight and continue to reconcile until settled or expired.')),
+      el('h3', '', `Recorded claims (${arr(data.claims).length})`),
+      arr(data.claims).length
+        ? el('ul', 'plain-list', data.claims.map(cl => el('li', 'package-item stack-xs',
+          el('div', 'row-between', mono(cl.cardId), badge(readable(cl.status), cl.status === 'active' ? 'info' : ['parked', 'expired', 'superseded'].includes(cl.status) ? 'warn' : 'ok')),
+          el('span', 'muted', `Agent ${cl.actorId} · claimed ${stamp(cl.at)}`),
+          cl.evidence && el('span', 'mono muted', `Submitted head ${cl.evidence.headSha} · checks: ${cl.evidence.checks.map(ch => `${ch.outcome} (${ch.artifactId})`).join(', ')}`))))
+        : muted('No agent claims recorded in this window.'),
+      summaryList([
+        ['Locally accepted', arr(data.accepted).join(', ') || 'None'],
+        ['Failed checks', arr(data.failedChecks).join(', ') || 'None'],
+        ['Parked, expired, or superseded', arr(data.stoppedOrParked).join(', ') || 'None'],
+        ['External / reconciling actions', arr(data.inFlight).length ? `${data.inFlight.length} in flight or reconciling` : 'None (GitHub merge broker disabled)'],
+      ]),
+      el('h3', '', 'Needs human action'),
+      renderRunwayList(data.humanNeeds),
+      el('h3', '', 'Upcoming work'),
+      renderRunwayList(data.upcoming),
+      muted('This local handover reports local board records only and does not claim a verified GitHub merge.'));
+  }
+
+  return el('section', 'sheet',
+    el('div', 'sheet-head', heading, btn('Close report', () => { windowReport = null; render(); }, 'btn-sm btn-quiet')),
+    body);
+}
+
+// --- Mission Tab 4: Merge & Provider Status ---
+
+function renderIllustrativeMergePanel(reviews) {
+  return el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('div', 'row', el('h2', '', 'Review context'), badge('Illustrative fixture', 'warn')),
+        muted('Synthetic demo example only. No live GitHub repository is connected and no merge can be dispatched.'))),
+    el('div', 'sheet-body stack',
+      reviews.map(rv => el('article', 'stack-sm',
+        el('h3', '', rv.title),
+        el('p', 'muted', `${rv.repository}${rv.pullNumber != null ? ` · PR #${rv.pullNumber}` : ''}`),
+        copyRow('Exact head SHA (fixture)', rv.headSha),
+        copyRow('Base at verification (fixture)', rv.verifiedBaseSha),
+        summaryList([
+          ['Reviewer', rv.reviewer],
+          ['Check provenance', el('ul', 'plain-list', arr(rv.checks).map(ch => el('li', '', badge(ch, 'ok'))))],
+          ['Merge authority', 'Unavailable — GitHub merge broker is disabled in this local preview.'],
+        ]),
+        el('p', 'muted', 'Illustrative only. This is not a live GitHub review, provider check, or merge authorization.')))));
+}
+
+function renderProviderBoundaryCard() {
+  return el('section', 'sheet',
+    el('div', 'sheet-head', el('div', 'stack-xs', el('h2', '', 'Provider merge boundary'), badge('GitHub merge broker: disabled', 'neutral'))),
+    el('div', 'sheet-body stack-sm',
+      el('ol', 'verification-ladder',
+        el('li', 'ladder-step live',
+          el('span', 'label-caps', '1 · Local evidence'),
+          el('strong', '', 'Human board review'),
+          el('span', 'muted', 'Accepting repo-reported evidence marks merge_eligible locally only')),
+        el('li', 'ladder-step unavailable',
+          el('span', 'label-caps', '2 · GitHub merge auth'),
+          el('strong', '', 'Broker disabled (501)'),
+          el('span', 'muted', 'POST /merge-intents returns 501 capability_unavailable in preview')),
+        el('li', 'ladder-step unavailable',
+          el('span', 'label-caps', '3 · Provider merge'),
+          el('strong', '', 'Authoritative GET only'),
+          el('span', 'muted', 'Only GET /merge-intents/{id} returning merged proves provider settlement'))),
+      el('p', 'muted', 'A sample PR, successful local tests, or a manual board answer never establish a provider merge.')));
+}
+
+function renderAuthoritativeMergeIntentCard(rec) {
+  if (rec.status !== 200 || !rec.target) {
+    return el('article', 'package-item stack-sm',
+      el('div', 'row-between',
+        el('strong', 'mono', rec.id),
+        badge(rec.status === 404 ? 'Not found (404)' : readable(rec.errorCode || 'Lookup error'), 'danger')),
+      el('p', 'muted', `${rec.errorMessage || 'Could not retrieve merge intent.'}${errorTag(rec.errorCode, rec.requestId)}`),
+      el('span', 'muted', `Checked ${stamp(rec.fetchedAt)}${rec.eventSequence ? ` · triggered by seq ${rec.eventSequence}` : ''}`));
+  }
+  const t = rec.target;
+  const stateTone = rec.state === 'merged' ? 'ok'
+    : ['reconciling', 'dispatching', 'authorized'].includes(rec.state) ? 'warn'
+    : 'danger';
+  const card = el('article', 'package-item stack-sm');
+  card.dataset.mergeIntentId = rec.id;
+  card.append(
+    el('div', 'row-between',
+      el('div', 'row',
+        el('strong', 'mono', rec.id),
+        badge(readable(rec.state), stateTone),
+        badge(`Rev ${rec.revision}`, 'neutral')),
+      btn('Re-check authoritative status', () => act(async () => {
+        await fetchAuthoritativeMergeIntent(rec.id, eventSync.cursor);
+        renderPreservingDraftFocus();
+      }, `Refreshed merge intent ${rec.id}.`, { refresh: false }), 'btn-sm', 'refresh')),
+    rec.state === 'reconciling' && el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', 'Reconciling — PR reservation held (non-terminal)'),
+        el('span', '', 'This intent holds the repository/PR reservation and may persist indefinitely. Do not interpret local board acceptance or branch state as a confirmed merge.'))),
+    rec.state === 'merged' && el('div', 'state-banner ok',
+      el('span', '', 'Provider-confirmed merged via authoritative merge intent status.')),
+    summaryList([
+      ['Repository & PR', `repo ${t.repositoryId} · PR #${t.pullNumber} → ${t.targetRef}`],
+      ['Method & policy', `${readable(t.method)} · policy v${t.policyVersion}`],
+      ['Expires', stamp(t.expiresAt)],
+      ['Retrieved', `${stamp(rec.fetchedAt)}${rec.eventSequence ? ` (after merge.changed seq ${rec.eventSequence})` : ''}`],
+    ]),
+    copyRow('Exact head SHA', t.headSha),
+    copyRow('Verified base SHA', t.verifiedBaseSha),
+    copyRow('Evidence digest', t.evidenceDigest));
+  return card;
+}
+
+function renderMissionMergesView() {
+  const mergeEligible = arr(model.cards).filter(c => c.state === 'merge_eligible');
+  const root = el('div', 'stack');
+  root.append(renderProviderBoundaryCard());
+
+  // Authoritative merge status lookup & live merge.changed records
+  const intentInput = el('input');
+  intentInput.required = true;
+  intentInput.maxLength = 96;
+  intentInput.pattern = '[A-Za-z0-9][A-Za-z0-9_-]{0,95}';
+  intentInput.placeholder = 'e.g. intent_01';
+  const lookupBtn = el('button', 'btn btn-sm btn-primary', 'Check authoritative status');
+  lookupBtn.type = 'submit';
+  const lookupForm = el('form', 'row', field('Merge intent ID', intentInput), lookupBtn);
+  lookupForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const id = intentInput.value.trim();
+    if (!id) return;
+    await act(async () => {
+      const rec = await fetchAuthoritativeMergeIntent(id, eventSync.cursor);
+      render();
+      if (rec?.status !== 200) {
+        announce('', `Merge intent ${id}: ${rec.errorMessage}${errorTag(rec.errorCode, rec.requestId)}`);
+      }
+    }, `Retrieved authoritative status for merge intent ${id}.`, { refresh: false });
+  });
+
+  const intentsList = [...mergeIntents.values()];
+  root.append(el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', `Authoritative merge intents (${intentsList.length})`),
+        muted('Retrieved from GET /api/v1/projects/{projectId}/merge-intents/{intentId}. Incoming merge.changed events automatically refresh the matching intent.'))),
+    el('div', 'sheet-body stack',
+      lookupForm,
+      intentsList.length
+        ? intentsList.map(renderAuthoritativeMergeIntentCard)
+        : muted('No merge intents observed yet in this session. When a merge.changed event arrives or you look up an intent ID above, its authoritative state appears here.'))));
+
+  if (mergeEligible.length) {
+    root.append(el('section', 'sheet',
+      el('div', 'sheet-head', el('h2', '', `Locally merge-eligible cards (${mergeEligible.length})`), muted('Passed local human review only — merge_eligible is NOT integrated.')),
+      el('div', 'sheet-body stack-sm',
+        mergeEligible.map(c => el('div', 'package-item',
+          el('div', 'row-between', el('strong', '', c.title), badge('Merge eligible (local only)', 'info')),
+          el('span', 'mono muted', `${c.id} · rev ${c.revision}`))))));
+  }
+
+  if (arr(model.mergeReviews).length) {
+    root.append(renderIllustrativeMergePanel(model.mergeReviews));
+  }
+  return root;
+}
+
+// ============================================================================
+// VIEW 2: STUDIO (Create from scratch + Sample + Canvas + Relationships + Pi)
+// ============================================================================
+
+function artifactText(a) {
+  const c = a?.content || {};
+  return [c.text, c.summary, c.statement, c.description, c.scenario, c.objective, c.body].find(v => typeof v === 'string') || '';
+}
+
+function artifactLink(id) {
+  const found = arr(model.artifacts).find(a => a.id === id);
+  if (!found) return el('span', 'muted mono', `${id} (not in current canvas)`);
+  const a = el('a', '', found.title);
+  a.href = `#studio/${pathId(id)}`;
+  a.addEventListener('click', e => {
+    if (location.hash === a.hash) { e.preventDefault(); document.querySelector('#inspector-heading')?.focus(); }
+  });
+  return a;
+}
+
+function renderStudio(sub) {
+  if (sub && arr(model.artifacts).some(a => a.id === sub)) selectedId = sub;
+  const artifacts = arr(model.artifacts);
+  const edges = arr(model.edges);
+  const proposals = arr(model.proposals);
+  const auth = getAuthority();
+
+  const headerActions = el('div', 'row');
+  if (auth.canEditGraph) {
+    headerActions.append(
+      btn('New artifact', () => openArtifactModal(null), 'btn-primary', 'plus'),
+      btn('Add relationship', () => openEdgeModal(), '', 'link'),
+      navAnchor('/graph.html', 'Edit graph', 'btn'));
+  } else if (auth.canEditNotes) {
+    headerActions.append(btn('Add note', () => openNoteModal(), 'btn-primary', 'plus'));
+  }
+  if (!model.fixture && !artifacts.length && auth.role === 'owner') {
+    headerActions.append(btn('Load Night garden demo', () => confirmLoadSample(), '', 'spark'));
+  }
+
+  const header = el('div', 'view-header',
+    el('div', 'view-header-title',
+      el('h1', '', 'Studio'),
+      el('p', '', 'Author notes, requirements, acceptance checks, and work packages; inspect typed relationships and review Pi proposals before applying.')),
+    headerActions);
+
+  // Empty project: equally strong "Start from scratch" vs "Explore synthetic sample"
+  if (!artifacts.length) {
+    const emptyGuide = el('div', 'start-paths',
+      el('section', 'start-card',
+        badge('Build your own project', 'ok'),
+        el('h2', '', 'Start from scratch'),
+        el('p', 'muted', 'Create your first source note, requirement, acceptance criterion, or work package directly in Studio. Typed edges automatically trace requirements to work packages.'),
+        el('ol', 'step-list',
+          el('li', '', 'Create a Requirement and an Acceptance criterion, then link them with ', mono('verifies'), '.'),
+          el('li', '', 'Create a Work package and link it to the requirement with ', mono('implements'), '.'),
+          el('li', '', 'Approve the baseline in Specification, then compile and release waves in Plan & board.')),
+        el('div', 'row',
+          auth.canEditGraph ? btn('Create first artifact', () => openArtifactModal(null, 'requirement'), 'btn-primary', 'plus')
+            : auth.canEditNotes ? btn('Add first note', () => openNoteModal(), 'btn-primary', 'plus')
+            : muted('Read-only session: ask an owner or editor to author artifacts.'))),
+      el('section', 'start-card',
+        badge('Synthetic fixture · Offline', 'warn'),
+        el('h2', '', 'Load Night garden demo'),
+        el('p', 'muted', 'Populate this empty project with synthetic notes, requirements, work packages, typed edges, a sample decision, and illustrative review context. No external service is contacted.'),
+        el('div', 'row',
+          auth.role === 'owner'
+            ? btn('Load Night garden demo', () => confirmLoadSample(), '', 'spark')
+            : muted('Only the workspace owner can load the synthetic demo.'))));
+    return [header, emptyGuide];
+  }
+
+  // Canvas & Keyboard-operable Relationships switchable + accessible
+  const canvasSubnav = el('div', 'row',
+    btn('Semantic canvas', () => { studioSubView = 'canvas'; render(); }, `btn-sm ${studioSubView === 'canvas' ? 'btn-primary' : ''}`),
+    btn(`Relationships (${edges.length})`, () => { studioSubView = 'relationships'; render(); }, `btn-sm ${studioSubView === 'relationships' ? 'btn-primary' : ''}`));
+
+  const canvasSheet = el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', studioSubView === 'canvas' ? 'Semantic canvas' : 'Recorded relationships'),
+        muted(studioSubView === 'canvas'
+          ? (auth.canEditGraph ? 'Drag one work package onto its prerequisite to propose a dependency, or use Add relationship. Review the endpoints before submitting.' : 'Select an artifact to inspect its context and snapshot history.')
+          : 'Keyboard-operable semantic edge list. Decorative links never create planning prerequisites.')),
+      canvasSubnav));
+
+  if (studioSubView === 'canvas') {
+    canvasSheet.append(buildCanvasGraph(artifacts, edges));
+    // Also include compact keyboard-operable relationship table directly underneath for immediate discoverability
+    canvasSheet.append(el('div', 'sheet-body stack-sm',
+      el('div', 'row-between',
+        el('h3', '', `Recorded relationships (${edges.length})`),
+        auth.canEditGraph && btn('Add relationship', () => openEdgeModal(), 'btn-sm', 'link')),
+      buildRelationshipTable(edges, auth.canEditGraph)));
+  } else {
+    canvasSheet.append(el('div', 'sheet-body stack-sm',
+      auth.canEditGraph && el('div', 'row', btn('Add relationship', () => openEdgeModal(), 'btn-sm btn-primary', 'link')),
+      buildRelationshipTable(edges, auth.canEditGraph)));
+  }
+
+  const inspectorSheet = el('section', 'sheet inspector-pane', ...buildInspector());
+  inspectorSheet.id = 'inspector';
+
+  const proposalSheet = el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('div', 'row', el('h2', '', 'Pi proposal queue'), badge('Pi · Deterministic local fixture', 'warn', 'spark')),
+        muted('Inspect cited sources, base revisions, and exact proposed operations before applying. Applying updates the working draft; it does not approve the specification.'))),
+    el('div', 'sheet-body stack',
+      proposals.length
+        ? proposals.map(renderProposalCard)
+        : el('div', 'empty-state', el('h3', '', 'No proposals in queue'), muted('Select any source note in Studio and choose Request Pi fixture to generate a deterministic local requirement proposal.'))));
+
+  return [header, el('div', 'studio-layout', canvasSheet, inspectorSheet), proposalSheet];
+}
+
+function confirmLoadSample() {
+  confirmAction({
+    title: 'Load Night garden synthetic demo?',
+    description: 'Populates this empty project with local synthetic notes, requirements, work packages, a decision, and an illustrative review context. No external service is contacted.',
+    summaryRows: [
+      ['Mode', 'Synthetic fixture (clearly badged across workspace)'],
+      ['External network calls', 'None'],
+    ],
+    confirmLabel: 'Load synthetic demo',
+    run: () => mutate(localPath('sample'), {}, 'Night garden synthetic demo loaded.'),
+  });
+}
+
+function buildCanvasGraph(artifacts, edges) {
+  const revision = model.revision;
+  let draggedPackage = null;
+  const wrap = el('div', 'canvas-wrap');
+  const svg = svgEl('svg', { class: 'graph-lines', 'aria-hidden': 'true' });
   const grid = el('div', 'graph-grid');
+  const nodeMap = new Map();
+
   const columns = [
-    ['01', 'Source material', a => !/requirement|acceptance|evidence|work_package/.test(a.type)],
-    ['02', 'Requirements', a => /requirement/.test(a.type) && !/acceptance|evidence/.test(a.type)],
+    ['01', 'Source notes', a => !/requirement|acceptance|evidence|work_package/.test(a.type)],
+    ['02', 'Requirements', a => a.type === 'requirement'],
     ['03', 'Verification', a => /acceptance|evidence/.test(a.type)],
     ['04', 'Work packages', a => a.type === 'work_package'],
   ];
-  for (const [n, label, filter] of columns) {
-    const col = el('section', 'graph-column', el('h3', 'column-title', el('span', '', n), label));
-    const matches = artifacts.filter(filter);
-    if (!matches.length) col.append(el('p', 'empty-node', 'No artifacts yet'));
+
+  const colMap = new Map();
+  let colIdx = 0;
+  for (const [num, title, pred] of columns) {
+    const col = el('section', 'graph-column', el('h3', 'column-title', el('span', '', num), title));
+    const matches = artifacts.filter(pred);
+    if (!matches.length) {
+      col.append(el('p', 'empty-column', 'No artifacts yet'));
+    }
     for (const a of matches) {
-      const b = button('', () => {
+      const b = el('button', `node-card type-${a.type}`);
+      b.type = 'button';
+      b.dataset.artifactId = a.id;
+      if (getAuthority().canEditGraph && a.type === 'work_package') {
+        b.draggable = true;
+        b.addEventListener('dragstart', e => {
+          draggedPackage = a.id;
+          e.dataTransfer.effectAllowed = 'link';
+          e.dataTransfer.setData('text/plain', a.id);
+        });
+        b.addEventListener('dragend', () => { draggedPackage = null; });
+        b.addEventListener('dragover', e => {
+          if (draggedPackage && draggedPackage !== a.id) { e.preventDefault(); e.dataTransfer.dropEffect = 'link'; }
+        });
+        b.addEventListener('drop', e => {
+          if (!draggedPackage || draggedPackage === a.id) return;
+          e.preventDefault();
+          openEdgeModal({ from: draggedPackage, to: a.id, revision });
+          draggedPackage = null;
+        });
+      }
+      b.setAttribute('aria-pressed', String(a.id === selectedId));
+      b.append(
+        el('span', 'node-type', readable(a.type)),
+        el('strong', '', a.title),
+        el('small', '', `rev ${a.revision}`));
+      b.addEventListener('click', () => {
         selectedId = a.id;
         history.replaceState(null, '', `#studio/${pathId(a.id)}`);
-        renderInspector();
-        document.querySelector('#inspector h2')?.focus();
-      }, `node ${toneFor(a)}`);
-      b.append(el('span', 'node-type', icon(glyphFor(a)), readable(a.type)), el('strong', '', a.title), el('small', '', `rev ${a.revision}`));
-      b.setAttribute('aria-pressed', String(a.id === selectedId));
-      b.dataset.artifactId = a.id;
-      map.set(a.id, b); col.append(b);
+        refreshInspector();
+        document.querySelector('#inspector-heading')?.focus();
+      });
+      nodeMap.set(a.id, b);
+      colMap.set(a.id, colIdx);
+      col.append(b);
     }
     grid.append(col);
+    colIdx++;
   }
-  function draw() {
-    if (!canvas.isConnected) return;
-    const rect = canvas.getBoundingClientRect();
-    backdrop.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
-    backdrop.replaceChildren();
-    const marker = svgEl('marker', { id:'graph-arrow', markerWidth:7, markerHeight:7, refX:5, refY:3, orient:'auto' });
-    marker.append(svgEl('path', { d:'M0 0L6 3 0 6z', fill:'currentColor' }));
-    const defs = svgEl('defs', {}); defs.append(marker); backdrop.append(defs);
+
+  function drawEdges() {
+    if (!wrap.isConnected) return;
+    const rect = wrap.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
+    svg.replaceChildren();
+    const defs = svgEl('defs', {});
+    const marker = svgEl('marker', { id: 'rf-arrow', markerWidth: 7, markerHeight: 7, refX: 5, refY: 3, orient: 'auto' });
+    marker.append(svgEl('path', { d: 'M0 0L6 3 0 6z', fill: 'currentColor' }));
+    defs.append(marker);
+    svg.append(defs);
+
+    let gutterLane = 0;
     for (const edge of edges) {
-      const start = map.get(edge.from)?.getBoundingClientRect(), end = map.get(edge.to)?.getBoundingClientRect();
-      if (!start || !end || edge.from === edge.to) continue;
-      const sameColumn = Math.abs(start.left - end.left) < 4;
-      const forward = start.left < end.left;
-      const x1 = (sameColumn || forward ? start.right : start.left) - rect.left;
-      const x2 = (sameColumn || !forward ? end.right + 4 : end.left - 4) - rect.left;
-      const y1 = start.top + start.height / 2 - rect.top, y2 = end.top + end.height / 2 - rect.top;
-      const bend = sameColumn ? x1 + 22 : (x1 + x2) / 2;
-      backdrop.append(svgEl('path', { d:`M${x1} ${y1} C${bend} ${y1} ${bend} ${y2} ${x2} ${y2}`, fill:'none', stroke:'currentColor', 'stroke-width':1.4, 'stroke-dasharray':edge.type === 'presentation' ? '4 5' : 'none', 'marker-end':'url(#graph-arrow)' }));
+      const s = nodeMap.get(edge.from)?.getBoundingClientRect();
+      const t = nodeMap.get(edge.to)?.getBoundingClientRect();
+      if (!s || !t || edge.from === edge.to) continue;
+      const sc = colMap.get(edge.from) ?? 0;
+      const tc = colMap.get(edge.to) ?? 0;
+      const sameCol = sc === tc;
+      const skipsCol = Math.abs(sc - tc) > 1;
+      if (skipsCol) {
+        // Use individual orthogonal <line> segments in gaps & bottom gutter so no SVG bounding box overlaps intermediate nodes.
+        const forward = sc < tc;
+        const x1 = (forward ? s.right : s.left) - rect.left;
+        const y1 = s.top + s.height / 2 - rect.top;
+        const x2 = (forward ? t.left - 4 : t.right + 4) - rect.left;
+        const y2 = t.top + t.height / 2 - rect.top;
+        const laneOffset = (gutterLane++ % 3) * 6;
+        const gapOut = x1 + (forward ? 8 + laneOffset : -(8 + laneOffset));
+        const gapIn = x2 + (forward ? -(8 + laneOffset) : 8 + laneOffset);
+        const laneY = rect.height - 10 - laneOffset;
+        const pts = [[x1, y1], [gapOut, y1], [gapOut, laneY], [gapIn, laneY], [gapIn, y2], [x2, y2]];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+          const attrs = { x1: ax, y1: ay, x2: bx, y2: by, stroke: 'currentColor', 'stroke-width': 1.5 };
+          if (edge.type === 'decorative') attrs['stroke-dasharray'] = '4 4';
+          if (i === pts.length - 2) attrs['marker-end'] = 'url(#rf-arrow)';
+          svg.append(svgEl('line', attrs));
+        }
+        continue;
+      }
+      const forward = s.left < t.left;
+      const x1 = (sameCol || forward ? s.right : s.left) - rect.left;
+      const x2 = (sameCol || !forward ? t.right + 4 : t.left - 4) - rect.left;
+      const y1 = s.top + s.height / 2 - rect.top;
+      const y2 = t.top + t.height / 2 - rect.top;
+      const cx = sameCol ? x1 + 18 : (x1 + x2) / 2;
+      svg.append(svgEl('path', {
+        d: `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`,
+        fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5,
+        'stroke-linejoin': 'round',
+        'stroke-dasharray': edge.type === 'decorative' ? '4 4' : 'none',
+        'marker-end': 'url(#rf-arrow)',
+      }));
     }
   }
-  canvas.append(backdrop, grid);
+
+  wrap.append(svg, grid);
   if ('ResizeObserver' in window) {
-    graphObserver = new ResizeObserver(draw);
-    graphObserver.observe(canvas);
+    graphObserver = new ResizeObserver(drawEdges);
+    graphObserver.observe(wrap);
   }
-  return canvas;
+  return wrap;
 }
-function updatePressed() {
-  for (const node of app.querySelectorAll('[data-artifact-id]')) node.setAttribute('aria-pressed', String(node.dataset.artifactId === selectedId));
+
+function buildRelationshipTable(edges, canEditGraph) {
+  if (!edges.length) return muted('No relationships recorded yet.');
+  const tbody = el('tbody');
+  for (const e of edges) {
+    const tr = el('tr', '',
+      el('td', '', artifactLink(e.from)),
+      el('td', '', badge(readable(e.type), e.type === 'decorative' ? 'neutral' : 'info')),
+      el('td', '', artifactLink(e.to)));
+    if (canEditGraph) {
+      const remBtn = btn('Remove', () => confirmAction({
+        title: 'Remove relationship?',
+        description: 'Removes this typed edge from the working project graph.',
+        summaryRows: [['Edge', `${e.from} — ${readable(e.type)} → ${e.to}`], ['Project revision', `rev ${model.revision}`]],
+        confirmLabel: 'Remove relationship',
+        confirmTone: 'btn-danger',
+        run: () => mutate(localPath('graph'), { action: 'removeEdge', expectedRevision: model.revision, type: e.type, from: e.from, to: e.to }, 'Relationship removed.'),
+      }), 'btn-sm btn-quiet');
+      tr.append(el('td', '', remBtn));
+    }
+    tbody.append(tr);
+  }
+  const headers = ['Source', 'Relation', 'Target', ...(canEditGraph ? ['Action'] : [])];
+  return el('div', 'table-scroll',
+    el('table', 'data-table',
+      el('thead', '', el('tr', '', headers.map(h => el('th', '', h)))),
+      tbody));
 }
-function renderInspector() {
+
+function refreshInspector() {
   const holder = document.querySelector('#inspector');
   if (!holder) return;
-  holder.replaceChildren(...inspectorContents()); updatePressed();
+  holder.replaceChildren(...buildInspector());
+  for (const n of app.querySelectorAll('[data-artifact-id]')) {
+    n.setAttribute('aria-pressed', String(n.dataset.artifactId === selectedId));
+  }
 }
-function inspectorContents() {
-  const a = arr(model.artifacts).find(i => i.id === selectedId);
-  const heading = el('h2', '', 'Inspector'); heading.tabIndex = -1;
-  const header = el('div', 'panel-pad inset-head', el('span', 'eyebrow', 'SELECTED ARTIFACT'), heading);
-  if (!a) return [header, empty('No artifact selected', 'Select a node to see its details and source links.', 'file')];
+
+function buildInspector() {
+  const a = arr(model.artifacts).find(x => x.id === selectedId);
+  const auth = getAuthority();
+  const heading = el('h2', '', a ? a.title : 'Inspector');
+  heading.id = 'inspector-heading';
+  heading.tabIndex = -1;
+
+  const head = el('div', 'sheet-head',
+    el('div', 'stack-xs',
+      el('span', 'label-caps', a ? `${readable(a.type)} · rev ${a.revision}` : 'Inspector'),
+      heading),
+    a && el('div', 'row',
+      btn('Details', () => { inspectorTab = 'details'; refreshInspector(); }, `btn-sm ${inspectorTab === 'details' ? 'btn-primary' : 'btn-quiet'}`),
+      btn('History', () => { inspectorTab = 'history'; refreshInspector(); }, `btn-sm ${inspectorTab === 'history' ? 'btn-primary' : 'btn-quiet'}`)));
+
+  if (!a) {
+    return [head, el('div', 'sheet-body', muted('Select an artifact from the canvas or relationship list to inspect it.'))];
+  }
+
+  if (inspectorTab === 'history') {
+    return [head, el('div', 'sheet-body stack', buildArtifactHistory(a))];
+  }
+
   const relations = arr(model.edges).filter(e => e.from === a.id || e.to === a.id);
-  const content = el('div', 'panel-pad stack', el('div', 'row-wrap', pill(readable(a.type), toneFor(a)), pill(`Revision ${a.revision}`)), el('h3', 'artifact-title', a.title), artifactText(a) && el('p', 'prose', artifactText(a)),
-    el('div', 'meta-block', el('span', 'eyebrow', 'ARTIFACT ID'), mono(a.id)),
-    arr(a.provenanceIds).length ? el('div', 'meta-block', el('span', 'eyebrow', 'PROVENANCE'), el('ul', 'plain', a.provenanceIds.map(id => el('li', '', artifactLink(id))))) : null,
-    details('Artifact data', json(a.content)),
-    pageLink('Open collaborative draft',`/draft?projectId=${pathId(projectId)}&artifactId=${pathId(a.id)}`),
-    relations.length ? details(`Related edges (${relations.length})`, edgeList(relations)) : null,
-    a.type === 'note' && button('Request Pi fixture', () => mutate(local('propose'), { artifactId:a.id, expectedRevision:model.revision }, 'Fixture proposal added for review.'), 'secondary', 'spark'));
-  return [header, content];
+  const work = a.content?.work;
+  const missingTrace = work && (!arr(work.requirements).length || !arr(work.acceptance).length);
+
+  const actionRow = el('div', 'row');
+  if (auth.canEditGraph) {
+    actionRow.append(btn('Edit artifact', () => openArtifactModal(a), 'btn-sm', 'edit'));
+  }
+  actionRow.append(navAnchor(`/draft?projectId=${pathId(projectId)}&artifactId=${pathId(a.id)}`, 'Collaborative draft', 'btn btn-sm'));
+  if (a.type === 'note' && auth.canEditNotes) {
+    actionRow.append(btn('Request Pi fixture', () => mutate(localPath('propose'), { artifactId: a.id, expectedRevision: model.revision }, 'Pi fixture proposal added to queue.'), 'btn-sm btn-primary', 'spark'));
+  }
+
+  const body = el('div', 'sheet-body stack',
+    artifactText(a) && el('p', 'prose', artifactText(a)),
+    actionRow,
+    missingTrace && el('div', 'state-banner warn',
+      el('span', '', 'Add "implements" (to a requirement) and "verifies" (acceptance → requirement) links before compiling a plan.')),
+    copyRow('Artifact ID', a.id),
+    arr(a.provenanceIds).length > 0 && el('div', 'stack-xs',
+      el('span', 'label-caps', 'Provenance sources'),
+      el('ul', 'plain-list', a.provenanceIds.map(id => el('li', '', artifactLink(id))))),
+    work && summaryList([
+      ['Priority', String(work.priority)],
+      ['Owned paths', arr(work.ownedPaths).join(', ') || 'None'],
+      ['Resources', arr(work.resources).join(', ') || 'None'],
+      ['Capabilities', arr(work.capabilities).join(', ') || 'None'],
+      ['Effort estimate', work.effortMinutes == null ? 'Unknown' : `${work.effortMinutes} min`],
+      ['Manual gate', work.gate || 'None'],
+      ['Verification', work.verification],
+      ['Handoff', work.handoff],
+    ]),
+    relations.length > 0 && el('div', 'stack-xs',
+      el('span', 'label-caps', `Connected relationships (${relations.length})`),
+      el('ul', 'plain-list', relations.map(e => el('li', 'row', artifactLink(e.from), badge(readable(e.type), 'neutral'), artifactLink(e.to))))),
+    disclosure('Raw artifact JSON', codeBlock(a.content)));
+
+  return [head, body];
 }
-function edgeList(edges) {
-  return el('ul', 'plain edge-list', edges.map(e => el('li', '', artifactLink(e.from), el('span', 'relation', readable(e.type)), artifactLink(e.to))));
+
+function buildArtifactHistory(a) {
+  const snapshots = arr(model.snapshots);
+  const box = el('div', 'stack-sm',
+    el('div', 'package-item',
+      el('div', 'row-between', el('strong', '', 'Working draft'), badge(`rev ${a.revision}`, 'info')),
+      el('span', 'muted', `Project graph revision ${model.revision} · Specification is ${model.specification?.state || 'draft'}`)));
+
+  if (!snapshots.length) {
+    box.append(muted('No approved specification snapshots recorded yet. Approve the specification to freeze the first baseline revision.'));
+    return box;
+  }
+
+  for (const snap of snapshots) {
+    const cached = snapshotCache.get(snap.digest);
+    const snapArt = cached?.artifacts?.find(x => x.id === a.id);
+    const statusText = !cached
+      ? 'Inspect snapshot to compare this artifact revision.'
+      : !snapArt
+        ? 'Not present in this approved snapshot.'
+        : snapArt.revision === a.revision && artifactText(snapArt) === artifactText(a)
+          ? `Matches approved snapshot (artifact rev ${snapArt.revision}).`
+          : `Changed since approved snapshot (snapshot had rev ${snapArt.revision}, working draft is rev ${a.revision}).`;
+
+    box.append(el('div', 'package-item stack-xs',
+      el('div', 'row-between',
+        el('strong', '', `Approved rev ${snap.revision}`),
+        badge(snap.isCurrent ? 'Current baseline' : 'Historical', snap.isCurrent ? 'ok' : 'neutral')),
+      el('span', 'muted', `${stamp(snap.approvedAt)} · by ${snap.approver}`),
+      el('span', 'muted', statusText),
+      el('div', 'row',
+        btn(cached ? 'Open full snapshot' : 'Compare against snapshot', async () => {
+          if (!cached) {
+            await loadSnapshotIntoCache(snap.digest);
+            refreshInspector();
+          } else {
+            openSnapshotDialog(snap.digest);
+          }
+        }, 'btn-sm'))));
+  }
+  return box;
 }
-function studio() {
-  const artifacts = arr(model.artifacts), edges = arr(model.edges), proposals = arr(model.proposals);
-  const sample = !model.fixture && !artifacts.length && button('Load Night garden demo', () => confirmWrite('Load Night garden demo?', 'Add synthetic garden notes, requirements, work packages, a decision and illustrative review context to this project. No external service is contacted.', 'Load synthetic demo', () => mutate(local('sample'), {}, 'Night garden synthetic demo loaded.')), 'secondary', 'spark');
-  const canvas = el('section', 'panel', sectionHead('Semantic canvas', 'Select an artifact to inspect its context and recorded relationships.', pill(`${artifacts.length} artifacts`)),
-    artifacts.length ? graph(artifacts, edges) : empty('Start with a source note', 'Capture the problem you want to solve, or load Night garden to explore a connected example.'),
-    el('div', 'canvas-foot', el('span', 'legend', el('i', 'dot blue'), 'Source / work package'), el('span', 'legend', el('i', 'dot green'), 'Requirement'), el('span', 'legend', el('i', 'dot violet'), 'Verification'), el('span', 'edge-count', `${edges.length} recorded edges`)),
-    edges.length ? el('div', 'panel-pad edge-box', details('Read semantic relationships', edgeList(edges))) : null);
-  const inspect = el('section', 'panel inspector', ...inspectorContents()); inspect.id = 'inspector';
-  const queue = el('section', 'panel', sectionHead('Proposal queue', 'Review changes before applying them to the project.', pill('Pi fixture', 'warn')),
-    proposals.length ? el('div', 'record-grid panel-pad', proposals.map(proposalCard)) : empty('No proposals to review', 'Select a note and request a deterministic Pi fixture. It does not contact a provider.', 'spark'));
-  return [top('Studio', '01', 'Shape source material into traceable requirements and acceptance checks.', [sample, button('Add note', noteForm, 'primary', 'plus')], [pill(`Project rev ${model.revision}`), pill(`${proposals.filter(p => p.state === 'open').length} open proposals`)]), el('div', 'studio-grid', canvas, inspect), queue];
-}
-function proposalCard(p) {
+
+function renderProposalCard(p) {
+  const auth = getAuthority();
   const sources = arr(p.sourceIds);
   const base = arr(p.baseRevisions);
-  const specId = model.specification?.id;
-  const known = base.every(ref => ref.id === specId ? model.specification.revision === ref.revision : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
-  const change = arr(p.changes)[0];
-  return el('article', 'record', el('div', 'row-wrap', pill(p.state, p.state === 'open' ? 'warn' : 'green'), pill(`Revision ${p.revision}`), pill('Deterministic Pi fixture', 'warn')), el('h3', '', change?.title || `Proposal ${p.id}`),
-    change?.text && el('p', 'prose', change.text),
-    change?.requestedBy && digest('REQUESTED BY', change.requestedBy),
-    sources.length ? el('div', 'meta-block', el('span', 'eyebrow', 'SOURCE ARTIFACTS'), el('ul', 'plain', sources.map(id => el('li', '', artifactLink(id))))) : null,
-    base.length ? el('div', 'meta-block', el('span', 'eyebrow', 'BASE REVISIONS'), el('ul', 'plain', base.map(ref => el('li', '', ref.id === specId ? navAnchor('#specification', 'Specification') : artifactLink(ref.id), ` · rev ${ref.revision}`)))) : null,
-    details('Preview exact operations', json(p.changes)),
-    p.state === 'open' && !known ? hint('A base revision has changed or is no longer visible. Request a fresh proposal from the source note.') : null,
-    p.state === 'open' && known && button('Apply proposal', () => confirmWrite('Apply this proposal?', 'Applying commits the listed operations against the displayed base revisions. This does not approve the specification.', 'Apply proposal', () => mutate(api(`proposals/${pathId(p.id)}/apply`), { expectedRevision:p.revision, baseRevisions:p.baseRevisions }, 'Proposal applied.')), 'secondary', 'check'));
+  const specId = model.specification?.id || 'brief';
+  const baseMatches = base.every(ref => ref.id === specId
+    ? model.specification?.revision === ref.revision
+    : arr(model.artifacts).some(a => a.id === ref.id && a.revision === ref.revision));
+  const change = arr(p.changes)[0] || {};
+  const sourceArt = arr(model.artifacts).find(a => a.id === (change.sourceId || sources[0]));
+
+  const card = el('article', 'package-item stack-sm',
+    el('div', 'row-between',
+      el('div', 'row',
+        badge(readable(p.state), p.state === 'open' ? 'warn' : 'ok'),
+        badge(`Proposal rev ${p.revision}`, 'neutral'),
+        badge('Deterministic Pi fixture', 'warn', 'spark')),
+      !baseMatches && p.state === 'open' && badge('Stale base revision', 'danger', 'warn')),
+    el('h3', '', change.title || `Proposal ${p.id}`),
+    el('div', 'form-grid-2',
+      el('div', 'sheet',
+        el('div', 'sheet-body stack-xs',
+          el('span', 'label-caps', 'Cited source'),
+          sourceArt ? artifactLink(sourceArt.id) : mono(sources.join(', ') || 'None'),
+          sourceArt && el('p', 'muted', artifactText(sourceArt)))),
+      el('div', 'sheet',
+        el('div', 'sheet-body stack-xs',
+          el('span', 'label-caps', 'Proposed requirement (plain text)'),
+          el('strong', '', change.title || 'Derived requirement'),
+          change.text && el('p', 'prose', change.text)))),
+    summaryList([
+      ['Base revisions checked', base.map(ref => `${ref.id === specId ? 'Specification' : ref.id} @ rev ${ref.revision}`).join(' · ') || 'None'],
+      change.requestedBy && ['Requested by', mono(change.requestedBy)],
+      ['Effect if applied', 'Creates a new requirement artifact with a derived_from edge. Does not approve the specification.'],
+    ]),
+    disclosure('Exact proposal operations JSON', codeBlock(p.changes)));
+
+  if (p.state === 'open') {
+    if (!baseMatches) {
+      card.append(el('div', 'state-banner danger',
+        el('span', '', 'A base revision changed since this proposal was generated. Request a fresh proposal from the source note.')));
+    } else if (!auth.canApplyProposal) {
+      card.append(muted('Applying proposals requires proposal:apply authority (owner or director).'));
+    } else {
+      card.append(el('div', 'row', btn('Apply proposal', () => confirmAction({
+        title: 'Apply this Pi proposal?',
+        description: 'Commits the proposed requirement to the working draft against the checked base revisions. Specification approval remains a separate step.',
+        summaryRows: [
+          ['Proposal ID', mono(p.id)],
+          ['New requirement', change.title || p.id],
+          ['Source', sources.join(', ')],
+        ],
+        confirmLabel: 'Apply proposal',
+        run: () => mutate(apiPath(`proposals/${pathId(p.id)}/apply`), { expectedRevision: p.revision, baseRevisions: p.baseRevisions }, 'Proposal applied to Studio draft.'),
+      }), 'btn-primary btn-sm', 'check')));
+    }
+  }
+  return card;
 }
 
-function navAnchor(href, label) { const link = el('a', 'inline-link', label); link.href = href; return link; }
-
-function digest(label, value) {
-  return el('div', 'meta-block digest', el('span', 'eyebrow', label), value ? mono(value) : hint('Not available'));
-}
-function openSnapshot(snapshotDigest) {
-  return act(async () => {
-    const snapshot = await request(local(`snapshots/${pathId(snapshotDigest)}`));
-    dialog('Approved snapshot', `Frozen specification revision ${snapshot.revision}.`, (d, close) => {
-      close.textContent = 'Close'; close.id = 'close-snapshot';
-      return el('div', 'stack', digest('SNAPSHOT DIGEST', snapshotDigest), digest('APPROVED BY', snapshot.approver), digest('APPROVED AT', snapshot.approvedAt),
-        el('ul', 'plain', arr(snapshot.artifacts).map(a => el('li', '', el('strong', '', a.title), ` · ${readable(a.type)} · rev ${a.revision}`))),
-        details('Snapshot JSON', json(snapshot)), close);
-    });
-  }, 'Approved snapshot opened.', { refresh:false, focus:'#close-snapshot' });
-}
-function specification() {
-  const spec = model.specification;
-  if (!spec) return [top('Specification', '02', 'Review the project’s current specification baseline.', []), el('section', 'panel', empty('No specification', 'Start in Studio with a source note and an applied proposal.', 'file'))];
-  const draftDigest = spec.digest ?? model.specificationDraftDigest;
-  const approvable = spec.state === 'draft' && /^[a-f0-9]{64}$/.test(draftDigest || '') && arr(spec.artifactIds).length > 0;
-  const approve = approvable && button('Approve specification', () => confirmWrite('Approve this specification?', `Freeze the displayed specification at revision ${spec.revision} for planning. Snapshot digest: ${draftDigest}.`, 'Approve revision', () => mutate(api(`specifications/${pathId(spec.id)}/approve`), { expectedRevision:spec.revision, snapshotDigest:draftDigest }, 'Specification approved.')), 'primary', 'shield');
-  const entries = arr(spec.artifactIds).map(id => [id, arr(model.artifacts).find(a => a.id === id)]);
-  return [top('Specification', '02', 'Review requirements, their sources and the baseline that plans are built from.', [approve, spec.state === 'approved' && button('Open approved snapshot', () => openSnapshot(spec.digest), 'secondary', 'file')], [pill(readable(spec.state), spec.state === 'approved' ? 'green' : 'warn'), pill(`Revision ${spec.revision}`), pill(`${entries.length} linked artifacts`)]),
-    el('section', 'panel', sectionHead('Baseline', 'A plan must refer to an approved specification digest.'), el('div', 'panel-pad baseline', digest('SPECIFICATION ID', spec.id), digest(spec.state === 'draft' ? 'DRAFT SNAPSHOT DIGEST' : 'APPROVED SNAPSHOT DIGEST', draftDigest)),
-      spec.state === 'draft' && !approvable ? el('div', 'panel-pad callout', entries.length ? 'Approval is unavailable until the server provides a draft snapshot digest.' : 'Apply a proposal in Studio to add specification artifacts.') : null),
-    el('section', 'panel', sectionHead('Linked artifacts', 'Open an artifact in Studio to inspect its provenance and recorded edges.'),
-      entries.length ? el('div', 'record-grid panel-pad', entries.map(([id, a]) => el('article', 'record', el('div', 'row-wrap', a && pill(readable(a.type), toneFor(a)), a && pill(`Canvas rev ${a.revision}`)), el('h3', '', a ? artifactLink(id) : id), a ? hint(artifactText(a)) : hint('Artifact not present in the current canvas.'), a && arr(a.provenanceIds).length ? el('div', 'meta-block', el('span', 'eyebrow', 'SOURCES'), el('ul', 'plain', a.provenanceIds.map(source => el('li', '', artifactLink(source))))) : null))) : empty('No linked artifacts', 'The canvas remains separate from a specification baseline.', 'file'))];
-}
-function plan() {
-  const plans = arr(model.plans), cards = arr(model.cards);
-  const approved = model.specification?.state === 'approved';
-  return [top('Plan & board', '03', 'Inspect deterministic waves and the cards visible to this session.', [approved && button('Preview plan', () => mutate(local('plan'), {}, 'Plan preview compiled.'), 'primary', 'layers')], [pill(`${plans.length} plans`), pill(`${cards.length} visible cards`)]),
-    el('section', 'panel', sectionHead('Wave preview', 'A preview creates no cards. Review its gates before releasing a wave.'),
-      plans.length ? el('div', 'panel-pad stack', [...plans].reverse().map(p => planRecord(p, cards))) : empty('No compiled plan', approved ? 'Preview a plan from the approved specification to inspect the wave order.' : 'Approve a specification baseline to compile the first plan.', 'layers')),
-    el('section', 'panel', sectionHead('Execution board', 'Only cards returned by the server appear here. A release does not bypass prerequisites or gates.'), cards.length ? board(cards) : empty('No visible cards', 'Release a wave to materialize cards. Some states may not appear in this view.', 'layers'))];
-}
-function planRecord(p, cards) {
-  const manifest = p.manifest;
-  const matching = model.specification?.state === 'approved' && p.specificationDigest === model.specification.digest;
-  return el('article', 'plan-record stack', el('div', 'record-head', el('div', '', el('span', 'eyebrow', `PLAN · REV ${p.revision}`), el('h3', '', p.id)), pill(matching ? 'Current baseline' : 'Different baseline', matching ? 'green' : 'warn')),
-    el('div', 'baseline', digest('PLAN DIGEST', manifest?.planDigest), digest('SPECIFICATION DIGEST', p.specificationDigest)),
-    el('div', 'actions', button('Open plan baseline', () => openSnapshot(p.specificationDigest), 'quiet', 'file')),
-    el('div', 'wave-grid', arr(manifest?.waves).map(w => {
-      const released = arr(w.packages).length > 0 && w.packages.every(pkg => cards.some(c => c.planDigest === manifest.planDigest && c.packageId === pkg));
-      const batchId = `wave_${w.index}_${manifest.planDigest}`;
-      return el('article', 'wave record', el('div', 'record-head', el('span', 'wave-number', String(w.index).padStart(2, '0')), pill(released ? 'Cards visible' : 'No visible cards', released ? 'green' : '')),
-        el('h4', '', `Wave ${w.index}`), w.index > 1 && hint('Earlier wave work and gates must pass before release.'), el('ul', 'plain packages', arr(w.packages).map(pkg => {
-          const prerequisites = matching ? arr(model.edges).filter(e => e.from === pkg && e.type === 'depends_on') : [];
-          return el('li', '', artifactLink(pkg), prerequisites.length ? el('div', 'meta-block', el('span', 'muted', 'Depends on:'), el('ul', 'plain', prerequisites.map(e => el('li', '', artifactLink(e.to))))) : null);
-        })),
-        arr(w.gates).length ? el('div', 'meta-block', el('span', 'eyebrow', 'GATES'), el('ul', 'plain', w.gates.map(g => el('li', '', mono(g))))) : hint('No gates listed'),
-        !released && matching && button(`Release wave ${w.index}`, () => confirmWrite(`Release wave ${w.index}?`, `Create cards for ${w.packages.join(', ')} under plan ${p.id} revision ${p.revision}. The server still enforces prerequisites and gates.`, 'Release wave', () => mutate(api(`plans/${pathId(p.id)}/batches/${pathId(batchId)}/release`), { expectedRevision:p.revision, planDigest:manifest.planDigest, wave:w.index }, `Wave ${w.index} released.`)), 'secondary', 'arrow'));
-    })), details('Compiler manifest', json(manifest)));
-}
-const lanes = [
-  ['Waiting', ['draft', 'waiting']], ['Ready', ['ready']], ['In progress', ['active', 'parked']],
-  ['Review', ['review', 'merge_eligible']], ['Closed', ['integrated', 'accepted', 'canceled']],
-];
-function board(cards) {
-  return el('div', 'panel-pad board', lanes.map(([title, states]) => {
-    const items = cards.filter(c => states.includes(c.state));
-    return el('section', 'lane', el('h3', '', title, pill(String(items.length))), items.length ? items.map(c => el('article', 'record card', pill(readable(c.state), c.state === 'ready' ? 'green' : c.state === 'parked' ? 'warn' : ''), el('h4', '', c.title), mono(c.packageId), details('Card details', el('div', 'stack', digest('CARD ID', c.id), digest('REVISION', String(c.revision)), digest('PLAN DIGEST', c.planDigest), digest('ACTIVE ATTEMPT', c.activeAttemptId))))) : hint('No cards'));
-  }));
-}
-function mission() {
-  const decisions = arr(model.decisions), reviews = arr(model.mergeReviews), cards = arr(model.cards);
-  const openCount = decisions.filter(d => ['open', 'snoozed'].includes(d.state)).length;
-  const waitingCount = cards.filter(c => ['waiting', 'parked'].includes(c.state)).length;
-  return [top('Mission Control', '04', 'Review decisions that block work and inspect the exact revisions under review.', [], [pill(`${openCount} unresolved`, openCount ? 'warn' : ''), pill(`${waitingCount} visible waiting or parked cards`)]),
-    el('div', 'mission-grid',
-      el('section', 'panel', sectionHead('Decision inbox', 'See the affected scope and choose a recorded option.', pill(`${decisions.length} requests`)), decisions.length ? el('div', 'panel-pad stack', [...decisions].sort((a, b) => Number(b.state === 'open') - Number(a.state === 'open')).map(decisionCard)) : empty('Inbox clear', 'Decision requests appear here when execution needs human input.', 'radar')),
-      el('section', 'panel', sectionHead('Merge center', 'Read-only review context. No merge can be dispatched from this view.', icon('shield')), reviews.length ? el('div', 'panel-pad stack', reviews.map(mergeReview)) : empty('No review context', 'Repository review and exact-head evidence are not available here yet.', 'shield')))];
-}
-function decisionCard(d) {
-  const r = d.request || {};
-  const scopes = responseScopes(r);
-  const actionable = ['open', 'snoozed'].includes(d.state);
-  return el('article', 'record stack', el('div', 'row-wrap', pill(readable(d.state), d.state === 'open' ? 'warn' : ''), pill(readable(r.kind)), pill(`Rev ${d.revision}`)), el('h3', '', r.title ?? d.id), el('p', 'prose', r.context),
-    el('div', 'row-wrap', pill(`${arr(r.blockingCardIds).length} blocking cards`), r.ownerRole && pill(`Owner role: ${r.ownerRole}`)),
-    r.deadline && el('p', 'muted', `Deadline: ${r.deadline}`),
-    arr(r.blockingCardIds).length ? details('Blocking cards', el('ul', 'plain', r.blockingCardIds.map(id => el('li', '', arr(model.cards).find(c => c.id === id)?.title ?? id, ' · ', mono(id))))) : null,
-    arr(r.affected).length ? details('Affected revisions', el('ul', 'plain', r.affected.map(ref => el('li', '', `${readable(ref.type)} · `, artifactLink(ref.id), ` · rev ${ref.revision}`)))) : null,
-    arr(r.evidenceIds).length ? details('Evidence', el('ul', 'plain', r.evidenceIds.map(id => el('li', '', artifactLink(id))))) : null,
-    el('ul', 'plain decision-options', arr(r.options).map(o => el('li', '', el('div', 'row-wrap', el('strong', '', o.label), o.id === r.recommendationId && pill('Recommended', 'green')), hint(o.consequence)))),
-    actionable && !scopes.length && hint('This decision is informational here: no attempt, card, or batch response scope is available.'),
-    actionable && scopes.length > 0 && arr(r.options).length > 0 && button('Review response', () => answerForm(d, scopes), 'secondary', 'arrow'));
-}
-function responseScopes(r) {
-  const affected = arr(r.affected);
-  if(['product','clarification','technical'].includes(r.kind)&&affected.length===1&&affected[0].type==='artifact'&&!arr(r.blockingCardIds).length)return [['artifact','This artifact revision']];
-  return [['attempt', 'Attempt'], ['card', 'Card'], ['batch', 'Batch']].filter(([type]) =>
-    affected.some(a => a.type === type) || (type === 'card' && arr(r.blockingCardIds).length));
-}
-function selectField(placeholder, options) {
-  const select = el('select'); select.required = true;
-  const first = el('option', '', placeholder); first.value = ''; select.append(first);
-  for (const [id, label] of options) { const o = el('option', '', label); o.value = id; select.append(o); }
-  return select;
-}
-function answerForm(d, scopes) {
-  const r = d.request;
-  dialog('Record a decision', `Answer “${r.title}” at revision ${d.revision}. This does not independently authorize an external action.`, (modal, cancel) => {
-    const choice = selectField('Choose a recorded option', r.options.map(o => [o.id, o.label]));
-    const scope = selectField('Choose the scope', scopes);
-    const dir = el('textarea'); dir.rows = 3; dir.maxLength = 16000;
-    const form = el('form', 'form stack', field('Option', choice), field('Scope', scope), field('Additional direction (optional)', dir), hint('Project and workspace policy changes are not available here.'), el('div', 'actions dialog-actions', cancel, el('button', 'btn primary', 'Record answer')));
-    form.addEventListener('submit', e => {
+// Inline Artifact & Edge Authoring Modals (replaces leaving Studio for /graph.html)
+function openNoteModal() {
+  openDialog('Add source note', 'Save a note to the working draft at the current project revision.', (dlg, cancelBtn) => {
+    const title = el('input'); title.required = true; title.maxLength = 256;
+    const text = el('textarea'); text.required = true; text.maxLength = 12000; text.rows = 5;
+    const submit = el('button', 'btn btn-primary', 'Save note'); submit.type = 'submit';
+    const form = el('form', 'form-stack',
+      field('Title', title),
+      field('Note text', text),
+      el('div', 'modal-actions', cancelBtn, submit));
+    form.addEventListener('submit', async e => {
       e.preventDefault();
-      const body = { expectedRevision:d.revision, choiceId:choice.value, scope:scope.value };
-      if (dir.value.trim()) body.direction = dir.value.trim();
-      modal.close();
-      const endpoint=scope.value==='artifact'?local(`decision-inbox/${pathId(d.id)}/answer`):api(`decisions/${pathId(d.id)}/answer`);
-      mutate(endpoint, body, 'Decision recorded.');
+      if (!title.value.trim() || !text.value.trim()) return;
+      dlg.close();
+      await mutate(localPath('notes'), { title: title.value.trim(), text: text.value.trim(), expectedRevision: model.revision }, 'Note saved.');
     });
     return form;
   });
 }
-function mergeReview(review) {
-  const fixture = review.mode === 'fixture' || model.fixture;
-  return el('article', 'record stack merge-record', el('div', 'row-wrap', pill(fixture ? 'Synthetic review context' : 'Read-only context', 'warn')), el('h3', '', review.title),
-    el('p', 'muted', review.repository, review.pullNumber != null ? ` · PR #${review.pullNumber}` : ''),
-    digest('EXACT HEAD', review.headSha), digest('BASE AT VERIFICATION', review.verifiedBaseSha), digest('REVIEWER', review.reviewer),
-    el('div', 'meta-block', el('span', 'eyebrow', 'CHECKS'), arr(review.checks).length ? el('ul', 'plain check-list', review.checks.map(c => el('li', '', c))) : hint('No check evidence listed')),
-    fixture ? hint('Illustrative only. This is not a GitHub review or provider evidence.') : hint('Displayed context does not authorize a merge.'));
+
+function openArtifactModal(existing, defaultType = 'requirement') {
+  const creating = !existing;
+  openDialog(creating ? 'Create artifact' : `Edit ${existing.title}`,
+    `Saves directly to the project graph at revision ${model.revision}.`, (dlg, cancelBtn) => {
+      const typeSelect = el('select');
+      for (const [val, lbl] of ARTIFACT_TYPES) typeSelect.append(new Option(lbl, val));
+      typeSelect.value = existing?.type || defaultType;
+      typeSelect.disabled = !creating;
+
+      const title = el('input'); title.required = true; title.maxLength = 256; title.value = existing?.title || '';
+      const text = el('textarea'); text.required = true; text.maxLength = 12000; text.rows = 4; text.value = artifactText(existing);
+
+      const work = existing?.content?.work;
+      const priority = el('input'); priority.type = 'number'; priority.min = '0'; priority.max = '9999'; priority.value = String(work?.priority ?? 1);
+      const verification = el('textarea'); verification.rows = 2; verification.maxLength = 16000; verification.value = work?.verification || '';
+      const handoff = el('textarea'); handoff.rows = 2; handoff.maxLength = 16000; handoff.value = work?.handoff || '';
+      const ownedPaths = el('textarea'); ownedPaths.rows = 2; ownedPaths.value = arr(work?.ownedPaths).join('\n');
+      const resources = el('textarea'); resources.rows = 2; resources.value = arr(work?.resources).join('\n');
+      const capabilities = el('textarea'); capabilities.rows = 2; capabilities.value = arr(work?.capabilities).join('\n') || (creating ? 'implement' : '');
+      const effort = el('input'); effort.type = 'number'; effort.min = '1'; effort.value = work?.effortMinutes ?? '';
+      const gate = el('input'); gate.maxLength = 96; gate.value = work?.gate ?? '';
+
+      const workFieldset = el('fieldset', 'form-stack',
+        el('legend', '', 'Work package metadata'),
+        el('div', 'form-grid-2',
+          field('Priority (lower runs first)', priority),
+          field('Estimated effort (minutes, optional)', effort)),
+        field('Verification instructions', verification),
+        field('Handoff instructions', handoff),
+        field('Owned paths (one per line, disjoint across parallel packages)', ownedPaths),
+        el('div', 'form-grid-2',
+          field('Exclusive resources (one per line)', resources),
+          field('Capabilities (one per line)', capabilities)),
+        field('Manual gate key (optional)', gate));
+
+      const syncWorkVisibility = () => {
+        const isWork = typeSelect.value === 'work_package';
+        workFieldset.hidden = !isWork;
+        workFieldset.disabled = !isWork;
+        verification.required = isWork;
+        handoff.required = isWork;
+      };
+      typeSelect.addEventListener('change', syncWorkVisibility);
+      syncWorkVisibility();
+
+      const submit = el('button', 'btn btn-primary', creating ? 'Create artifact' : 'Save changes');
+      submit.type = 'submit';
+      const form = el('form', 'form-stack',
+        field('Artifact type', typeSelect),
+        field('Title', title),
+        field('Description', text),
+        workFieldset,
+        el('div', 'modal-actions', cancelBtn, submit));
+
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const type = typeSelect.value;
+        const payload = creating
+          ? { action: 'createArtifact', type, expectedRevision: model.revision, title: title.value.trim(), text: text.value.trim() }
+          : { action: 'updateArtifact', artifactId: existing.id, expectedRevision: model.revision, title: title.value.trim(), text: text.value.trim() };
+        if (type === 'work_package') {
+          const splitLines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
+          payload.work = {
+            priority: Number(priority.value),
+            verification: verification.value.trim(),
+            handoff: handoff.value.trim(),
+            ownedPaths: splitLines(ownedPaths.value),
+            resources: splitLines(resources.value),
+            capabilities: splitLines(capabilities.value),
+            effortMinutes: effort.value ? Number(effort.value) : null,
+            gate: gate.value.trim() || null,
+          };
+        }
+        dlg.close();
+        await mutate(localPath('graph'), payload, creating ? 'Artifact created.' : 'Artifact updated.');
+      });
+      return form;
+    });
 }
+
+function openEdgeModal(proposal) {
+  const expectedRevision = proposal?.revision ?? model.revision;
+  openDialog(proposal ? 'Review proposed dependency' : 'Add typed relationship', `Review this relationship against working revision ${expectedRevision}. Submitting changes only the working graph.`, (dlg, cancelBtn) => {
+    const relSelect = el('select');
+    for (const [key, spec] of RELATION_SPECS) relSelect.append(new Option(`${spec.label} — ${spec.help}`, key));
+    const fromSelect = el('select'); fromSelect.required = true;
+    const toSelect = el('select'); toSelect.required = true;
+
+    const refreshEndpoints = () => {
+      const spec = RELATION_SPECS.get(relSelect.value);
+      const fromCandidates = arr(model.artifacts).filter(a => !spec.from || a.type === spec.from);
+      fromSelect.replaceChildren(new Option('Choose source artifact', ''), ...fromCandidates.map(a => new Option(`${a.title} (${readable(a.type)})`, a.id)));
+      const toCandidates = arr(model.artifacts).filter(a => (!spec.to || a.type === spec.to) && a.id !== fromSelect.value);
+      toSelect.replaceChildren(new Option('Choose target artifact', ''), ...toCandidates.map(a => new Option(`${a.title} (${readable(a.type)})`, a.id)));
+    };
+    relSelect.addEventListener('change', refreshEndpoints);
+    fromSelect.addEventListener('change', () => {
+      const spec = RELATION_SPECS.get(relSelect.value);
+      const prev = toSelect.value;
+      const toCandidates = arr(model.artifacts).filter(a => (!spec.to || a.type === spec.to) && a.id !== fromSelect.value);
+      toSelect.replaceChildren(new Option('Choose target artifact', ''), ...toCandidates.map(a => new Option(`${a.title} (${readable(a.type)})`, a.id)));
+      if (toCandidates.some(a => a.id === prev)) toSelect.value = prev;
+    });
+    refreshEndpoints();
+    if (proposal) {
+      relSelect.value = 'depends_on';
+      refreshEndpoints();
+      fromSelect.value = proposal.from;
+      fromSelect.dispatchEvent(new Event('change'));
+      toSelect.value = proposal.to;
+    }
+
+    const submit = el('button', 'btn btn-primary', 'Add relationship'); submit.type = 'submit';
+    const form = el('form', 'form-stack',
+      field('Relation type', relSelect),
+      field('Source artifact', fromSelect),
+      field('Target artifact', toSelect),
+      el('div', 'modal-actions', cancelBtn, submit));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!fromSelect.value || !toSelect.value) return;
+      dlg.close();
+      await mutate(localPath('graph'), { action: 'addEdge', expectedRevision, type: relSelect.value, from: fromSelect.value, to: toSelect.value }, 'Relationship added.');
+    });
+    return form;
+  });
+}
+
+// ============================================================================
+// VIEW 3: SPECIFICATION (Unambiguous Approved Version + Snapshot History)
+// ============================================================================
+
+async function loadSnapshotIntoCache(digest) {
+  if (!snapshotCache.has(digest)) {
+    const snap = await request(localPath(`snapshots/${pathId(digest)}`));
+    snapshotCache.set(digest, snap);
+  }
+  return snapshotCache.get(digest);
+}
+
+function openSnapshotDialog(snapshotDigest) {
+  return act(async () => {
+    const snap = await loadSnapshotIntoCache(snapshotDigest);
+    openDialog(`Approved snapshot · rev ${snap.revision}`, 'Immutable frozen specification baseline referenced by compiled plans.', (dlg, closeBtn) => {
+      closeBtn.textContent = 'Close';
+      closeBtn.id = 'close-snapshot';
+      return el('div', 'stack',
+        copyRow('Snapshot digest', snapshotDigest),
+        summaryList([
+          ['Revision', `rev ${snap.revision}`],
+          ['Approved by', mono(snap.approver)],
+          ['Approved at', stamp(snap.approvedAt)],
+          ['Frozen artifacts', `${arr(snap.artifacts).length} artifacts · ${arr(snap.edges).length} edges`],
+        ]),
+        el('ul', 'plain-list', arr(snap.artifacts).map(a => el('li', 'package-item',
+          el('div', 'row-between', el('strong', '', a.title), badge(`${readable(a.type)} · rev ${a.revision}`, 'neutral')),
+          artifactText(a) && el('span', 'muted', artifactText(a))))),
+        disclosure('Snapshot JSON', codeBlock(snap)),
+        el('div', 'modal-actions', closeBtn));
+    });
+  }, 'Approved snapshot opened.', { refresh: false, focus: '#close-snapshot' });
+}
+
+function renderSpecification() {
+  const spec = model.specification;
+  const auth = getAuthority();
+  const snapshots = arr(model.snapshots);
+  const currentApproved = snapshots.find(s => s.isCurrent) || null;
+  const draftDigest = spec?.digest ?? model.specificationDraftDigest;
+  const isApproved = spec?.state === 'approved';
+  const canApprove = Boolean(auth.canApproveSpec && spec && !isApproved && /^[a-f0-9]{64}$/.test(draftDigest || '') && arr(spec.artifactIds).length > 0);
+
+  const actions = el('div', 'row');
+  if (canApprove) {
+    actions.append(btn('Approve specification', () => confirmAction({
+      title: 'Approve this specification baseline?',
+      description: 'Freezes an immutable snapshot at the current revision so deterministic plans can be compiled from it.',
+      summaryRows: [
+        ['Specification ID', mono(spec.id)],
+        ['Revision to freeze', `rev ${spec.revision}`],
+        ['Linked artifacts', `${arr(spec.artifactIds).length} artifacts`],
+        ['Snapshot digest', mono(draftDigest)],
+      ],
+      confirmLabel: 'Approve revision',
+      run: () => mutate(apiPath(`specifications/${pathId(spec.id)}/approve`), { expectedRevision: spec.revision, snapshotDigest: draftDigest }, 'Specification approved.'),
+    }), 'btn-primary', 'shield'));
+  }
+  if (isApproved) {
+    actions.append(btn('Open approved snapshot', () => openSnapshotDialog(spec.digest), '', 'file'));
+  }
+
+  const header = el('div', 'view-header',
+    el('div', 'view-header-title',
+      el('h1', '', 'Specification'),
+      el('p', '', 'Review the working draft against frozen approved snapshots. Only an approved snapshot can compile a plan.')),
+    actions);
+
+  if (!spec) {
+    return [header, el('div', 'empty-state', el('h2', '', 'No specification yet'), muted('Create artifacts in Studio to begin a specification draft.'))];
+  }
+
+  const statusBanner = isApproved
+    ? el('div', 'state-banner ok',
+      el('div', 'stack-xs',
+        el('strong', '', `Approved baseline · Revision ${spec.revision}`),
+        el('span', '', 'The working draft matches the current approved snapshot. You can compile a plan in Plan & board.')),
+      navAnchor('#plan', 'Go to Plan & board', 'btn btn-sm'))
+    : el('div', 'state-banner warn',
+      el('div', 'stack-xs',
+        el('strong', '', `Working draft · Revision ${spec.revision} (not yet approved)`),
+        el('span', '', currentApproved
+          ? `Working draft differs from the last approved baseline (rev ${currentApproved.revision}). Plans stay bound to rev ${currentApproved.revision} until you approve rev ${spec.revision}.`
+          : 'No approved snapshot exists yet. Approve this revision when requirements, acceptance criteria, and work packages are ready.')));
+
+  const baselineSheet = el('section', 'sheet',
+    el('div', 'sheet-head', el('h2', '', 'Current baseline identifiers'), badge(isApproved ? 'Approved' : 'Unapproved draft', isApproved ? 'ok' : 'warn')),
+    el('div', 'sheet-body stack',
+      copyRow(isApproved ? 'Approved snapshot digest' : 'Working draft digest', draftDigest),
+      summaryList([
+        ['Specification ID', mono(spec.id)],
+        ['Working revision', `rev ${spec.revision}`],
+        ['Linked artifacts', `${arr(spec.artifactIds).length} artifacts`],
+        ['Approval authority', auth.canApproveSpec ? 'Granted for your role' : 'Requires owner or director with spec:approve'],
+      ])));
+
+  const entries = arr(spec.artifactIds).map(id => [id, arr(model.artifacts).find(a => a.id === id)]);
+  const artifactsSheet = el('section', 'sheet',
+    el('div', 'sheet-head', el('h2', '', `Included artifacts (${entries.length})`)),
+    el('div', 'sheet-body',
+      entries.length
+        ? el('div', 'table-scroll',
+          el('table', 'data-table',
+            el('thead', '', el('tr', '', ['Artifact', 'Type', 'Rev', 'Sources', 'Summary'].map(h => el('th', '', h)))),
+            el('tbody', '', entries.map(([id, a]) => el('tr', '',
+              el('td', '', a ? artifactLink(id) : mono(id)),
+              el('td', '', a ? badge(readable(a.type), 'neutral') : '—'),
+              el('td', 'mono', a ? `r${a.revision}` : '—'),
+              el('td', '', a && arr(a.provenanceIds).length ? el('div', 'row', a.provenanceIds.map(artifactLink)) : el('span', 'muted', '—')),
+              el('td', 'muted', a ? artifactText(a) : 'Missing from canvas'))))))
+        : muted('No artifacts included in the specification yet.')));
+
+  // Discoverable snapshot history (server-projected snapshots + plan baseline fallback)
+  const historyList = snapshots.length ? snapshots : (isApproved ? [{ digest: spec.digest, revision: spec.revision, isCurrent: true }] : []);
+  const historySheet = el('section', 'sheet',
+    el('div', 'sheet-head', el('h2', '', `Approved snapshot history (${historyList.length})`), muted('Frozen immutable baselines.')),
+    el('div', 'sheet-body stack-sm',
+      historyList.length
+        ? historyList.map(s => el('div', 'package-item',
+          el('div', 'row-between',
+            el('div', 'row', el('strong', '', `Revision ${s.revision}`), badge(s.isCurrent ? 'Current approved' : 'Historical', s.isCurrent ? 'ok' : 'neutral')),
+            btn('Inspect snapshot', () => openSnapshotDialog(s.digest), 'btn-sm', 'file')),
+          s.approvedAt && el('span', 'muted', `Approved ${stamp(s.approvedAt)} by ${s.approver}${s.artifactCount != null ? ` · ${s.artifactCount} artifacts` : ''}`),
+          copyRow('Snapshot digest', s.digest)))
+        : muted('No snapshots approved yet.')));
+
+  return [header, statusBanner, baselineSheet, artifactsSheet, historySheet];
+}
+
+// ============================================================================
+// VIEW 4: PLAN & BOARD (Wave Eligibility, Parallelism, Distinct States, Retire)
+// ============================================================================
+
+function computeFallbackWaveEligibility(p, wave, cards) {
+  const manifest = p.manifest || {};
+  const matching = model.specification?.state === 'approved' && p.specificationDigest === model.specification.digest;
+  const released = arr(wave.packages).length > 0 && wave.packages.every(pkg => cards.some(c => c.planDigest === manifest.planDigest && c.packageId === pkg));
+  const auth = getAuthority();
+  const reasons = [], unblockedBy = [];
+  if (!released) {
+    if (!auth.canReleaseBatch) { reasons.push('missing_authority'); unblockedBy.push('Owner or director with batch:release authority'); }
+    if (!matching) { reasons.push('not_current_baseline'); unblockedBy.push('Approve matching specification baseline'); }
+    if (wave.index > 1) {
+      const prevWave = arr(manifest.waves).find(w => w.index === wave.index - 1);
+      const prevCards = arr(prevWave?.packages).map(pkg => cards.find(c => c.planDigest === manifest.planDigest && c.packageId === pkg));
+      const allPrevDone = prevCards.length > 0 && prevCards.every(c => c && ['accepted', 'integrated'].includes(c.state));
+      if (!allPrevDone) {
+        reasons.push('previous_wave_unsettled');
+        unblockedBy.push(`Release, complete, and accept Wave ${wave.index - 1} cards first`);
+      }
+    }
+  }
+  return { released, batchId: released ? `wave_${wave.index}_${manifest.planDigest}` : null, canRelease: !released && reasons.length === 0, reasons, unsettledPrerequisites: [], pendingGateIds: [], unblockedBy };
+}
+
+function renderPlanAndBoard() {
+  const plans = arr(model.plans);
+  const cards = arr(model.cards);
+  const auth = getAuthority();
+  const specApproved = model.specification?.state === 'approved';
+  const hasPackages = arr(model.artifacts).some(a => a.type === 'work_package');
+
+  const actions = el('div', 'row');
+  if (auth.canCompilePlan && specApproved && hasPackages) {
+    actions.append(btn('Preview plan', () => mutate(localPath('plan'), {}, 'Deterministic plan compiled.'), 'btn-primary', 'layers'));
+  }
+
+  const header = el('div', 'view-header',
+    el('div', 'view-header-title',
+      el('h1', '', 'Plan & board'),
+      el('p', '', 'Inspect which work packages can run in parallel, why later waves wait, and the distinct live state of every card.')),
+    actions);
+
+  const blocks = [header];
+
+  if (!specApproved) {
+    blocks.push(el('div', 'state-banner warn',
+      el('span', '', 'Approve the current specification before compiling a new plan. Existing released cards remain visible below.'),
+      navAnchor('#specification', 'Open Specification', 'btn btn-sm')));
+  } else if (!hasPackages) {
+    blocks.push(el('div', 'state-banner neutral',
+      el('span', '', 'Add at least one work package in Studio and approve the specification to compile a plan.'),
+      navAnchor('#studio', 'Open Studio', 'btn btn-sm')));
+  }
+
+  // Compiled Plans & Wave Release Eligibility
+  const planSheet = el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', 'Compiled plans & waves'),
+        muted('Wave release eligibility is projected by the server from settled prerequisites, wave gates, and prior plan reservations.'))),
+    el('div', 'sheet-body stack',
+      plans.length
+        ? [...plans].reverse().map(p => renderPlanCard(p, cards))
+        : el('div', 'empty-state',
+          el('h3', '', 'No compiled plan yet'),
+          muted(specApproved && hasPackages ? 'Select Preview plan to compile deterministic waves from the approved specification.' : 'Approve a specification with work packages first.'))));
+  blocks.push(planSheet);
+
+  // Execution Board with visually distinct states
+  const boardSheet = el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', `Execution board (${cards.length} card${cards.length === 1 ? '' : 's'})`),
+        muted('Parked, expired, superseded, and completed work are separated so blockers and retirement needs stay unmistakable.'))),
+    el('div', 'sheet-body', cards.length ? renderBoardLanes(cards) : el('div', 'empty-state', el('h3', '', 'No materialized cards'), muted('Release an eligible wave above to create cards on the board.'))));
+  blocks.push(boardSheet);
+
+  return blocks;
+}
+
+function renderPlanCard(p, cards) {
+  const manifest = p.manifest || {};
+  const elig = model.planEligibility?.[manifest.planDigest];
+  const isCurrent = elig ? elig.isCurrentBaseline : (model.specification?.state === 'approved' && p.specificationDigest === model.specification.digest);
+  const maxPar = elig?.maxParallel ?? 2;
+
+  const box = el('article', 'stack',
+    el('div', 'row-between',
+      el('div', 'row',
+        el('h3', '', `Plan rev ${p.revision}`),
+        badge(isCurrent ? 'Current baseline' : 'Superseded baseline', isCurrent ? 'ok' : 'neutral', isCurrent ? 'check' : null),
+        badge(`Max parallel: ${maxPar}`, 'info')),
+      btn('Inspect specification baseline', () => openSnapshotDialog(p.specificationDigest), 'btn-sm', 'file')),
+    elig?.hasPriorReservedWork && el('div', 'state-banner danger',
+      el('div', 'stack-xs',
+        el('strong', '', 'Superseded work still holds an open reservation'),
+        el('span', '', `Retire or settle prior plan card(s) (${elig.priorReservedCardIds.join(', ')}) on the board below before releasing waves from this plan.`))),
+    el('div', 'form-grid-2',
+      copyRow('Plan digest', manifest.planDigest),
+      copyRow('Specification digest', p.specificationDigest)));
+
+  const waveTrack = el('div', 'wave-track');
+  for (const w of arr(manifest.waves)) {
+    const waveElig = elig?.waves?.[w.index] || computeFallbackWaveEligibility(p, w, cards);
+    const waveClass = waveElig.released ? 'released' : waveElig.canRelease ? 'eligible' : 'blocked';
+    const pkgCount = arr(w.packages).length;
+
+    const waveCard = el('article', `wave-card ${waveClass}`);
+    waveCard.dataset.waveIndex = String(w.index);
+
+    waveCard.append(
+      el('div', 'row-between',
+        el('h4', '', `Wave ${w.index}`),
+        badge(waveElig.released ? 'Released' : waveElig.canRelease ? 'Eligible to release' : 'Blocked',
+          waveElig.released ? 'ok' : waveElig.canRelease ? 'info' : 'warn')),
+      el('p', 'muted', pkgCount > 1
+        ? `${pkgCount} packages can run in parallel (up to ${Math.min(pkgCount, maxPar)} concurrent slots; disjoint owned paths).`
+        : '1 package in this wave.'));
+
+    // Package list with prerequisites
+    const pkgList = el('ul', 'plain-list');
+    for (const pkgId of arr(w.packages)) {
+      const deps = isCurrent ? arr(model.edges).filter(e => e.from === pkgId && e.type === 'depends_on') : [];
+      const card = cards.find(c => c.planDigest === manifest.planDigest && c.packageId === pkgId);
+      pkgList.append(el('li', 'package-item',
+        el('div', 'row-between', artifactLink(pkgId), card && badge(readable(card.state), toneForCardState(card.state))),
+        deps.length > 0 && el('div', 'row', el('span', 'muted', 'Depends on:'), ...deps.map(e => artifactLink(e.to)))));
+    }
+    waveCard.append(pkgList);
+
+    if (arr(w.gates).length) {
+      waveCard.append(el('div', 'row', el('span', 'label-caps', 'Gates:'), ...w.gates.map(g => badge(g, 'warn'))));
+    }
+
+    // Why blocked & who/what can unblock
+    if (!waveElig.released && !waveElig.canRelease) {
+      waveCard.append(el('div', 'state-banner warn',
+        el('div', 'stack-xs',
+          el('strong', '', 'Why this wave cannot release yet'),
+          el('ul', 'plain-list', (waveElig.unblockedBy?.length ? waveElig.unblockedBy : ['Earlier wave work or gates must settle first.']).map(u => el('li', '', `• ${u}`))))));
+    }
+
+    if (!waveElig.released && waveElig.canRelease) {
+      const batchId = `wave_${w.index}_${manifest.planDigest}`;
+      waveCard.append(btn(`Release wave ${w.index}`, () => confirmAction({
+        title: `Release Wave ${w.index}?`,
+        description: 'Materializes ready work cards on the board under this exact approved plan digest.',
+        summaryRows: [
+          ['Wave', `Wave ${w.index} (${w.packages.join(', ')})`],
+          ['Plan ID & rev', `${p.id} (rev ${p.revision})`],
+          ['Plan digest', mono(manifest.planDigest)],
+          ['Batch ID', mono(batchId)],
+        ],
+        confirmLabel: 'Release wave',
+        run: () => mutate(apiPath(`plans/${pathId(p.id)}/batches/${pathId(batchId)}/release`), {
+          expectedRevision: p.revision,
+          planDigest: manifest.planDigest,
+          wave: w.index,
+        }, `Wave ${w.index} released.`),
+      }), 'btn-primary btn-sm', 'arrow'));
+    }
+
+    waveTrack.append(waveCard);
+  }
+  box.append(waveTrack, disclosure('Compiler manifest JSON', codeBlock(manifest)));
+  return box;
+}
+
+function toneForCardState(state) {
+  if (state === 'ready' || state === 'accepted' || state === 'integrated') return 'ok';
+  if (state === 'active' || state === 'review' || state === 'merge_eligible') return 'info';
+  if (state === 'parked') return 'warn';
+  if (state === 'expired') return 'danger';
+  return 'neutral';
+}
+
+function classifyCard(card) {
+  const meta = model.cardMeta?.[card.id] || {};
+  const isSuperseded = Boolean(meta.superseded);
+  const isExpired = meta.attemptState === 'expired';
+  if (isSuperseded || card.state === 'canceled') return { lane: 'superseded', visualState: card.state === 'canceled' ? 'canceled' : 'superseded', meta };
+  if (card.state === 'parked') return { lane: 'parked', visualState: 'parked', meta };
+  if (isExpired) return { lane: 'active', visualState: 'expired', meta };
+  if (card.state === 'active') return { lane: 'active', visualState: 'active', meta };
+  if (card.state === 'review' || card.state === 'merge_eligible') return { lane: 'review', visualState: card.state, meta };
+  if (card.state === 'accepted' || card.state === 'integrated') return { lane: 'completed', visualState: card.state, meta };
+  return { lane: 'ready', visualState: card.state, meta };
+}
+
+function renderBoardLanes(cards) {
+  const lanes = [
+    { id: 'ready', title: 'Ready & waiting' },
+    { id: 'active', title: 'Active & expired' },
+    { id: 'parked', title: 'Parked (needs human)' },
+    { id: 'review', title: 'Review & merge-eligible' },
+    { id: 'completed', title: 'Completed' },
+    { id: 'superseded', title: 'Superseded & canceled' },
+  ];
+  const classified = cards.map(c => ({ card: c, ...classifyCard(c) }));
+
+  return el('div', 'board-grid', lanes.map(lane => {
+    const items = classified.filter(x => x.lane === lane.id);
+    return el('section', 'board-lane',
+      el('div', 'board-lane-head', el('h3', '', lane.title), badge(String(items.length), 'neutral')),
+      items.length ? items.map(renderWorkCard) : muted('No cards'));
+  }));
+}
+
+function renderWorkCard({ card: c, visualState, meta }) {
+  const badges = el('div', 'row');
+  if (meta.superseded) badges.append(badge('Superseded plan', 'neutral', 'warn'));
+  if (visualState === 'expired') badges.append(badge('Lease expired — reclaimable', 'danger', 'clock'));
+  else if (c.state === 'parked') badges.append(badge('Parked — waiting on human', 'warn', 'warn'));
+  else if (c.state === 'merge_eligible') badges.append(badge('Merge eligible (local only)', 'info'));
+  else if (c.state === 'accepted') badges.append(badge('Accepted (local)', 'ok', 'check'));
+  else if (c.state === 'integrated') badges.append(badge('Integrated (confirmed)', 'ok', 'check'));
+  else if (c.state === 'canceled') badges.append(badge('Retired / canceled', 'neutral'));
+  else badges.append(badge(readable(c.state), toneForCardState(c.state)));
+
+  const node = el('article', `work-card state-${visualState}`,
+    badges,
+    el('h4', '', c.title),
+    el('span', 'mono muted', `${c.packageId} · rev ${c.revision}`));
+
+  if (meta.attemptActorId && ['active', 'parked'].includes(c.state)) {
+    node.append(el('span', 'muted', `Holder: ${meta.attemptActorId}${meta.attemptExpiresAt && c.state === 'active' ? ` · lease until ${stamp(meta.attemptExpiresAt)}` : ''}`));
+  }
+
+  if (arr(meta.blockingDecisionIds).length) {
+    node.append(navAnchor('#mission/inbox', `Unblock in Decision inbox (${meta.blockingDecisionIds.length})`, 'btn btn-warn btn-sm'));
+  } else if (c.state === 'review') {
+    node.append(navAnchor('#mission/reviews', 'Open in Reviews', 'btn btn-sm'));
+  }
+
+  // Server-projected retirement of superseded reservations
+  if (meta.canRetire) {
+    node.append(btn('Retire superseded reservation', () => openRetireModal(c), 'btn-danger btn-sm'));
+  } else if (meta.superseded && meta.retireBlockReason === 'authority_required') {
+    node.append(muted('Requires owner or director authority to retire this superseded reservation.'));
+  }
+
+  if (meta.retired) {
+    node.append(el('span', 'muted', `Retired by ${meta.retired.actorId}: ${meta.retired.reason}`));
+  }
+
+  node.append(disclosure('Card identifiers', el('div', 'stack-sm',
+    copyRow('Card ID', c.id),
+    copyRow('Plan digest', c.planDigest))));
+  return node;
+}
+
+function openRetireModal(card) {
+  openDialog('Retire superseded reservation',
+    'Cancels this open reservation from a superseded plan so waves from the new approved plan can release. Checkpoint history is preserved.', (dlg, cancelBtn) => {
+      const reasonInput = el('textarea');
+      reasonInput.required = true;
+      reasonInput.rows = 3;
+      reasonInput.maxLength = 2000;
+      reasonInput.placeholder = 'Explain why this superseded reservation is being retired…';
+      const submit = el('button', 'btn btn-danger', 'Retire reservation');
+      submit.type = 'submit';
+      const form = el('form', 'form-stack',
+        summaryList([['Card', `${card.title} (${card.id})`], ['Revision', `rev ${card.revision}`], ['State', readable(card.state)]]),
+        field('Audit reason (required)', reasonInput),
+        el('div', 'modal-actions', cancelBtn, submit));
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (!reasonInput.value.trim()) return;
+        dlg.close();
+        await mutate(localPath(`cards/${pathId(card.id)}/retire`), { expectedRevision: card.revision, reason: reasonInput.value.trim() }, 'Superseded reservation retired.');
+      });
+      return form;
+    });
+}
+
+// ============================================================================
+// VIEW 5: PEOPLE & DEVICES (Separate Human vs Agent Enrollment, Scope, Expiry, Revocation)
+// ============================================================================
+
+function clearOneTimeDelivery() {
+  if (oneTimeDelivery?.timer) clearTimeout(oneTimeDelivery.timer);
+  oneTimeDelivery = null;
+}
+
+function renderPeopleAndDevices() {
+  const auth = getAuthority();
+  const header = el('div', 'view-header',
+    el('div', 'view-header-title',
+      el('h1', '', 'People & devices'),
+      el('p', '', 'Manage separate human browser and coding-agent enrollments, verify device fingerprints out of band, and revoke access without exposing credentials.')),
+    el('div', 'row',
+      navAnchor('/connect.html', 'Open standalone pairing page', 'btn btn-sm'),
+      auth.canManagePeople && btn('Refresh lists', () => act(async () => { await loadPeopleData(); render(); }, 'People and device lists refreshed.', { refresh: false }), 'btn-sm', 'refresh')));
+
+  if (!auth.canManagePeople) {
+    return [header, el('section', 'sheet',
+      el('div', 'sheet-head', el('h2', '', 'Your device & session')),
+      el('div', 'sheet-body stack',
+        el('div', 'state-banner neutral', el('span', '', 'Invitation creation, fingerprint approval, and device revocation require the workspace owner role.')),
+        summaryList([
+          ['Signed-in actor', session?.actor?.displayName || 'Workspace member'],
+          ['Role & type', `${readable(auth.role)} · ${auth.actorType}`],
+          ['Connection mode', 'Local development loopback · Tailcat disabled'],
+        ]),
+        el('div', 'row', navAnchor('/connect.html', 'Manage saved browser key / pair again', 'btn btn-primary'))))];
+  }
+
+  if (!peopleData) {
+    loadPeopleData().then(() => { if (currentRoute().view === 'people') render(); });
+    return [header, el('div', 'empty-state', el('p', 'muted', 'Loading invitations, enrollment attempts, and devices…'))];
+  }
+
+  if (peopleData.error) {
+    return [header, el('div', 'state-banner danger', el('span', '', peopleData.error))];
+  }
+
+  const blocks = [header];
+
+  // One-time material delivery drawer (ephemeral, never shown in lists)
+  if (oneTimeDelivery) {
+    const valArea = el('textarea');
+    valArea.readOnly = true;
+    valArea.rows = 3;
+    valArea.value = oneTimeDelivery.material;
+    blocks.push(el('section', 'delivery-drawer',
+      el('div', 'row-between',
+        el('strong', '', 'One-time credential material — deliver privately once'),
+        btn('Clear now', () => { clearOneTimeDelivery(); render(); }, 'btn-sm btn-danger')),
+      el('p', 'muted', oneTimeDelivery.note),
+      field('One-time material (clears automatically after 2 minutes or on navigation)', valArea),
+      el('div', 'row',
+        btn('Copy material', async () => {
+          try { await navigator.clipboard.writeText(oneTimeDelivery.material); announce('One-time material copied.'); }
+          catch { announce('', 'Select the box to copy manually.'); }
+        }, 'btn-sm', 'copy'))));
+  }
+
+  // Welcome packet (non-secret)
+  const packet = peopleData.packet;
+  if (packet) {
+    blocks.push(el('section', 'sheet',
+      el('div', 'sheet-head',
+        el('div', 'stack-xs',
+          el('div', 'row', el('h2', '', 'Non-secret welcome packet'), badge('Safe to share', 'ok')),
+          muted('Contains no invitation proof or credentials. Verify the instance fingerprint out of band.'))),
+      el('div', 'sheet-body stack',
+        copyRow('Instance fingerprint (SHA-256)', packet.instanceFingerprint),
+        summaryList([
+          ['Workspace', packet.workspaceDisplayName],
+          ['Connection mode', `${packet.connectionMode} · Tailcat ${packet.tailcat}`],
+        ]),
+        disclosure('Full welcome packet JSON', codeBlock(packet)))));
+  }
+
+  // Separate Human vs Agent Invitation Creation
+  blocks.push(renderInvitationCreator());
+
+  // Pending enrollment attempts (compact when none pending so invitations & devices sit higher above the fold)
+  const pendingAttempts = peopleData.attempts;
+  if (pendingAttempts.length) {
+    blocks.push(el('section', 'sheet',
+      el('div', 'sheet-head',
+        el('div', 'stack-xs',
+          el('h2', '', `Pending enrollment approvals (${pendingAttempts.length})`),
+          muted('Always type or paste the full 64-character device fingerprint received through your independent channel.'))),
+      el('div', 'sheet-body stack-sm', pendingAttempts.map(renderAttemptRow))));
+  }
+
+  // Enrolled devices table (show active human + agent devices prominently right below invitation creator)
+  blocks.push(el('section', 'sheet',
+    el('div', 'sheet-head', el('h2', '', `Enrolled devices (${peopleData.devices.length})`), muted('Revoking a device invalidates its credentials immediately.')),
+    el('div', 'sheet-body',
+      peopleData.devices.length
+        ? el('div', 'table-scroll',
+          el('table', 'data-table',
+            el('thead', '', el('tr', '', ['Actor', 'Type', 'Role', 'Device fingerprint', 'State', 'Action'].map(h => el('th', '', h)))),
+            el('tbody', '', peopleData.devices.map(renderDeviceRow))))
+        : muted('No devices enrolled.'))));
+
+  // Invitations table (scope, expiry, revocation — zero credentials!)
+  blocks.push(el('section', 'sheet',
+    el('div', 'sheet-head', el('h2', '', `Invitations (${peopleData.invitations.length})`), muted('One-time redemption proofs are never stored or redisplayed here.')),
+    el('div', 'sheet-body',
+      peopleData.invitations.length
+        ? el('div', 'table-scroll',
+          el('table', 'data-table',
+            el('thead', '', el('tr', '', ['Participant', 'Type', 'Role & scope', 'State', 'Expires', 'Action'].map(h => el('th', '', h)))),
+            el('tbody', '', peopleData.invitations.map(renderInvitationRow))))
+        : muted('No invitations created yet.'))));
+
+  return blocks;
+}
+
+function renderInvitationCreator() {
+  const isHuman = invitePurpose === 'human_device';
+  const roles = Object.entries(ROLE_DESCRIPTIONS[invitePurpose]);
+
+  const nameInput = el('input');
+  nameInput.required = true;
+  nameInput.maxLength = 256;
+  nameInput.placeholder = isHuman ? 'e.g. Maya Chen' : 'e.g. Build implementer agent';
+
+  const roleSelect = el('select');
+  for (const [r] of roles) roleSelect.append(new Option(readable(r), r));
+  roleSelect.value = isHuman ? 'reviewer' : 'implementer';
+
+  const scopeNote = el('p', 'muted', ROLE_DESCRIPTIONS[invitePurpose][roleSelect.value]);
+  roleSelect.addEventListener('change', () => { scopeNote.textContent = ROLE_DESCRIPTIONS[invitePurpose][roleSelect.value] || ''; });
+
+  const hoursInput = el('input');
+  hoursInput.type = 'number'; hoursInput.min = '1'; hoursInput.max = '23'; hoursInput.value = '1'; hoursInput.required = true;
+
+  const submitBtn = el('button', 'btn btn-primary', isHuman ? 'Create browser invitation' : 'Create agent invitation');
+  submitBtn.type = 'submit';
+
+  const form = el('form', 'form-stack',
+    field(isHuman ? 'Person display name' : 'Agent display name', nameInput),
+    el('div', 'form-grid-2',
+      field('Role', roleSelect),
+      field('Invitation lifetime (1–23 hours)', hoursInput)),
+    el('div', 'state-banner neutral', el('div', 'stack-xs', el('strong', '', 'Granted scope'), scopeNote)),
+    el('div', 'row', submitBtn));
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!nameInput.value.trim()) return;
+    const expiresAt = new Date(Date.now() + Number(hoursInput.value) * 3600_000).toISOString();
+    await act(async () => {
+      clearOneTimeDelivery();
+      const res = await request('/api/v1/invitations', {
+        displayName: nameInput.value.trim(),
+        purpose: invitePurpose,
+        role: roleSelect.value,
+        expiresAt,
+      });
+      const ttl = Math.max(0, Math.min(120_000, Date.parse(res.invitation.expiresAt) - Date.now()));
+      oneTimeDelivery = {
+        note: `Send this ${isHuman ? 'browser' : 'agent'} invitation ID and proof separately from the welcome packet. Expires ${stamp(res.invitation.expiresAt)}.`,
+        material: `Invitation ID: ${res.invitation.id}\nInvitation proof: ${res.redeemMaterial}`,
+        timer: setTimeout(() => { clearOneTimeDelivery(); if (currentRoute().view === 'people') render(); }, ttl),
+      };
+      await loadPeopleData();
+      render();
+    }, 'Invitation created. Deliver one-time material through a private channel.', { refresh: false });
+  });
+
+  const instructions = isHuman
+    ? el('ol', 'step-list',
+      el('li', '', 'Share the non-secret welcome packet and verify the instance fingerprint out of band.'),
+      el('li', '', 'Send the one-time Invitation ID and proof separately to the person.'),
+      el('li', '', 'They open ', mono('/connect.html'), ' in their own browser profile, start enrollment, and send back their 64-char device fingerprint.'),
+      el('li', '', 'Approve the matching fingerprint below and deliver the one-use authorization receipt separately.'))
+    : el('ol', 'step-list',
+      el('li', '', 'Write the invitation JSON to a mode-0600 file in a private directory (never paste into an agent prompt).'),
+      el('li', '', 'Run ', mono('node packages/enroll/agent.mjs start "$ORIGIN" "$FP" invite.json pending.json'), '.'),
+      el('li', '', 'Approve the printed device fingerprint below and deliver the one-use receipt file separately.'),
+      el('li', '', 'Run ', mono('node packages/enroll/agent.mjs confirm pending.json receipt token'), ' and test with ', mono('rizzforge.mjs whoami'), '.'));
+
+  return el('section', 'sheet',
+    el('div', 'sheet-head',
+      el('div', 'stack-xs',
+        el('h2', '', 'Create a separate invitation'),
+        muted('Use one distinct invitation per human browser or coding agent so every action is individually attributable and revocable.')),
+      el('div', 'row',
+        btn('Invite person (Browser)', () => { invitePurpose = 'human_device'; render(); }, `btn-sm ${isHuman ? 'btn-primary' : ''}`),
+        btn('Invite agent (CLI)', () => { invitePurpose = 'agent_device'; render(); }, `btn-sm ${!isHuman ? 'btn-primary' : ''}`))),
+    el('div', 'sheet-body enrollment-grid',
+      form,
+      el('div', 'package-item stack-sm',
+        el('strong', '', isHuman ? 'Human browser enrollment steps' : 'Agent CLI enrollment steps'),
+        instructions)));
+}
+
+function renderAttemptRow(a) {
+  const row = el('div', 'package-item stack-sm',
+    el('div', 'row-between',
+      el('div', 'row',
+        el('strong', '', a.displayName),
+        badge(a.purpose === 'agent_device' ? 'Agent' : 'Human browser', a.purpose === 'agent_device' ? 'info' : 'neutral'),
+        badge(readable(a.role), 'neutral'),
+        a.approved && badge('Approved', 'ok')),
+      el('span', 'muted', `Expires ${stamp(a.expiresAt)}`)),
+    el('span', 'mono muted', `Invite ${a.inviteId} · Listed fingerprint ${a.deviceFingerprint}`));
+
+  if (!a.approved) {
+    const fpInput = el('input');
+    fpInput.required = true;
+    fpInput.maxLength = 64;
+    fpInput.spellcheck = false;
+    fpInput.placeholder = 'Paste 64-hex fingerprint received out of band';
+    const approveBtn = el('button', 'btn btn-primary btn-sm', 'Approve fingerprint');
+    approveBtn.type = 'submit';
+    const form = el('form', 'row', field('Independently verified fingerprint', fpInput), approveBtn);
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const val = fpInput.value.trim();
+      fpInput.value = '';
+      if (val !== a.deviceFingerprint || !/^[a-f0-9]{64}$/.test(val)) {
+        announce('', 'Fingerprint mismatch. Do not approve this enrollment attempt.');
+        return;
+      }
+      await act(async () => {
+        clearOneTimeDelivery();
+        const receipt = await request(`/internal/enrollment-attempts/${pathId(a.attemptId)}/approve`, { deviceFingerprint: val });
+        const ttl = Math.max(0, Math.min(120_000, Date.parse(receipt.expiresAt) - Date.now()));
+        oneTimeDelivery = {
+          note: `Send this one-use authorization receipt to ${a.displayName} before ${stamp(receipt.expiresAt)}. It cannot be retrieved again.`,
+          material: receipt.authorizationReceipt,
+          timer: setTimeout(() => { clearOneTimeDelivery(); if (currentRoute().view === 'people') render(); }, ttl),
+        };
+        await loadPeopleData();
+        render();
+      }, 'Enrollment approved. Deliver the one-use authorization receipt separately.', { refresh: false });
+    });
+    row.append(form);
+  }
+  return row;
+}
+
+function renderInvitationRow(i) {
+  const scopeText = ROLE_DESCRIPTIONS[i.purpose]?.[i.role] || readable(i.role);
+  const stateTone = i.state === 'pending' ? 'warn' : i.state === 'consumed' ? 'ok' : 'danger';
+  const revokeAction = i.state === 'pending'
+    ? btn('Revoke', () => confirmAction({
+      title: `Revoke invitation for ${i.displayName}?`,
+      description: 'Prevents this invitation from being redeemed.',
+      summaryRows: [['Invitation ID', mono(i.id)], ['Type', i.purpose === 'agent_device' ? 'Agent' : 'Human browser'], ['Role', readable(i.role)]],
+      confirmLabel: 'Revoke invitation',
+      confirmTone: 'btn-danger',
+      run: () => act(async () => {
+        await request(`/internal/invitations/${pathId(i.id)}/revoke`, {});
+        await loadPeopleData();
+        render();
+      }, 'Invitation revoked.', { refresh: false }),
+    }), 'btn-danger btn-sm')
+    : el('span', 'muted', '—');
+
+  return el('tr', '',
+    el('td', '', el('strong', '', i.displayName), el('div', 'mono muted', i.id)),
+    el('td', '', badge(i.purpose === 'agent_device' ? 'Agent' : 'Human', i.purpose === 'agent_device' ? 'info' : 'neutral')),
+    el('td', '', el('strong', '', readable(i.role)), el('div', 'muted', scopeText)),
+    el('td', '', badge(readable(i.state), stateTone)),
+    el('td', 'muted', stamp(i.expiresAt)),
+    el('td', '', revokeAction));
+}
+
+function renderDeviceRow(d) {
+  const isSelf = d.actorId === session?.actor?.actorId;
+  const stateTone = d.state === 'active' ? 'ok' : d.state === 'revoked' ? 'danger' : 'warn';
+  const revokeAction = d.state !== 'revoked' && !isSelf
+    ? btn('Revoke', () => confirmAction({
+      title: `Revoke device for ${d.displayName}?`,
+      description: 'Immediately invalidates active sessions and tokens for this device.',
+      summaryRows: [['Actor', `${d.displayName} (${readable(d.role)})`], ['Device ID', mono(d.deviceId)]],
+      confirmLabel: 'Revoke device',
+      confirmTone: 'btn-danger',
+      run: () => act(async () => {
+        await request(`/internal/devices/${pathId(d.deviceId)}/revoke`, {});
+        await loadPeopleData();
+        render();
+      }, 'Device revoked.', { refresh: false }),
+    }), 'btn-danger btn-sm')
+    : el('span', 'muted', isSelf ? 'Current owner' : '—');
+
+  return el('tr', '',
+    el('td', '', el('strong', '', d.displayName), el('div', 'mono muted', d.deviceId)),
+    el('td', '', badge(d.actorType === 'agent' ? 'Agent' : 'Human', d.actorType === 'agent' ? 'info' : 'neutral')),
+    el('td', '', readable(d.role)),
+    el('td', 'mono muted', d.deviceFingerprint || 'Setup device'),
+    el('td', '', badge(readable(d.state), stateTone)),
+    el('td', '', revokeAction));
+}
+
+// ============================================================================
+// BOOTSTRAP & LIFECYCLE
+// ============================================================================
+
+async function initialize() {
+  try {
+    session = await request('/internal/session').catch(err => (err.status === 401 ? null : Promise.reject(err)));
+    if (!session?.csrf || session.authenticated === false) {
+      if (session?.setupRequired === false) {
+        renderGate('Session required', 'Open this workspace through an authorized browser session or pair an invited device.', true);
+      } else if (location.pathname === '/setup' || session?.setupRequired === true) {
+        renderSetup();
+      } else {
+        renderGate('Session required', 'Pair an invited browser device, or open owner setup if initializing this workspace for the first time.', true);
+      }
+      return false;
+    }
+
+    projects = arr((await request('/api/v1/projects'))?.items);
+    if (!projects.length) {
+      renderGate('No projects available', 'This authenticated session has no projects assigned.');
+      return false;
+    }
+    projectId = projects.find(p => p.id === projectId)?.id ?? projects[0].id;
+    await loadAllData();
+    if (location.pathname === '/setup') {
+      history.replaceState(null, '', `/${location.hash || '#studio'}`);
+    }
+    render();
+    startEventSync();
+    return true;
+  } catch (err) {
+    renderGate('Could not open the workspace', err.message || 'Check that the rizzforge server is reachable.');
+    return false;
+  }
+}
+
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#main') return;
+  clearOneTimeDelivery();
+  if (!model) return;
+  const epoch = ++navEpoch;
+  const route = currentRoute();
+  if (route.view === 'studio' && route.sub && document.querySelector('#inspector')) {
+    if (arr(model.artifacts).some(a => a.id === route.sub)) {
+      selectedId = route.sub;
+      refreshInspector();
+      document.querySelector('#inspector-heading')?.focus();
+      return;
+    }
+  }
+  render();
+  document.querySelector('#main')?.focus();
+  if (!busy && !needsRefresh && route.view !== 'people') {
+    loadAllData().then(() => {
+      if (!busy && epoch === navEpoch && !document.activeElement?.closest('form')) renderPreservingDraftFocus();
+    }).catch(() => {});
+  }
+});
+
+window.addEventListener('online', () => {
+  offline = false;
+  renderTopBanner();
+  updateConnectionChip();
+  announce('Connection restored. Reconnecting live updates…', '');
+  if (projectId && eventSync.status !== 'auth_required' && eventSync.status !== 'unavailable') {
+    reconnectEventSyncNow();
+  }
+});
+window.addEventListener('offline', () => {
+  offline = true;
+  if (eventSync.controller) {
+    try { eventSync.controller.abort(); } catch { /* ignore */ }
+    eventSync.controller = null;
+  }
+  if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
+  renderTopBanner();
+  updateConnectionChip();
+  announce('', 'Browser is offline. Live updates stopped; unsent drafts stay in memory on this page.');
+});
+window.addEventListener('pagehide', () => { clearOneTimeDelivery(); stopEventSync(); });
 
 initialize();

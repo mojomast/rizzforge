@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+
+const {RIZZFORGE_ORIGIN: origin, RIZZFORGE_TEST_CONTAINER: container, CHROMIUM_BIN, PLAYWRIGHT_MODULE, AXE_JS} = process.env;
+const {chromium} = await import(pathToFileURL(PLAYWRIGHT_MODULE).href);
+const axe = await readFile(AXE_JS, 'utf8');
+
+test('independent synthetic shipped UI keyboard, AX and reconnect', {timeout: 90000}, async t => {
+  const browser = await chromium.launch({executablePath: CHROMIUM_BIN, headless:true, args:['--no-sandbox']});
+  t.after(() => browser.close());
+  const context = await browser.newContext({viewport:{width:1280,height:900}});
+  const page = await context.newPage();
+  let errors = 0; page.on('pageerror', () => errors++);
+  await page.goto(origin + '/setup');
+  await page.getByRole('heading',{name:'Create your workspace'}).waitFor();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator(':focus').textContent(), 'Skip to main content');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'main');
+  const secret = execFileSync('docker',['exec',container,'cat','/data/setup-token'],{encoding:'utf8'}).trim();
+  await page.locator('[name=setupSecret]').fill(secret);
+  await page.locator('[name=displayName]').fill('Synthetic owner');
+  await page.locator('[name=projectName]').fill('Synthetic garden');
+  await page.getByRole('button',{name:'Create workspace'}).click();
+  await page.getByRole('heading',{name:'Start from scratch'}).waitFor();
+  const open = page.getByRole('button',{name:'Create first artifact'});
+  await open.focus(); await page.keyboard.press('Enter');
+  const dialog = page.locator('dialog[open]'); await dialog.waitFor();
+  assert.equal(await dialog.getAttribute('aria-labelledby') !== null, true);
+  const cdp = await context.newCDPSession(page);
+  const tree = await cdp.send('Accessibility.getFullAXTree');
+  const axdialog = tree.nodes.find(n => n.role?.value === 'dialog' && !n.ignored);
+  assert.ok(axdialog?.name?.value, 'dialog has AX name');
+  console.log('Dialog AX name:', axdialog.name.value);
+  const startInside = await page.evaluate(() => !!document.activeElement.closest('dialog'));
+  console.log('Focus initially inside dialog:', startInside);
+  const stops=[]; for (let i=0;i<12;i++) { await page.keyboard.press('Tab'); stops.push(await page.evaluate(() => ({tag:document.activeElement.tagName, inside:!!document.activeElement.closest('dialog')}))); }
+  console.log('Dialog tab stops:', JSON.stringify(stops));
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.count(),0);
+  console.log('Escape restored focus to opener:', await open.evaluate(el => el === document.activeElement));
+  await cdp.send('Runtime.evaluate',{expression:axe});
+  const result = await cdp.send('Runtime.evaluate',{expression:`axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}).then(r=>({violations:r.violations.map(x=>({id:x.id,impact:x.impact})),incomplete:r.incomplete.map(x=>x.id)}))`,awaitPromise:true,returnByValue:true});
+  console.log('axe studio:',JSON.stringify(result.result.value));
+  await context.setOffline(true);
+  await page.getByText('Browser offline — live updates stopped').waitFor();
+  console.log('Offline notice visible');
+  if (process.env.CAPTURE_PATH) await page.screenshot({path:process.env.CAPTURE_PATH});
+  await context.setOffline(false);
+  await page.getByText('Browser offline — live updates stopped').waitFor({state:'hidden'});
+  await page.locator('#connection-status').getByText(/Live · seq|Live updates/).waitFor({timeout:15000});
+  console.log('Online live status returned');
+  assert.equal(errors,0,'no uncaught page errors');
+});
