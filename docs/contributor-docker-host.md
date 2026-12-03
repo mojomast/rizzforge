@@ -12,6 +12,8 @@ From the repository root, in the authorized operator shell:
 export TMPDIR="$HOME/.cache/rizzforge-contrib/tmp"
 install -d -m 0700 "$TMPDIR"
 source infra/contributor-docker/profile.env.example
+export RIZZFORGE_CONTRIBUTOR_IMAGE=rizzforge:local
+export RIZZFORGE_CONTRIBUTOR_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$RIZZFORGE_CONTRIBUTOR_IMAGE")
 export CONTRIBUTOR_PLAYWRIGHT=/absolute/path/node_modules/playwright/index.mjs
 export CONTRIBUTOR_CHROMIUM=/absolute/path/chrome-headless-shell
 bash infra/contributor-docker/rehearsal.sh

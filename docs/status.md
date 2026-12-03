@@ -19,7 +19,7 @@ docker build --target production -t rizzforge:local .
 
 The shipped local entry point was also exercised against that initial image: `bash infra/pi-test/run.sh start rizzforge-v2-docs 17432 rizzforge:v2-docs-initial` reached readiness, and `curl --noproxy '*' -fsS -o /dev/null -w 'setup HTTP %{http_code}\n' http://127.0.0.1:17432/setup` returned 200; `bash infra/pi-test/run.sh stop rizzforge-v2-docs` stopped both containers. This only checks startup and setup delivery, not interactive setup or model behavior.
 
-The full hosted browser + agent rehearsal and rerun on the finalized merged image were not run in this check. [Commands, dependencies and scope](contributor-docker-host.md#reproduce-the-browser--agent-rehearsal). OpenCode Go launcher and grant documentation and live provider evidence are forthcoming, not completed claims. Existing browser screenshots use synthetic data.
+For the subsequent Go preview, see the [operator guide](../infra/opencode-go/README.md), [pinned adapter proof](proofs/opencode-go-adapter.md), [browser evidence](proofs/go-preview-browser.md), and [integrated offline proof](proofs/opencode-go-integrated.md). The full hosted browser + agent rehearsal and final merged-SHA results are tracked in [the integration PR](https://github.com/mojomast/rizzforge/pull/8). **Live Go:** no dedicated account, approved allowance or key was supplied. **Physical two-host Tailcat:** not exercised. Existing browser screenshots use synthetic data.
 
 | Gate | Full scenario | What was observed / what remains |
 | --- | --- | --- |

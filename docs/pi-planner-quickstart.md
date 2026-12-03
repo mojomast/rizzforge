@@ -22,7 +22,11 @@ The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Def
 
 **Browser evidence:** [settings screenshot](screenshots/pi-settings.png) · [source-linked proposal screenshot](screenshots/pi-proposal.png) · [end-to-end browser test and environment](proofs/pi-browser.md) · [concurrent edits, worker loss and missing key](proofs/pi-degraded.md).
 
-### One future live run: requested approval, not an enabled option
+### Connect OpenCode Go for chat
+
+In **Workspace settings → Pi planner**, select **New profile → OpenCode Go → kimi-k3 → Save profile → Activate profile**. The picker and local check do not transmit the prompt, verify entitlement, or consume allowance. The selection survives restart. Go runs only when an authorized human explicitly sends **Ask Pi** outside an interview. Specification proposals continue to use the demo or an active deterministic test profile. To prepare a dedicated installation and provision the one-use grant and key privately, see [the broker operator walkthrough](../infra/opencode-go/README.md). Check the [verification status](status.md) before enabling it.
+
+### Historical Anthropic A04 proposal (not selectable)
 
 Requested provider: **Anthropic**, exact model **`claude-haiku-4-5-20251001`**, fixed `POST https://api.anthropic.com/v1/messages`. Pi AI 1.7.0's installed `anthropicProvider().getModels()` lists that dated ID with `api: anthropic-messages`. That offline compatibility check neither verifies account entitlement nor authorizes traffic.
 

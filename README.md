@@ -22,11 +22,13 @@ bash infra/pi-test/run.sh start rizzforge-preview 7432 rizzforge:local
 
 Open **<http://127.0.0.1:7432/setup>**. When the setup form is ready, retrieve the one-time credential privately with `docker exec rizzforge-preview cat /data/setup-token`; enter it **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt, screenshot or log. Stop with `bash infra/pi-test/run.sh stop rizzforge-preview` and resume with `bash infra/pi-test/run.sh resume rizzforge-preview`; named volumes preserve state. Use a separate browser profile for each workspace: ports do not isolate cookies. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
 
-Choose **Load Night garden demo** for synthetic data, or create your own artifacts. In **Workspace settings → Pi planner**, create and activate an Atlas (test) profile, then queue and inspect a proposal in Studio. Applying a proposal and approving a specification are separate human actions. The [planner walkthrough](docs/pi-planner-quickstart.md) includes snapshot export and limits.
+Leave the default **Local demo** selected. Open **Chat with Pi → Ask Pi**, enter `add note: First contribution`, then send. Choose **Review canvas suggestion**: the preview leaves the canvas unchanged. Confirm the edit, then open **Sketch** to see the note. Under **Design interview**, ask a question for the team. Use [the fresh contributor profile steps](docs/contributor-studio-quickstart.md) to invite someone on this computer and see their attributed answer. For deterministic specification proposals, **Load Night garden demo** and follow the [Atlas planner walkthrough](docs/pi-planner-quickstart.md).
 
 ## Connect OpenCode Go
 
-OpenCode Go connection and grant/launcher instructions are forthcoming with their implementation; this checkout's deterministic worker does not send live model requests. Do not enter provider credentials into the test profile or assume a live model, spend limit, or connection is verified. Check the [release status](docs/status.md) before attempting a live-provider workflow.
+Open **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and **`kimi-k3`**, then **Save profile → Activate profile**. Saving, activating and checking the profile make no provider calls. You can try these steps on the keyless installation above; selecting Go without operator provisioning makes Ask unavailable. Select the local demo again to continue without a key.
+
+To authorize an actual **Ask Pi**, use the [Go installation and protected grant walkthrough](infra/opencode-go/README.md) from the start on a fresh name/port. It binds one approved prompt to one human, project, profile revision and account. Only the broker receives the key; the worker uses Pi's pinned Chat Completions adapter. The broker first checks Go entitlement and then permits at most one inference POST. A returned canvas suggestion still requires human confirmation. See [what was verified](docs/status.md). No dedicated account or live invocation is required to try the rest of the preview.
 
 ## Invite a remote contributor
 

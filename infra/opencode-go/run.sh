@@ -2,7 +2,6 @@
 # Trusted operator on the Docker host. Never source protected deployment input.
 set +x
 set -euo pipefail
-export TMPDIR="$HOME/.cache/rizzforge-go/tmp"
 cd "$(dirname "$0")/../.."
 usage() {
   cat >&2 <<'USAGE'
