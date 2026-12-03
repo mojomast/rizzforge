@@ -4,7 +4,7 @@ This opt-in profile runs the **production app and its bundled PostgreSQL** in a 
 
 ## Reproduce the browser + agent rehearsal
 
-Prerequisites: a local rootful Docker daemon on the standard Unix socket, a trusted Linux amd64 operator shell, the pinned app image already present, Go 1.27.4 and its cached modules, Node, and local Playwright and Chromium. No image pull, browser installation, public relay, Pi service, GitHub provider or second host is needed by the script. The image tag is only a lookup: the script refuses a mismatched image ID and starts the exact ID. Obtain the image from the approved local build of `50a16d5`, not a pull by tag; confirm its exact ID before use. An image built on another host is not automatically the recorded artifact.
+Prerequisites: a local rootful Docker daemon on the standard Unix socket, a trusted Linux amd64 operator shell, a locally built app image, Go 1.27.4 and its cached modules, Node, and local Playwright and Chromium. The image tag is only a lookup: the script checks the configured ID before starting the container. The example pins the combined preview image from `ca92c82`. For your own build from the reviewed source, set `RIZZFORGE_CONTRIBUTOR_IMAGE` to its local tag and `RIZZFORGE_CONTRIBUTOR_IMAGE_ID` to its verified local config ID after sourcing the example. A build on another host may have a different ID. No public relay or paid service is required.
 
 From the repository root, in the authorized operator shell:
 

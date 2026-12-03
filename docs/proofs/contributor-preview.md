@@ -1,5 +1,7 @@
 # Contributor Studio: what was exercised
 
+**Combined production run:** [six browser journeys and the PR #4 upgrade, with SHA and local image ID](https://github.com/mojomast/rizzforge/pull/6#issuecomment-7366236023). [Semantic graph command parity](contributor-semantic.md) and the [single-host production Docker transport rehearsal](../contributor-docker-host.md) have separate reproduction instructions.
+
 Start with the [owner and contributor walkthrough](../contributor-studio-quickstart.md). This implementation is based on Pi settings `fc732b6bd823fd5def5d3580fc78a3b4ee35d214` via plan PR #5 `98ad04620acb110946d61764e4b30b7061b7bf0c`. The [implementation PR](https://github.com/mojomast/rizzforge/pull/6) records the final tested source, image ID, browser results and standard CI separately. The runs below used disposable synthetic workspaces.
 
 | Journey | Observation | Reproduce / inspect |
