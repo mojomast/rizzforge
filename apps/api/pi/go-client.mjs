@@ -7,7 +7,7 @@ import { GO_INPUT, GO_OUTPUT } from './go-allowance.mjs';
 import { isGoModel } from '../../planner/opencode-go/models.mjs';
 
 const SOCKET = '/run/rizzforge-go/worker.sock';
-const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_consumed', 'go_entitlement',
+const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_binding_stale', 'go_grant_consumed', 'go_entitlement',
   'go_grant_binding_stale',
   'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout', 'go_credential_missing', 'go_invalid_key', 'go_rate_limited']);
 export const isGoError = code => errors.has(code);

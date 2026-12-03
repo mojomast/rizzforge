@@ -11,7 +11,7 @@ const grant = { grantId: 'synthetic-grant', workspaceId, projectId, actorId, pro
   modelId: 'deepseek-v4.1-flash', promptSha256: hash(text || 'synthetic'), expiresAt: new Date(now + 300_000).toISOString(),
   policy: { dedicatedAccount: true, extraUsageDisabled: true, creditSpendingDisabled: true, autoRefillDisabled: true,
     balanceUSD: 0, verifiedAt: new Date(now - 1000).toISOString(), keySha256: hash(key), maxAllowanceUSD: 0.014,
-    worstInputUSDPerMTok: 3, worstOutputUSDPerMTok: 15, maxRequests: 3, promptScope: 'any', maxInputTokens: 2048,
+    worstInputUSDPerMTok: 3, worstOutputUSDPerMTok: 15, maxRequests: 3, maxTotalAllowanceUSD: 0.042, promptScope: 'any', maxInputTokens: 2048,
     maxOutputTokens: 512, maxDurationMs: 30_000 } };
 await writeFile('/run/secrets/opencode-go-key', key + '\n', { mode: 0o400, flag: 'wx' });
 await writeFile('/run/secrets/opencode-go-grant', JSON.stringify(grant) + '\n', { mode: 0o400, flag: 'wx' });

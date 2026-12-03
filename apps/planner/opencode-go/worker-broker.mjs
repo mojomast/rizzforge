@@ -10,7 +10,7 @@ const RESPONSE_BYTES = 256 * 1024;
 const HEADER_BYTES = 4096;
 const ERROR_BYTES = 1024;
 const receiptHeader = key => `x-rizzforge-go-${key}`;
-const brokerErrors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_consumed',
+const brokerErrors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_binding_stale', 'go_grant_consumed',
   'go_grant_binding_stale',
   'go_entitlement', 'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout',
   'go_credential_missing', 'go_invalid_key', 'go_rate_limited']);

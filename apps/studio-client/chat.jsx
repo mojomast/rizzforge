@@ -11,6 +11,7 @@ const goErrors = new Map([
   ['go_unavailable', 'OpenCode Go is unavailable. Ask your server operator to check the broker.'],
   ['go_invalid_request', 'The broker rejected this OpenCode Go request. Ask your server operator to review the configuration.'],
   ['go_grant_denied', 'This question was not covered by the OpenCode Go authorization. Ask your server operator to review access.'],
+  ['go_grant_binding_stale', 'The Go grant no longer matches the selected profile or configuration revision. Ask the operator to rotate the grant for the current selection.'],
   ['go_grant_consumed', 'This OpenCode Go authorization has already been used. Ask your server operator for a new one.'],
   ['go_entitlement', 'OpenCode Go subscription access could not be verified. Ask your server operator to check the subscription.'],
   ['go_credential_missing', 'The broker has no OpenCode Go key. Ask your server operator to provision it privately.'],
