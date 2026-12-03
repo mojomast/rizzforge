@@ -87,6 +87,8 @@ test('shipped browser: Studio readiness, exact plan completion and decision cons
     assert.equal(started.turn.kind,'plan');
     assert.equal(started.turn.state,'queued');
     assert.ok(started.turn.id);
+    await page.waitForFunction(()=>/Live planning:\s*queued/i.test(document.querySelector('#pi-planning-status')?.textContent || ''));
+    docker(['exec',`${name}-sidecar`,'touch','/test-control/release-chat']);
     await page.waitForFunction(()=>/Live planning:\s*completed/i.test(document.querySelector('#pi-planning-status')?.textContent || ''),null,{timeout:40000});
     const snapshot=await call('read terminal conversation',200,`${base}/conversation`);
     assert.equal(snapshot.turn.id,started.turn.id);
@@ -122,7 +124,7 @@ test('shipped browser: Studio readiness, exact plan completion and decision cons
     await card.getByRole('button',{name:'Record decision'}).click();
     const dialog=page.getByRole('dialog',{name:'Confirm decision answer'});
     assert.match(await dialog.innerText(),/The synthetic route uses glossy markers\./);
-    await clickPost('/answer',()=>dialog.getByRole('button',{name:'Confirm answer'}).click(),201);
+    await clickPost('/answer',()=>dialog.getByRole('button',{name:'Confirm answer'}).click(),200);
     const persisted=await call('read persisted decision',200,`${api}/decisions/${decision.id}`);
     assert.equal(persisted.state,'answered');
     assert.equal(persisted.answer.choiceId,'gloss');

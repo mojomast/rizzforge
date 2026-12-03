@@ -23,6 +23,7 @@ case "$action" in
   start) [[ $# == 5 ]] || usage ;;
   preflight|attach) [[ $# == 4 ]] || usage ;;
   renew) [[ $# == 5 ]] || usage ;;
+  show) [[ $# == 2 || $# == 5 ]] || usage ;;
   stop|resume) [[ $# == 2 ]] || usage ;;
   *) usage ;;
 esac
@@ -243,7 +244,7 @@ load_installation() {
     fi
     if ((have_broker)); then
       [[ $(docker container inspect -f '{{.Image}}' "$broker_id") == "$broker_image" ]] || fail 'Unexpected pre-selector broker image.'
-      check_legacy_mounts "$broker_id" "$broker_sock $broker_path true" "$receipt $state_path true" "bind $key_path false" "bind $grant_path false"
+      check_legacy_mounts "$broker_id" "$broker_sock $broker_path true" "$receipt $state_path true" 'bind /run/secrets/opencode-go-key false' 'bind /run/secrets/opencode-go-grant false'
     fi
   fi
 }
@@ -272,9 +273,9 @@ show)
   if ((have_broker)); then
     running "$broker" || fail 'Broker is stopped; no container was started.'
     # Serialize only allowlisted nonsecret IDs and revisions inside the broker.
-    issued=$(docker exec -i --user 999:999 --workdir /app "$broker" node --input-type=module - grant < infra/opencode-go/show.mjs)
+    issued=$(docker exec -i --user 999:999 --workdir /app "$broker_id" node --input-type=module - grant < infra/opencode-go/show.mjs)
   fi
-  docker exec -i --user 999:999 --workdir /app "$api" node --input-type=module - selection "$issued" "${@:3}" < infra/opencode-go/show.mjs
+  docker exec -i --user 999:999 --workdir /app "$api_id" node --input-type=module - selection "$issued" "${@:3}" < infra/opencode-go/show.mjs
   ;;
 start)
   [[ $# == 5 && $3 =~ ^[1-9][0-9]{0,4}$ && $3 -le 65535 && $5 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || usage
