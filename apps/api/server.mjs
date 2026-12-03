@@ -40,7 +40,7 @@ await initChatTurns(migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
-const stopChat = process.env.RIZZFORGE_PI_WORKER==='socket' ? startChatScheduler(pool) : ()=>{};
+const stopChat = startChatScheduler(pool);
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
   if(!c.op)fail(404,'not_found');

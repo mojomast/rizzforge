@@ -1517,7 +1517,7 @@ function islandContent(view){
   const state={key,refresh(){for(const fn of listeners)fn();if(!listeners.size)for(const c of components)c.update?.();},destroy(){for(const c of components)c.destroy?.();listeners.clear();for(const link of styles)link.remove();}};
   studioIsland=state;
   const active=()=>studioIsland===state&&key===islandKey(currentRoute().view);
-  const bridge={actor:Object.freeze({...session.actor}),model:()=>active()?model:null,navigate:hash=>{if(active()&&/^#(?:studio|chat|map|sketch|specification|plan)(?:\/[A-Za-z0-9_-]{1,96})?$/.test(hash))setHash(hash);},
+  const bridge={actor:Object.freeze({...session.actor}),model:()=>active()?model:null,navigate:hash=>{if(active()&&/^#(?:studio|chat|map|sketch|specification|plan|mission)(?:\/[A-Za-z0-9_-]{1,96})?$/.test(hash))setHash(hash);},
     drafts:islandDrafts,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},async request(suffix,body){
       if(!active()||!['conversation','conversation/action','canvas','canvas/command'].includes(suffix))throw Error('Workspace changed.');
       const data=await request(localPath(suffix),body);if(!active())throw Error('Workspace changed.');return data;
