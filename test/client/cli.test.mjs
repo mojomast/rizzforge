@@ -211,6 +211,18 @@ const sampleSnapshot = {
     affected: [{ type: 'card', id: 'mark', revision: 4 }], blockingCardIds: ['mark'], options: [], evidenceIds: [], ownerRole: 'owner' } }],
 };
 
+test('events watch delivers the graph plan apply notification and advances its scoped cursor', async t => {
+  const applied = {...event('7'), type:'graph.plan.applied', subjectId:'reviewed-proposal'};
+  const fx = await fixture(t,(req,res) => {
+    if (req.url === '/api/v1/me') return json(res,me);
+    sse(res); res.end(frame(applied));
+  });
+  const dir = join(fx.dir, 'cursors');
+  assert.deepEqual(success(await fx.run(eventArgs(dir,'garden','--limit','1'))), applied);
+  const [file] = await readdir(dir);
+  assert.equal(await readFile(join(dir,file),'utf8'), cursorText('7'));
+});
+
 test('410 requires explicit snapshot application and acknowledgement before watch resumes', async t => {
   let current = me, watermark = '8', deny = false;
   const calls = [];

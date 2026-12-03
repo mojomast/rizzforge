@@ -182,7 +182,8 @@ function checkedEvent(frame, workspaceId, projectId, token) {
   const event = JSON.parse(frame.data.join('\n'));
   if (!object(event) || event.schemaVersion !== 1 || event.workspaceId !== workspaceId || event.projectId !== projectId ||
       event.sequence !== frame.id || !isWatermark(frame.id) || !sequence.test(frame.id) ||
-      event.type !== frame.event || typeof event.type !== 'string' || !/^[a-z]+\.[a-z]+$/.test(event.type) ||
+      event.type !== frame.event || typeof event.type !== 'string' ||
+      (event.type !== 'graph.plan.applied' && !/^[a-z]+\.[a-z]+$/.test(event.type)) ||
       ![event.eventId, event.subjectId, event.correlationId].every(value => typeof value === 'string' && id.test(value)) ||
       (event.actorId !== null && !(typeof event.actorId === 'string' && id.test(event.actorId))) ||
       !Number.isSafeInteger(event.subjectRevision) || event.subjectRevision < 1 ||

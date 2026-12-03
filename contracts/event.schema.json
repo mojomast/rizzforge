@@ -26,6 +26,7 @@
       "type": "string",
       "enum": [
         "artifact.updated",
+        "graph.plan.applied",
         "spec.approved",
         "batch.released",
         "card.changed",

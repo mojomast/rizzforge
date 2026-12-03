@@ -31,6 +31,15 @@ The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Def
 
 Studio pauses live planning **status checks** while its tab is hidden; bring the tab to the foreground to see the latest status without sending the plan again.
 
+### Author a graph from chat
+
+With Go active and an authorized grant, open **Chat with Pi** as the owner. Describe the work, for example: “Design a code review workflow. Include intake, reviewer assignment, checks and final review. Show which packages can start together.” You can start with an empty project. To work on existing artifacts, select the ones Pi may reference. The provider input preview lets you inspect what will be sent and obtain its digest for an exact grant.
+
+1. Choose **Plan with Pi**. Review the proposed artifacts and the endpoints of each relationship. The graph is still unchanged. If the batch is wrong, reject it with a reason; a correction requires another explicit planning turn.
+2. Choose **Apply plan** to add the whole reviewed batch to the draft. Open the Project map to inspect its dependencies. If the graph or selection changed since review, request and review a fresh plan rather than retrying the old apply.
+
+Those two actions author the **draft**. To release work, approve the specification, compile the approved revision and release an eligible wave as usual. Use **Ask Pi** instead when you want a conversational answer.
+
 ### Historical Anthropic A04 proposal (not selectable)
 
 Requested provider: **Anthropic**, exact model **`claude-haiku-4-5-20251001`**, fixed `POST https://api.anthropic.com/v1/messages`. Pi AI 1.7.0's installed `anthropicProvider().getModels()` lists that dated ID with `api: anthropic-messages`. That offline compatibility check neither verifies account entitlement nor authorizes traffic.
