@@ -41,6 +41,14 @@ export function excalidrawOfflinePlugin() {
     const {outdir, absWorkingDir = process.cwd()} = build.initialOptions;
     if (!outdir) throw new Error('Excalidraw offline adapter requires a build outdir');
     build.onStart(() => { assets = undefined; });
+    // The view renders authorized scene data; it does not import or save local
+    // files. The upstream picker preloads three async chunks just by being
+    // imported, producing unhandled rejections if a viewer disconnects.
+    build.onLoad({filter: /[/\\]browser-fs-access[/\\]dist[/\\]index\.mjs$/}, async ({path}) => {
+      const bytes=await readFile(path);
+      if(createHash('sha256').update(bytes).digest('hex') !== 'ba0e66694e0338254e130e51b9609546d127a843efea02807b36b035e5349d28')throw Error('Recheck pinned browser file picker');
+      return {contents:`export const supported=false; const unavailable=async()=>{throw new Error('File picker is unavailable in Sketch')}; export {unavailable as fileOpen,unavailable as fileSave,unavailable as directoryOpen};`,loader:'js'};
+    });
     build.onLoad({filter: /chunk-K2UTITRG\.js$/}, async ({path}) => {
       if (!vendorChunk.test(path)) return;
       const result = adaptExcalidraw(await readFile(path, 'utf8'));
