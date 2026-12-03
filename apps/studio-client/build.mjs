@@ -8,7 +8,7 @@ import {collectNotices} from './collect-notices.mjs';
 
 process.chdir(path.dirname(fileURLToPath(import.meta.url)));
 const out='dist';
-const bundle=await build({entryPoints:['chat.jsx','map.jsx','sketch.jsx','parity.jsx'],outdir:out,bundle:true,
+const bundle=await build({entryPoints:['chat.jsx','map.jsx','sketch.jsx','parity.jsx','semantic-tools.jsx'],outdir:out,bundle:true,
   splitting:true,format:'esm',target:'es2022',metafile:true,minify:true,conditions:['production','browser'],
   jsx:'automatic',plugins:[excalidrawOfflinePlugin()],define:{'process.env.NODE_ENV':'"production"','process.env.IS_PREACT':'false'},
   chunkNames:'chunks/[name]-[hash]',assetNames:'assets/[name]-[hash]',legalComments:'eof',

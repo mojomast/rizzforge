@@ -39,12 +39,7 @@ test('C3 shipped: explicit demo ask and human interview through the production e
     assert.equal((await setupReply).status(),201);
   } catch { throw new Error('Disposable browser setup failed'); }
   assert.equal(assets.length,0,'chat assets must not load before opening chat');
-  await page.goto(`${origin}/#studio`);
-  await page.getByRole('button',{name:'Load Night garden demo'}).first().click();
-  const seeded = response('/sample');
-  const sampleConfirm = page.getByRole('dialog').getByRole('button',{name:/load.*demo/i});
-  if (await sampleConfirm.count()) await sampleConfirm.click();
-  assert.ok((await seeded).ok(),'seed the explicit local demo');
+  // A new contributor can ask for help on an empty project.
   await page.goto(`${origin}/#chat`);
   await page.getByRole('heading',{name:'Project chat'}).waitFor();
   assert.ok(assets.includes('/studio-ui/chat.js') && assets.includes('/studio-ui/chat.css'));
@@ -63,6 +58,14 @@ test('C3 shipped: explicit demo ask and human interview through the production e
   await ask.press('Enter');
   await page.locator('.rf-chat-entry[data-kind=pi]').waitFor();
   assert.deepEqual(writes[1],{kind:'ask',text:'Describe the synthetic display review.'});
+  const edits=[]; page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.endsWith('/canvas/command'))edits.push(r.postDataJSON());});
+  await ask.fill('add note: First contribution');await ask.press('Enter');
+  await page.getByRole('button',{name:'Review canvas suggestion'}).click();
+  const authorize=page.getByRole('button',{name:'Authorize and send via Pi'});
+  await authorize.waitFor();assert.equal(edits.length,0,'asking and reviewing cannot write the canvas');
+  const accepted=response('/canvas/command');await authorize.click();const applied=await accepted;
+  assert.equal(applied.status(),200);assert.equal(edits.length,1);assert.equal(edits[0].via,'pi');
+  assert.equal((await applied.json()).elements.filter(e=>e.text==='First contribution').length,1);
   await page.getByLabel('Interview topic').fill('Synthetic display requirement');
   await page.getByRole('button',{name:'Start interview'}).click();
   const interview = page.getByRole('region',{name:'Interview',exact:true});
@@ -92,7 +95,7 @@ test('C3 shipped: explicit demo ask and human interview through the production e
   await interview.getByText(/Proposal staged for human review/).waitFor();
   await page.reload();
   await interview.getByText(recap,{exact:true}).waitFor();
-  assert.deepEqual(writes.map(body => body.kind),['post','ask','start','answer','advance','answer','advance','answer','advance','correct','stage']);
+  assert.deepEqual(writes.map(body => body.kind),['post','ask','ask','start','answer','advance','answer','advance','answer','advance','correct','stage']);
   await interview.getByRole('link',{name:'Open Studio proposal queue'}).click();
   await page.getByRole('heading',{name:'Pi proposal queue'}).waitFor();
   assert.deepEqual(external,[]);

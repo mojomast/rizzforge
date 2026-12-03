@@ -1537,6 +1537,11 @@ function islandContent(view){
     detail.addEventListener('toggle',()=>{if(detail.open&&active())void load();});
     bridge.reviewCanvas=async text=>{if(!active())return;detail.open=true;const tools=await load();if(active())await tools?.reviewRequest?.(text);};
   }
+  if(['map','chat'].includes(view)&&['owner','director'].includes(bridge.actor.role)){
+    const details=el('details','sheet');const form=el('div','sheet-body');
+    details.append(el('summary','',view==='map'?'Propose a graph change':'Propose a graph change with Pi'),form);section.append(details);
+    let loaded=false;details.addEventListener('toggle',()=>{if(details.open&&!loaded&&active()){loaded=true;void mount('semantic-tools',form);}});
+  }
   return [section];
 }
 

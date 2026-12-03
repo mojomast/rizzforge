@@ -186,8 +186,7 @@ function Chat({state, refresh, send, bridge, drafts}) {
   const canPost = Boolean(snapshot?.capabilities.post);
   const askBlock = interviewActive ? 'Ask Pi is unavailable while an interview is active.'
     : running(turn) ? 'A Pi turn is already in progress.'
-      : model?.mode === 'disabled' ? 'Ask Pi is disabled in workspace settings.'
-        : model?.mode === 'demo' && !studio.fixture ? 'Local demo replies are only available in the synthetic demo project.' : '';
+      : model?.mode === 'disabled' ? 'Ask Pi is disabled in workspace settings.' : '';
   const lock = Boolean(busy || stale);
   const runtime = useExternalStoreRuntime({messages:rows, convertMessage:identity, isDisabled:!canPost,
     isSendDisabled:lock || (mode === 'ask' && Boolean(askBlock)), onNew:async append => {
