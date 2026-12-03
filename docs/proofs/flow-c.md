@@ -1,5 +1,7 @@
 # Mission Control live-event resilience: shipped Docker browser proof
 
+**Resolution:** All three flows passed on the combined Docker app at `b86460e68582fd9359fb617901150e5d59b6f849`. A disconnect preserves unsent input. On a real revoked-credential 401 the integrated regression instead requires the entire private workspace, text and write controls to be cleared, per the backend handoff. The remaining text records the baseline diagnosis and preliminary results.
+
 Base: `c6d514e4c54cd47ecf6fba414a5c6945871e016d`. Build from the local worktree's production Dockerfile, not a dev server. Baseline image `rizzforge:flow-c6d514e` (`sha256:52c1ffd377154ac7ad21d62466c1629bd63ab9cfa891ab5e6771d905210d3bba`), Docker 26.1.5, Node 22.23.5 (copied from the image for the host test runner), Chrome Headless Shell 152.0.7977.30, Playwright Core 1.53.2, axe-core 4.10.3. Fresh loopback port, UUID-named container and volume per journey; restart reuses that journey's volume. No screenshots, response bodies containing credentials, or page dumps were collected.
 
 ```sh

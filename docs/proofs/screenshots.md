@@ -1,5 +1,7 @@
 # Integrated screenshot and accessibility review (UI redesign)
 
+**Refresh:** The four 1600 × 1100 primary captures below were replaced by genuine Flow B screenshots from combined revision `b86460e68582fd9359fb617901150e5d59b6f849`, with `REDESIGN_CAPTURE_SCREENSHOTS=1`, Chromium 152 and the Linux Docker entrypoint. [Graph proposal capture](../screenshots/graph-review.png) and [drag evidence](drag-review.md) cover the graph change. The Windows versions below describe the earlier run.
+
 Branch `ui/redesign-browser-experience` (merged `build/self-hosted-slice` baseline `bdd33952def2908a040b446cecad971de649b9e4`), Docker Engine 28.4.0 (Linux containers), Node v26.8.1 (host runner), Chromium `chromium-1243`, `playwright-core@1.53.2`, `axe-core@4.10.3`. Built image `rizzforge-redesign:local` (`sha256:9c9b49cbe060b803db6c291ef548dee8610962fd2399ee7fc580511344b232f7`).
 
 The README Docker build and run were exercised with `--cap-drop ALL --security-opt no-new-privileges`, fresh disposable container/volume names, and zero credentials printed or captured. All captures are genuine 1600 × 1100 viewport renders of the shipped container with synthetic data (no mock CSS or static mockups).

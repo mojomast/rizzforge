@@ -1,5 +1,7 @@
 # Mission Control review drift — independent PR2 probe
 
+**Integrated result:** The regression below was fixed and rerun at `b86460e68582fd9359fb617901150e5d59b6f849`. Same-head stale acceptance returned 409. The user's findings survived observed unassignment and reassignment; fresh confirmation was required before submitting.
+
 Base `c133dba5f2285c41679d18dd5ed1073b869afb1b`. **Fail**: assignment away and back loses unsent findings and does not require renewed confirmation. This is a regression test, intentionally failing until fixed. The run used a newly built production Docker image `sha256:d6fd0e7bd39f5d8a35e233aa73235dc411ddce52f2462f7202e3098110ccbd3d`, actual container entry point, PostgreSQL, loopback HTTP/SSE, separate authenticated human browser context, Chromium 138.0.7204.0, Playwright 1.61.1, Node 22.23.5, Docker 26.1.5, Linux 6.12.113+deb13-cloud-amd64 x86-64. One unique disposable container and its anonymous data volume were removed on completion. Synthetic Night garden workspace, actors, head and test evidence; real application operations, not a mocked API. No GitHub, provider review or screenshots.
 
 ## Observations
