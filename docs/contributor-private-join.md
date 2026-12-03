@@ -1,6 +1,6 @@
-# Join a private contributor workspace (Linux rehearsal)
+# Join a private contributor workspace (Linux preview)
 
-Use this path only for the opt-in, disposable Linux amd64 contributor profile. Both the companion and private relay must be reachable inside the approved rehearsal environment. This is **not** a public dashboard, a signed distribution, or a recipe for joining across real hosts. Keep the owner’s normal local setup/recovery path and browser profile separate.
+Use this path for the opt-in, disposable Linux amd64 contributor preview. The operator enables Tailcat and gives you a protected handoff. The default uses Tailscale's hosted Tailcat relays, which require no Tailscale account. If the operator provides the offline loopback variant, run the companion on the same rehearsal host. Your browser always opens the companion's local pairing page. Keep the owner’s local setup and recovery in a separate browser profile. [Operator setup](contributor-docker-host.md)
 
 ## 1. Build and verify
 

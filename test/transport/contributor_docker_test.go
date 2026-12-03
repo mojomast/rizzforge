@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/mojomast/rizzforge/internal/tailcat"
+	tc "github.com/tailscale/tailcat"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -180,10 +182,31 @@ func TestContributorDocker(t *testing.T) {
 	}
 	insecure.Close()
 	human, agent := tailcat.NewIdentity(false), tailcat.NewIdentity(false)
-	region, _ := relay(t)
+	hosted := os.Getenv("RIZZFORGE_CONTRIBUTOR_DOCKER_PATH") == "hosted"
+	var region *tailcfg.DERPRegion
+	if !hosted {
+		region, _ = relay(t)
+	}
 	enrollCfg := tailcat.GatewayConfig{Mode: tailcat.Enroll, Identity: tailcat.NewIdentity(true), Region: region, Workspace: workspace, EnrollPeers: []key.NodePublic{human.Node.Public(), agent.Node.Public()}, Contributor: &tailcat.ContributorGatewayConfig{Hop: enrollHop, Origin: browserOrigin}}
 	workCfg := tailcat.GatewayConfig{Mode: tailcat.Work, Identity: tailcat.NewIdentity(true), Region: region, Workspace: workspace, Contributor: &tailcat.ContributorGatewayConfig{Hop: hop, Origin: browserOrigin}}
-	eg, wg := gateway(t, enrollCfg), gateway(t, workCfg)
+	startGateway := func(cfg tailcat.GatewayConfig) *tailcat.Gateway {
+		if !hosted {
+			return gateway(t, cfg)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		g, err := tailcat.StartGateway(ctx, cfg)
+		if err != nil {
+			t.Fatalf("hosted gateway could not start: %v", err)
+		}
+		t.Cleanup(g.Close)
+		info, err := tc.ParseAddr(g.Address())
+		if err != nil || len(info.Region) != 0 || info.RegionID <= 0 {
+			t.Fatal("hosted gateway did not publish a hosted region ID")
+		}
+		return g
+	}
+	eg, wg := startGateway(enrollCfg), startGateway(workCfg)
 	newCompanion := func(id tailcat.Identity, kind string, cfg tailcat.GatewayConfig, g *tailcat.Gateway) *tailcat.Companion {
 		c, err := tailcat.NewCompanion(tailcat.CompanionConfig{Mode: cfg.Mode, Contributor: kind, Workspace: workspace, Identity: id, Address: g.Address(), Gateway: cfg.Identity.Node.Public()})
 		if err != nil {
@@ -405,8 +428,25 @@ func TestContributorDocker(t *testing.T) {
 		t.Logf("revoked stream ended in %s", elapsed.Round(time.Millisecond))
 	}
 	status(t, request(agentOrigin, "/api/v1/me"), 200)
+	workAddress := wg.Address()
+	ac.Close()
 	wg.Close()
-	wg = gateway(t, workCfg)
+	wg = startGateway(workCfg)
+	if hosted {
+		reconnected, err := tailcat.NewCompanion(tailcat.CompanionConfig{Mode: tailcat.Work, Contributor: "agent", Workspace: workspace, Identity: agent, Address: workAddress, Gateway: workCfg.Identity.Node.Public()})
+		if err != nil {
+			t.Fatal("existing agent handoff rejected after gateway restart")
+		}
+		defer reconnected.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		if reconnected.Activate(ctx) != nil {
+			t.Fatal("authorized agent could not reconnect using the original hosted handoff")
+		}
+		if _, err := reconnected.ContributorAgentCredential(ctx); err != nil {
+			t.Fatal("reconnected agent could not get a scoped credential")
+		}
+	}
 	revoked := newCompanion(human, "human", workCfg, wg)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()

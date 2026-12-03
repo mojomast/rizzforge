@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"time"
 
@@ -74,6 +75,7 @@ type deviceState struct {
 type Gateway struct {
 	cfg       GatewayConfig
 	server    *tc.Server
+	address   tc.Addr
 	http      *http.Server
 	listener  net.Listener
 	hop       *http.Transport
@@ -90,12 +92,15 @@ func silent(string, ...any) {}
 func quietLog() *log.Logger { return log.New(io.Discard, "", 0) }
 
 func StartGateway(ctx context.Context, c GatewayConfig) (*Gateway, error) {
-	if (c.Mode != Enroll && c.Mode != Work) || c.Workspace == "" || c.Identity.Node.IsZero() || c.Identity.PSK.IsZero() || c.Region == nil || len(c.Region.Nodes) == 0 {
+	if (c.Mode != Enroll && c.Mode != Work) || c.Workspace == "" || c.Identity.Node.IsZero() || c.Identity.PSK.IsZero() ||
+		(c.Region == nil && c.Contributor == nil) || (c.Region != nil && len(c.Region.Nodes) == 0) {
 		return nil, errors.New("invalid gateway configuration")
 	}
 	g := &Gateway{cfg: c, peers: make(map[key.NodePublic]*deviceState)}
 	if c.Contributor != nil {
-		if c.LocalIngress != nil || !localRegion(c.Region) || !bindingID.MatchString(c.Workspace) || !browserOrigin(c.Contributor.Origin) || len(c.WorkPeers) != 0 || len(c.EnrollPeers) > 32 {
+		if runtime.GOOS != "linux" || c.LocalIngress != nil || c.Contributor.HostedRegionID < 0 ||
+			(c.Region != nil && (!localRegion(c.Region) || c.Contributor.HostedRegionID != 0)) ||
+			!bindingID.MatchString(c.Workspace) || !browserOrigin(c.Contributor.Origin) || len(c.WorkPeers) != 0 || len(c.EnrollPeers) > 32 {
 			return nil, errors.New("invalid contributor gateway configuration")
 		}
 		var err error
@@ -132,9 +137,27 @@ func StartGateway(ctx context.Context, c GatewayConfig) (*Gateway, error) {
 			return nil, errors.New("invalid workspace peer")
 		}
 	}
-	g.server = &tc.Server{Key: c.Identity.Node, PresharedKey: c.Identity.PSK, Region: c.Region, Logf: silent, AllowClient: g.admits}
+	region := c.Region
+	hosted := region == nil
+	if hosted {
+		var err error
+		region, err = resolveHostedRegion(ctx, c.Contributor.HostedRegionID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	g.server = &tc.Server{Key: c.Identity.Node, PresharedKey: c.Identity.PSK, Region: region, Logf: silent, AllowClient: g.admits}
 	if err := g.server.StartContext(ctx); err != nil {
 		return nil, errors.New("gateway start failed")
+	}
+	g.address = g.server.TailcatAddr()
+	if hosted {
+		var err error
+		g.address, err = hostedAddress(g.address, region.RegionID)
+		if err != nil {
+			g.server.Close()
+			return nil, errors.New("gateway address creation failed")
+		}
 	}
 	l, err := g.server.Listen(ctx, "tcp", ":8080")
 	if err != nil {
@@ -154,7 +177,7 @@ func StartGateway(ctx context.Context, c GatewayConfig) (*Gateway, error) {
 	return g, nil
 }
 
-func (g *Gateway) Address() tc.Addr { return g.server.TailcatAddr() }
+func (g *Gateway) Address() tc.Addr { return g.address }
 
 func (g *Gateway) admits(k key.NodePublic) bool {
 	if g.cfg.Contributor != nil && g.cfg.Mode == Work {

@@ -30,4 +30,4 @@ bash infra/pi-test/run.sh stop rizzforge-contributor-preview
 bash infra/pi-test/run.sh resume rizzforge-contributor-preview
 ```
 
-Do not give a second machine the owner's localhost URL. Remote onboarding uses the opt-in Tailcat companion and its *own* loopback dashboard. Use the [Docker host rehearsal](contributor-docker-host.md) and [companion walkthrough](contributor-private-join.md). The [transport evidence](proofs/contributor-transport.md) covers outage recovery and the remaining two-host check.
+For remote onboarding, enable the Tailcat contributor profile on the owner host and follow the [companion walkthrough](contributor-private-join.md) on each participant's machine. Each participant opens their own local pairing page. The [Docker host guide](contributor-docker-host.md) covers the default Tailscale-hosted relay and the offline rehearsal alternative. Physical two-host and controlled-outage evidence are tracked in the [transport report](proofs/contributor-transport.md).

@@ -30,7 +30,7 @@ type readFile struct {
 	Target, Bearer, LastEventID string
 }
 
-const usage = "usage: rizzforge-net keygen|gateway|companion|t02-read|contributor-* private-file"
+const usage = "usage: rizzforge-net keygen|gateway-keygen|gateway|companion|t02-read|contributor-* private-file"
 
 func openCompanion(f companionFile) (*tailcat.Companion, error) {
 	if err := tailcat.ReadPrivate(f.IdentityFile, &f.Config.Identity); err != nil {
@@ -49,6 +49,13 @@ func run(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "keygen":
 		return tailcat.WritePrivate(args[1], tailcat.NewIdentity(false))
+	case "gateway-keygen":
+		identity := tailcat.NewIdentity(true)
+		if err := tailcat.WritePrivate(args[1], identity); err != nil {
+			return err
+		}
+		fmt.Println(identity.Node.Public())
+		return nil
 	case "gateway":
 		var f gatewayFile
 		if err := tailcat.ReadPrivate(args[1], &f); err != nil {
@@ -61,6 +68,9 @@ func run(ctx context.Context, args []string) error {
 		contributor := f.Work.Contributor != nil
 		if contributor != (f.Enroll.Contributor != nil) || (contributor && (!contributorEnabled() || f.Enroll.Contributor.Origin != f.Work.Contributor.Origin || f.Enroll.Contributor.Hop.ClientKeyFile == f.Work.Contributor.Hop.ClientKeyFile || f.Enroll.Contributor.Hop.ClientCertFile == f.Work.Contributor.Hop.ClientCertFile)) {
 			return errors.New("contributor gateway disabled or invalid")
+		}
+		if contributor && ((f.Enroll.Region == nil) != (f.Work.Region == nil) || f.Enroll.Contributor.HostedRegionID != f.Work.Contributor.HostedRegionID) {
+			return errors.New("enrollment and work gateways must use the same contributor relay profile")
 		}
 		live := f.Work.LocalIngress != nil
 		if live != (f.Enroll.LocalIngress != nil) || (live && os.Getenv("RIZZFORGE_T02_LOCAL") != "1") {
