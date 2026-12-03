@@ -1,0 +1,56 @@
+-- Active work only. The public terminal projection is the conversation turn.
+CREATE TABLE IF NOT EXISTS rf_pi_chat_turn (
+  w text NOT NULL,
+  p text NOT NULL,
+  id uuid NOT NULL,
+  actor text NOT NULL,
+  device text NOT NULL,
+  role text NOT NULL CHECK (role IN ('owner','director','contributor')),
+  session_hash text NOT NULL CHECK (session_hash ~ '^[0-9a-f]{64}$'),
+  owner_generation bigint,
+  actor_generation bigint NOT NULL,
+  device_generation bigint NOT NULL,
+  correlation_id text NOT NULL,
+  deadline timestamptz NOT NULL,
+  config_revision bigint NOT NULL,
+  model_id text NOT NULL,
+  profile jsonb,
+  interview_binding jsonb NOT NULL,
+  source_ids jsonb NOT NULL,
+  prompt text,
+  fence uuid,
+  permitted boolean NOT NULL DEFAULT false,
+  PRIMARY KEY(w,p,id),
+  UNIQUE(w,p),
+  FOREIGN KEY(w,p) REFERENCES rf_project(w,p),
+  CHECK ((role='owner')=(owner_generation IS NOT NULL)),
+  CHECK (NOT permitted OR fence IS NOT NULL),
+  CHECK ((prompt IS NOT NULL)=(profile IS NOT NULL AND fence IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS rf_pi_chat_locator (
+  w text NOT NULL,
+  p text NOT NULL,
+  id uuid NOT NULL,
+  running boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(w,p,id),
+  FOREIGN KEY(w,p,id) REFERENCES rf_pi_chat_turn(w,p,id) ON DELETE CASCADE
+);
+
+ALTER TABLE rf_pi_chat_turn ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rf_pi_chat_turn FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rf_pi_chat_scope ON rf_pi_chat_turn;
+CREATE POLICY rf_pi_chat_scope ON rf_pi_chat_turn USING (w=current_setting('rf.workspace',true) AND p=current_setting('rf.project',true));
+ALTER TABLE rf_pi_chat_locator ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rf_pi_chat_scope ON rf_pi_chat_locator;
+CREATE POLICY rf_pi_chat_scope ON rf_pi_chat_locator USING (w=current_setting('rf.workspace',true) AND p=current_setting('rf.project',true));
+REVOKE ALL ON rf_pi_chat_turn,rf_pi_chat_locator FROM PUBLIC;
+
+-- Bounded scheduler addresses only; the runtime must scope each lookup.
+CREATE OR REPLACE FUNCTION rf_pi_chat_candidates() RETURNS TABLE(w text,p text,id uuid,running boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+  SELECT l.w,l.p,l.id,l.running FROM public.rf_pi_chat_locator l
+  ORDER BY l.running DESC,l.created_at,l.id LIMIT 64
+$$;
+REVOKE ALL ON FUNCTION rf_pi_chat_candidates() FROM PUBLIC;
