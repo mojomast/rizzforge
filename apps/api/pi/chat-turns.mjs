@@ -102,17 +102,16 @@ async function selectedBinding(ctx, goOnly = false) {
 // Its caller publishes the returned projection and appends the initiating human
 // message in the same commit; the queue is never visible before that commit.
 export async function admitChat(ctx, input) {
+  if (ctx.body?.kind === 'plan') {
+    if (ctx.actor?.actorType !== 'human' || ctx.actor.role !== 'owner') fail(403, 'owner_required');
+    if (ctx.method !== 'POST') fail(422, 'invalid_fields');
+    return admitTurn(ctx, prepareGoPlan(ctx.state, ctx.actor, input), true);
+  }
   if (!exact(input, ['text', 'sourceIds']) || !chatText(input.text, CHAT_INPUT_BYTES) || !Array.isArray(input.sourceIds) ||
       input.sourceIds.length > 16 || !Array.from(input.sourceIds).every(isId) || new Set(input.sourceIds).size !== input.sourceIds.length) {
     fail(422, 'invalid_fields');
   }
   return admitTurn(ctx, input);
-}
-
-export async function admitGoPlan(ctx, selection) {
-  if (ctx.actor?.actorType !== 'human' || ctx.actor.role !== 'owner') fail(403, 'owner_required');
-  if (ctx.method !== 'POST' || ctx.body?.kind !== 'plan') fail(422, 'invalid_fields');
-  return admitTurn(ctx, prepareGoPlan(ctx.state, ctx.actor, selection), true);
 }
 
 async function admitTurn(ctx, input, plan = false) {

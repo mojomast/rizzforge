@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {fail} from '../store.mjs';
-import {admitChat, admitGoPlan, cancelChat} from '../pi/chat-turns.mjs';
+import {admitChat, cancelChat} from '../pi/chat-turns.mjs';
 
 const shapes = new Map(Object.entries({
   post: ['text'], ask: ['text'], cancel: ['turnId'], start: ['template', 'topic'],
@@ -187,7 +187,7 @@ export async function mutateConversation(ctx) {
       break;
     }
     case 'plan': {
-      const turn = await admitGoPlan(ctx, action);
+      const turn = await admitChat(ctx, action);
       append(ctx, c, 'team', 'Requested an OpenCode Go plan for the selected requirement and acceptance sources.',
         [action.requirement.id, ...action.acceptance.map(row => row.id)]);
       c.turn = turn;
