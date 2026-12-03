@@ -1,0 +1,7 @@
+{
+  "id":"job-example","revision":3,"state":"proposed","reason":null,
+  "configRevision":3,"profileId":"profile-example","profileRevision":1,"credentialVersion":0,
+  "providerId":"atlas-test","modelId":"atlas-small-v1","mode":"test",
+  "selected":[{"id":"quiet_path","revision":1},{"id":"field_check","revision":1}],
+  "proposalId":"proposal-example","accounting":"settled_test"
+}

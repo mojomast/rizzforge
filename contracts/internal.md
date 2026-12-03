@@ -17,3 +17,6 @@ After worker loss, the host operator can run `node /app/apps/workers/github/work
 ## Worker history in a window handover
 
 `GET /internal/projects/{projectId}/windows/{windowId}/handover` returns worker facts only for the one historical repository window whose plan, package/repository binding, submitted attempt, actor, card and final claim fence matched at intent registration. Old intents are not attributed retroactively. The HTTP profile still provisions only local windows. The API reads scoped columns of the intent table; `windowProviderActions` in project JSON cannot assert provider success. Window and provider reads are consistent with the reported project watermark. In-flight actions sort before terminal history, with `external.truncated` set if more than 128 actions exist; a truncated `inFlight` list must not be interpreted as complete. A persisted direct or correlated merge receipt can supply `external.actions[].mergeSha`; it does not set a board card to `integrated`. Pausing a window does not cancel a provider request. An ambiguous outcome remains `reconciling` and retains the reservation.
+# Workspace Pi planner
+
+The [internal Pi settings and invocation contract](pi-settings.md) freezes the deterministic browser milestone. Public v1 stays stable.

@@ -1,0 +1,11 @@
+{
+  "revision": 1,
+  "mode": "demo",
+  "activeProfileId": null,
+  "catalog": [
+    {"providerId":"atlas-test","label":"Atlas (test)","modelIds":["atlas-small-v1","atlas-precise-v1"],"endpoint":"local-deterministic","checkSupported":true},
+    {"providerId":"cedar-test","label":"Cedar (test)","modelIds":["cedar-planner-v1"],"endpoint":"local-deterministic","checkSupported":true}
+  ],
+  "profiles": [],
+  "liveEnabled": false
+}
