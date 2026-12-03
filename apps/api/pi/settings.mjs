@@ -71,6 +71,14 @@ export async function readPiSettings(ctx, { lock = false } = {}) {
   } finally { key?.fill(0); }
 }
 
+// Safe collaborator projection. Reading Studio should never load sealed
+// credentials, require the master key, or enumerate an owner's saved profiles.
+export async function readPiSummary(ctx){
+  const {rows:[row]}=await ctx.client.query(`SELECT s.mode,s.revision,p.provider_id,p.model_id
+    FROM rf_pi_settings s LEFT JOIN rf_pi_profile p ON p.w=s.w AND p.id=s.active_profile_id WHERE s.w=$1`,[workspace(ctx)]);
+  return {mode:row?.mode??'demo',revision:Number(row?.revision??1),providerId:row?.provider_id??null,modelId:row?.model_id??null};
+}
+
 function findProfile(settings, profileId) {
   return settings.profiles.find(p => p.id === profileId) ?? fail(404, 'not_found');
 }
@@ -96,6 +104,8 @@ async function saveProfile(ctx, w) {
   const prior = Object.hasOwn(b, 'profileId') ? findProfile(settings, b.profileId) : null;
   checkRevision(settings, b.expectedRevision);
   checkModel(b.providerId, b.modelId);
+  if (!prior && settings.profiles.length>=32) fail(422,'pi_profile_limit');
+  if (prior && prior.providerId!==b.providerId && prior.credentialState!=='none' && action==='unchanged') fail(422,'pi_credential_rebind');
   const profileId = prior?.id ?? randomUUID();
   const nextVersion = (prior?.credentialVersion ?? 0) + (action === 'unchanged' ? 0 : 1);
   const expectsCredential = action === 'replace' || (action === 'unchanged' && !!prior && prior.credentialState !== 'none');
@@ -159,7 +169,7 @@ async function select(ctx, w) {
 }
 
 export async function piSettings(ctx) {
-  if (ctx.op === 'piGetSettings') return readPiSettings(ctx);
+  if (ctx.op === 'piGetSettings') { owner(ctx); return readPiSettings(ctx); }
   if (!['piSaveProfile', 'piCheckProfile', 'piSelect'].includes(ctx.op)) return undefined;
   const w = workspace(ctx);
   owner(ctx);

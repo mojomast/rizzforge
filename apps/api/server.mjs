@@ -16,8 +16,8 @@ import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.m
 import {eventHistory,eventSnapshot,stream} from './events.mjs';
 import {handleDraft,authorizeDraft} from './draft-sync.mjs';
 import {migrateAuthority} from '../workers/github/authority.mjs';
-import {resolvePi,preparePi,piSummary} from './pi/http.mjs';
-import {initPiSettings,piSettings,readPiSettings} from './pi/settings.mjs';
+import {resolvePi,preparePi} from './pi/http.mjs';
+import {initPiSettings,piSettings,readPiSettings,readPiSummary} from './pi/settings.mjs';
 import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
 
 const port=Number(process.env.PORT||7410);
@@ -54,7 +54,7 @@ async function dispatch(c){
       return await piSettings(ctx)??await piJobs(ctx)??fail(404,'not_found');
     }
     if(ctx.op==='studioView'){
-      const view=studio(ctx);view.pi=piSummary(await readPiSettings(ctx));
+      const view=studio(ctx);view.pi=await readPiSummary(ctx);
       view.capabilities.pi=view.pi.mode==='demo'?'fixture':view.pi.mode;
       return view;
     }

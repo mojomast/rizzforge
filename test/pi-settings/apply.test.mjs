@@ -19,6 +19,6 @@ test('fresh config, exact objects and human apply scope required, including sour
   }
 });
 test('secret mutation input is separated from receipt identity; unauthorized sessions never stage it',()=>{
-  const ctx={op:'piSaveProfile',actor:{actorType:'human',role:'owner'},body:{credential:{action:'replace',value:'synthetic-only'}}};preparePi(ctx);assert.deepEqual(ctx.body,{credential:{action:'replace'}});assert.equal(ctx.piCredentialValue,'synthetic-only');
+  const ctx={op:'piSaveProfile',actor:{actorType:'human',role:'owner'},body:{providerId:'atlas-test',modelId:'atlas-small-v1',expectedRevision:1,credential:{action:'replace',value:'synthetic-only'}}};preparePi(ctx);assert.deepEqual(ctx.body.credential,{action:'replace'});assert.equal(ctx.piCredentialValue,'synthetic-only');
   assert.throws(()=>preparePi({...ctx,actor:{actorType:'human',role:'director'}}),{code:'owner_required'});
 });

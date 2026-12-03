@@ -1,4 +1,5 @@
 import {fail} from '../store.mjs';
+import {piWire} from './schema.mjs';
 
 const base = /^\/internal\/projects\/([A-Za-z0-9][A-Za-z0-9_-]{0,95})\/pi\/(.+)$/;
 const id = '([A-Za-z0-9][A-Za-z0-9_-]{0,95})';
@@ -16,7 +17,7 @@ export function resolvePi(req,url) {
   for(const [verb,re,op,key] of endpoints){
     const match=re.exec(root[2]); if(!match)continue;
     known=true; if(req.method!==verb)continue;
-    return {op,params:{projectId:root[1],...(key&&{[key]:match[1]})},route:{scope:'workspace:read',status:op==='piCreateJob'?202:200}};
+    return {op,params:{projectId:root[1],...(key&&{[key]:match[1]})},route:{scope:'workspace:read',status:op==='piCreateJob'?202:200,output:piWire[op].output}};
   }
   fail(known?405:404,known?'method_not_allowed':'not_found');
 }
@@ -27,6 +28,8 @@ export function resolvePi(req,url) {
 export function preparePi(ctx){
   if(!endpoints.some(e=>e[2]===ctx.op))return;
   if(ctx.actor.actorType!=='human'||ctx.actor.role!=='owner')fail(403,'owner_required');
+  const validate=piWire[ctx.op].validateBody;
+  if(validate&&!validate(ctx.body))fail(422,'invalid_fields');
   if(ctx.op==='piSaveProfile'&&ctx.body?.credential?.action==='replace'){
     const input=ctx.body.credential;
     if(Object.keys(input).length!==2 || typeof input.value!=='string'|| !input.value.trim() ||
@@ -34,9 +37,4 @@ export function preparePi(ctx){
     ctx.piCredentialValue=input.value;
     delete input.value;
   }
-}
-
-export function piSummary(settings){
-  const profile=settings.profiles.find(p=>p.id===settings.activeProfileId);
-  return {mode:settings.mode,revision:settings.revision,providerId:profile?.providerId??null,modelId:profile?.modelId??null};
 }

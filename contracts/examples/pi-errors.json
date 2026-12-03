@@ -1,0 +1,5 @@
+[
+  {"type":"about:blank","title":"Conflict","status":409,"code":"pi_config_changed","requestId":"8ef1f4a0-4def-4c43-a349-3d545e8457d8"},
+  {"type":"about:blank","title":"Too Many Requests","status":429,"code":"pi_budget_exceeded","requestId":"de96e0c2-3222-4949-9a0b-4d662eb3411e"},
+  {"type":"about:blank","title":"Forbidden","status":403,"code":"owner_required","requestId":"ee7b550a-d41a-46f2-8d77-bbb32f83c6c9"}
+]
