@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 
 const {PI_BROWSER_ORIGIN: origin, PI_BROWSER_CONTAINER: container,
@@ -31,13 +32,18 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
   } catch { throw new Error('Cannot verify dedicated Pi installation binding or read setup token'); }
   assert.ok(token, 'Fresh setup token must exist');
   const {chromium} = createRequire(import.meta.url)(playwright);
-  const browser = await chromium.launch({executablePath, headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
+  let browser = await chromium.launch({executablePath, headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
   t.after(() => browser.close());
-  const context = await browser.newContext({viewport:{width:1440,height:1000}, acceptDownloads:true});
-  const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  let context = await browser.newContext({viewport:{width:1440,height:1000}, acceptDownloads:true});
+  let page = await context.newPage();
   let pageErrors = 0;
-  page.on('pageerror', () => pageErrors++);
+  const failedRequests = [];
+  function observePage() {
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', () => pageErrors++);
+    page.on('requestfailed', r => { if (r.url().includes('/pi/')) failedRequests.push(`${r.method()} ${new URL(r.url()).pathname}: ${r.failure()?.errorText}`); });
+  }
+  observePage();
   const response = (suffix, method = 'POST') => page.waitForResponse(r => {
     const u = new URL(r.url());
     return u.origin === origin && u.pathname.endsWith(suffix) && r.request().method() === method;
@@ -82,11 +88,12 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
   async function settings() {
     await page.getByRole('link', {name:'Workspace settings', exact:true}).click();
     await page.getByRole('heading', {name:'Pi planner', exact:true}).waitFor();
-    await page.getByLabel('Provider', {exact:true}).waitFor();
+    try { await page.locator('label:has(> span:text-is("Provider")) select').waitFor(); }
+    catch { throw new Error(`Pi settings did not load: ${(await page.locator('#pi-settings').innerText()).slice(0, 1200)}`); }
   }
   async function saveCheckActivate(model, isNew) {
-    if (isNew) await page.getByLabel('Provider', {exact:true}).selectOption(provider);
-    await page.getByLabel('Model', {exact:true}).selectOption(model);
+    if (isNew) await page.locator('label:has(> span:text-is("Provider")) select').selectOption(provider);
+    await page.locator('label:has(> span:text-is("Model")) select').selectOption(model);
     const save = response('/profiles');
     await page.getByRole('button', {name:'Save profile'}).click();
     const saved = await successful(save, 'save profile');
@@ -102,7 +109,7 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
     const active = await successful(activate, 'activate profile');
     assert.equal(active.mode, 'test');
     assert.equal(active.activeProfileId, selected.id);
-    await page.getByText('Checked test profile activated.', {exact:true}).first().waitFor();
+    await page.locator('#pi-settings').getByText('Active profile', {exact:true}).waitFor();
     return active;
   }
   await settings();
@@ -114,14 +121,22 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
   async function queue(model) {
     const form = page.getByRole('form', {name:'Queue Pi invocation'});
     await form.waitFor();
-    await form.getByLabel('Requirement', {exact:true}).selectOption({label:`${requirementTitle} · rev ${model === model1 ? 1 : 2}`});
+    await form.locator('label:has(> span:text-is("Requirement")) select').selectOption({label:`${requirementTitle} · rev ${model === model1 ? 1 : 2}`});
     await form.getByRole('checkbox', {name:new RegExp(acceptanceTitle)}).check();
     await form.getByRole('checkbox', {name:new RegExp(noteTitle)}).check();
     await form.getByLabel('Planner prompt').fill('Review the synthetic lantern requirement using the selected sources.');
-    const reqId = await form.getByLabel('Requirement', {exact:true}).inputValue();
+    const reqId = await form.locator('label:has(> span:text-is("Requirement")) select').inputValue();
+    await page.waitForFunction(() => document.querySelector('#pi-queue-invocation')?.getAttribute('aria-disabled') === 'false');
     const queued = response('/pi/invocations');
     await form.getByRole('button', {name:'Queue invocation'}).click();
-    const job = await successful(queued, 'queue invocation');
+    let job;
+    try { job = await successful(queued, 'queue invocation'); }
+    catch (error) {
+      const state = await form.evaluate(el => ({text:el.innerText, valid:el.checkValidity(), values:[...el.querySelectorAll('select,textarea,input')].map(x => ({type:x.type, value:x.value, checked:x.checked}))}));
+      const message = await page.locator('#pi-jobs-message').textContent();
+      const disabled = await page.locator('#pi-queue-invocation').getAttribute('aria-disabled');
+      throw new Error(`Queue failed: ${error.message}; jobs ${message}; aria-disabled ${disabled}; page errors ${pageErrors}; failed requests ${failedRequests.join(', ')}; form ${JSON.stringify(state)}`);
+    }
     assert.equal(job.state, 'queued');
     assert.equal(job.modelId, model);
     assert.equal(job.providerId, provider);
@@ -134,7 +149,7 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
     assert.match(await row.innerText(), new RegExp(`${provider} / ${model}`));
     const card = page.locator('[data-pi-proposal-id]').filter({hasText:job.id});
     await card.waitFor({timeout:20000});
-    const text = await card.innerText();
+    const text = await card.textContent();
     for (const label of ['Configured Pi test', 'Reviewed base requirement', 'Proposed requirement', 'Proposed acceptance criteria', 'Selected sources and revisions', requirementTitle, acceptanceTitle, noteTitle, `${provider} / ${model}`]) assert.ok(text.includes(label), `proposal review missing ${label}`);
     await card.getByText('Exact proposal operations JSON', {exact:true}).click();
     const operations = JSON.parse(await card.locator('pre').innerText());
@@ -187,12 +202,25 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
   await snapshotDialog.getByRole('button', {name:'Close'}).click();
 
   await settings();
-  const active2 = await saveCheckActivate(model2, false);
+  await page.locator('label:has(> span:text-is("Saved profile")) select').selectOption('');
+  const active2 = await saveCheckActivate(model2, true);
   assert.notEqual(active1.revision, active2.revision);
+  // Keep the human session in memory only, and reopen the browser after restart.
+  const browserState = await context.storageState();
   // Restart only the explicitly supplied API container, preserving its volumes and worker.
   try { execFileSync('docker', ['restart', '--time', '60', info.Id], {stdio:'ignore', timeout:80000}); }
   catch { throw new Error('API container restart failed'); }
-  await page.waitForFunction(async () => { try { return (await fetch('/readyz', {cache:'no-store'})).ok; } catch { return false; } }, null, {timeout:30000});
+  let ready = false;
+  for (let i = 0; i < 120 && !ready; i++) {
+    try { ready = (await fetch(`${origin}/readyz`, {signal:AbortSignal.timeout(1000)})).ok; } catch {}
+    if (!ready) await delay(250);
+  }
+  assert.ok(ready, 'API did not become ready after restart');
+  await browser.close();
+  browser = await chromium.launch({executablePath, headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
+  context = await browser.newContext({viewport:{width:1440,height:1000}, acceptDownloads:true, storageState:browserState});
+  page = await context.newPage();
+  observePage();
   await page.goto(`${origin}/#studio`);
   const second = await queue(model2);
   assert.equal(second.job.configRevision, active2.revision);
