@@ -2,7 +2,7 @@
 
 Base: `98ad04620acb110946d61764e4b30b7061b7bf0c`. Related acceptance: [S3 and S4](../graph-canvas-plan.md). Inputs were synthetic notes and shapes; no provider account or live repository was used.
 
-## Excalidraw decision: do not ship either tested build
+## Baseline: neither unmodified build passes
 
 Tested npm `@excalidraw/excalidraw` **0.18.1** (`sha512-6i5Gt7IDTOH//qa0Z315Ly5iVRhjWpu2whrlQFqkuwrkKUWgRsMk0P5qdE7bpyDpai7jeLeWYkyj1eVAfni1lw==`) and **0.18.0** (`sha512-QkIiS+5qdy8lmDWTKsuy0sK/fen/LRDtbhm2lc2xcFcqhv2/zdg95bYnl+wnwwXGHo7kEmP65BSiMHE7PJ3Zpw==`). Environment: x86_64 GNU/Linux, Node 22.23.5, esbuild 0.25.12 production, React/React DOM 18.3.1, Playwright 1.56.1 driving Chromium Headless Shell 153.0.8010.12. Browser received the unchanged header from `apps/api/server.mjs`:
 
@@ -31,7 +31,7 @@ Build with `esbuild entry.js --bundle --minify --conditions=production --format=
 | 0.18.1 | 178 × 130 canvas | 230 `font-src` (esm.sh), 4 `img-src` (`data:image/svg+xml`) |
 | 0.18.0 | 178 × 130 canvas | 230 `font-src` (esm.sh), 4 `img-src` (`data:image/svg+xml`) |
 
-The Excalidraw production font resolver appends the esm.sh fallback even with a local asset path configured. The image violations came from package placeholder/link icons, not from fixture data, and also occurred without mounting the editor or importing its CSS. Same-origin font hosting is not sufficient. Do not relax CSP, patch vendor code, or rely on CSP to silently block attempted third-party requests. Leave Excalidraw and its fonts out of the release bundle; use the native SVG preview and existing system-font tokens instead. This is a limited Sketch, not Excalidraw compatibility: no arbitrary imports, embeds, canvas drag, freehand, upload, vendor export, or writable offline queue.
+The Excalidraw production font resolver appends the esm.sh fallback even with a local asset path configured. The image violations came from package placeholder/link icons, not from fixture data, and also occurred without mounting the editor or importing its CSS. Same-origin font hosting is not sufficient. Neither stock build is suitable as-is. The first G2 implementation used a native SVG preview; the follow-up below retains it only for explicit renderer failure.
 
 ## Bounded alternative
 
@@ -41,4 +41,23 @@ The island reads `canvas` and writes only `canvas/command` with a typed human ac
 node --test test/contributor-sketch-unit/*.test.mjs
 ```
 
-Result: 5 passing tests: closed commands, normalized rendering fields, deterministic bounds/placement, stale/duplicate/reordered response handling, conflict/no replay, capabilities and destruction. A separate fixture-browser smoke used the real bundled island and a synthetic bridge under the unchanged header; an external request guard allowed only loopback. Browser exercised add → label → move → preview/stage proposal → confirm remove → undo. Observed `add,update,update,promote,remove,undo`, visible restored SVG, **0** foreign requests, **0** CSP events and **0** uncaught exceptions. This is not the shipped entry point or server persistence evidence. Two authenticated sessions with disconnect/reordered delivery, promotion review, approved digest/compiler invariance, and Pi parity remain integrated S3/S4 gates. Shared build/manifest removal of the unshipped dependency/assets belongs to the integrator.
+Result: 5 passing tests: closed commands, normalized rendering fields, deterministic bounds/placement, stale/duplicate/reordered response handling, conflict/no replay, capabilities and destruction. A separate fixture-browser smoke used the real bundled island and a synthetic bridge under the unchanged header; an external request guard allowed only loopback. Browser exercised add → label → move → preview/stage proposal → confirm remove → undo. Observed `add,update,update,promote,remove,undo`, visible restored SVG, **0** foreign requests, **0** CSP events and **0** uncaught exceptions. This is not the shipped entry point or server persistence evidence. Two authenticated sessions with disconnect/reordered delivery, promotion review, approved digest/compiler invariance, and Pi parity remain integrated S3/S4 gates.
+
+## Follow-up: ship the pinned Excalidraw renderer, not its editor
+
+Follow-up base: `e28c45293565c6498d174f1d9e6328c5dc0bca9f`. Sketch lazily imports Excalidraw 0.18.1 when there is a scene to paint. The adapter constructs only bounded shape/arrow skeletons and plain labels from the normalized projection, passes `files: null`, and displays `exportToCanvas` output. The editor chrome, image input, clipboard, link handling, scene imports, arbitrary embeds and public export are not exposed. Editing remains through the same typed, keyboard-accessible forms. A renderer failure is labeled and falls back to the basic SVG preview without affecting typed commands or the text inspector.
+
+`excalidrawOfflinePlugin()` is an audited, build-time source adaptation, not a browser override or an in-place package patch. The exact production chunk must match SHA-256 `72b54e8e9b3c17c69f1dd5e40203bfaed62313bc611b86ecb8a1625a12562e51` or the build fails. The transformation replaces the entire font URL resolver with a same-origin `/studio-ui/fonts/` resolver for bounded relative WOFF2 paths (no CDN fallback, absolute URL, data URL, or global base override). It extracts the exact four shipped image literals as static `/studio-ui/excalidraw-icons/*.svg` and replaces their module-initialization URLs. Static files contain only the reviewed upstream icon markup; no label or other user input enters the transformation. No CSP or endpoint change is required. The integrator must register the plugin in the shared build, preserve the pinned package and font tree/notices, and generate the exact asset manifest after esbuild has emitted the icons. Do not use `unsafe-inline`, a CSP exception for `data:`, or runtime network interception in the app.
+
+The actual bundled `sketch.js` with its generated manifest was tested against a loopback fixture using the production CSP and asset URL prefix. Environment: Linux x86-64, Node 22.23.5, esbuild 0.28.2, React/React DOM 19.3.1, Playwright 1.56.1, Chromium Headless Shell 153.0.8010.12. The package painted nonblank canvas pixels; four same-origin icons and Latin/CJK fonts loaded. All six typed UI commands were observed. There were zero external requests, bad HTTP responses, CSP events, or uncaught exceptions. Aborting only the lazy renderer entry displayed the labeled SVG fallback. This uses the built entry, not a mock Excalidraw package; the fixture bridge does not exercise the live API, sessions, or collaboration gates. The package also increases the distributable asset size: the isolated split Sketch build measured approximately 22 MiB on disk including complete fonts and package chunks; this is not a measured browser download size. Full-shell build and integrated S3/S4 are separate gates.
+
+Reproduce with the integrated production Studio build and a local Playwright install:
+
+```sh
+npm --prefix apps/studio-client ci
+npm --prefix apps/studio-client run build
+# PLAYWRIGHT_ENTRY may point to a local Playwright index.mjs when not installed at the repo root.
+# CHROMIUM_EXECUTABLE may point to a compatible installed Chromium/Headless Shell.
+node test/contributor-sketch-unit/excalidraw-browser.mjs
+node --test test/contributor-sketch-unit/*.test.mjs
+```

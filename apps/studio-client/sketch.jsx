@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {LIMIT, TYPES, nextPlacement, sketchSession, viewBox} from './sketch-adapter.mjs';
 import './sketch.css';
@@ -40,6 +40,63 @@ function Preview({items, selection, select}) {
       </g>;
     })}
   </svg>;
+}
+
+function ExcalidrawPreview({items, selection, select}) {
+  const host = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const paint = JSON.stringify({items, selection});
+  useEffect(() => {
+    if (failed) return;
+    let active = true;
+    const target = host.current;
+    async function render() {
+      const {convertToExcalidrawElements, exportToCanvas} = await import('@excalidraw/excalidraw');
+      if (!active) return;
+      const {items: scene, selection: selected} = JSON.parse(paint);
+      const byId = new Map(scene.map(item => [item.id, item]));
+      const theme = getComputedStyle(target);
+      const color = (token, fallback) => theme.getPropertyValue(token).trim() || fallback;
+      const ink = color('--ink', '#14171a');
+      const canvas = await exportToCanvas({
+        elements: convertToExcalidrawElements(scene.flatMap(item => {
+          const {id, type, x, y, width, height, text} = item;
+          const strokeColor = id === selected ? color('--accent', '#1d4ed8') : ink;
+          if (type === 'arrow') {
+            const a = byId.get(item.from), b = byId.get(item.to);
+            if (!a || !b) return [];
+            const ax = a.x + a.width / 2, ay = a.y + a.height / 2;
+            return [{id, type, x: ax, y: ay, strokeColor,
+              points: [[0, 0], [b.x + b.width / 2 - ax, b.y + b.height / 2 - ay]]}];
+          }
+          // Keep preview labels bounded. The text inspector always displays
+          // the complete authorized label even when the picture is clipped.
+          const max = Math.max(1, Math.min(24, Math.floor(width / (type === 'ellipse' ? 14 : 10))));
+          const glyphs = Array.from(title(item).replace(/\s+/g, ' '));
+          const label = glyphs.length > max ? glyphs.slice(0, max).join('') + '…' : glyphs.join('');
+          return [{id, type: type === 'note' ? 'rectangle' : type, x, y, width, height,
+            label: height >= 26 ? {text: label, fontSize: 16} : undefined,
+            strokeColor, fillStyle: 'solid',
+            backgroundColor: id === selected ? color('--accent-soft', '#eff6ff') : color('--surface', '#ffffff')}];
+        }), {regenerateIds: false}),
+        appState: {viewBackgroundColor: color('--surface-canvas', '#efece4')},
+        maxWidthOrHeight: 1200,
+        files: null,
+      });
+      if (active) { target.replaceChildren(canvas); setReady(true); }
+    }
+    void render().catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [paint, failed]);
+  if (failed) return <>
+    <p role="status">Excalidraw preview could not load. Showing the basic preview.</p>
+    <Preview items={items} selection={selection} select={select}/>
+  </>;
+  return <>
+    {!ready && <p className="cs-render-status" role="status">Loading Excalidraw preview…</p>}
+    <div ref={host} className="cs-preview cs-excalidraw" aria-hidden="true"/>
+  </>;
 }
 
 function Add({items, busy, submit}) {
@@ -108,7 +165,7 @@ function Sketch({state, session}) {
       {!current.edit && <p>You can view this Sketch but cannot edit it.</p>}
       <div className="cs-layout">
         <div className="cs-board">
-          {items.length ? <Preview items={items} selection={selection} select={select}/> : <p>No Sketch items yet.</p>}
+          {items.length ? <ExcalidrawPreview items={items} selection={selection} select={select}/> : <p>No Sketch items yet.</p>}
         </div>
         <aside className="cs-panel cs-stack" aria-label="Sketch controls and text alternative">
           {current.edit && <Add items={items} busy={busy} submit={session.submit}/>}
