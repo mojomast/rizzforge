@@ -76,6 +76,17 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     await initPiSettings(migrations);
     await initPiJobs(migrations);
     await initChatTurns(migrations);
+    // Simulate the unnamed historical checks on either supported upgrade
+    // path. CREATE TABLE / ADD COLUMN IF NOT EXISTS alone never replaces them.
+    await migrations.query(`ALTER TABLE rf_pi_chat_turn DROP CONSTRAINT rf_pi_chat_go_binding_v2`);
+    for (const model of ['kimi-k3','deepseek-v4.1-flash']) {
+      await migrations.query(`ALTER TABLE rf_pi_chat_turn ADD CHECK (go_grant_id IS NULL OR
+        (profile IS NOT NULL AND profile->>3='opencode-go' AND model_id='${model}'))`);
+    }
+    await initChatTurns(migrations);
+    const checks = await migrations.query(`SELECT pg_get_constraintdef(oid) AS rule FROM pg_constraint
+      WHERE conrelid='rf_pi_chat_turn'::regclass AND contype='c'`);
+    assert.ok(checks.rows.every(r => !/kimi-k3|deepseek-v4/.test(r.rule)));
     await initChatTurns(migrations);
     const w = 'paper-workspace';
     const actors = { owner: ['first', secret()], peer: ['first', secret()], other: ['second', secret()] };

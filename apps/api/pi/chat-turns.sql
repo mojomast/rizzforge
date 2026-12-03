@@ -33,8 +33,22 @@ CREATE TABLE IF NOT EXISTS rf_pi_chat_turn (
 ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS demo_canvas_request text
   CHECK (demo_canvas_request IS NULL OR (profile IS NULL AND char_length(demo_canvas_request) BETWEEN 1 AND 1200));
 
-ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS go_grant_id text
-  CHECK (go_grant_id IS NULL OR (profile IS NOT NULL AND profile->>3='opencode-go' AND model_id='deepseek-v4.1-flash'));
+ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS go_grant_id text;
+-- Both previous previews auto-named a single-model constraint. Preserve
+-- in-flight turns on upgrade. The database enforces the immutable profile
+-- binding; the settings, worker and broker validate the exact catalog pair.
+DO $$ DECLARE old_check record; BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='rf_pi_chat_turn'::regclass AND conname='rf_pi_chat_go_binding_v2') THEN
+    ALTER TABLE rf_pi_chat_turn ADD CONSTRAINT rf_pi_chat_go_binding_v2 CHECK (go_grant_id IS NULL OR
+      (profile IS NOT NULL AND (profile->>3='opencode-go' AND profile->>4=model_id) IS TRUE));
+    FOR old_check IN SELECT conname FROM pg_constraint
+      WHERE conrelid='rf_pi_chat_turn'::regclass AND contype='c'
+        AND pg_get_expr(conbin,conrelid) LIKE '%go_grant_id IS NULL%'
+        AND (pg_get_expr(conbin,conrelid) LIKE '%model_id = ''kimi-k3''%' OR
+             pg_get_expr(conbin,conrelid) LIKE '%model_id = ''deepseek-v4.1-flash''%')
+    LOOP EXECUTE format('ALTER TABLE rf_pi_chat_turn DROP CONSTRAINT %I',old_check.conname); END LOOP;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS rf_pi_chat_locator (
   w text NOT NULL,
