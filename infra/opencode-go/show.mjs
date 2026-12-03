@@ -5,7 +5,7 @@ const id = x => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test
 const rev = x => Number.isSafeInteger(x) && x > 0;
 const scopeNames = ['workspaceId','projectId','actorId'];
 const fields = [...scopeNames,'profileId','configRevision','profileRevision','modelId'];
-const error = msg => { throw new Error(msg); };
+const error = () => { throw new Error('invalid_binding'); };
 let problem = 'Could not read a verified Go binding.';
 try {
   const {readSelector, readPrivate, generationPaths} = await import('/app/apps/planner/opencode-go/broker-security.mjs');
