@@ -129,6 +129,7 @@ async function admitTurn(ctx, input, plan = false) {
       (actor.role === 'owner' && !owner)) fail(403, 'authority_changed');
   const selection = await selectedBinding(ctx, plan);
   const { go, revision } = selection;
+  if (ctx.body?.expectedConfigRevision !== undefined && revision !== ctx.body.expectedConfigRevision) fail(409, 'pi_config_changed');
   if (plan && !go) fail(409, 'pi_go_required');
   const profile = go ? selection.profile : profileBinding(selection.settings);
   let grant;

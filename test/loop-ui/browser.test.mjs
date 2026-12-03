@@ -105,7 +105,7 @@ test('Studio and Chat stage, recover and authorize explicitly against current re
   await form.getByLabel(/Walk the circuit/).check();
   await form.getByRole('button',{name:'Send to OpenCode Go'}).click();
   await page.getByText(/selected revision changed.*Nothing was retried/).waitFor();
-  const planBody = {kind:'plan',requirement:{id:'requirement',revision:1},acceptance:[{id:'acceptance',revision:1}]};
+  const planBody = {kind:'plan',expectedConfigRevision:pi.revision,requirement:{id:'requirement',revision:1},acceptance:[{id:'acceptance',revision:1}]};
   assert.deepEqual(planWrites,[planBody]);
   await page.getByRole('button',{name:'Reload planning status'}).click();
   await page.getByText(/status reloaded. No request was sent/).waitFor();

@@ -3596,7 +3596,7 @@ function renderPiInvocationForm(artifacts, summary) {
     }
     inputMessage.textContent = '';
     const ref = ({ id, revision }) => ({ id, revision });
-    const sent = live ? await sendGoPlan({ kind: 'plan', requirement: ref(primary), acceptance: picked.map(ref) })
+    const sent = live ? await sendGoPlan({ kind: 'plan', expectedConfigRevision:summary.revision, requirement: ref(primary), acceptance: picked.map(ref) })
       : await writePiJob({ expectedRevision: summary.revision, selected: [primary, ...picked].map(ref), prompt: prompt.value });
     if (sent) {
       form.reset();

@@ -60,7 +60,11 @@ function identifier(value) {
   return value;
 }
 function parse(body) {
-  const fields = shapes.get(body?.kind);
+  let fields = shapes.get(body?.kind);
+  if (['ask','plan'].includes(body?.kind) && Object.hasOwn(body,'expectedConfigRevision')) {
+    if (!Number.isSafeInteger(body.expectedConfigRevision) || body.expectedConfigRevision < 1) invalid();
+    fields = [...fields, 'expectedConfigRevision'];
+  }
   if (!fields || typeof body !== 'object' || Array.isArray(body) || !Object.hasOwn(body, 'kind') ||
       Object.keys(body).length !== fields.length + 1 || !fields.every(key => Object.hasOwn(body, key))) invalid();
   const {kind} = body;

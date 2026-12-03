@@ -211,7 +211,8 @@ function Chat({state, refresh, send, bridge, drafts}) {
     isSendDisabled:lock || (mode === 'ask' && Boolean(askBlock)), onNew:async append => {
       const text = append.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
       if (text.trim() && !drafts.get(draftKeys.compose)) drafts.set(draftKeys.compose,{text,mode,askBase});
-      const accepted = !lock && text.trim() && (!askBlock || mode === 'post') && await send({kind:mode,text:text.trim()});
+      const accepted = !lock && text.trim() && (!askBlock || mode === 'post') && await send({kind:mode,text:text.trim(),
+        ...(mode === 'ask' && Number.isSafeInteger(model?.revision) ? {expectedConfigRevision:model.revision} : {})});
       const composer = runtimeRef.current?.thread.composer;
       const draft = drafts.get(draftKeys.compose);
       if (!accepted && composer && draft && !composer.getState().text) composer.setText(draft.text);
