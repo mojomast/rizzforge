@@ -4,7 +4,7 @@ This development preview runs the pinned Pi Agent with a deterministic model in 
 
 ### Start a fresh workspace
 
-Follow the [canonical clean-checkout guide](../README.md#try-it-without-a-key), then open **http://127.0.0.1:7432/setup**. Enter the setup token, your owner name and a project name. Use a separate browser profile if you already have a rizzforge workspace on loopback: cookies are scoped to hosts, not ports. If the port/name is in use, pick an unused pair and adjust the URL. The launcher refuses existing container and volume names. No existing workspace needs to be stopped, migrated, or deleted.
+Follow the [canonical clean-checkout guide](../README.md#try-it-without-a-key), then open **http://127.0.0.1:7432/setup**. If you run two workspaces on the same host, **use a separate browser profile per workspace**: cookies do not distinguish ports, so signing in to one can sign you out of the other. Enter the setup token, your owner name and a project name. If the port/name is in use, pick an unused pair and adjust the URL. The launcher refuses existing container and volume names. No existing workspace needs to be stopped, migrated, or deleted.
 
 1. Open **Workspace settings → Pi planner**. Under **Saved profile**, choose **New profile**. Select **Atlas (test)** and model `atlas-small-v1`. Leave **Credential action** unchanged, choose **Save profile**, then **Activate profile**. **Check profile** is a separate, optional local check and does not generate a proposal. Don't enter a real provider key into a test connection.
 2. In **Studio**, create a requirement (e.g. “Preserve edits when reconnecting”) and an acceptance criterion (“An offline note reappears after reconnect”). Optionally add a source note. Under **Queue Pi invocation**, select those records, enter a **Planner prompt**, and choose **Queue invocation**. In the **Pi proposal queue**, inspect the exact model, links to sources and suggested change.
@@ -28,6 +28,8 @@ The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Def
 2. In **Studio**, choose a requirement and 1–8 acceptance criteria. **Preview provider input locally** shows the exact generated prompt and its SHA-256 for an exact grant. Only bounded excerpts of the selected artifacts go to the model. No chat history, unrelated notes, or other project files are included. Previewing never queues a request.
 3. Request the live plan explicitly. Review the staged statement, its source revisions and the `verifies` relationships before applying. **Apply proposal** changes the draft. **Approve specification** freezes a revision; compilation operates on the approved snapshot. If the selected source or configuration changed, refresh and review a new proposal.
 4. Use **Chat with Pi → Ask Pi** without switching profiles. A canvas suggestion opens a local preview; **Authorize and send via Pi** uses your own permissions and the reviewed revision. If a send fails, reload its status before deliberately sending again.
+
+Studio pauses live planning **status checks** while its tab is hidden; bring the tab to the foreground to see the latest status without sending the plan again.
 
 ### Historical Anthropic A04 proposal (not selectable)
 

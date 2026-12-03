@@ -24,6 +24,8 @@ grant_id="go-$(cat /proc/sys/kernel/random/uuid)"  # nonsecret; record it for st
 infra/opencode-go/run.sh start "$name" "$port" rizzforge:production "$grant_id"
 ```
 
+If you run another workspace on `127.0.0.1`, **use a separate browser profile per workspace** before opening setup. Cookies do not distinguish ports: signing in to the Go installation can sign you out of the other one.
+
 Open `http://127.0.0.1:17411/setup`. Retrieve `/data/setup-token` privately (`docker exec "$name" cat /data/setup-token`), finish owner setup and select the project where the authorized Ask will happen. Under **Workspace settings → Pi planner**, save `opencode-go / kimi-k3` or `opencode-go / deepseek-v4.1-flash`, optionally **Check local readiness**, then **Activate profile**. Do not enter a Go key into the UI. Save, check and activate are local; none proves subscription or makes a provider request. The initial grant ID is in a managed selector volume; there is no Go process yet.
 
 **Existing Pi preview:** Docker cannot add an environment variable or mount to a created container. This launcher does not re-create/adopt existing `pi-test` containers or volumes, labelled or otherwise. Use a fresh name/port and the above preparation **before** completing setup in the preview where you intend to use Go. Attaching below preserves that installation's containers, data, Pi socket/key volumes and saved Go profile. It does not migrate an earlier preview.
