@@ -12,4 +12,6 @@
 
 Keep the application error code and request ID, not raw credential material. Render user/provider strings as text. Coordinate new shared fields, state meanings and build changes before editing the contracts.
 
+[Browser recovery transcript](../contracts/examples/event-recovery.json) (synthetic): a populated snapshot, one raw SSE frame, retention and restart `410`, revoked credential `401` and foreign project `404`. The watermark deliberately exceeds JavaScript's safe integer range. Compare decimal IDs with `BigInt`; keep their wire values as strings. Use same-origin `fetch` to inspect the status and bind the history header on resume. Apply the complete snapshot, invalidate all other project views and only then advance the cursor. An event is an invalidation signal, not a replacement card or decision. An already-streaming response ends on denial; classify it only on the next authenticated request. Discard stale asynchronous results when changing actor, project or recovery generation.
+
 Enrollment authority handoff: [coordination note](https://github.com/mojomast/rizzforge/pull/1#issuecomment-7362314976). Pending admission denied after an ownership change needs a fresh invitation from the current owner. Recovery of an established session and transfer of workspace ownership are different operations.
