@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
@@ -95,7 +95,14 @@ test('one synthetic workspace: Go chat, authorized canvas, staged plan, apply, a
   const criterion = v.artifacts.find(a => a.id === criterionId && a.type === 'acceptance');
   assert.ok(requirement && criterion);
   const beforePlan = v;
-  const planned = await turn({kind:'plan', requirement:{id:requirement.id, revision:requirement.revision}, acceptance:[{id:criterion.id, revision:criterion.revision}]});
+  const refs = {requirement:{id:requirement.id, revision:requirement.revision}, acceptance:[{id:criterion.id, revision:criterion.revision}]};
+  const preview = await call('preview exact provider input',200,`${base}/conversation/plan-preview`,refs);
+  assert.equal(preview.modelId,'deepseek-v4.1-flash');
+  assert.deepEqual(preview.sourceIds,[requirement.id,criterion.id]);
+  assert.equal(preview.promptSha256,createHash('sha256').update(preview.text).digest('hex'));
+  await call('reject a form from the old config',409,`${base}/conversation/action`,{kind:'plan',expectedConfigRevision:preview.configRevision-1,...refs},{code:'pi_config_changed'});
+  assert.deepEqual(counts(),{usage:2,chat:2});
+  const planned = await turn({kind:'plan', expectedConfigRevision:preview.configRevision, ...refs});
   assert.equal(planned.turn.kind, 'plan'); assert.ok(planned.turn.proposalId);
   assert.equal(planned.messages.at(-1).kind, 'pi');
   for (const id of [requirement.id, criterion.id]) assert.ok(planned.messages.at(-1).sourceIds.includes(id));
@@ -130,6 +137,9 @@ test('one synthetic workspace: Go chat, authorized canvas, staged plan, apply, a
   const manifest = await call('compile approved plan', 201, `${base}/plan`, {});
   assert.ok(manifest.planDigest); assert.ok(manifest.waves.length > 0);
   assert.equal(await snapshot(baseline.digest), protectedSnapshot);
-  assert.deepEqual(canvasContent(await canvas()), confirmedCanvas);
+  // Approval and compile add graph nodes with projected default positions.
+  const finalCanvas = canvasContent(await canvas());
+  const authored = c => ({...c,positions:c.positions.filter(p=>p.pinned)});
+  assert.deepEqual(authored(finalCanvas), authored(confirmedCanvas));
   assert.deepEqual(counts(), {usage:3, chat:3});
 });

@@ -15,7 +15,7 @@ await listenBroker(createBroker({
   async secrets() {
     const binding = JSON.parse(await readFile(`${location}/binding.json`, 'utf8'));
     const now = verifiedAt;
-    return { key, grant: { ...binding, grantId: 'synthetic-grant', modelId: MODEL, promptSha256: '0'.repeat(64),
+    return { key, grant: { ...binding, modelId: MODEL, promptSha256: '0'.repeat(64),
       expiresAt: new Date(now + 300_000).toISOString(), policy: { dedicatedAccount: true, extraUsageDisabled: true,
         creditSpendingDisabled: true, autoRefillDisabled: true, balanceUSD: 0, verifiedAt: new Date(now - 1000).toISOString(),
         keySha256: sha256(key), maxAllowanceUSD: 0.014, worstInputUSDPerMTok: 3, worstOutputUSDPerMTok: 15,

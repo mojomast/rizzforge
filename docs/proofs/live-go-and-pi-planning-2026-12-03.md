@@ -1,5 +1,7 @@
 # Live Go chat and Pi planning on a self-hosted install (2026-12-03)
 
+**Historical field report:** this describes the operator's original deployment, before the repairs in this PR. For the current planner, grant limits and separately verified synthetic results see the [planning walkthrough](../pi-planner-quickstart.md#plan-and-chat-with-opencode-go) and [integrated loop evidence](loop-preview.md).
+
 **Result: the deployment runs, live chat works, and the plan → divide → claim → park → decide → resume → review loop was exercised end to end. Seven defects and five design gaps were found; six are fixed in this branch, the rest are recommendations. This is not an upstream release qualification.**
 
 ## Environment

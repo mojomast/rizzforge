@@ -64,8 +64,13 @@ test('shipped API + Go worker + real broker policy, offline synthetic upstream: 
     const profile = saved.profiles[0];
     const selectGo = expectedRevision => post('activate Go', `${pi}/selection`, { expectedRevision, mode: 'go', profileId: profile.id, profileRevision: profile.revision });
     const disabled = expectedRevision => post('disable Go', `${pi}/selection`, { expectedRevision, mode: 'disabled' });
-    const bind = config => write('binding.json', JSON.stringify({ workspaceId, projectId, actorId, profileId: profile.id,
-      profileRevision: profile.revision, configRevision: config.revision }));
+    const bind = config => {
+      const grantId = `synthetic-${config.revision}`;
+      write('binding.json', JSON.stringify({grantId,workspaceId,projectId,actorId,profileId:profile.id,
+        profileRevision:profile.revision,configRevision:config.revision}));
+      docker('run','--rm','--network','none','--user','0:0','--entrypoint','sh','-v',`${name}-selector:/selector`,process.env.RF_PLAN_IMAGE,
+        '-ceu','printf "%s\\n" "$1" >/selector/next; chmod 444 /selector/next; mv /selector/next /selector/current','publish',grantId);
+    };
     const config = await selectGo(saved.revision);
     await bind(config);
     await action('stale source cannot queue', { ...src, requirement: { ...src.requirement, revision: 2 } }, 409, 'stale_revision');

@@ -187,7 +187,9 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     assert.equal(settled.billing_source, 'go'); assert.equal(Number(settled.used_allowance_usd), 0.001);
     assert.deepEqual([settled.profile_id, settled.profile_revision, settled.config_revision, settled.model_id],
       [profile.id, String(profile.revision), String(active.revision), 'kimi-k3']);
-    await assert.rejects(submit(), { code: 'pi_go_grant_consumed' });
+    // API deduplicates the submitted turn. Broker policy owns the number
+    // of *new* turns admitted under this grant ID.
+    assert.deepEqual(await conv(ask, 'owner', key), first);
 
     grant('local-synthetic-c');
     const third = await submit();
@@ -201,7 +203,7 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     assert.equal((await terminal()).messages.filter(m => m.kind === 'pi').length, 1);
     const uncertain = await receipt('local-synthetic-c');
     assert.deepEqual([uncertain.phase, uncertain.charged_input, uncertain.charged_output], ['uncertain', 2048, 512]);
-    await assert.rejects(submit(), { code: 'pi_go_grant_consumed' });
+    await assert.rejects(submit(), { code: 'rate_limited' });
     grant('local-synthetic-d');
     await assert.rejects(conv(ask, 'other'), { code: 'rate_limited' });
     await scoped(c => c.query(`UPDATE rf_pi_go_allowance SET busy_until=clock_timestamp()-interval '1 second' WHERE phase='uncertain'`));

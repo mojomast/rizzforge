@@ -7,7 +7,7 @@ This branch delivers a source-built Linux development image. The release gates i
 | What you can try | Verified scope |
 | --- | --- |
 | **Without a key** | Fresh owner and contributor Chromium profiles on the source-built image: setup, invite, shared interview, canvas preview before confirmation, Go profile selection and persistence after restart. [Browser results and screenshots](proofs/go-preview-browser.md). |
-| **OpenCode Go** | Actual pinned Pi adapter, `opencode-go/kimi-k3`, one-use grant, isolated worker and billing broker exercised with a synthetic upstream. No live key was supplied and no paid call was made. Independently verified account billing restrictions and an approved allowance are mandatory for real inference. [Offline result](proofs/opencode-go-integrated.md) · [operator instructions](../infra/opencode-go/README.md). |
+| **OpenCode Go** | Chat and staged planning share one selected model. Synthetic verification covers Kimi K3 and DeepSeek V4.1 Flash, fixed-destination billing checks, and [planning through compilation](proofs/loop-preview.md). The [earlier field report](proofs/live-go-and-pi-planning-2026-12-03.md) exercised live DeepSeek **chat** on a prior image; it is not live planning evidence. [Operator instructions](../infra/opencode-go/README.md). |
 | **Remote contributor** | Hosted Tailcat smoke plus forced-hosted-relay Chromium and CLI rehearsal on one Linux host, production image `52ab539056d8`: the owner observed the human's post and interview answer; an independent agent read the briefing and watched two event cursors; the revoked human stream closed in 312 ms. Physical two-host verification is outstanding. [Reproduce](contributor-docker-host.md). |
 
 ### Initial hosted relay check (not a release verdict)
