@@ -22,7 +22,8 @@ import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
 import {studioAsset} from './contributor/assets.mjs';
 import {resolveContributor,authorizeContributor} from './contributor/http.mjs';
 import {readConversation,mutateConversation} from './contributor/conversation.mjs';
-import {readCanvas,mutateCanvas} from './contributor/canvas.mjs';
+import {readCanvas,mutateCanvas,authorizeCanvas} from './contributor/canvas.mjs';
+import {authorizeCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
 
 const port=Number(process.env.PORT||7410);
@@ -81,7 +82,11 @@ async function dispatch(c){
     verifyRelease(ctx);
     const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  },ctx=>{authorizeContributor(ctx);authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
+  },ctx=>{authorizeContributor(ctx);
+    if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
+    const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
+    if(change?.type==='propose_edge'||change?.type==='add_requirement')authorizeCanvasProposal(ctx);
+    authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
 }
 const server=http.createServer(async(req,res)=>{
   const requestId=randomUUID();
