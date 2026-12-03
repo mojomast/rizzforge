@@ -77,12 +77,15 @@
     <section class="sheet" aria-labelledby="links-heading">
       <div class="sheet-head"><h2 id="links-heading">Links</h2></div>
       <div class="sheet-body stack">
-        <ul id="links" class="plain-list"></ul>
+        <div class="panel panel-pad stack-xs">
+          <h3>Last approved snapshot</h3>
+          <p id="approved-summary" class="muted">Loading approval history…</p>
+        </div>
         <form id="link-form" class="form-stack" aria-labelledby="link-editor-heading">
           <h3 id="link-editor-heading">Link editor</h3>
-          <p id="link-help" class="muted">For “depends on”, select the dependent package as the source and its prerequisite as the target. Decorative links never set prerequisites.</p>
+          <p id="link-help" class="muted">For “depends on”, the source depends on the target. Decorative links never set prerequisites.</p>
           <fieldset id="link-fields" class="form-stack" disabled>
-            <legend>Select a link and its endpoints</legend>
+            <legend>Choose a relation and endpoints</legend>
             <div class="field"><label for="relation">Relation</label>
               <select id="relation" aria-describedby="link-help">
                 <option value="verifies">Verifies</option>
@@ -92,16 +95,46 @@
                 <option value="decorative">Decorative</option>
               </select>
             </div>
+            <div id="drag-board" aria-describedby="drag-help" hidden>
+              <p id="drag-help" class="muted">Drag a source card onto a target card to preview a link. You can also select both artifacts below and choose Preview link.</p>
+              <div class="form-grid-2">
+                <div class="stack-xs">
+                  <h4>Drag from</h4>
+                  <ul id="drag-sources" class="plain-list"></ul>
+                </div>
+                <div class="stack-xs">
+                  <h4>Drop onto</h4>
+                  <ul id="drag-targets" class="plain-list"></ul>
+                </div>
+              </div>
+            </div>
             <div class="form-grid-2">
               <div class="field"><label for="from">Source artifact</label><select id="from" required></select></div>
               <div class="field"><label for="to">Target artifact</label><select id="to" required></select></div>
             </div>
             <div class="row">
-              <button class="btn btn-primary" type="submit" value="addEdge">Add link</button>
-              <button class="btn btn-danger" type="submit" value="removeEdge">Remove link</button>
+              <button id="preview-link" class="btn btn-primary" type="submit" value="previewLink">Preview link</button>
+              <button class="btn btn-danger" type="submit" value="removeEdge">Remove saved link</button>
             </div>
           </fieldset>
         </form>
+        <section id="link-review" class="panel panel-pad" aria-labelledby="link-review-heading" hidden>
+          <div class="stack-xs">
+            <h3 id="link-review-heading" tabindex="-1">Link proposal preview</h3>
+            <p id="link-review-edge"></p>
+            <p id="link-review-base" class="muted"></p>
+            <p id="link-review-note" class="muted"></p>
+            <p id="link-review-error" class="state-banner danger" role="alert"></p>
+            <div class="row">
+              <button id="submit-link" class="btn btn-primary" type="button" aria-describedby="link-review-edge link-review-base link-review-note" disabled>Submit proposal</button>
+              <button id="discard-link" class="btn" type="button">Dismiss proposal</button>
+            </div>
+          </div>
+        </section>
+        <div class="stack-xs">
+          <h3 id="saved-links-heading">Saved graph links</h3>
+          <ul id="links" class="plain-list" aria-labelledby="saved-links-heading"></ul>
+        </div>
       </div>
     </section>
   </main>

@@ -1,0 +1,9 @@
+{
+  "name": "@rizzforge/graph-browser-proof",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "playwright-core": "1.53.2"
+  }
+}
