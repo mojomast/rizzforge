@@ -25,6 +25,7 @@ import {readConversation,mutateConversation,authorizeConversation} from './contr
 import {readCanvas,mutateCanvas,authorizeCanvas} from './contributor/canvas.mjs';
 import {authorizeCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
+import {previewGoPlan} from './pi/go-plan-preview.mjs';
 import {initContributorSchema,startContributorIngress} from './transport/contributor.mjs';
 
 const port=Number(process.env.PORT||7410);
@@ -61,6 +62,7 @@ async function dispatch(c){
   if(c.op==='studioPlan'&&!c.actor.scopes.includes('plan:edit'))fail(403,'scope_required');
   if(['studioView','getBriefing','canvasRead','canvasCommand'].includes(c.op))c.actor.projectName=(await c.client.query('SELECT name FROM identity_projects WHERE workspace_id=$1 AND id=$2',[c.actor.workspaceId,c.actor.projectId])).rows[0]?.name;
   const status=c.route.status||200;
+  if(c.op==='goPlanPreview')return {status,body:await previewGoPlan(c)};
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
