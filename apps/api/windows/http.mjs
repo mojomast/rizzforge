@@ -183,5 +183,17 @@ export async function windowHttp(ctx) {
     if (!window || !Array.isArray(window.batchIds)) fail(404, 'not_found');
     return publicWindow(windowOp({ ...scoped, op: 'pauseWindow' }), window);
   }
+  if (ctx.op === 'windowHandover') {
+    const window = own(scoped.state.windows?.byId, ctx.params.windowId);
+    if (!window) fail(404, 'not_found');
+    // Only a worker-linked, repo-scoped claim can populate this history.
+    // The preview's public API creates local-only windows, so it skips SQL.
+    const providerActions = window.repositoryIds.length ? (await ctx.client.query(`SELECT w AS "workspaceId",p AS "projectId",
+      window_id AS "windowId",id,card_id AS "cardId",target->>'repositoryId' AS "repositoryId",state,receipt_sha AS "mergeSha"
+      FROM rf_merge_intent WHERE w=$1 AND p=$2 AND window_id=$3 AND target->>'repositoryId'=ANY($4::text[]) AND state<>'authorized'
+      ORDER BY (state IN ('dispatching','reconciling') OR (state='merged' AND receipt_sha IS NULL)) DESC,id COLLATE "C" LIMIT 129`,
+      [ctx.actor.workspaceId, ctx.actor.projectId, window.id, window.repositoryIds])).rows : [];
+    return windowOp({ ...scoped, providerActions });
+  }
   return windowOp(scoped);
 }

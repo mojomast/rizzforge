@@ -43,7 +43,10 @@ export async function runDomain(ctx, handler, authorize=()=>{}) {
   const key=await scope(ctx), {client,method,req,actor,path}=ctx;
   await client.query('INSERT INTO rf_project(w,p) VALUES($1,$2) ON CONFLICT DO NOTHING',key);
   const writing=method==='POST';
-  const row=(await client.query(`SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 ${writing?'FOR UPDATE':''}`,key)).rows[0];
+  // Handover reads worker rows after the project watermark. Transition commits
+  // also update this project row, so a shared lock gives both reads one cut.
+  const lock=writing?'FOR UPDATE':ctx.op==='windowHandover'?'FOR SHARE':'';
+  const row=(await client.query(`SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 ${lock}`,key)).rows[0];
   authorizeBoard({...ctx,state:row.value});
   authorize({...ctx,state:row.value});
   ctx.now=Number((await client.query('SELECT extract(epoch FROM clock_timestamp())*1000 AS ms')).rows[0].ms);

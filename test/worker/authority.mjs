@@ -9,6 +9,7 @@ import { mergeEvidenceDigest } from '../../apps/api/github/broker.mjs';
 import { digest, initStore, transaction } from '../../apps/api/store.mjs';
 import { migrateAuthority, workerHooks } from '../../apps/workers/github/authority.mjs';
 import { createWorker } from '../../apps/workers/github/worker.mjs';
+import { windowHttp } from '../../apps/api/windows/http.mjs';
 import {consentBytes} from '../../apps/workers/github/consent.mjs';
 import { fixture, HEAD, MERGED } from '../github/fixture.mjs';
 
@@ -59,6 +60,16 @@ async function provision(name) {
     evidenceDigest: submission.evidenceDigest, verdict: 'accept', findings: [] }).state, 'merge_eligible');
   assert.equal(storedCard.reviews.at(-1).deviceId,reviewer.deviceId);
 
+  // Repository windows are not publicly provisionable. Bind one synthetic
+  // historical claim to the real board submission for read-side coverage.
+  const windowId = 'window_fixture';
+  const window = { id: windowId, authorizerId: director.actorId, revision: 2, policyVersion: 1,
+    mode: 'implementation-only', status: 'paused', planDigest, packages: [{packageId: storedCard.view.packageId, repositoryId}],
+    agentIds: [submitter.actorId], repositoryIds: [repositoryId], startsAt: Date.now()-60_000, expiresAt: Date.now()+60_000,
+    maxClaims: 1, maxParallel: 1, claims: [{ cardId, cardRevision: attempt.cardRevision, actorId: submitter.actorId,
+      attemptId: attempt.id, fence: attempt.fence, at: submission.at-1 }] };
+  state.windows = {currentId: windowId, byId: { [windowId]: window }};
+
   const { requiredChecks } = f.s.gate;
   const rules={repositoryId,targetRef,strictChecks:true,noBypass:true,requiredIndependentReview:true,targetPinned:true,
     queueRequired:false,immutableBaseRequired:false,...f.s.gate.writer}; // Separate private host-policy record.
@@ -92,7 +103,11 @@ async function provision(name) {
   });
   const revoke = () => scoped(pool, ref, (c, key) => c.query(`UPDATE rf_merge_approval SET revoked_at=clock_timestamp()
     WHERE w=$1 AND p=$2 AND stamp=$3`, [...key, ref.stamp]));
-  return { ...ref, ref, providerFixture: f, target, director, reviewer, cardId, revoke,
+  const handover = () => scoped(pool, ref, async (client,key) => {
+    const {value:state,seq:watermark} = (await client.query('SELECT value,seq FROM rf_project WHERE w=$1 AND p=$2 FOR SHARE',key)).rows[0];
+    return windowHttp({client, actor:director, op:'windowHandover', params:{projectId,windowId}, state, watermark, now:Date.now()});
+  });
+  return { ...ref, ref, providerFixture: f, target, director, reviewer, cardId, revoke, handover,
     worker: createWorker(pool, f.provider) };
 }
 
@@ -182,6 +197,11 @@ async function rollbackAndDirectSuccess() {
   assert.equal(settled[0].state, 'merged');
   assert.equal(settled[0].outcome.source, 'direct_response');
   assert.equal(settled[0].outcome.mergeSha, MERGED);
+  const report = await f.handover();
+  assert.equal(report.window.watermark, '3');
+  assert.deepEqual(report.external.actions, [{id:intent.id, cardId:f.cardId, repositoryId:f.target.repositoryId, state:'merged', mergeSha:MERGED}]);
+  assert.deepEqual(report.inFlight, []);
+  assert.deepEqual(report.integrated, []);
   assert.deepEqual(f.providerFixture.mergeCalls().map(call => call.body), [{ sha: HEAD, merge_method: 'squash' }]);
   assert.ok((await transitions(f, intent, [1, 2, 3])).send_at instanceof Date);
   // A terminal result did not rearm this one-use stamp.
@@ -260,6 +280,11 @@ async function sendWinsAndRestart() {
     assert.equal(await restarted.dispatch(observed), null);
     await assert.rejects(rival.worker.register(rival.ref), { code: 'target_unavailable' });
     await transitions(f, intent, [1, 2, 3, 4]);
+    const report = await f.handover();
+    assert.equal(report.window.watermark, '4');
+    assert.deepEqual(report.inFlight, [{id:intent.id, cardId:f.cardId, repositoryId:f.target.repositoryId, state:'reconciling'}]);
+    assert.deepEqual(report.external.actions, report.inFlight);
+    assert.deepEqual((await rival.handover()).external.actions, []);
     await transitions(rival, null, []);
     assert.equal(f.providerFixture.mergeCalls().length, 1);
     assert.deepEqual(rival.providerFixture.mergeCalls(), []);

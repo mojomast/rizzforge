@@ -24,7 +24,7 @@ pool.on('error',()=>console.error('database connection lost'));
 const migrations=process.env.MIGRATION_DATABASE_URL ? new pg.Pool({connectionString:process.env.MIGRATION_DATABASE_URL,max:1}) : pool;
 await initIdentity(pool,migrations);await initStore(migrations);
 await migrateAuthority(migrations);
-if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target) ON rf_merge_intent TO rizzforge');
+if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 async function dispatch(c){
   const r=await handleIdentity(c);if(r)return r;
