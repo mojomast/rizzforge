@@ -52,7 +52,10 @@ clabel(){ docker container inspect -f "{{ index .Config.Labels \"$2\" }}" "$1"; 
 vlabel(){ docker volume inspect -f "{{ index .Labels \"$2\" }}" "$1"; }
 nlabel(){ docker network inspect -f "{{ index .Labels \"$2\" }}" "$1"; }
 owned() {
-  [[ $(clabel "$1" "$label") == "$name" && $(clabel "$1" "$alloc_label") == "$allocation" && $(clabel "$1" "$role_label") == "$2" ]]
+  local actual
+  # In particular, stopping an AutoRemove container would delete it.
+  actual=$(docker container inspect -f "{{json .Name}} {{json (index .Config.Labels \"$label\")}} {{json (index .Config.Labels \"$alloc_label\")}} {{json (index .Config.Labels \"$role_label\")}} {{.HostConfig.AutoRemove}}" "$1") || return 1
+  [[ $actual == "\"/$3\" \"$name\" \"$allocation\" \"$2\" false" ]]
 }
 check_volume() {
   [[ $(vlabel "$1" "$label") == "$name" && $(vlabel "$1" "$alloc_label") == "$allocation" ]] || fail "Refusing unrelated volume: $1."
@@ -120,7 +123,6 @@ local_source() {
 mark(){ role=(--label "$label=$name" --label "$alloc_label=$allocation" --label "$role_label=$1"); }
 running(){ [[ $(docker container inspect -f '{{.State.Running}}' "$1") == true ]]; }
 start_one(){ if ! running "$1"; then docker start "$1" >/dev/null; fi; }
-stop_one(){ if running "$1"; then docker stop "$1" >/dev/null; fi; }
 start_broker() {
   if running "$broker"; then return 0; fi
   # A crash (or SIGKILL) may leave an inode. Only touch the labelled runtime
@@ -165,27 +167,83 @@ new_names() {
   done
   if exists network "$egress"; then fail "Network exists: $egress. Use a fresh name."; fi
 }
+# Listing by exact name distinguishes an absent optional sidecar from an
+# inspection/daemon failure. Verify ownership and operate on the resolved IDs.
+installation_container_id() {
+  local id
+  id=$(docker container ls -aq --no-trunc --filter "name=^/$1$") || return 1
+  [[ -z $id || $id =~ ^[a-f0-9]{64}$ ]] || return 1
+  printf '%s' "$id"
+}
+check_legacy_mounts() {
+  local id=$1 actual expected
+  shift
+  # Do not read mount contents or disclose protected bind source paths.
+  actual=$(docker container inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name .Destination .RW}}{{else}}{{println .Type .Destination .RW}}{{end}}{{end}}' "$id") || fail 'Cannot inspect pre-selector mounts.'
+  for expected; do
+    grep -Fxq -- "$expected" <<<"$actual" || fail 'Unexpected pre-selector mount layout. Resources retained.'
+  done
+}
 load_installation() {
-  allocation=$(clabel "$api" "$alloc_label" 2>/dev/null) || fail 'Unknown Go installation.'
-  [[ $allocation =~ ^[a-f0-9-]{36}$ ]] && owned "$api" api && owned "$pi" pi || fail 'Not a matching launcher-owned installation. Existing pi-test installations are not adopted.'
-  port=$(docker container inspect -f '{{with (index .HostConfig.PortBindings "7410/tcp")}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$api")
-  [[ $port =~ ^127\.0\.0\.1:([0-9]+)$ ]] || fail 'Unexpected API port mapping.'
+  local v legacy_grant api_mode collisions
+  local -a volumes=("$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt")
+  api_id=$(installation_container_id "$api") && [[ -n $api_id ]] || fail 'Unknown Go installation.'
+  pi_id=$(installation_container_id "$pi") && [[ -n $pi_id ]] || fail 'Missing launcher Pi container.'
+  allocation=$(clabel "$api_id" "$alloc_label")
+  [[ $allocation =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ]] && owned "$api_id" api "$api" && owned "$pi_id" pi "$pi" || fail 'Not a matching launcher-owned installation. Existing pi-test installations are not adopted.'
+  port=$(docker container inspect -f '{{range (index .HostConfig.PortBindings "7410/tcp")}}{{.HostIp}}:{{.HostPort}};{{end}}' "$api_id")
+  [[ $port =~ ^127\.0\.0\.1:([0-9]{1,5})\;$ ]] || fail 'Unexpected API port mapping.'
   port=${BASH_REMATCH[1]}
-  selector_version=$(clabel "$api" org.rizzforge.go.selector)
-  [[ $selector_version == managed-v1 || $selector_version == managed-v2 ]] || fail 'This installation predates the managed selector. Do not discard its receipts.'
-  worker_image=$(clabel "$api" org.rizzforge.go.worker-image)
-  broker_image=$(clabel "$api" org.rizzforge.go.broker-image)
-  image=$(docker container inspect -f '{{.Image}}' "$api")
-  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt" "$selector" "$generations"; do check_volume "$v"; done
+  # index on a missing map key is indistinguishable from an empty value.
+  # Only absence, never an explicitly empty or future version, is legacy.
+  selector_version=$(docker container inspect -f '{{range $k, $v := .Config.Labels}}{{if eq $k "org.rizzforge.go.selector"}}{{json $v}}{{end}}{{end}}' "$api_id")
+  case "$selector_version" in
+    '"managed-v1"'|'"managed-v2"')
+      selector_version=${selector_version:1:-1}
+      volumes+=("$selector" "$generations")
+      ;;
+    '')
+      [[ $action == stop ]] || fail 'Pre-selector installation: only stop is supported here. Retain its data and receipts.'
+      # Historical launcher 2accfde stored the fixed grant on the API and
+      # passed protected files directly to the optional broker.
+      legacy_grant=$(clabel "$api_id" org.rizzforge.go.grant-id)
+      [[ $legacy_grant =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || fail 'Missing or invalid pre-selector grant label.'
+      api_mode=$(docker container inspect -f '{{range .Config.Env}}{{println (json .)}}{{end}}' "$api_id")
+      grep -Fxq -- "\"RIZZFORGE_GO_GRANT_ID=$legacy_grant\"" <<<"$api_mode" || fail 'Unexpected pre-selector API configuration.'
+      ! grep -q '^"RIZZFORGE_GO_SELECTOR=' <<<"$api_mode" || fail 'Unexpected pre-selector API configuration.'
+      collisions=$(docker volume ls -q --filter "name=^($selector|$generations)$") || fail 'Cannot inspect managed volume names.'
+      [[ -z $collisions ]] || fail 'Unexpected managed volumes at pre-selector installation names. Resources retained.'
+      ;;
+    *) fail 'Unsupported Go selector version. Resources retained.' ;;
+  esac
+  worker_image=$(clabel "$api_id" org.rizzforge.go.worker-image)
+  broker_image=$(clabel "$api_id" org.rizzforge.go.broker-image)
+  image=$(docker container inspect -f '{{.Image}}' "$api_id")
+  for v in "${volumes[@]}"; do check_volume "$v"; done
   check_network
+  worker_id=$(installation_container_id "$worker") || fail 'Cannot inspect worker container name.'
+  broker_id=$(installation_container_id "$broker") || fail 'Cannot inspect broker container name.'
   have_worker=0 have_broker=0
-  if exists container "$worker"; then
-    owned "$worker" worker || fail 'Refusing unrelated worker container.'
+  if [[ -n $worker_id ]]; then
+    owned "$worker_id" worker "$worker" || fail 'Refusing unrelated worker container.'
     have_worker=1
   fi
-  if exists container "$broker"; then
-    owned "$broker" broker || fail 'Refusing unrelated broker container.'
+  if [[ -n $broker_id ]]; then
+    owned "$broker_id" broker "$broker" || fail 'Refusing unrelated broker container.'
     have_broker=1
+  fi
+  if [[ -z $selector_version ]]; then
+    [[ $worker_image =~ ^sha256:[a-f0-9]{64}$ && $broker_image =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'Missing or invalid pre-selector sidecar image labels.'
+    check_legacy_mounts "$api_id" "$data /data true" "$pi_sock /run/rizzforge-pi false" "$pi_key /run/secrets false" "$go_sock $api_path false"
+    check_legacy_mounts "$pi_id" "$pi_sock /run/rizzforge-pi true"
+    if ((have_worker)); then
+      [[ $(docker container inspect -f '{{.Image}}' "$worker_id") == "$worker_image" ]] || fail 'Unexpected pre-selector worker image.'
+      check_legacy_mounts "$worker_id" "$go_sock $api_path true" "$broker_sock $broker_path false"
+    fi
+    if ((have_broker)); then
+      [[ $(docker container inspect -f '{{.Image}}' "$broker_id") == "$broker_image" ]] || fail 'Unexpected pre-selector broker image.'
+      check_legacy_mounts "$broker_id" "$broker_sock $broker_path true" "$receipt $state_path true" "bind $key_path false" "bind $grant_path false"
+    fi
   fi
 }
 prepare_secrets() {
@@ -250,12 +308,15 @@ stop|resume)
   [[ $# == 2 ]] || usage
   load_installation
   if [[ $action == stop ]]; then
-    stop_one "$api"
-    if ((have_worker)); then stop_one "$worker"; fi
-    if ((have_broker)); then stop_one "$broker"; fi
-    stop_one "$pi"
+    # Docker stop is idempotent on a stopped container. Avoid a separate
+    # state read that could turn an inspection error into a silent skip.
+    docker stop "$api_id" >/dev/null
+    if ((have_worker)); then docker stop "$worker_id" >/dev/null; fi
+    if ((have_broker)); then docker stop "$broker_id" >/dev/null; fi
+    docker stop "$pi_id" >/dev/null
   else
     [[ $have_worker == "$have_broker" ]] || fail 'Incomplete attachment. Inspect and remove only the partial Go containers before attaching again.'
+    api=$api_id pi=$pi_id worker=$worker_id broker=$broker_id
     grant_id=$(manage current)
     if ((have_broker)); then
       manage check "$grant_id"
