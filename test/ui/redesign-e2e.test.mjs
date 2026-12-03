@@ -1087,9 +1087,10 @@ test('Flow C: Mission Control live event resilience (interruption, restart, stal
   await ownerPage.route(`**/api/v1/projects/${projectId}/events`, route => {
     if (!sentMergeEvent) {
       sentMergeEvent = true;
+      const sequence = String(BigInt(route.request().headers()['last-event-id']) + 1n);
       const evtPayload = {
-        schemaVersion: 1, eventId: randomUUID(), workspaceId: 'ws', projectId,
-        sequence: '999990', type: 'merge.changed', occurredAt: new Date().toISOString(),
+        schemaVersion: 1, eventId: randomUUID(), workspaceId: ownerSess.data.actor.workspaceId, projectId,
+        sequence, type: 'merge.changed', occurredAt: new Date().toISOString(),
         actorId: null, subjectId: intentId, subjectRevision: 3, correlationId: intentId,
       };
       return route.fulfill({
@@ -1099,7 +1100,7 @@ test('Flow C: Mission Control live event resilience (interruption, restart, stal
           'Cache-Control': 'no-store',
           'Rizzforge-Event-History': historyAfterRestart,
         },
-        body: `id: 999990\nevent: merge.changed\ndata: ${JSON.stringify(evtPayload)}\n\n`,
+        body: `id: ${sequence}\nevent: merge.changed\ndata: ${JSON.stringify(evtPayload)}\n\n`,
       });
     }
     return route.continue();
@@ -1162,11 +1163,12 @@ test('Flow C: Mission Control live event resilience (interruption, restart, stal
   assert.equal((await (await reviewerDenied).json()).code, 'invalid_or_revoked_credential');
   assert.equal((await apiReq(box.origin, '/internal/session', { cookie: revCookieHdr })).status, 401);
   assert.equal((await apiReq(box.origin, '/internal/session', { cookie: ownerCookieHdr })).status, 200);
-  await reviewerPage.locator('#global-banners').getByText('Live updates stopped — session expired or revoked').waitFor();
-  // Implementations may preserve the draft in the disabled form or a read-only copy surface.
-  assert.equal(await guideReview.evaluate((card, draft) => card.textContent.includes(draft) ||
-    [...card.querySelectorAll('textarea')].some(area => area.value === draft), reviewDraft), true);
-  assert.equal(await guideRecord.count() > 0 && await guideRecord.isEnabled(), false,
-    'Revoked reviewer must not retain an enabled local-review button');
+  await reviewerPage.getByRole('heading', {name:'Session required'}).waitFor();
+  // A transport interruption preserves drafts (asserted above). A verified
+  // loss of authority erases private content and all previous write controls.
+  assert.equal(await guideReview.count(), 0);
+  assert.equal(await reviewerPage.locator('textarea, [data-review-card-id], dialog').count(), 0);
+  assert.equal(await reviewerPage.getByText(reviewDraft,{exact:true}).count(), 0);
+  assert.equal(await guideRecord.count(), 0);
   assert.deepEqual(errors, [], `Flow C runtime errors: ${errors.join('; ')}`);
 });

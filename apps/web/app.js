@@ -4,6 +4,7 @@
 const app = document.querySelector('#app');
 const statusEl = document.querySelector('#status');
 const errorEl = document.querySelector('#error');
+const feedback = statusEl.parentElement;
 
 const PRIMARY_VIEWS = [
   { id: 'mission', label: 'Mission Control', glyph: 'radar' },
@@ -453,7 +454,9 @@ function reconcileDrafts() {
       draft.seenFingerprint = fp.full;
       continue;
     }
-    if (draft.seenFingerprint && fp.full !== draft.seenFingerprint && draft.acknowledgedFingerprint !== fp.full) {
+    if (fp.full !== (draft.observedFingerprint ?? draft.seenFingerprint)) {
+      draft.observedFingerprint = fp.full;
+      draft.acknowledgedFingerprint = null;
       const reasons = [];
       if (draft.seenRevision != null && fp.revision !== draft.seenRevision) {
         reasons.push(`Revision changed from rev ${draft.seenRevision} to rev ${fp.revision}`);
@@ -492,7 +495,9 @@ function reconcileDrafts() {
       draft.seenFingerprint = fp.full;
       continue;
     }
-    if (draft.seenFingerprint && fp.full !== draft.seenFingerprint && draft.acknowledgedFingerprint !== fp.full) {
+    if (fp.full !== (draft.observedFingerprint ?? draft.seenFingerprint)) {
+      draft.observedFingerprint = fp.full;
+      draft.acknowledgedFingerprint = null;
       const reasons = [];
       if (draft.seenHeadSha && fp.headSha && draft.seenHeadSha !== fp.headSha) {
         reasons.push(`Submitted head changed from ${draft.seenHeadSha.slice(0, 10)}… to ${fp.headSha.slice(0, 10)}…`);
@@ -686,13 +691,7 @@ async function performFullResync(reason, { errorCode = null, requestId = null, e
     });
     if (epoch !== eventSync.epoch) return;
     if (!freshSession?.csrf || freshSession.authenticated === false) {
-      eventSync.status = 'auth_required';
-      eventSync.lastErrorCode = freshSession?._err?.code || 'authentication_required';
-      eventSync.lastRequestId = freshSession?._err?.requestId || null;
-      eventSync.lastErrorMessage = 'Session expired or was revoked. Unsent drafts remain visible on screen until you reauthenticate.';
-      renderTopBanner();
-      updateConnectionChip();
-      announce('', `Live updates stopped: session expired or revoked${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}.`);
+      forgetWorkspace(freshSession?._err || {code:'authentication_required'});
       return;
     }
     if (['workspaceId','projectId','actorId','deviceId'].some(k => freshSession.actor?.[k] !== session?.actor?.[k])) {
@@ -732,13 +731,7 @@ async function performFullResync(reason, { errorCode = null, requestId = null, e
   } catch (err) {
     if (epoch !== eventSync.epoch) return;
     if (err.status === 401) {
-      eventSync.status = 'auth_required';
-      eventSync.lastErrorCode = err.code || 'authentication_required';
-      eventSync.lastRequestId = err.requestId || null;
-      eventSync.lastErrorMessage = err.message;
-      renderTopBanner();
-      updateConnectionChip();
-      announce('', `Live updates stopped: ${err.message}${errorTag(err.code, err.requestId)}`);
+      forgetWorkspace(err);
       return;
     }
     if (err.status === 403 || err.status === 404) {
@@ -876,7 +869,11 @@ function scheduleLiveProjectionRefresh(event, epoch) {
         updateConnectionChip();
         announce('', `Live updates stopped: session expired or revoked${errorTag(err.code, err.requestId)}.`);
       } else {
-        await performFullResync('refresh_failed', { epoch });
+        // Keep the bound cursor on a transport drop. The next authenticated
+        // stream decides whether this is a restart/retention 410 or a retry.
+        remoteUpdateNotice = true;
+        eventSync.controller?.abort();
+        scheduleReconnect(epoch, {reason:'refresh_failed', errorCode:'refresh_failed'});
       }
     } finally {
       refreshRunning = false;
@@ -980,6 +977,7 @@ async function openEventStream(epoch) {
   renderTopBanner();
   updateConnectionChip();
   if (recovered) {
+    if (remoteUpdateNotice) scheduleLiveProjectionRefresh({type:'project.changed'}, epoch);
     statusEl.textContent = 'Live updates restored.';
     if (previousStatus === 'reconnecting' && errorEl.textContent.includes('Live updates interrupted')) {
       errorEl.textContent = '';
@@ -992,10 +990,10 @@ async function openEventStream(epoch) {
       let payload;
       try { payload = JSON.parse(frame.data.join('\n')); } catch { return; }
       if (!payload || payload.projectId !== projectId || payload.workspaceId !== session?.actor?.workspaceId ||
-          !isValidWatermark(frame.id) || frame.id !== payload.sequence || frame.event !== payload.type) throw Error('Invalid scoped change notification');
+          !isValidWatermark(frame.id) || frame.id !== payload.sequence || frame.event !== payload.type) throw new Error('Invalid scoped change notification',{cause:'invalid_frame'});
       const seq = frame.id;
       if (eventSync.cursor && BigInt(seq) <= BigInt(eventSync.cursor)) return;
-      if (BigInt(seq) !== BigInt(eventSync.cursor) + 1n) throw Error('Noncontiguous change notification');
+      if (BigInt(seq) !== BigInt(eventSync.cursor) + 1n) throw new Error('Noncontiguous change notification',{cause:'invalid_frame'});
       eventSync.cursor = seq;
       eventSync.lastEventType = payload.type || frame.event || 'project.changed';
       eventSync.lastEventAt = payload.occurredAt || new Date().toISOString();
@@ -1012,9 +1010,9 @@ async function openEventStream(epoch) {
         scheduleLiveProjectionRefresh(payload, epoch);
       }
     }, controller.signal);
-  } catch {
+  } catch (err) {
     if (controller.signal.aborted || epoch !== eventSync.epoch) return;
-    scheduleReconnect(epoch, { reason: 'stream_error', errorCode: 'stream_disconnected', message: 'Event stream interrupted.', needsSnapshotResync:true });
+    scheduleReconnect(epoch, { reason: 'stream_error', errorCode: 'stream_disconnected', message: 'Event stream interrupted.', needsSnapshotResync:err.cause === 'invalid_frame' });
     return;
   }
 
@@ -1049,13 +1047,7 @@ async function startEventSync() {
   } catch (err) {
     if (epoch !== eventSync.epoch) return;
     if (err.status === 401) {
-      eventSync.status = 'auth_required';
-      eventSync.lastErrorCode = err.code || 'authentication_required';
-      eventSync.lastRequestId = err.requestId || null;
-      eventSync.lastErrorMessage = err.message;
-      renderTopBanner();
-      updateConnectionChip();
-      announce('', `Live updates stopped: ${err.message}${errorTag(err.code, err.requestId)}`);
+      forgetWorkspace(err);
       return;
     }
     if (err.status === 403 || err.status === 404) {
@@ -1213,6 +1205,16 @@ function openDialog(title, description, buildBody) {
     }
   });
   document.body.append(dlg);
+  dlg.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
+    const controls = [...dlg.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
+      .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length);
+    const edge = event.shiftKey ? controls[0] : controls.at(-1);
+    if (edge && document.activeElement === edge) {
+      event.preventDefault();
+      (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+    }
+  });
   dlg.showModal();
   return dlg;
 }
@@ -1234,6 +1236,7 @@ function brandNode() {
 }
 
 function renderSetup() {
+  app.before(feedback);
   document.title = 'rizzforge — Owner setup';
   const secretInput = el('input');
   secretInput.name = 'setupSecret';
@@ -1328,6 +1331,7 @@ function renderSetup() {
 }
 
 function renderGate(title, message, showSetup = false) {
+  app.before(feedback);
   document.title = `rizzforge — ${title}`;
   const actions = el('div', 'row');
   if (showSetup) {
@@ -1545,7 +1549,7 @@ function render() {
   mainNode.id = 'main';
   mainNode.tabIndex = -1;
 
-  app.replaceChildren(el('div', 'shell', rail, el('div', 'workspace-col', topbar, mainNode)));
+  app.replaceChildren(el('div', 'shell', rail, el('div', 'workspace-col', topbar, feedback, mainNode)));
   renderTopBanner();
   document.title = `rizzforge — ${viewMeta.label}`;
 }
@@ -2830,7 +2834,8 @@ function renderStudio(sub) {
   if (auth.canEditGraph) {
     headerActions.append(
       btn('New artifact', () => openArtifactModal(null), 'btn-primary', 'plus'),
-      btn('Add relationship', () => openEdgeModal(), '', 'link'));
+      btn('Add relationship', () => openEdgeModal(), '', 'link'),
+      navAnchor('/graph.html', 'Edit graph', 'btn'));
   } else if (auth.canEditNotes) {
     headerActions.append(btn('Add note', () => openNoteModal(), 'btn-primary', 'plus'));
   }

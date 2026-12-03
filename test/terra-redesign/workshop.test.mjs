@@ -149,13 +149,13 @@ async function graphRound(page, owner, base, baseline, approve, compile, snapsho
   const initialManifest = await compile();
   check(isDeepStrictEqual(initialManifest.waves.map(wave => [...wave.packages].sort()), [['guide', 'marker'], ['pilot']]),
     'prerequisite marker must precede pilot in the baseline compiler result');
-  // Legacy graph editor is shipped at a direct URL; redesign no longer links it.
-  await page.goto(`${origin}/graph.html`);
+  await page.goto(`${origin}/#studio`);
+  await page.getByRole('link', {name: 'Edit graph', exact: true}).click();
   await until('graph editor loads', async () => (await status(page)).startsWith('Loaded graph revision'));
   const relation = page.getByLabel('Relation', {exact: true});
   const from = page.getByLabel('Source artifact', {exact: true});
   const to = page.getByLabel('Target artifact', {exact: true});
-  const add = page.getByRole('button', {name: 'Add link', exact: true});
+  const add = page.getByRole('button', {name: 'Preview link', exact: true});
   const choose = async (select, value) => {
     const index = await select.evaluate((el, v) => [...el.options].findIndex(o => o.value === v), value);
     check(index >= 0 && await select.evaluate(el => el === document.activeElement), `link option ${value} is available in the focused select`);
@@ -169,7 +169,9 @@ async function graphRound(page, owner, base, baseline, approve, compile, snapsho
     await choose(relation, type);
     await choose(from, 'marker');
     await choose(to, 'pilot');
-    check(await add.evaluate(el => el === document.activeElement), 'link target tabs to Add link');
+    check(await add.evaluate(el => el === document.activeElement), 'link target tabs to Preview link');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', {name:'Submit proposal'}).focus();
     const response = page.waitForResponse(r => r.url() === origin + base + '/graph' && r.request().method() === 'POST');
     await page.keyboard.press('Enter');
     return response;
@@ -191,7 +193,7 @@ async function graphRound(page, owner, base, baseline, approve, compile, snapsho
   const rejected = await submit('depends_on');
   check(rejected.status() === 422 && (await safe('read graph rejection', () => rejected.json())).code === 'dependency_cycle',
     'same endpoints as a dependency must fail with dependency_cycle');
-  await until('graph rejection announced', async () => (await page.getByRole('alert').textContent()).includes('would create a cycle'));
+  await page.getByRole('alert').filter({hasText:'would create a cycle'}).waitFor();
   check(isDeepStrictEqual(await view(), before), 'rejected dependency leaves project state and watermark unchanged');
   check(isDeepStrictEqual(await snapshot(decoratedSpec.digest), decoratedSnapshot) &&
     isDeepStrictEqual(await snapshot(baseline.digest), baseline.snapshot), 'rejection leaves both approved snapshots intact');
