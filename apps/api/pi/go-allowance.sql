@@ -21,6 +21,23 @@ CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   CHECK ((phase='uncertain')=(busy_until IS NOT NULL)),
   CHECK (phase='settled' OR (charged_input=2048 AND charged_output=512))
 );
+-- CREATE TABLE IF NOT EXISTS leaves the deployed one-shot grant key intact.
+-- Swap it and the redundant turn UNIQUE constraint in the startup transaction;
+-- no receipts are rewritten and an already-upgraded primary key is untouched.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'rf_pi_go_allowance'::regclass AND contype = 'p'
+      AND pg_get_constraintdef(oid) = 'PRIMARY KEY (w, grant_id)'
+  ) THEN
+    ALTER TABLE rf_pi_go_allowance
+      DROP CONSTRAINT rf_pi_go_allowance_pkey,
+      DROP CONSTRAINT rf_pi_go_allowance_w_turn_id_key,
+      ADD PRIMARY KEY (w,turn_id);
+  END IF;
+END;
+$$;
 CREATE INDEX IF NOT EXISTS rf_pi_go_allowance_grant ON rf_pi_go_allowance(w,grant_id);
 ALTER TABLE rf_pi_go_allowance ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rf_pi_go_allowance ADD COLUMN IF NOT EXISTS billing_source text CHECK (billing_source IN ('go','go-plus')),
