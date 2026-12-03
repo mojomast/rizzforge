@@ -173,3 +173,75 @@ test('staged edges and sketches apply separately; stale sources, cycles and grap
   assert.deepEqual(ctx.state.snapshots, immutable);
   assert.equal(ctx.state.approvedDigest, approved.digest);
 });
+
+for (const via of ['human', 'pi']) test(`typed legacy graph operations stage with ${via} attribution and require separate apply`, () => {
+  const ctx = context();
+  studio({...ctx, op: 'studioSample', body: {}});
+  const approved = approve(ctx);
+  const snapshots = structuredClone(ctx.state.snapshots);
+  const work = {priority: 10, verification: 'Verify the label.', handoff: 'Attach the report.', ownedPaths: ['report/'],
+    resources: ['room/map'], capabilities: ['documentation'], effortMinutes: 30, gate: null};
+  const payload = action => ({kind: 'proposeGraph', action: {expectedRevision: ctx.state.revision, ...action}});
+  const propose = action => {
+    const oldGraph = structuredClone([ctx.state.revision, ctx.state.artifacts, ctx.state.edges]);
+    const result = command(ctx, payload(action), via);
+    assert.deepEqual([ctx.state.revision, ctx.state.artifacts, ctx.state.edges], oldGraph);
+    assert.equal(result.history.at(-1).via, via);
+    assert.equal(result.history.at(-1).undoable, false);
+    assert.deepEqual(ctx.state.snapshots, snapshots);
+    return Object.values(ctx.state.proposals).at(-1);
+  };
+  const create = {action: 'createArtifact', type: 'work_package', title: 'Publish synthetic report', text: 'Report the findings.', work};
+  const createProposal = propose(create);
+  const [planned] = createProposal.changes;
+  assert.equal(planned.type, 'graph_operation');
+  assert.equal(planned.graphRevision, approved.revision);
+  assert.deepEqual(planned.action, {expectedRevision: approved.revision, ...create});
+  assert.deepEqual(planned.affectedIds, []);
+  assert.equal(planned.before.artifact, null);
+  assert.equal(planned.after.artifact.id, null);
+  assert.deepEqual(planned.after.artifact.work, {...work, requirements: [], acceptance: []});
+  assert.throws(() => applyCanvasProposal(actor(ctx, 'contributor'), createProposal), {status: 403});
+  applyCanvasProposal(ctx, createProposal);
+  const art = Object.values(ctx.state.artifacts).find(a => a.title === create.title);
+
+  const update = {action: 'updateArtifact', artifactId: art.id, title: 'Publish revised report', text: 'Include the accessible labels.',
+    work: {...work, priority: 1, gate: 'check_report'}};
+  const updateProposal = propose(update);
+  const staleUpdate = propose(update);
+  assert.deepEqual(updateProposal.sourceIds, [art.id]);
+  assert.equal(updateProposal.changes[0].before.artifact.title, create.title);
+  assert.equal(updateProposal.changes[0].after.artifact.work.gate, 'check_report');
+  applyCanvasProposal(ctx, updateProposal);
+  assert.equal(ctx.state.artifacts[art.id].title, update.title);
+  assert.throws(() => applyCanvasProposal(ctx, staleUpdate), {status: 409, code: 'stale_proposal'});
+
+  const edge = {from: art.id, to: 'quiet_path', type: 'implements'};
+  const addition = propose({action: 'addEdge', ...edge});
+  assert.deepEqual(addition.changes[0].affectedIds, [art.id, 'quiet_path'].sort());
+  assert.equal(addition.changes[0].before.edge, null);
+  assert.deepEqual(addition.changes[0].after.edge, edge);
+  assert.deepEqual(addition.changes[0].after.artifacts[0].requirements, ['quiet_path']);
+  applyCanvasProposal(ctx, addition);
+  assert.deepEqual(ctx.state.artifacts[art.id].content.work.requirements, ['quiet_path']);
+
+  const deletion = propose({action: 'removeEdge', ...edge});
+  assert.deepEqual(deletion.changes[0].before.edge, edge);
+  assert.equal(deletion.changes[0].after.edge, null);
+  assert.deepEqual(deletion.changes[0].after.artifacts[0].requirements, []);
+  applyCanvasProposal(ctx, deletion);
+  assert.deepEqual(ctx.state.artifacts[art.id].content.work.requirements, []);
+  assert.ok(!ctx.state.edges.some(e => e.from === art.id));
+  assert.deepEqual(ctx.state.snapshots, snapshots);
+
+  const saved = structuredClone(ctx.state);
+  assert.throws(() => command(ctx, payload({action: 'addEdge', from: 'marker', to: 'pilot', type: 'depends_on'}), via),
+    {status: 422, code: 'dependency_cycle'});
+  assert.throws(() => command(ctx, payload({action: 'removeEdge', ...edge}), via), {status: 404});
+  assert.throws(() => command(ctx, payload({...update, patch: {title: 'No raw patch'}}), via), {status: 422});
+  assert.throws(() => command(ctx, payload({...update, work: {...work, requirements: ['quiet_path']}}), via), {status: 422});
+  assert.equal(readCanvas(ctx).approvedDigest, approved.digest);
+  assert.deepEqual(ctx.state, saved);
+  assert.throws(() => authorizeCanvas({...actor(ctx, 'contributor'), body: {expectedRevision: 1, via, command: payload(create)}}, true),
+    {status: 403, code: 'facilitator_required'});
+});

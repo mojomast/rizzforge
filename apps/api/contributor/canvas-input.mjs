@@ -44,6 +44,14 @@ export const relation = value => {
   return value;
 };
 
+// Leave the closed per-action fields (including work metadata) to graph().
+export function graphAction(value) {
+  if (!record(value) || !Object.hasOwn(value, 'action') || !Object.hasOwn(value, 'expectedRevision') ||
+      !['createArtifact', 'updateArtifact', 'addEdge', 'removeEdge'].includes(value.action)) invalid();
+  revision(value.expectedRevision);
+  return value;
+}
+
 export function parseCanvas(body) {
   fields(body, ['expectedRevision', 'via', 'command']);
   const {via, command: c} = body;
@@ -97,6 +105,10 @@ export function parseCanvas(body) {
     case 'proposeEdge':
       fields(c, ['kind', 'from', 'to', 'type', 'graphRevision']);
       data = {from: id(c.from), to: id(c.to), type: relation(c.type), graphRevision: revision(c.graphRevision)};
+      break;
+    case 'proposeGraph':
+      fields(c, ['kind', 'action']);
+      data = {action: graphAction(c.action)};
       break;
     default: invalid();
   }

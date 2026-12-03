@@ -20,7 +20,7 @@ function capabilities({actor, params}) {
 
 function authorizeCommand(ctx, caps, command) {
   if (!caps.edit) fail(403, 'editor_required');
-  if (['promote', 'proposeEdge'].includes(command.kind) && !caps.facilitate) fail(403, 'facilitator_required');
+  if (['promote', 'proposeEdge', 'proposeGraph'].includes(command.kind) && !caps.facilitate) fail(403, 'facilitator_required');
   if (command.kind === 'undo') {
     const item = ctx.state.canvas?.history.find(row => row.id === command.historyId);
     if (!item) fail(409, 'stale_undo');
@@ -153,6 +153,7 @@ export function mutateCanvas(ctx) {
       entry.proposalId = stageCanvasProposal(ctx, command, byId(canvas.elements, id));
       break;
     case 'proposeEdge':
+    case 'proposeGraph':
       entry.proposalId = stageCanvasProposal(ctx, command);
       break;
   }

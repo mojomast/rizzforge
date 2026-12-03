@@ -1,7 +1,32 @@
 import {randomUUID} from 'node:crypto';
 import {graph} from '../graph.mjs';
 import {fail} from '../store.mjs';
-import {fields, id, label, own, relation, revision} from './canvas-input.mjs';
+import {compare, fields, graphAction, id, label, own, relation, revision} from './canvas-input.mjs';
+
+function previewGraphOperation(ctx, action) {
+  const current = ctx.state.artifacts ?? {};
+  const copy = structuredClone({revision: ctx.state.revision, artifacts: current, edges: ctx.state.edges ?? []});
+  const changed = new Set();
+  const result = graph({...ctx, op: 'studioGraph', state: copy, body: action,
+    emit(_event, id) { if (id !== 'brief') changed.add(id); }});
+  if (result.artifact) {
+    const creating = action.action === 'createArtifact';
+    const display = ({id, type, revision, title, content}) => ({id, type, revision, title, text: content.text,
+      ...(content.work ? {work: content.work} : {})});
+    return {affectedIds: creating ? [] : [result.artifact.id],
+      before: {artifact: creating ? null : display(current[result.artifact.id])},
+      // A provisional preview ID must never be offered as a live reference.
+      after: {artifact: {...display(result.artifact), id: creating ? null : result.artifact.id}}};
+  }
+  const {edge} = result;
+  const ids = [...changed].sort(compare);
+  const display = ({id, revision, content, provenanceIds}) => ({id, revision, provenanceIds,
+    ...(content.work ? {requirements: content.work.requirements, acceptance: content.work.acceptance} : {})});
+  const removing = action.action === 'removeEdge';
+  return {affectedIds: [...new Set([edge.from, edge.to, ...ids])].sort(compare),
+    before: {edge: removing ? edge : null, artifacts: ids.map(id => display(current[id]))},
+    after: {edge: removing ? null : edge, artifacts: ids.map(id => display(copy.artifacts[id]))}};
+}
 
 function edge(ctx, change, preview) {
   return graph({...ctx, op: 'studioGraph', ...(preview ? {state: {...ctx.state}, emit: () => {}} : {}),
@@ -18,6 +43,11 @@ export function stageCanvasProposal(ctx, command, element) {
     sourceIds = [element.id];
     change = {type: 'add_requirement', title, text, sourceKind: 'sketch', sourceId: element.id,
       sourceRevision: element.revision, sourceIds};
+  } else if (command.kind === 'proposeGraph') {
+    const action = structuredClone(command.action);
+    const preview = previewGraphOperation(ctx, action);
+    change = structuredClone({type: 'graph_operation', graphRevision, action, ...preview});
+    sourceIds = [...preview.affectedIds];
   } else {
     change = {type: 'propose_edge', from: command.from, to: command.to, relation: command.type,
       graphRevision: command.graphRevision};
@@ -48,6 +78,12 @@ export function validateContributorProposal(ctx, change, proposal) {
   const graphRevision = state.revision ?? 1;
   if (proposal && (proposal.changes.length !== 1 || proposal.baseRevisions.length !== 1 ||
       proposal.baseRevisions[0].id !== 'brief' || proposal.baseRevisions[0].revision !== graphRevision)) fail(409, 'stale_proposal');
+  if (change?.type === 'graph_operation') {
+    fields(change, ['type', 'graphRevision', 'action', 'affectedIds', 'before', 'after']);
+    graphAction(change.action);
+    if (change.graphRevision !== graphRevision || change.action.expectedRevision !== graphRevision) fail(409, 'stale_proposal');
+    return;
+  }
   if (change?.type === 'propose_edge') {
     fields(change, ['type', 'from', 'to', 'relation', 'graphRevision']);
     id(change.from); id(change.to); relation(change.relation); revision(change.graphRevision);
@@ -66,12 +102,13 @@ export function validateContributorProposal(ctx, change, proposal) {
   if (!source || source.revision !== change.sourceRevision || source.text.trim() !== change.text) fail(409, 'stale_proposal_source');
 }
 
-// Studio's applyProposal branch delegates here for propose_edge and
-// add_requirement with sourceKind:'sketch'. Chat sources are not canvas data.
+// Studio's applyProposal branch delegates here for graph_operation,
+// propose_edge and add_requirement with sourceKind:'sketch'.
 export function applyCanvasProposal(ctx, proposal, change = proposal.changes[0]) {
   if (proposal.state !== 'open') fail(409, 'stale_proposal');
   validateContributorProposal(ctx, change, proposal);
-  if (change.type === 'propose_edge') edge(ctx, change, false);
+  if (change.type === 'graph_operation') graph({...ctx, op: 'studioGraph', body: change.action});
+  else if (change.type === 'propose_edge') edge(ctx, change, false);
   else {
     const {artifact} = graph({...ctx, op: 'studioGraph', body: {action: 'createArtifact', expectedRevision: ctx.state.revision ?? 1,
       type: 'requirement', title: change.title, text: change.text}});
