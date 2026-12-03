@@ -103,7 +103,7 @@ function Add({items, busy, submit}) {
   const [type, setType] = useState('note'), [text, setText] = useState('');
   return <form className="cs-stack" onSubmit={async event => {
     event.preventDefault();
-    if (await submit('add', {type, text, ...nextPlacement(items)})) setText('');
+    if (await submit('add', {type, text, ...nextPlacement(items, type)})) setText('');
   }}>
     <h3>Add item</h3>
     <label>Type<select disabled={busy} value={type} onChange={event => setType(event.target.value)}>

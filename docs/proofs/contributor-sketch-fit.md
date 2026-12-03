@@ -61,3 +61,20 @@ npm --prefix apps/studio-client run build
 node test/contributor-sketch-unit/excalidraw-browser.mjs
 node --test test/contributor-sketch-unit/*.test.mjs
 ```
+
+## Shipped production r2 and placement regression
+
+Base: `59c1dc505ffcecb89ec176da5c62e1b14a9b2058`. The original `rizzforge:contrib-r2` image (`sha256:dca2ccc3b94745c71b942d96211bbac2d4c20cabd309b150b573df78aefe6085`) reproduced the overlap: a user moved a 208 × 96 note to `(44, 46)` and another user's new rectangle reused `(32, 32)`. The old equality check treated the nearby origins as unrelated. The production rebuild with the fix, `rizzforge:contrib-sketch-placement` (`sha256:5d87771053987474bfe16de53030f453c81a53fe2139340e9629d6ae95594c03`), picked `(496, 32)`, the first free compact-grid slot with 24 units of clearance using the actual typed rectangle size (168 × 96). The search checks both axes against the existing elements' stored bounds, stays within the coordinate limit, and widens beyond three columns only if needed. The server contract and manual Move behavior are unchanged; this is automatic placement for new items only.
+
+Both image runs used the production Docker entry point, an isolated loopback instance and two independently enrolled contributor devices and browser contexts. The browsers used the real Studio Sketch route and API, with neither request/response interception nor a stub bridge. Each contributor saw the other user's changes; both saw the same normalized elements and presentation revision after reloading. History contained both actors; the approved digest and recompiled plan digest remained unchanged. Chromium verified nonblank Excalidraw canvas pixels, all four local icon responses, loaded Excalifont and Xiaolai font responses, the exact original CSP, and no foreign requests, CSP violations, Studio asset errors, or uncaught page errors. Chromium Headless Shell 153.0.8010.12 / Playwright 1.56.1; browser runner Node 20.19.6 and unit runner Node 22.23.5 on Linux x86-64. No remote providers were used. The fresh [Excalidraw screenshot](../screenshots/contributor-excalidraw.png) is from the fixed production rebuild, after reload; the prior SVG screenshot is historical and was not overwritten.
+
+```sh
+export CONTRIBUTOR_PLAYWRIGHT=/path/to/playwright/index.mjs
+export CONTRIBUTOR_CHROMIUM=/path/to/chrome-headless-shell
+RIZZFORGE_TEST_IMAGE=rizzforge:contrib-r2 SKETCH_EXPECT_R2_OVERLAP=1 bash test/contributor-sketch-shipped/run.sh
+docker build --target production -t rizzforge:contrib-sketch-placement .
+RIZZFORGE_TEST_IMAGE=rizzforge:contrib-sketch-placement SKETCH_CAPTURE=1 bash test/contributor-sketch-shipped/run.sh
+node --test test/contributor-sketch-shipped/placement.test.mjs test/contributor-sketch-unit/*.test.mjs
+```
+
+Result: both production journeys passed and eight unit cases passed. The shipped test exercises reload and cross-user invalidation, not the full disconnect/reordered-delivery, proposal review or live Pi/provider gates.

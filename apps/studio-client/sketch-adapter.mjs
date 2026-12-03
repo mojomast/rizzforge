@@ -2,6 +2,8 @@
 // a vendor scene, HTML, attachment, embed, or destination from the projection.
 export const TYPES = {note: 'Text note', rectangle: 'Rectangle', ellipse: 'Ellipse', arrow: 'Arrow'};
 export const LIMIT = 100_000;
+const placementGap = 24;
+const shapeSize = type => ({width: type === 'note' ? 208 : 168, height: 96});
 const coord = n => Number.isSafeInteger(n) && Math.abs(n) <= LIMIT;
 const size = n => Number.isSafeInteger(n) && n > 0 && n <= 4096;
 const id = s => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(s);
@@ -33,7 +35,7 @@ export function sketchCommand(revision, action, fields) {
     case 'add': {
       const {type, text, x, y} = fields;
       if (!['note', 'rectangle', 'ellipse'].includes(type) || !coord(x) || !coord(y)) throw new Error('Invalid placement');
-      command = {kind: 'add', type, text, x, y, width: type === 'note' ? 208 : 168, height: 96};
+      command = {kind: 'add', type, text, x, y, ...shapeSize(type)};
       break;
     }
     case 'label':
@@ -62,12 +64,27 @@ export function sketchCommand(revision, action, fields) {
   return {expectedRevision: revision, via: 'human', command};
 }
 
-export function nextPlacement(items) {
-  const positions = new Set(items.map(item => `${item.x}:${item.y}`));
-  for (let i = 0; i <= items.length; i++) {
-    const x = 32 + (i % 3) * 232, y = 32 + Math.floor(i / 3) * 120;
-    if (!positions.has(`${x}:${y}`)) return {x, y};
-  }
+export function nextPlacement(items, type = 'note') {
+  const {width, height} = shapeSize(type);
+  const start = 32, dx = 232, dy = 120;
+  const columns = Math.floor((LIMIT - width - start) / dx) + 1;
+  const find = (first, last) => {
+    const blocked = new Uint8Array(last - first);
+    for (let y = start; y + height <= LIMIT; y += dy) {
+      blocked.fill(0);
+      for (const item of items) {
+        if (y + height + placementGap <= item.y || item.y + item.height + placementGap <= y) continue;
+        const lo = Math.max(first, Math.floor((item.x - width - placementGap - start) / dx) + 1);
+        const hi = Math.min(last, Math.ceil((item.x + item.width + placementGap - start) / dx));
+        if (lo < hi) blocked.fill(1, lo - first, hi - first);
+      }
+      const free = blocked.indexOf(0);
+      if (free !== -1) return {x: start + (first + free) * dx, y};
+    }
+  };
+  // Keep a compact three-column layout for ordinary sketches. Widen only
+  // when the first three columns have no room within the coordinate limit.
+  return find(0, 3) ?? find(3, columns);
 }
 
 export function viewBox(items) {
