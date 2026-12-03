@@ -19,6 +19,10 @@ docker exec rizzforge-contributor-preview cat /data/setup-token
 
 **Explore the workspace.** Open **Project map** to inspect prerequisites or see what is blocked. An ordinary status update does not request a rearrangement. **Sketch** has keyboard-accessible controls for shared notes and shapes. Inside chat, open **Canvas commands with Pi**, inspect the suggested command, and confirm the changes you want. Undo is revision-checked. Promotion and dependencies go to human review; a sketch-only edit never approves a specification.
 
+**Try it from chat:** outside an active interview, select **Ask Pi** and send `add note: Make the invite easy to find`. Choose **Review canvas suggestion**. The preview alone changes nothing. Authorize the edit, then open **Sketch** to see the note. Use the command picker for a guided move, group, arrange or undo. A facilitator can use **Propose a graph change with Pi** to stage semantic work for review.
+
+Screenshots from the running preview with synthetic project data: [shared chat](screenshots/contributor-chat.png) · [recap before staging](screenshots/contributor-recap.png) · [Project map](screenshots/contributor-map.png) · [Sketch with Excalidraw](screenshots/contributor-excalidraw.png) · [Pi command preview](screenshots/contributor-pi-canvas.png).
+
 To stop and resume without losing state:
 
 ```sh

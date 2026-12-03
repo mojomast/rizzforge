@@ -1,4 +1,6 @@
-# Contributor map / sketch independent proof — blocked at baseline
+# Contributor map / sketch: shipped verification
+
+**Strict recovery rerun passed** after excluding the unsupported local file pickers from the Sketch bundle. Lead built production from the Git archive at `7b20d3e` (`sha256:7353f934a018936b5e172dd7dc3af651c6199566bc1205c4c6e70ac614aad870`) and ran `bash test/contributor-map-browser/run.sh` in Chromium 152. All S2/S3 assertions in the r4 section below passed, including the zero-uncaught-exception check, in 28.5 s. Earlier runs are retained below to document the failure and the scope of each fix.
 
 Base tested: `98ad046` (production Docker target built from this worktree). Contract reference: the integrator's `contracts/contributor.md` T0; that contract is not present in the tested base. This is **not a G4 S1–S5 acceptance pass**. No integration image was available for this run.
 

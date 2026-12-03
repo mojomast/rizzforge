@@ -357,7 +357,7 @@ export function mount(host, bridge) {
       const box = el('section', undefined, {class: 'parity-result', 'aria-label': 'Local canvas inspection'});
       box.append(head, hint(`Only visible to you · Canvas revision ${projection.revision}`),
         el('pre', JSON.stringify(item, null, 2), {tabindex: '0', 'aria-label': 'Authorized source projection'}),
-        el('a', item.kind === 'map' ? 'Open project map' : 'Open sketch', {href: item.kind === 'map' ? '#map' : '#sketch'}));
+        el('a', item.kind === 'map' ? 'Open project map' : 'Open sketch', {href: `#${item.kind === 'map' ? 'map' : 'sketch'}/${encodeURIComponent(item.id)}`}));
       result.append(box);
     } else if (outcome) {
       const box = el('section', undefined, {class: 'parity-result', 'aria-label': 'Canvas command receipt'});

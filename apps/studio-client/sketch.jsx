@@ -149,9 +149,9 @@ function ItemEditor({item, busy, facilitate, submit}) {
   </div>;
 }
 
-function Sketch({state, session}) {
+function Sketch({state, session, selectedRef}) {
   const {current, busy, status} = state;
-  const [selection, select] = useState('');
+  const [selection, select] = useState(selectedRef ?? '');
   const items = current?.elements ?? [];
   const item = items.find(entry => entry.id === selection);
   const undo = current?.history.findLast(entry => entry.undoable);
@@ -192,7 +192,7 @@ function Sketch({state, session}) {
 
 export function mount(host, bridge) {
   const root = createRoot(host);
-  const session = sketchSession((...args) => bridge.request(...args), state => root.render(<Sketch state={state} session={session}/>));
+  const session = sketchSession((...args) => bridge.request(...args), state => root.render(<Sketch state={state} session={session} selectedRef={bridge.selectedRef}/>));
   const update = () => { void session.refresh(); };
   const unsubscribe = bridge.subscribe(update);
   session.publish();
