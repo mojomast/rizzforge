@@ -24,6 +24,7 @@ RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh bad-billin
 RIZZFORGE_TEST_IMAGE="$image" bash test/loop-e2e/run.sh
 RIZZFORGE_TEST_IMAGE="$image" bash test/loop-planning/shipped.sh
 RIZZFORGE_TEST_IMAGE="$image" python3 -B test/loop-ledger/test-ledger.py
+RIZZFORGE_TEST_IMAGE="$image" bash test/findings-show/run.sh
 RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=participants RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=retention RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
