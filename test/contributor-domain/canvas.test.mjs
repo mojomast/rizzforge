@@ -212,6 +212,12 @@ for (const via of ['human', 'pi']) test(`typed legacy graph operations stage wit
   assert.deepEqual(updateProposal.sourceIds, [art.id]);
   assert.equal(updateProposal.changes[0].before.artifact.title, create.title);
   assert.equal(updateProposal.changes[0].after.artifact.work.gate, 'check_report');
+  const differentEffect = structuredClone(updateProposal);
+  differentEffect.changes[0].action.title = 'Never reviewed';
+  assert.throws(() => applyCanvasProposal(ctx, differentEffect), {status: 409, code: 'stale_proposal'});
+  const differentSources = {...updateProposal, sourceIds: []};
+  assert.throws(() => applyCanvasProposal(ctx, differentSources), {status: 409, code: 'stale_proposal'});
+  assert.equal(ctx.state.artifacts[art.id].title, create.title);
   applyCanvasProposal(ctx, updateProposal);
   assert.equal(ctx.state.artifacts[art.id].title, update.title);
   assert.throws(() => applyCanvasProposal(ctx, staleUpdate), {status: 409, code: 'stale_proposal'});
