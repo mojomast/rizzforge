@@ -37,3 +37,26 @@ RIZZFORGE_WORKER_IMAGE=rizzforge:terra-r4-worker bash test/worker-isolated/run.s
 ```
 
 The existing test seeds synthetic SQL rows as a trusted operator, starts the production backend entrypoint and invokes the shipped opt-in worker launcher. It is not independent provisioning via a real user journey. No screenshot was captured. Full A09 requires separate ingress, stream, token, audit/backup, credential revocation and process-boundary evidence; full A12 requires deployed crash/restore and replay. No provider claims follow from this review.
+
+## Supplied candidate cross-check
+
+The supplied local `rizzforge:rc-92a887c` resolves to immutable image ID `sha256:255f20244c2192ae84cf654db78c963eea78a6464a447db2ff781de9f5286ea0`; its configured entrypoint is the production `bash /opt/rizzforge/entrypoint.sh`. This image is a supplied candidate, not an independently verified build provenance. Candidate source commit `92a887c36af299efcc7f56c952938bd51d03e2e5` differs from the reviewed base in notice-related Dockerfile and browser-bundle build changes and supply-chain files; the worker profile and worker tests have no diff. Thus this cross-check is not an exact-image rebuild of `28168be` and does not erase the failed clean build above.
+
+**Final result: both opt-in targets built and the offline synthetic harness passed** with the supplied candidate: production startup/HTTP readiness, peer/privilege/assignment, stale/replay, concurrent fence, bounded recovery, rollback and 37 event checks. Backend image `sha256:14df5002ad7b2aed98788ba8b12b1c6e2f303a530df001b218f6c461d883c3b2`; worker image `sha256:9bb1252eb5a5f536777f513fe12b50c5306de19988e23968c6bd001d36cd11b1`. This closes the local candidate execution, not the clean-build failure or the outstanding A09/A12 claims.
+
+To reproduce, stage only tracked source at the reviewed commit, make it readable to the Docker daemon, and use the immutable ID rather than resolving the tag again. No secret files are staged:
+
+```sh
+export TMPDIR="$HOME/.cache/rizzforge-round4/tmp" DOCKER_BUILDKIT=0
+stage=$(mktemp -d "$TMPDIR/terra-r4-src.XXXXXXXX")
+git archive 28168be3055913ca19fd4d9f70fbcd0969bccec1 | tar -x -C "$stage"
+chmod -R a+rX "$stage"
+image=sha256:255f20244c2192ae84cf654db78c963eea78a6464a447db2ff781de9f5286ea0
+for target in backend worker; do
+  docker build --network none --build-arg "RIZZFORGE_IMAGE=$image" --target "$target" \
+    -t "rizzforge:terra-r4-rc-$target" -f "$stage/infra/worker-isolated/Dockerfile" "$stage"
+done
+RIZZFORGE_WORKER_BACKEND_IMAGE=rizzforge:terra-r4-rc-backend \
+RIZZFORGE_WORKER_IMAGE=rizzforge:terra-r4-rc-worker bash test/worker-isolated/run.sh
+rm -rf "$stage"
+```
