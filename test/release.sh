@@ -6,6 +6,7 @@ if [[ $# != 2 || $1 != --profile || $2 != self-hosted ]]; then echo 'Expected --
 npm run check
 npm run test:contracts
 node --test test/graph/*.test.mjs test/draft-browser/model.test.mjs
+node --test test/loop-relations/proposal.test.mjs
 node --test test/pi-settings/apply.test.mjs test/pi-settings/contract.test.mjs
 node --test test/opencode-go-adapter/*.test.mjs test/opencode-go-broker/*.test.mjs test/opencode-go-worker/*.test.mjs test/opencode-go-integrated/synthetic-upstream.test.mjs
 node --test test/loop-wire/*.test.mjs test/loop-planning/go-plan.test.mjs test/loop-grants/grants.test.mjs test/loop-e2e/synthetic-upstream.test.mjs test/loop-workflow/*.test.mjs test/loop-upgrade/broker.test.mjs

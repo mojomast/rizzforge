@@ -125,7 +125,9 @@ test('one synthetic workspace: Go chat, authorized canvas, staged plan, apply, a
   const reviewedEdge = {type:'verifies', from:criterion.id, to:requirement.id};
   assert.ok(!staged.edges.some(e => e.from === criterion.id && e.to === requirement.id && e.type === 'verifies'));
   assert.deepEqual(proposal.changes[0].value.acceptanceIds, [criterion.id]);
-  const applied = await call('review and apply plan', 201, `${api}/proposals/${proposal.id}/apply`, {expectedRevision:proposal.revision, baseRevisions:proposal.baseRevisions});
+  const applyBody = {expectedRevision:proposal.revision,baseRevisions:proposal.baseRevisions,expectedGraphRevision:staged.revision};
+  await call('reject stale graph review',409,`${api}/proposals/${proposal.id}/apply`,{...applyBody,expectedGraphRevision:staged.revision-1});
+  const applied = await call('review and apply plan', 201, `${api}/proposals/${proposal.id}/apply`, applyBody);
   assert.equal(applied.state, 'accepted');
   const revised = await view();
   assert.equal(revised.artifacts.find(a => a.id === requirement.id).content.text, 'The synthetic path must remain visible after dusk.');

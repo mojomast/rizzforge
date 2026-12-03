@@ -543,6 +543,10 @@
                     "type": "integer",
                     "minimum": 1
                   },
+                  "expectedGraphRevision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
                   "baseRevisions": {
                     "type": "array",
                     "items": {
