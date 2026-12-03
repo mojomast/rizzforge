@@ -28,7 +28,7 @@ test('real HTTP, socket worker and crash recovery, synthetic data only', { timeo
   });
   assert.equal(setup.status, 201);
   const owner = clients.human(setup), { projectId: project, workspaceId: workspace } = setup.body.actor;
-  check(/^[A-Za-z0-9_-]+$/.test(workspace), 'unexpected workspace identifier');
+  check(/^[A-Za-z0-9_-]+$/.test(workspace) && /^[A-Za-z0-9_-]+$/.test(project), 'unexpected scope identifier');
   const base = `/internal/projects/${project}`, pi = `${base}/pi`, api = `/api/v1/projects/${project}`;
   const request = async (client, step, status, path, body, key, code) => {
     const reply = await client.send(step, path, body, key);
@@ -111,10 +111,37 @@ test('real HTTP, socket worker and crash recovery, synthetic data only', { timeo
     check(event, 'synthetic SSE event not observed');
   } finally { await reader.cancel().catch(() => {}); }
   const submit = async () => call('submit invocation', 202, `${pi}/invocations`, { expectedRevision: config.revision, selected: await selected(), prompt: 'Improve this synthetic garden requirement.' });
-  const running = async j => until('worker handoff', async () => { const s = await status(j.id); return s.state === 'running' && s; }, 10000);
+  const wallet = () => {
+    const result = psql('SELECT row_to_json(t) FROM (SELECT remaining,pending FROM rf_pi_test_wallet) t').trim();
+    const value = JSON.parse(result);
+    check(Number.isInteger(value.remaining) && Number.isInteger(value.pending), 'wallet row missing');
+    return value;
+  };
+  const running = async j => {
+    check(/^[A-Za-z0-9_-]+$/.test(j.id), 'unexpected invocation identifier');
+    return until('authorized backend turn', async () => {
+      const row = JSON.parse(psql(`SELECT row_to_json(t) FROM (SELECT state,turns FROM rf_pi_test_job WHERE id='${j.id}') t`).trim());
+      if (row.state !== 'running' || row.turns < 1) return false;
+      const s = await status(j.id);
+      return s.state === 'running' && s;
+    }, 10000);
+  };
   const cancel = j => call('cancel invocation', 200, `${pi}/invocations/${j.id}/cancel`, { expectedRevision: j.revision });
+  // A successful result proves the real sidecar, proposal staging and settled
+  // accounting, rather than interpreting every failure as sufficient evidence.
+  const success = await submit();
+  await running(success);
+  const done = await final(success.id);
+  assert.equal(done.state, 'proposed');
+  assert.equal(done.accounting, 'settled_test');
+  const proposal = (await view()).proposals.find(p => p.id === done.proposalId);
+  check(!!proposal, 'worker proposal missing from project');
+  assert.equal(proposal.changes[0].type, 'set_requirement');
+  assert.equal(proposal.changes[0].provenance.invocationId, success.id);
+  assert.equal(proposal.changes[0].provenance.mode, 'test');
   // Delay must be set on worker at start. A running turn occupies its slot so
   // the second invocation can be canceled before its handoff, without a race.
+  const initialBalance = wallet();
   const blocker = await submit();
   const active = await running(blocker);
   const queued = await submit();
@@ -122,9 +149,11 @@ test('real HTTP, socket worker and crash recovery, synthetic data only', { timeo
   const canceled = await cancel(queued);
   assert.equal(canceled.state, 'canceled');
   assert.equal(canceled.accounting, 'released_test');
+  assert.equal(wallet().remaining, initialBalance.remaining - 1024, 'queued cancel restores only its own reservation');
   const stopped = await cancel(active);
   assert.equal(stopped.state, 'canceled');
   assert.equal(stopped.accounting, 'uncertain_test');
+  assert.equal(wallet().remaining, initialBalance.remaining - 1024, 'handoff cancellation does not refund');
   await sleep(3500);
   assert.equal((await status(queued.id)).state, 'canceled');
   assert.equal((await status(blocker.id)).state, 'canceled');
@@ -136,34 +165,44 @@ test('real HTTP, socket worker and crash recovery, synthetic data only', { timeo
   const staleResult = await final(stale.id);
   assert.notEqual(staleResult.state, 'proposed', 'stale result must not publish a proposal');
   assert.equal(staleResult.proposalId, null);
+  assert.equal(staleResult.reason, 'stale_revision');
   // Superseding configuration must not migrate a reservation or reset wallet.
   const superseded = await submit(); await running(superseded);
+  const supersededBalance = wallet();
   const oldRevision = config.revision;
   config = await call('supersede configuration', 200, `${pi}/selection`, { expectedRevision: config.revision, mode: 'demo' });
   const supersededResult = await final(superseded.id);
   assert.equal(supersededResult.configRevision, oldRevision);
   assert.notEqual(supersededResult.state, 'proposed');
+  assert.equal(supersededResult.reason, 'pi_config_changed');
+  assert.equal(wallet().remaining, supersededBalance.remaining, 'superseding must not reset or refund the in-flight reservation');
   config = await call('return to test mode', 200, `${pi}/selection`, { expectedRevision: config.revision, mode: 'test', profileId: profile.id, profileRevision: profile.revision });
   const crash = await submit(); await running(crash);
   docker(['kill', name]); docker(['start', name]); await ready();
   const recovered = await final(crash.id);
   assert.notEqual(recovered.state, 'proposed', 'uncertain handoff must not be retried after crash');
-  assert.notEqual(recovered.accounting, 'released_test', 'uncertain handoff cannot be refunded');
+  assert.equal(recovered.accounting, 'uncertain_test', 'uncertain handoff cannot be refunded');
+  assert.equal(recovered.reason, 'worker_restarted');
   // Consume the fixed wallet via actual jobs, never by updating DB. Bound the
   // loop so an unlimited or reset wallet fails rather than hanging forever.
   let exhausted = false;
-  for (let n = 0; n < 100; n++) {
+  for (let n = 0; n < 20; n++) {
     const reply = await owner.send('consume test wallet', `${pi}/invocations`, { expectedRevision: config.revision, selected: await selected(), prompt: 'Synthetic wallet exercise.' });
     clients.assertNoSecrets(JSON.stringify(reply.body));
     if (reply.status === 429 && reply.body?.code === 'pi_budget_exceeded') { exhausted = true; break; }
     if (reply.status === 429 && reply.body?.code === 'rate_limited') { await sleep(1200); continue; }
     assert.equal(reply.status, 202, 'wallet exercise status');
-    await final(reply.body.id);
+    const dispatched = await running(reply.body);
+    const cancelled = await cancel(dispatched);
+    assert.equal(cancelled.accounting, 'uncertain_test');
   }
   assert.equal(exhausted, true, 'finite wallet must exhaust');
+  const exhaustedBalance = wallet();
   config = await call('switch to demo after exhaustion', 200, `${pi}/selection`, { expectedRevision: config.revision, mode: 'demo' });
   config = await call('switch back after exhaustion', 200, `${pi}/selection`, { expectedRevision: config.revision, mode: 'test', profileId: profile.id, profileRevision: profile.revision });
+  assert.deepEqual(wallet(), exhaustedBalance, 'configuration changes cannot reset exhausted wallet');
   docker(['restart', name]); await ready();
+  assert.deepEqual(wallet(), exhaustedBalance, 'restart cannot reset exhausted wallet');
   await call('exhaustion survives config and restart', 429, `${pi}/invocations`, { expectedRevision: config.revision, selected: await selected(), prompt: 'Synthetic budget reset probe.' }, undefined, 'pi_budget_exceeded');
   const { instanceFingerprint } = await clients.anonymous.expect('enrollment protocol', 200, '/enroll/v1/protocol');
   const { client: reviewer, me } = await enrollDevice(clients, owner, instanceFingerprint, { role: 'reviewer', purpose: 'human_device', displayName: 'Synthetic reviewer' });
