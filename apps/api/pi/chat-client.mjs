@@ -5,10 +5,15 @@ import { encode, frames, INPUT_LIMIT, OUTPUT_LIMIT, SOCKET_PATH, turnFrame, isWo
 
 // The coordinator supplies a bounded lease and joins the gate before reusing
 // its DB connection. Never accept a result before permit, or before clean EOF.
-export async function runChatWorker({ providerId, modelId, text, signal, beforeTurn }) {
-  const input = encode(chatInvocation(providerId, modelId, text), INPUT_LIMIT);
+export function runChatWorker({ providerId, modelId, text, signal, beforeTurn }) {
+  return exchangeChat({ path: SOCKET_PATH, invocation: chatInvocation(providerId, modelId, text), signal, beforeTurn,
+    result: frame => chatResult(frame, providerId, modelId, text), isError: isWorkerError });
+}
+
+export async function exchangeChat({ path, invocation, signal, beforeTurn, result, isError }) {
+  const input = encode(invocation, INPUT_LIMIT);
   signal.throwIfAborted();
-  const socket = createConnection({ path: SOCKET_PATH });
+  const socket = createConnection({ path });
   const { promise: closed, resolve: wake } = Promise.withResolvers();
   const abort = () => { wake(); socket.destroy(); };
   socket.once('end', wake);
@@ -27,10 +32,10 @@ export async function runChatWorker({ providerId, modelId, text, signal, beforeT
         if (socket.readableEnded || socket.destroyed) fail('provider_error');
         socket.write(encode({ type: 'permit', turn: 1, nonce: frame.nonce }, INPUT_LIMIT));
         permitted = true;
-      } else if (exact(frame, ['type', 'code']) && frame.type === 'error' && isWorkerError(frame.code)) {
+      } else if (exact(frame, ['type', 'code']) && frame.type === 'error' && isError(frame.code)) {
         terminal = frame;
       } else if (permitted) {
-        terminal = chatResult(frame, providerId, modelId, text);
+        terminal = result(frame);
       } else fail('provider_error');
     }
     signal.throwIfAborted();

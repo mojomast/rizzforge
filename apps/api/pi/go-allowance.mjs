@@ -1,0 +1,52 @@
+import { isId } from '../../planner/domain.mjs';
+import { fail } from '../store.mjs';
+import { one } from '../identity/common.mjs';
+
+export const GO_MS = 30_000;
+export const GO_INPUT = 2048;
+export const GO_OUTPUT = 512;
+export const GO_PROVIDER = 'opencode-go';
+export const GO_MODEL = 'kimi-k3';
+export const goGrant = () => {
+  const id = process.env.RIZZFORGE_GO_GRANT_ID;
+  return isId(id) ? id : null;
+};
+
+const key = row => [row.w, row.p, row.id, row.go_grant_id];
+const binding = 'w=$1 AND p=$2 AND turn_id=$3 AND grant_id=$4';
+
+// The caller holds the workspace settings row lock, so separate projects
+// cannot race for a workspace slot, even when an operator rotates the grant.
+export async function reserveGo(c, row) {
+  if (await one(c, `SELECT 1 FROM rf_pi_go_allowance WHERE w=$1 AND grant_id=$2`, [row.w, row.go_grant_id])) {
+    fail(429, 'pi_go_grant_consumed');
+  }
+  if (await one(c, `SELECT 1 FROM rf_pi_go_allowance WHERE w=$1
+    AND (phase='reserved' OR busy_until>clock_timestamp()) LIMIT 1`, [row.w])) fail(429, 'rate_limited');
+  await c.query(`INSERT INTO rf_pi_go_allowance(w,p,turn_id,grant_id,profile_id,profile_revision,
+    config_revision,provider_id,model_id,source_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+  [...key(row), row.profile[0], row.profile[1], row.config_revision, row.profile[3], row.model_id, JSON.stringify(row.source_ids)]);
+}
+
+// This commit is the irreversible boundary. A process death after this commit
+// cannot distinguish no write, a partial permit, or a completed upstream POST.
+// Also keep the workspace slot for the broker's maximum lifetime after handoff
+// unless verified usage settles it sooner.
+export async function permitGo(c, row) {
+  const { rowCount } = await c.query(`UPDATE rf_pi_go_allowance SET phase='uncertain',
+    busy_until=clock_timestamp()+$5*interval '1ms' WHERE ${binding} AND phase='reserved'
+    AND profile_id=$6 AND profile_revision=$7 AND config_revision=$8 AND provider_id=$9 AND model_id=$10 AND source_ids=$11`,
+  [...key(row), GO_MS, row.profile[0], row.profile[1], row.config_revision, row.profile[3], row.model_id, JSON.stringify(row.source_ids)]);
+  return rowCount === 1;
+}
+
+export async function settleGo(c, row, outcome) {
+  if (!row.permitted) {
+    await c.query(`DELETE FROM rf_pi_go_allowance WHERE ${binding} AND phase='reserved'`, key(row));
+  } else if (outcome) {
+    await c.query(`UPDATE rf_pi_go_allowance SET phase='settled',busy_until=NULL,charged_input=$5,charged_output=$6
+      WHERE ${binding} AND phase='uncertain'`, [...key(row), outcome.inputTokens, outcome.outputTokens]);
+  }
+  // No confirmed outcome after permit: retain the worst-case charge forever;
+  // busy_until prevents any overlapping replacement during the uncertainty.
+}
