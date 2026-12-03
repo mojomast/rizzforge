@@ -2,6 +2,7 @@ import {geometry, planArrangement} from './map-layout.mjs';
 import './parity.css';
 
 const shapes = ['note', 'rectangle', 'ellipse', 'arrow'];
+const graphArtifact = node => ['note','requirement','acceptance','work_package'].includes(node.type);
 const relationships = new Map([
   ['depends_on', ['work_package', 'work_package']], ['implements', ['work_package', 'requirement']],
   ['verifies', ['acceptance', 'requirement']], ['derived_from', ['requirement', 'note']],
@@ -155,7 +156,7 @@ export function prepare(action, fields, projection, actor) {
     }
     case 'proposeEdge': {
       const from = map(fields.from), to = map(fields.to), pair = relationships.get(fields.type);
-      if (from.id === to.id || !relationships.has(fields.type) || (pair && (pair[0] !== from.type || pair[1] !== to.type)))
+      if (!graphArtifact(from) || !graphArtifact(to) || from.id === to.id || !relationships.has(fields.type) || (pair && (pair[0] !== from.type || pair[1] !== to.type)))
         error('Choose a valid relationship and distinct source and target node types.');
       command = {kind: 'proposeEdge', from: from.id, to: to.id, type: fields.type, graphRevision: projection.graphRevision};
       break;
@@ -293,9 +294,10 @@ export function mount(host, bridge) {
         get.group = () => clear.checked ? null : group.value;
       }
     } else if (action === 'proposeEdge') {
-      select('from', 'Source map node (dependent for depends_on)', nodes, true);
+      const eligible = (projection?.nodes ?? []).filter(graphArtifact).map(n => [n.id, `${n.title} · ${n.type} · ${n.id}`]);
+      select('from', 'Source map node (dependent for depends_on)', eligible, true);
       select('type', 'Relationship', [...relationships.keys()].map(k => [k, k]));
-      select('to', 'Target map node (prerequisite for depends_on)', nodes, true);
+      select('to', 'Target map node (prerequisite for depends_on)', eligible, true);
     }
     readFields = () => Object.fromEntries(Object.entries(get).map(([k, read]) => [k, read()]));
     pickButton.textContent = locals.has(action) ? 'Run local action' : 'Preview canvas command';

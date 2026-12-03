@@ -1504,7 +1504,9 @@ async function refreshWorkspace() {
 let studioIsland=null;
 let islandDrafts=new Map();
 const islandViews=new Set(['chat','map','sketch']);
-const islandKey=view=>[session?.actor?.workspaceId,projectId,session?.actor?.actorId,session?.actor?.deviceId,view].join(':');
+const islandAuthority=()=>JSON.stringify([session?.actor?.workspaceId,projectId,session?.actor?.actorId,session?.actor?.deviceId,session?.actor?.role,model?.authority?.role]);
+let draftAuthority='';
+const islandKey=view=>`${islandAuthority()}:${view}`;
 function leaveIsland(clear=false){
   const prev=studioIsland;studioIsland=null;prev?.destroy();if(clear)islandDrafts=new Map();
 }
@@ -1514,6 +1516,7 @@ function islandContent(view){
   const host=el('div','stack',muted('Opening workspace…'));
   section.append(nav,host);
   const key=islandKey(view), listeners=new Set(), components=[], styles=[];
+  const authority=islandAuthority();if(draftAuthority!==authority){islandDrafts=new Map();draftAuthority=authority;}
   const state={key,refresh(){for(const fn of listeners)fn();if(!listeners.size)for(const c of components)c.update?.();},destroy(){for(const c of components)c.destroy?.();listeners.clear();for(const link of styles)link.remove();}};
   studioIsland=state;
   const active=()=>studioIsland===state&&key===islandKey(currentRoute().view);

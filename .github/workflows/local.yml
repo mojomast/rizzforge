@@ -20,5 +20,5 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: python3 -B -m unittest discover -s test/supply-chain -v
-      - run: npm ci && npm ci --prefix apps/planner && npm ci --prefix apps/draft-client
+      - run: npm ci && npm ci --prefix apps/planner && npm ci --prefix apps/draft-client && npm ci --prefix apps/studio-client --ignore-scripts --no-audit --no-fund
       - run: npm run test:release -- --profile self-hosted

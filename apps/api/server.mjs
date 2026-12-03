@@ -20,8 +20,8 @@ import {resolvePi,preparePi} from './pi/http.mjs';
 import {initPiSettings,piSettings,readPiSettings,readPiSummary} from './pi/settings.mjs';
 import {initPiJobs,piJobs,startPiScheduler} from './pi/jobs.mjs';
 import {studioAsset} from './contributor/assets.mjs';
-import {resolveContributor,authorizeContributor} from './contributor/http.mjs';
-import {readConversation,mutateConversation} from './contributor/conversation.mjs';
+import {resolveContributor} from './contributor/http.mjs';
+import {readConversation,mutateConversation,authorizeConversation} from './contributor/conversation.mjs';
 import {readCanvas,mutateCanvas,authorizeCanvas} from './contributor/canvas.mjs';
 import {authorizeCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
@@ -90,7 +90,8 @@ async function dispatch(c){
     verifyRelease(ctx);
     const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');return result;
-  },ctx=>{authorizeContributor(ctx);
+  },ctx=>{
+    if(ctx.op==='conversationRead'||ctx.op==='conversationAction')authorizeConversation(ctx);
     if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
     const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
     if(['propose_edge','add_requirement','graph_operation'].includes(change?.type))authorizeCanvasProposal(ctx);

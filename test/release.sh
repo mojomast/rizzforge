@@ -7,6 +7,7 @@ npm run check
 npm run test:contracts
 node --test test/graph/*.test.mjs test/draft-browser/model.test.mjs
 node --test test/pi-settings/apply.test.mjs test/pi-settings/contract.test.mjs
+node --test test/contributor-domain/*.test.mjs test/contributor-notices/*.test.mjs test/contributor-map-unit/layout.test.mjs test/contributor-sketch-unit/sketch.test.mjs test/contributor-sketch-shipped/placement.test.mjs test/contributor-parity/parity.test.mjs
 node --test test/live-github/*.test.mjs test/live-pi/*.test.mjs test/live-tailcat/*.test.mjs
 go test ./...
 bash test/sync/run.sh
