@@ -1535,7 +1535,7 @@ let islandDrafts=new Map();
 const islandViews=new Set(['chat','map','sketch']);
 const islandAuthority=()=>JSON.stringify([session?.actor?.workspaceId,projectId,session?.actor?.actorId,session?.actor?.deviceId,session?.actor?.role,model?.authority?.role]);
 let draftAuthority='';
-const islandKey=view=>`${islandAuthority()}:${view}:${['map','sketch'].includes(view)?currentRoute().sub:''}`;
+const islandKey=view=>`${islandAuthority()}:${view}:${['map','sketch'].includes(view)?currentRoute().sub:view==='chat'?`${eventSync.epoch}:${currentRoute().sub==='next'?'':currentRoute().sub}`:''}`;
 function leaveIsland(clear=false){
   const prev=studioIsland;studioIsland=null;prev?.destroy();if(clear)islandDrafts=new Map();
 }
@@ -1558,6 +1558,35 @@ function islandContent(view){
       }
       const data=await request(localPath(suffix),body);if(!active())throw Error('Workspace changed.');return data;
     }};
+  if(view==='chat'){
+    const workspacePending=()=>offline||busy||needsRefresh||pendingEvent||refreshRunning!==null||eventSync.resyncInFlight!==null;
+    const scoped=()=>active()&&model?.project?.id===projectId&&getAuthority().actorId===bridge.actor.actorId;
+    bridge.planReviewRef=selectedRef==='next'?null:selectedRef;
+    bridge.readPlanStudio=async()=>{
+      if(!scoped())throw Error('Workspace changed.');
+      const data=await request(localPath('view'));
+      if(!scoped()||data.project?.id!==projectId||data.authority?.actorId!==bridge.actor.actorId)throw Error('Workspace changed.');
+      return data;
+    };
+    bridge.planRequest=async(kind,body,projection,proposalId)=>{
+      const authority=getAuthority();
+      if(!scoped()||authority.actorType!=='human'||projection?.authority?.actorId!==authority.actorId||projection?.project?.id!==projectId)
+        throw Object.assign(Error('Workspace changed.'),{status:403});
+      if(workspacePending()||[eventSync.cursor,model.watermark].some(w=>isValidWatermark(w)&&isValidWatermark(projection.watermark)&&BigInt(w)>BigInt(projection.watermark)))
+        throw Object.assign(Error('Workspace review is stale.'),{status:409,code:'stale_revision'});
+      const ownerGo=authority.role==='owner'&&projection.authority.role==='owner'&&projection.pi?.mode==='go';
+      const mayApply=authority.canApplyProposal&&projection.authority.canApplyProposal;
+      let path;
+      if(kind==='preview'&&ownerGo)path=localPath('conversation/plan-preview');
+      if(kind==='plan'&&ownerGo)path=localPath('conversation/action');
+      if(kind==='reject'&&ownerGo&&mayApply)path=localPath('conversation/action');
+      if(kind==='apply'&&mayApply&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(proposalId))path=apiPath(`proposals/${pathId(proposalId)}/apply`);
+      if(!path)throw Object.assign(Error('Not authorized.'),{status:403});
+      const data=await request(path,body);
+      if(!scoped())throw Error('Workspace changed.');
+      return data;
+    };
+  }
   async function mount(name,target){
     try{
       const css=document.createElement('link');css.rel='stylesheet';css.href=`/studio-ui/${name}.css`;styles.push(css);document.head.append(css);
@@ -4248,6 +4277,15 @@ function applyReviewedProposal(p, expectedGraphRevision) {
 }
 
 function renderProposalCard(p) {
+  if(p.kind==='graph_plan'){
+    const card=el('article','package-item stack-sm',
+      el('div','row',badge(readable(p.state),p.state==='open'?'warn':'ok'),badge(`Proposal rev ${p.revision}`,'neutral')),
+      el('h3','','Pi graph plan'),el('p','prose',p.summary),
+      muted(`${p.operations?.length ?? 0} operations · base graph revision ${p.baseRevision}`),
+      navAnchor(`#chat/${pathId(p.id)}`,'Review graph plan in Chat','btn btn-sm'));
+    card.dataset.piProposalId=p.id;
+    return card;
+  }
   const auth = getAuthority();
   const sources = arr(p.sourceIds);
   const base = arr(p.baseRevisions);

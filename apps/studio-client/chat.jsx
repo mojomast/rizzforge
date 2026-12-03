@@ -29,6 +29,146 @@ const actionDraft = {post:draftKeys.compose,ask:draftKeys.compose,answer:draftKe
 const identity = item => item;
 const Text = () => <MessagePartPrimitive.Text smooth={false} />;
 const partComponents = {Text};
+const planTextLimit = 1024;
+const planSourceLimit = 8;
+const planReasonLimit = 256;
+const planActions = {
+  createArtifact:'Create artifacts', updateArtifact:'Update artifacts', addEdge:'Add relationships', removeEdge:'Remove relationships',
+};
+const ownerGo = studio => studio?.pi?.mode === 'go' && studio.authority?.actorType === 'human' && studio.authority.role === 'owner';
+const humanApply = studio => studio?.authority?.actorType === 'human' && studio.authority.canApplyProposal;
+const sameRef = (a,b) => a.id === b.id && a.revision === b.revision;
+const currentRef = (studio,ref) => studio.artifacts?.some(a => sameRef(a,ref)) ||
+  (studio.specification && sameRef(studio.specification,ref));
+const currentConfig = (studio,p) => p.provenance && studio?.pi?.mode === 'go' && studio.pi.revision === p.provenance.configRevision &&
+  studio.pi.providerId === p.provenance.providerId && studio.pi.modelId === p.provenance.modelId;
+
+function PlanComposer({studio,blocked,repair,clearRepair,planRequest,onAccepted}) {
+  const text = useAuiState(s => s.composer.text).trim();
+  const [selected,setSelected] = useState([]);
+  const [preview,setPreview] = useState(null);
+  const [filter,setFilter] = useState('');
+  const {pi,revision} = studio;
+  const previewBody = {text,artifactIds:selected,expectedGraphRevision:revision,...(repair && {repairProposalId:repair})};
+  const key = JSON.stringify([pi.revision,previewBody]);
+  const refsChanged = selected.some(ref => !currentRef(studio,ref));
+  const tooLong = new TextEncoder().encode(text).length > planTextLimit;
+  const disabled = blocked || refsChanged || !text || tooLong;
+  const visiblePreview = preview?.key === key ? preview.result : null;
+  const artifacts = (studio.artifacts ?? []).filter(a => `${a.title} ${a.id}`.toLowerCase().includes(filter.toLowerCase()));
+  return <div className="rf-chat-controls">
+    <p id="rf-chat-plan-help" className="rf-chat-help">Planning sends this paragraph and short excerpts of only the artifacts you select to OpenCode Go ({pi.modelId}). It can stage a proposal, but cannot apply it or approve the specification. Select only material you can share externally.</p>
+    <details>
+      <summary>Select artifacts for Pi (optional, {selected.length} selected)</summary>
+      <fieldset disabled={blocked} className="rf-chat-controls">
+        <legend>Planning context (up to {planSourceLimit} artifacts)</legend>
+        <label htmlFor="rf-chat-plan-filter">Filter artifacts by title or ID</label>
+        <input id="rf-chat-plan-filter" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => {if (e.key === 'Enter') e.preventDefault();}} />
+        <div className="rf-chat-plan-sources">
+          {!artifacts.length && <p>No matching artifacts.</p>}
+          {artifacts.map(a => {
+            const checked = selected.some(ref => sameRef(a,ref));
+            return <label className="rf-chat-choice" key={a.id}>
+              <input type="checkbox" checked={checked} disabled={!checked && selected.length >= planSourceLimit} onChange={e => {
+                setPreview(null);
+                setSelected([...selected.filter(ref => ref.id !== a.id),...(e.target.checked ? [{id:a.id,revision:a.revision}] : [])]);
+              }} />
+              <span>{a.title} · {a.type} · <code>{a.id}</code> @ rev {a.revision}</span>
+            </label>;
+          })}
+        </div>
+        {!!selected.length && <button type="button" onClick={() => {setSelected([]);setPreview(null);}}>Clear artifact selection</button>}
+      </fieldset>
+    </details>
+    {refsChanged && <p role="status">A selected artifact revision changed. Clear and reselect the current revisions before planning.</p>}
+    {tooLong && <p role="status">The planning paragraph must be at most {planTextLimit.toLocaleString()} UTF-8 bytes.</p>}
+    {repair && <p>Includes the rejection reason from <code>{repair}</code>. <button type="button" disabled={blocked} onClick={clearRepair}>Start without repair context</button></p>}
+    <div className="rf-chat-buttons">
+      <button type="button" disabled={disabled} aria-describedby="rf-chat-plan-help" onClick={async () => {
+        setPreview(null);
+        const result = await planRequest('preview',previewBody,studio);
+        if (result) setPreview({key,result});
+      }}>Preview provider input locally</button>
+      <button type="button" disabled={disabled} aria-describedby="rf-chat-plan-help" onClick={async () => {
+        if (await planRequest('plan',{kind:'plan',...previewBody,expectedConfigRevision:pi.revision},studio)) {
+          setPreview(null);setSelected([]);onAccepted(text);
+        }
+      }}>Plan with Pi</button>
+    </div>
+    {visiblePreview && <div className="rf-chat-controls" aria-label="Exact provider input">
+      <p>Provider: {visiblePreview.providerId} / {visiblePreview.modelId} · configuration rev {visiblePreview.configRevision}</p>
+      <p>Prompt SHA-256: <code>{visiblePreview.promptSha256}</code></p>
+      <pre className="rf-chat-plan-exact">{visiblePreview.text}</pre>
+    </div>}
+  </div>;
+}
+
+function PlanReview({proposal:p,studio,locked,request,repair,queueRepair}) {
+  const [rejecting,setRejecting] = useState(false);
+  const [reason,setReason] = useState('');
+  const configMatches = currentConfig(studio,p);
+  const baseMatches = studio.revision === p.baseRevision && Array.isArray(p.baseRevisions) && p.baseRevisions.every(ref => currentRef(studio,ref));
+  const ops = Array.isArray(p.operations) ? p.operations : [];
+  const canRepair = ownerGo(studio) && p.actorId === studio.authority.actorId;
+  const validReason = reason.trim() && new TextEncoder().encode(reason.trim().replace(/\s+/gu,' ').normalize('NFC')).length <= planReasonLimit;
+  // Keep the canonical order visible, even when an operation group recurs.
+  const groups = [];
+  ops.forEach((op,index) => {
+    if (groups.at(-1)?.action !== op.action) groups.push({action:op.action,start:index+1,ops:[]});
+    groups.at(-1).ops.push(op);
+  });
+  const canApply = humanApply(studio) && configMatches && baseMatches && ops.length > 0 && ops.every(op => Object.hasOwn(planActions,op.action));
+  return <article className="rf-chat-panel rf-chat-plan-review" aria-labelledby="rf-chat-plan-review-title" data-proposal-id={p.id}>
+    <h3 id="rf-chat-plan-review-title">Review graph plan</h3>
+    <p role="status"><strong>{{open:'Open',applied:'Applied',rejected:'Rejected'}[p.state] ?? 'Unavailable'}</strong> · <code>{p.id}</code> @ rev {p.revision}</p>
+    {p.summary && <p className="rf-chat-text">{p.summary}</p>}
+    <p>Base graph revision: {p.baseRevision} · current: {studio.revision}</p>
+    <p>Base artifact revisions: {p.baseRevisions?.length ? p.baseRevisions.map(ref => <React.Fragment key={ref.id}><code>{ref.id}</code> @ rev {ref.revision}{' · '}</React.Fragment>) : 'None'}</p>
+    <h4>Provenance</h4>
+    <pre className="rf-chat-plan-exact">{JSON.stringify(p.provenance ?? null,null,2)}</pre>
+    {p.state === 'rejected' && p.rejection?.reason && <>
+      <h4>Rejection reason</h4><p className="rf-chat-text">{p.rejection.reason}</p>
+      {canRepair && repair !== p.id && <button type="button" disabled={locked} onClick={() => queueRepair(p.id)}>Use rejection in next plan</button>}
+    </>}
+    {groups.map(group => <section className="rf-chat-controls" key={group.start}>
+      <h4>{planActions[group.action] ?? 'Unrecognized operations'}</h4>
+      <ol className="rf-chat-plan-ops" start={group.start}>{group.ops.map((op,i) => <li key={i}>
+        <dl>
+          {Object.entries(op).map(([field,value]) => <React.Fragment key={field}>
+            <dt>{field}</dt><dd className="rf-chat-text">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
+          </React.Fragment>)}
+        </dl>
+      </li>)}</ol>
+    </section>)}
+    {p.state === 'open' && <>
+      {!configMatches && <p role="status">Planner configuration no longer matches this proposal (current: {studio.pi?.mode ?? 'unavailable'} @ rev {studio.pi?.revision ?? 'unknown'}{studio.pi?.modelId ? ` · ${studio.pi.modelId}` : ''}). This plan cannot be applied.</p>}
+      {!baseMatches && <p role="status">The working graph or a cited base revision changed. This plan cannot be applied.</p>}
+      {!humanApply(studio) && <p>Applying this plan requires human proposal:apply authority.</p>}
+      {canApply && <p className="rf-chat-help">Apply all operations to the working draft in one action. This does not approve the specification.</p>}
+      <div className="rf-chat-buttons">
+        {canApply && <button type="button" disabled={locked} onClick={() => void request('apply',{
+          expectedRevision:p.revision,baseRevisions:p.baseRevisions,expectedGraphRevision:p.baseRevision,
+        },studio,p.id)}>Apply plan</button>}
+        {humanApply(studio) && ownerGo(studio) && !rejecting && <button type="button" disabled={locked} onClick={() => setRejecting(true)}>Reject with reason</button>}
+      </div>
+      {humanApply(studio) && ownerGo(studio) && rejecting && <form className="rf-chat-controls" onSubmit={async e => {
+        e.preventDefault();
+        if (!locked && validReason && await request('reject',{kind:'rejectGraphPlan',proposalId:p.id,expectedRevision:p.revision,reason:reason.trim()},studio,p.id)) {
+          if (canRepair) queueRepair(p.id);
+          setRejecting(false);setReason('');
+        }
+      }}>
+        <label htmlFor="rf-chat-plan-reason">Reason for rejecting this plan</label>
+        <textarea id="rf-chat-plan-reason" rows={3} maxLength={planReasonLimit} value={reason} disabled={locked} onChange={e => setReason(e.target.value)} />
+        {reason.trim() && !validReason && <p role="status">The rejection reason must be at most {planReasonLimit} UTF-8 bytes.</p>}
+        <div className="rf-chat-buttons">
+          <button type="submit" disabled={locked || !validReason}>Reject plan</button>
+          <button type="button" disabled={locked} onClick={() => {setRejecting(false);setReason('');}}>Cancel rejection</button>
+        </div>
+      </form>}
+    </>}
+  </article>;
+}
 
 function Sources({ids, messages}) {
   if (!ids?.length) return null;
@@ -188,10 +328,11 @@ function AskOption({mode, select, blocked}) {
     onChange={() => select('ask')} aria-describedby="rf-chat-pi-mode" /> Ask Pi{tooLong && ' (2,048 character limit)'}</label>;
 }
 
-function Chat({state, refresh, send, bridge, drafts}) {
+function Chat({state, refresh, send, planRequest, bridge, drafts}) {
   const {snapshot, error, denied, busy, stale, loading} = state;
   const [mode,setMode] = useState('post');
   const [askBase,setAskBase] = useState(null);
+  const [repair,setRepair] = useState(null);
   const runtimeRef = useRef(null);
   const studio = bridge.model();
   const model = studio?.pi;
@@ -208,6 +349,9 @@ function Chat({state, refresh, send, bridge, drafts}) {
     : running(turn) ? 'A Pi turn is already in progress.'
       : model?.mode === 'disabled' ? 'Ask Pi is disabled in workspace settings.' : '';
   const lock = Boolean(busy || stale || loading);
+  const planStudio = state.planStudio;
+  const proposal = planStudio?.proposals?.find(p => p.id === state.reviewId);
+  const planBlocked = lock || running(turn) || interviewActive || !Number.isSafeInteger(planStudio?.revision) || !Number.isSafeInteger(planStudio?.pi?.revision);
   const runtime = useExternalStoreRuntime({messages:rows, convertMessage:identity, isDisabled:!canPost,
     isSendDisabled:lock || (mode === 'ask' && Boolean(askBlock)), onNew:async append => {
       const text = append.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
@@ -264,7 +408,9 @@ function Chat({state, refresh, send, bridge, drafts}) {
               <p role="status"><strong>{turn.kind === 'plan' ? 'Live planning turn:' : turn.modelId === 'local-demo' ? 'Deterministic demo turn:' : 'Pi turn:'}</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}</p>
               {running(turn) && canPost && <button type="button" disabled={lock} onClick={() => void send({kind:'cancel',turnId:turn.id})}>Cancel Pi turn</button>}
             </div>}
-            {turn?.kind === 'plan' && turn.proposalId && <p>Live planning staged a proposal. <a href="#studio">Review it in the Studio proposal queue</a>; apply and approval are separate actions.</p>}
+            {proposal?.kind === 'graph_plan' && <PlanReview key={`${proposal.id}:${proposal.revision}`} proposal={proposal} studio={planStudio} locked={lock} request={planRequest} repair={repair} queueRepair={setRepair} />}
+            {proposal && proposal.kind !== 'graph_plan' && <p>Live planning staged a proposal. <a href="#studio">Review it in the Studio proposal queue</a>; apply and approval are separate actions.</p>}
+            {state.reviewId && !proposal && <p role="status">{loading ? 'Loading the staged proposal…' : 'The staged proposal is not available in this review. Refresh chat to check again.'}</p>}
             {canPost ? <ComposerPrimitive.Root className="rf-chat-controls" aria-label="Project message composer">
               <fieldset className="rf-chat-mode" disabled={busy || stale}>
                 <legend>Send to</legend>
@@ -290,6 +436,10 @@ function Chat({state, refresh, send, bridge, drafts}) {
                 <ComposerPrimitive.Send>{mode === 'ask' ? 'Send to Pi' : 'Post to team'}</ComposerPrimitive.Send>
                 <span id="rf-chat-keys" className="rf-chat-help">Enter sends · Shift+Enter adds a line</span>
               </div>
+              {ownerGo(planStudio) && <PlanComposer studio={planStudio} blocked={planBlocked} repair={repair} clearRepair={() => setRepair(null)} planRequest={planRequest} onAccepted={text => {
+                if (runtime.thread.composer.getState().text.trim() === text) runtime.thread.composer.setText('');
+                setRepair(null);
+              }} />}
             </ComposerPrimitive.Root> : <p className="rf-chat-help">Read-only. Your role can view messages but cannot post or answer.</p>}
           </ThreadPrimitive.Root>
         </AssistantRuntimeProvider>
@@ -306,16 +456,18 @@ export function mount(host, bridge) {
   const root = createRoot(host);
   const drafts = bridge.drafts ?? new Map();
   const clearDrafts = () => Object.values(draftKeys).forEach(key => drafts.delete(key));
-  const state = {snapshot:null,error:null,denied:false,busy:false,stale:false,loading:true};
+  const state = {snapshot:null,planStudio:null,reviewId:bridge.planReviewRef ?? null,error:null,denied:false,busy:false,stale:false,loading:true};
   let generation = 0, destroyed = false, queued = false, timer;
   const draw = () => {
-    if (!destroyed) root.render(<Chat state={{...state}} refresh={update} send={send} bridge={bridge} drafts={drafts} />);
+    if (!destroyed) root.render(<Chat state={{...state}} refresh={update} send={send} planRequest={planRequest} bridge={bridge} drafts={drafts} />);
   };
   function project(result) {
     const questionId = result.interview?.question?.id;
     if (!result.capabilities.post) drafts.delete(draftKeys.compose);
     if (!result.capabilities.post || drafts.get(draftKeys.answer)?.questionId !== questionId) drafts.delete(draftKeys.answer);
     if (!result.capabilities.facilitate || result.interview?.state !== 'review_recap' || drafts.get(draftKeys.recap)?.interviewId !== result.interview.id) drafts.delete(draftKeys.recap);
+    if (!bridge.planReviewRef && result.turn?.kind === 'plan' && result.turn.id !== state.snapshot?.turn?.id) state.reviewId = null;
+    if (!bridge.planReviewRef && result.turn?.kind === 'plan' && result.turn.proposalId) state.reviewId = result.turn.proposalId;
     state.snapshot = result;
   }
   function schedule() {
@@ -328,6 +480,7 @@ export function mount(host, bridge) {
     if (status === 401 || status === 404 || (!action && status === 403)) {
       clearDrafts();
       state.snapshot = null;
+      state.planStudio = null;
       state.denied = true;
       state.error = 'This session cannot view this conversation.';
     } else if (goError) {
@@ -359,11 +512,79 @@ export function mount(host, bridge) {
       project(result);
       state.stale = state.denied = false;
       state.error = null;
+      if (bridge.readPlanStudio && (state.reviewId || ownerGo(bridge.model()) || ownerGo(state.planStudio))) {
+        const projection = await bridge.readPlanStudio();
+        if (destroyed || id !== generation) return;
+        state.planStudio = projection;
+      }
     } catch (error) {
       if (destroyed || id !== generation) return;
       failure(error,false);
     } finally {
       if (!destroyed && id === generation) { state.loading = false; draw(); schedule(); }
+    }
+  }
+  async function planRequest(kind,body,projection,proposalId) {
+    if (!bridge.planRequest || destroyed || state.busy || state.stale || state.loading || !state.snapshot || state.planStudio !== projection) return null;
+    if (kind === 'plan' || kind === 'preview') {
+      if (!ownerGo(projection) || !state.snapshot.capabilities.post || running(state.snapshot.turn) ||
+          (state.snapshot.interview && state.snapshot.interview.state !== 'complete') ||
+          body.expectedGraphRevision !== projection.revision || !body.artifactIds.every(ref => currentRef(projection,ref)) ||
+          (kind === 'plan' && body.expectedConfigRevision !== projection.pi.revision)) return null;
+    } else {
+      const p = projection.proposals?.find(p => p.id === proposalId);
+      if (proposalId !== state.reviewId || p?.kind !== 'graph_plan' || p.state !== 'open' || p.revision !== body.expectedRevision || !humanApply(projection)) return null;
+      if (kind === 'reject' && !ownerGo(projection)) return null;
+      if (kind === 'apply' && (!currentConfig(projection,p) || body.expectedGraphRevision !== p.baseRevision || p.baseRevision !== projection.revision ||
+          body.baseRevisions !== p.baseRevisions || !p.baseRevisions.every(ref => currentRef(projection,ref)))) return null;
+    }
+    ++generation;
+    state.busy = true;
+    state.error = null;
+    draw();
+    const submitted = drafts.get(draftKeys.compose);
+    try {
+      const result = await bridge.planRequest(kind,body,projection,proposalId);
+      if (destroyed) return null;
+      if (kind === 'preview') {
+        if (result?.configRevision !== projection.pi.revision || result.providerId !== projection.pi.providerId || result.modelId !== projection.pi.modelId ||
+            typeof result.text !== 'string' || !/^[a-f0-9]{64}$/.test(result.promptSha256)) throw Object.assign(Error('Preview changed.'),{status:409,code:'pi_config_changed'});
+        return result;
+      }
+      if (kind === 'plan') {
+        if (result?.turn?.kind !== 'plan' || !result.turn.id) throw Error('Planning receipt missing.');
+        if (drafts.get(draftKeys.compose) === submitted) drafts.delete(draftKeys.compose);
+        // A request from a linked review returns to the newly requested plan,
+        // not an unrelated proposal. Never issue another write during refresh.
+        if (bridge.planReviewRef) bridge.navigate('#chat');
+        project(result);
+      }
+      queued = true;
+      return true;
+    } catch (error) {
+      if (!destroyed) {
+        const status = errorStatus(error);
+        if (status === 401 || status === 403 || status === 404) {
+          clearDrafts();
+          state.planStudio = null;
+          state.error = 'The plan or current session authorization is unavailable. Refresh chat to check access.';
+        } else {
+          const cause = goErrors.get(error?.code) ?? ({pi_config_changed:'The planner configuration changed.',stale_revision:'The reviewed revisions changed.',
+            stale_graph_revision:'The working graph changed.',stale_proposal:'The proposal or its base changed.',
+            pi_budget_exceeded:'The request and selected context did not fit the provider input budget. Try a shorter paragraph or fewer artifacts.',
+            turn_active:'A Pi turn is already in progress.',interview_active:'Planning is unavailable while an interview is active.'}[error?.code]);
+          state.error = `${cause ?? (kind === 'preview' ? 'Could not preview provider input.' : 'Could not confirm the plan action.')} Refresh chat and review the current state. Nothing was retried.`;
+        }
+        state.stale = true;
+      }
+      return null;
+    } finally {
+      if (!destroyed) {
+        state.busy = false;
+        draw();
+        if (queued && !state.stale) {queued = false; void update();}
+        else {queued = false; if (!state.stale) schedule();}
+      }
     }
   }
   async function send(body) {

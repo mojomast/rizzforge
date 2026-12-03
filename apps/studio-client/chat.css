@@ -70,6 +70,13 @@
 .rf-chat .rf-chat-source-link { padding: .125rem; min-block-size: 1.5rem; border: 0; text-decoration: underline; color: var(--accent, #1d4ed8); }
 .rf-chat :is(:focus-visible, .rf-chat-entry:focus, .rf-chat-question:focus, #rf-chat-interview-title:focus) { outline: 2px solid var(--accent, #1d4ed8); outline-offset: 2px; }
 .rf-chat-error { padding: .625rem; border: 1px solid var(--danger-border, #dc2626); border-radius: var(--radius-sm, 4px); color: var(--danger-ink, #991b1b); background: var(--danger-bg, #fef2f2); }
+.rf-chat-plan-sources { max-block-size: 14rem; overflow: auto; }
+.rf-chat-plan-review { border-inline-start: 3px solid var(--accent, #1d4ed8); }
+.rf-chat-plan-exact { margin: 0; padding: .625rem; background: var(--surface-alt, #f3f0e9); white-space: pre-wrap; }
+.rf-chat-plan-ops { display: grid; gap: .375rem; margin: 0; padding-inline-start: 1.75rem; }
+.rf-chat-plan-ops dl { display: grid; grid-template-columns: minmax(4.25rem, max-content) minmax(0, 1fr); gap: .125rem .5rem; margin: 0; padding: .375rem .5rem; background: var(--surface-alt, #f3f0e9); }
+.rf-chat-plan-ops dt { font-weight: 600; }
+.rf-chat-plan-ops dd { margin: 0; }
 @media (max-width: 56rem) {
   .rf-chat-layout { grid-template-columns: minmax(0, 1fr); }
 }
