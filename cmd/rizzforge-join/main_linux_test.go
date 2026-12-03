@@ -24,6 +24,9 @@ func TestLiteralOrigin(t *testing.T) {
 
 func TestPrivateHandoff(t *testing.T) {
 	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
 	f := filepath.Join(path, "source")
 	if err := os.WriteFile(f, []byte("synthetic"), 0600); err != nil {
 		t.Fatal(err)
