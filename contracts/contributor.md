@@ -4,6 +4,10 @@ All suffixes below are relative to `/internal/projects/{projectId}/`. Session, e
 
 ## Chat (single shared project thread)
 
+`POST conversation/plan-preview` takes `{requirement:{id,revision},acceptance:[{id,revision},…]}` and returns the exact provider input to the owner without dispatch. Submit the selection with `kind:"plan"` and `expectedConfigRevision` on `conversation/action` to request planning explicitly. A completed plan turn includes its staged `proposalId`. Studio also sends `expectedConfigRevision` on Ask. See the [Go review contract](opencode-go.md).
+
+Canvas GET can include an `undoPreview` for the eligible editor, with the exact inverse and its digest. A Pi Undo command must bind the reviewed `expectedGraphRevision` and `inverseDigest`. Undo preview data is excluded from write receipts and local exports.
+
 GET `conversation` and POST `conversation/action` return `{revision,messages,interview,turn,capabilities}`. Messages `{id,seq,authorId,authorName,kind,text,at,sourceIds}`; kind `team|ask|pi|question|answer|recap|system`. Server identity/time. Caps `{post,facilitate}`. Thread recent 100 ordered messages; bounded source records independently retained. `turn:null|{id,state,reason,modelId}`. `interview:null|{id,revision,template,topic,state,index,question,answers,recap,sourceIds,proposalId}`. `question:null|{id,text}`; answers current question array `{id,actorId,authorName,text,revision}`. State `awaiting_answer|review_recap|complete`. Optional pause/reopen through explicit transitions. GET never schedules. POST `kind`-discriminated bodies:
 
 - `{kind:'post'|'ask',text}`. Plain post never schedules; ask uses current configured sandbox, or explicitly labeled local demo on a demo workspace; never fallback from unavailable settings. Cancel `{kind:'cancel',turnId}`. One active turn. No automatic inference during an interview or while awaiting a person.
