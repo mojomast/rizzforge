@@ -204,8 +204,9 @@ test('shipped Chromium Pi settings: concurrent saves, check limit, worker loss a
   const missingCheck = await submit(a, checkPath, () => button(a, 'Check profile').click(), 200);
   assert.equal(missingCheck.profiles[0].checkState, 'missing');
   await text(a, 'Credential missing');
-  // Capture the shipped announcement gap separately from the visible result.
-  await status(a, /^Profile check completed locally\.$/);
+  // Announce the actionable result and focus a control usable for recovery.
+  await status(a, /^Credential missing\. Restore the installation key or replace the credential for this profile\.$/);
+  await a.locator('#pi-credential-action:focus').waitFor();
   await openStudio();
   await submit(a, '/pi/invocations', queue, 503, 'pi_credential_unavailable');
   await alert(a, /credential is unavailable.*Review Pi settings/);

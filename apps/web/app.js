@@ -2956,6 +2956,10 @@ async function writePiSettings(suffix, body, message, completed) {
     if (suffix === 'profiles') {
       scope.profileId = savingProfileId ?? scope.settings.profiles.find(p => !previousIds.has(p.id))?.id ?? '';
     }
+    if (suffix.endsWith('/check') && scope.settings.profiles.find(p => p.id === scope.profileId)?.checkState === 'missing') {
+      message = 'Credential missing. Restore the installation key or replace the credential for this profile.';
+      completed = '#pi-credential-action';
+    }
     scope.settingsMessage = message;
     announce(message);
   } catch (err) {
@@ -3057,6 +3061,7 @@ function drawPiSettings(root) {
   provider.addEventListener('change', () => refreshModels());
 
   const action = el('select');
+  action.id = 'pi-credential-action';
   action.setAttribute('aria-label', 'Credential action');
   action.append(new Option('Leave unchanged', 'unchanged'), new Option('Replace credential', 'replace'));
   if (profile) action.append(new Option('Unlink credential', 'unlink'));

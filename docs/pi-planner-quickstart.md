@@ -29,6 +29,8 @@ bash infra/pi-test/run.sh resume rizzforge-pi-preview
 
 The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Default database backups exclude the separately generated credential-encryption key. Preserve that key volume separately if using write-only credentials; a DB restore by itself must not silently revive the binding. The worker has only the socket, a read-only filesystem, and no provider credentials or network. The API and its local DB remain the trusted preview deployment. Do not publish this preview on a public interface.
 
+**Browser evidence:** [settings screenshot](screenshots/pi-settings.png) · [source-linked proposal screenshot](screenshots/pi-proposal.png) · [end-to-end browser test and environment](proofs/pi-browser.md) · [concurrent edits, worker loss and missing key](proofs/pi-degraded.md).
+
 ### One future live run: requested approval, not an enabled option
 
 Requested provider: **Anthropic**, exact model **`claude-haiku-4-5-20251001`**, fixed `POST https://api.anthropic.com/v1/messages`. Pi AI 1.7.0's installed `anthropicProvider().getModels()` lists that dated ID with `api: anthropic-messages`. That offline compatibility check neither verifies account entitlement nor authorizes traffic.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -31,7 +31,7 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
     token = execFileSync('docker', ['exec', info.Id, 'cat', '/data/setup-token'], {encoding:'utf8', stdio:['ignore','pipe','ignore']}).trim();
   } catch { throw new Error('Cannot verify dedicated Pi installation binding or read setup token'); }
   assert.ok(token, 'Fresh setup token must exist');
-  const {chromium} = createRequire(import.meta.url)(playwright);
+  const {chromium} = await import(pathToFileURL(playwright));
   let browser = await chromium.launch({executablePath, headless:true, args:['--no-sandbox', '--disable-dev-shm-usage']});
   t.after(() => browser.close());
   let context = await browser.newContext({viewport:{width:1440,height:1000}, acceptDownloads:true});
@@ -115,7 +115,7 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
   await settings();
   const active1 = await saveCheckActivate(model1, true);
   await noStorage();
-  await page.screenshot({path:'docs/screenshots/pi-settings.png', fullPage:true, animations:'disabled'});
+  if(process.env.PI_CAPTURE_SCREENSHOTS==='1') await page.screenshot({path:'docs/screenshots/pi-settings.png', fullPage:true, animations:'disabled'});
   await page.getByRole('link', {name:'Studio', exact:true}).click();
 
   async function queue(model) {
@@ -168,7 +168,7 @@ test('PI-SET-01..05: owner configures local test Pi and reviews its proposals', 
   assert.equal(first.job.configRevision, active1.revision);
   await noStorage();
   await first.card.scrollIntoViewIfNeeded();
-  await page.screenshot({path:'docs/screenshots/pi-proposal.png', fullPage:true, animations:'disabled'});
+  if(process.env.PI_CAPTURE_SCREENSHOTS==='1') await page.screenshot({path:'docs/screenshots/pi-proposal.png', fullPage:true, animations:'disabled'});
   await first.card.getByRole('button', {name:'Apply proposal'}).click();
   const confirm = page.getByRole('dialog', {name:'Apply this Pi proposal?'});
   await confirm.getByText(requirementTitle, {exact:true}).waitFor();
