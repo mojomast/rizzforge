@@ -6,6 +6,7 @@ if [[ $# != 2 || $1 != --profile || $2 != self-hosted ]]; then echo 'Expected --
 npm run check
 npm run test:contracts
 node --test test/graph/*.test.mjs test/draft-browser/model.test.mjs
+node --test test/live-github/*.test.mjs test/live-pi/*.test.mjs test/live-tailcat/*.test.mjs
 go test ./...
 bash test/sync/run.sh
 node --check apps/web/app.js
@@ -14,6 +15,9 @@ image="rizzforge:verify-$(git rev-parse --short HEAD)"
 docker build -q -t "$image" .
 RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=participants RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
+RIZZFORGE_TEST_CASE=retention RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
+RIZZFORGE_TEST_IMAGE="$image" bash test/handover-image/run.sh
+RIZZFORGE_TEST_IMAGE="$image" bash test/isolation-image/run.sh
 RIZZFORGE_TEST_IMAGE="$image" bash test/interop/run.sh
 RIZZFORGE_OWNER_RECOVERY_IMAGE="$image" node --test test/owner-recovery/container.test.mjs
 RIZZFORGE_OWNERSHIP_IMAGE="$image" node --test test/ownership/container.test.mjs
