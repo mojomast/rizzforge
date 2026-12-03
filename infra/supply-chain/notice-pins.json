@@ -67,12 +67,19 @@
         "commit": "1b26acab97e04d7350341a632999ef3d45fea966",
         "basis": "npm-provenance",
         "files": {
-          "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          "libraries/LICENSE": "5ec8c7b26b64d881a6706617bed25c049f97f2f35de034c756de8546fd6dbe27"
         }
       },
-      "gap": {
-        "reason": "MIT package declaration conflicts with the pinned repository root Apache 2.0 text; root file retained as context only. Upstream clarification required."
-      }
+      "supplementary_upstream": [
+        {
+          "repo": "denoland/std",
+          "commit": "792f1334fe6a0cb4dc2cd69b0455ef74d008faec",
+          "basis": "vendored-source-header-and-implementation-match",
+          "files": {
+            "LICENSE": "0961f97da6619d5fe9ddb98649191d5ca6e958856ea5252f4cce7c9b85513819"
+          }
+        }
+      ]
     },
     {
       "version": "3.972.89",
@@ -152,7 +159,7 @@
         "repo": "TooTallNate/proxy-agents",
         "commit": "b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16",
         "basis": "npm-provenance",
-        "reason": "Declaration only; no legal text in the package, its upstream package directory, or repository root."
+        "reason": "MIT declaration only; no legal text in the package, packages/negotiate at the release or its introduction, or repository root. Required dependency of both locked HTTP(S) agents; do not use sibling license texts."
       }
     }
   ],
@@ -173,7 +180,7 @@
       "repo": "go4org/plan9netshell",
       "commit": "788daa080737944a6cb6526e996cde8f677b97a8",
       "basis": "go-pseudo-version-and-module-origin",
-      "reason": "Source header has a copyright line and SPDX identifier; no complete notice found in the module or its exact upstream tree."
+      "reason": "Fork source carries BSD-3-Clause SPDX and a copyright line but no full notice; the identified 9fans upstream revision has an MIT root LICENSE. Preserve both facts; no license from the fork parent substitutes for resolving the fork notice."
     }
   }
 }

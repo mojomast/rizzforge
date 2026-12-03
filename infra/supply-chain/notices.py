@@ -64,8 +64,8 @@ def npm_legal(row, files, pin, cache, fetch):
             raise ValueError(f'Pinned in-package notice SHA-256 mismatch: {row["name"]}/{path}')
     result = [(path, data, dict(type='npm-tarball', url=row['download'], sha512=row['checksum']))
               for path, data in files if data]
-    if 'upstream' in pin:
-        origin = pin['upstream']
+    origins = ([pin['upstream']] if 'upstream' in pin else []) + pin.get('supplementary_upstream', [])
+    for origin in origins:
         for path, digest in origin['files'].items():
             data, provenance = upstream_notice(cache, fetch, origin, path, digest)
             result.append((path, data, provenance))
