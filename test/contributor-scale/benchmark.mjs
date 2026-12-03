@@ -51,6 +51,16 @@ async function open(browser, reply) {
       }, true);
     });
     const page = await context.newPage();
+    const responses = [];
+    page.on('response', response => {
+      const {origin: responseOrigin, pathname} = new URL(response.url());
+      if (responseOrigin !== origin) return;
+      const endpoint = ['/', '/app.js', '/internal/session', '/api/v1/projects'].includes(pathname) ? pathname
+        : pathname.startsWith('/studio-ui/') ? 'asset' : pathname.endsWith('/canvas') ? 'canvas'
+          : pathname.endsWith('/view') ? 'view' : null;
+      if (endpoint) responses.push([endpoint, response.status()]);
+    });
+    page.scaleResponses = responses;
     page.setDefaultTimeout(timeout);
     page.on('pageerror', () => faults.pageErrors++);
     page.on('console', msg => {
@@ -98,12 +108,18 @@ async function visibleGraph(page, size, expectedEdges) {
     if (error?.name === 'TimeoutError') {
       const shape = await page.evaluate(({flowNode, flowEdge, viewport}) => ({
         map: Boolean(document.querySelector('.rf-map')),
+        island: Boolean(document.querySelector('[data-island="map"]')),
+        islandLoading: document.querySelector('[data-island="map"]')?.textContent.includes('Opening workspace…'),
+        islandFailed: document.querySelector('[data-island="map"]')?.textContent.includes('This workspace panel could not open'),
+        gate: ['Session required', 'No projects available', 'Could not open the workspace'].find(title =>
+          [...document.querySelectorAll('h1,h2')].some(heading => heading.textContent === title)),
         viewport: Boolean(document.querySelector(viewport)),
         nodes: document.querySelectorAll(flowNode).length,
         edges: document.querySelectorAll(flowEdge).length,
         blocked: [...document.querySelectorAll(`${flowNode} .rf-map-card`)].filter(el => el.textContent.endsWith('blocked')).length,
       }), {flowNode, flowEdge, viewport});
-      console.error('Map readiness timeout (expected nodes: %d; edges: %d): %j', size, expectedEdges.length, shape);
+      console.error('Map readiness timeout (expected nodes: %d; edges: %d): %j', size, expectedEdges.length,
+        {...shape, responses: page.scaleResponses.slice(-25), faults});
     }
     throw error;
   }
