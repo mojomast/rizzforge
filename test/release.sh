@@ -17,6 +17,8 @@ node test/docs.mjs
 image="rizzforge:verify-$(git rev-parse --short HEAD)"
 docker build -q -t "$image" .
 RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-turns/image.sh
+RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh tool
+RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh bad-billing
 RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=participants RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh
 RIZZFORGE_TEST_CASE=retention RIZZFORGE_TEST_IMAGE="$image" bash test/e2e/run.sh

@@ -4,16 +4,19 @@
 
 ## Reproduction and environment
 
-Tested integration tree `86e8f6f6ef999ec81661cb9d01a053959203b9e1` (merge of `6791672` and `f93bc9c`) plus this ticket's harness. Debian Linux x86-64 kernel `6.12.113+deb13-cloud-amd64`; Docker server `26.1.5+dfsg1`; host Node `/home/mojo/.local/bin/node` `22.19.0`. The locally cached production runtime image `rizzforge:contributor-verified` resolved to `sha256:b3d6d74cc7dc96e48b7e3a80b92622e91fc84ba1aa7b5d20843057eba3ed109f`, Node `22.23.5`, PostgreSQL `17.12`, and `@earendil-works/pi-ai` `1.7.0`. The harness bind-mounts this tree's API and Go implementation read-only onto that image; other runtime files and installed dependencies come from the image. It is therefore **not** a freshly built production image for the integrated tree.
+**Production image follow-up:** On image `sha256:52ab539056d8d35b725d20b63357af59990ae2de9698f7f0f082300a7fbd8e88` built at `f93bc9c`, both scenarios below passed again with the shipped API and worker entry points and **no application code overmounts**. Only the broker's upstream and the operator-side test driver were synthetic. The production-image PostgreSQL tests also passed (two settings, two turn tests), including token counts and the settled billing-source/allowance receipt. The current self-hosted release suite runs both image scenarios automatically. To reproduce separately:
 
 ```sh
-export TMPDIR="$HOME/.cache/rizzforge-go/tmp"
-# A locally cached production-runtime image with the locked Pi dependencies is required.
-RIZZFORGE_TEST_IMAGE=rizzforge:contributor-verified bash test/opencode-go-integrated/run.sh tool
-RIZZFORGE_TEST_IMAGE=rizzforge:contributor-verified bash test/opencode-go-integrated/run.sh bad-billing
-/home/mojo/.local/bin/node --test test/opencode-go-integrated/synthetic-upstream.test.mjs
-git diff --check
+docker build --target production -t rizzforge:local .
+RIZZFORGE_TEST_IMAGE=rizzforge:local bash test/opencode-go-integrated/run.sh tool
+RIZZFORGE_TEST_IMAGE=rizzforge:local bash test/opencode-go-integrated/run.sh bad-billing
 ```
+
+### Earlier source-mount rehearsal
+
+Tested integration tree `86e8f6f6ef999ec81661cb9d01a053959203b9e1` (merge of `6791672` and `f93bc9c`) plus this ticket's harness. Debian Linux x86-64 kernel `6.12.113+deb13-cloud-amd64`; Docker server `26.1.5+dfsg1`; host Node `/home/mojo/.local/bin/node` `22.19.0`. The locally cached production runtime image `rizzforge:contributor-verified` resolved to `sha256:b3d6d74cc7dc96e48b7e3a80b92622e91fc84ba1aa7b5d20843057eba3ed109f`, Node `22.23.5`, PostgreSQL `17.12`, and `@earendil-works/pi-ai` `1.7.0`. The harness bind-mounts this tree's API and Go implementation read-only onto that image; other runtime files and installed dependencies come from the image. It is therefore **not** a freshly built production image for the integrated tree.
+
+The earlier source-mount rehearsal used both `tool` and `bad-billing` at ticket commit `e3ec526`. Use the production-image commands above for the current runner.
 
 Each scenario passed once with a fresh named and labelled disposable API/PG installation, an ephemeral data volume, and separate worker and broker containers. The runner deletes only its own labelled resources. The API is exposed only at a random loopback port. Both sidecars use Docker `--network none`, read-only roots and separate Unix sockets; the worker has no broker key or ledger mount. The test verifies the Docker network mode and mount separation, but did not run an independent packet-capture or sandbox-escape test. The broker uses its actual default `/run/secrets/opencode-go-key` and `/run/secrets/opencode-go-grant` paths, synthetic `0400` files owned by its UID, and a `0700` persistent ledger volume. Only the test bootstrap calls `createBroker({transport})`; the production launcher/binary has no endpoint or transport override. Files and credentials are synthetic and never printed.
 

@@ -4,6 +4,12 @@ This branch delivers a source-built Linux development image. The release gates i
 
 **Contributor preview:** [try the owner → contributor journey](contributor-studio-quickstart.md) and [see the scoped browser, canvas, upgrade and Tailcat results](proofs/contributor-preview.md).
 
+| What you can try | Verified scope |
+| --- | --- |
+| **Without a key** | Fresh owner and contributor Chromium profiles on the source-built image: setup, invite, shared interview, canvas preview before confirmation, Go profile selection and persistence after restart. [Browser results and screenshots](proofs/go-preview-browser.md). |
+| **OpenCode Go** | Actual pinned Pi adapter, `opencode-go/kimi-k3`, one-use grant, isolated worker and billing broker exercised with a synthetic upstream. No live key was supplied and no paid call was made. Independently verified account billing restrictions and an approved allowance are mandatory for real inference. [Offline result](proofs/opencode-go-integrated.md) · [operator instructions](../infra/opencode-go/README.md). |
+| **Remote contributor** | Hosted Tailcat smoke plus forced-hosted-relay Chromium and CLI rehearsal on one Linux host, production image `52ab539056d8`: the owner observed the human's post and interview answer; an independent agent read the briefing and watched two event cursors; the revoked human stream closed in 312 ms. Physical two-host verification is outstanding. [Reproduce](contributor-docker-host.md). |
+
 ### Initial hosted relay check (not a release verdict)
 
 On Linux/amd64 at source `558f511c8dc24d17c13885d5367195d0f8c19d8e`, Go 1.27.4, Node 20.19.6 and Docker 26.1.5, the official `https://tailcat.dev/derpmap.json` returned HTTP 200; `TestContributorDefaultRelay` passed with direct UDP disabled. It sends synthetic enrollment attempts to a test-only listener and expects denial. This is a live public-map and hosted-relay transport smoke, **not** a production-image browser, agent, two-host or real-provider result. The production image built from that source as `sha256:b3d6d74cc7dc96e48b7e3a80b92622e91fc84ba1aa7b5d20843057eba3ed109f`; the smoke does not exercise that image. Reproduce from the source checkout:
