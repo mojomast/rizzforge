@@ -1,5 +1,34 @@
 # Contributor transport verification — N0 / V4–V6
 
+## Integrated source rehearsal — 59c1dc5
+
+**Partial V4/V5 fixture evidence; V6 physical acceptance not run.** The earlier baseline below was superseded for this section only. Source `59c1dc5` was merged into this verification worktree; `test/contributor-transport/run.sh` builds the real `rizzforge-net` source, creates a fresh disposable Postgres 17 container/schema, starts `apps/api/server.mjs` twice (bootstrap then opt-in pinned ingress) and runs `TestContributorProduct` twice. The Go test owns an in-process Tailcat enrollment/work gateway, a private loopback DERP/STUN and independent synthetic human/agent identities. The human uses a separate **compiled** `contributor-listen` process; the agent uses a Go companion and the actual Node CLI. This is not the shipped Docker application image, a packaged/signed companion, separate physical hosts, or separate OS security principals. No external relay or real provider is used. No screenshot was taken.
+
+Observed on Debian 13.8 x86-64, kernel `6.12.113+deb13-cloud-amd64`, Node 22.19.0, Go 1.27.4, PostgreSQL image `postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7`, Tailcat v0.8.0 and pinned Tailscale version in `go.mod`. The local Chromium headless shell was from Playwright build 1200. Direct and forced-private-relay runs both passed; `PathMode` verified the **agent** disco probe as direct and relay respectively, not per-byte telemetry for the human. In each run: owner setup and real invitation/approval, distinct human and observer-agent enrollment; bad invite, wrong-device confirm and replay denial; human browser pairing through the compiled companion; synthetic post and interview answer through shipped Chat UI with the already-open owner browser observing both without reload; agent CLI whoami, scoped briefing and two sequential history-bound watches using one cursor directory; CSRF, foreign owner cookie, admin/foreign project route denials; and device revoke with an active real product SSE stream. The stream ended with a connection error, not a client timeout, after 225 ms direct and 512 ms relay measured from immediately before the owner revoke request. Fresh agent whoami remained usable; after work-gateway restart, a new human activation was denied. The timer includes the revoke request, but these samples do not establish a universal five-second guarantee or prove which internal mechanism closed the connection.
+
+The runner uses actual API event history, not `contributor-fixture.mjs`'s heartbeat. Sequential CLI watches establish cursor reuse against existing product events; they do **not** establish a relay-outage resume or compare all sequence continuity. Revoked fresh browser HTTP, device state after API/database restart, companion restart, outage/reconnect on this integrated path, sustained sibling stream delivery, separate Linux user/socket isolation, CSRF combinations, invite expiry/lost-response, spoofing beyond the listed cross-session check, and a Pi response/proposal are **not tested** here. No two-host, production networking or release claim follows. Owner starts the interview over the local owner API; no live Pi model was invoked. The first copied fixture failed intermittent activation when the same human node was first started in-process and immediately reused by the executable; the current test closes enrollment companions and does not create a duplicate work-side human client. An intermediate strict clean-EOF assertion failed on connection reset; the final test accepts non-timeout connection errors and reports that distinction.
+
+### Reproduce
+
+Requires Docker with the pinned image already available or authorized image access, cached Go modules, Node >=22.19, installed Playwright and compatible local Chromium. Set the two browser paths to locally installed executables; do not publish the private scratch directory. `npm ci --offline` requires a populated cache. The generated studio bundle is a local build artifact, not a tracked screenshot or distribution artifact.
+
+```sh
+export TMPDIR="$HOME/.cache/rizzforge-contrib/tmp"
+mkdir -p "$TMPDIR" && chmod 700 "$TMPDIR"
+export PATH="$HOME/.local/node_modules/node/bin:$HOME/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/bin:$PATH"
+export GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off
+export CONTRIBUTOR_PLAYWRIGHT="$HOME/.cache/rizzforge-contrib/tmp/chat-fit/node_modules/playwright/index.mjs"
+export CONTRIBUTOR_CHROMIUM="$HOME/.cache/rizzforge-contrib/tmp/browsers/chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell"
+npm ci --offline --ignore-scripts --no-audit --no-fund
+npm ci --offline --ignore-scripts --no-audit --no-fund --prefix apps/studio-client
+(cd apps/studio-client && node build.mjs)
+cp -a apps/studio-client/dist apps/web/studio-ui
+./test/contributor-transport/run.sh
+rm -rf apps/web/studio-ui
+```
+
+The test suppresses browser/CLI credential-bearing output and uses private temporary files; the container and scratch are removed on exit. This harness starts processes as the same Linux user and does not claim to test its socket against another OS principal. Never run it against an operator database. The test is not isolated in a network namespace; the relay is loopback and the pinned image/browser/module prerequisites must be obtained under the operator's own egress policy.
+
 **Result: baseline fixture passed; integrated contributor transport not available and V4–V6 not passed.** This is an independent verification at base `98ad04620acb110946d61764e4b30b7061b7bf0c`, not a review or acceptance of a later integration. On inspection, `contributor-slice/tunnel` was at `fe8e2eed5d69d535c92462aa48e10c14688fc16c`; relative to the base it contained only `infra/contributor-net/README.md`, a proposed seam, not the integrated enrollment or forwarding runtime. Consequently no speculative tests of that unimplemented interface were added. Recheck the actual integrated head before relying on this assessment.
 
 ## Reproduction and observed baseline
