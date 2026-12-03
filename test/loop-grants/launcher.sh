@@ -89,8 +89,24 @@ node test/loop-grants/launcher-fixture.mjs write grant-a 1 "$root/a"
 node test/loop-grants/launcher-fixture.mjs write grant-b 2 "$root/b"
 
 launch start "$name" "$port" "$synthetic" grant-a
+# Synthetic, scoped state for observing the rotation without reading back a key.
+docker exec -i -u 999:999 "$api" psql -qXAtw -h /run/rizzforge-pg -U rizzforge -d rizzforge -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL rf.workspace='fixture-workspace'; SET LOCAL rf.project='fixture-project';
+INSERT INTO identity_workspaces(id,name) VALUES('fixture-workspace','Fixture');
+INSERT INTO identity_projects(id,workspace_id,name) VALUES('fixture-project','fixture-workspace','Fixture');
+INSERT INTO identity_actors(id,workspace_id,project_id,display_name,actor_type,role) VALUES('fixture-actor','fixture-workspace','fixture-project','Fixture','human','contributor');
+INSERT INTO rf_pi_settings(w,mode,revision,active_profile_id) VALUES('fixture-workspace','go',2,'fixture-profile');
+INSERT INTO rf_pi_profile(w,id,revision,provider_id,model_id,credential_version,expects_credential) VALUES('fixture-workspace','fixture-profile',1,'opencode-go','deepseek-v4.1-flash',0,false);
+COMMIT;
+SQL
+check_show() {
+  node -e 'const x=JSON.parse(require("fs").readFileSync(0)); if(x.selectedGrantId!==process.argv[1]||String(x.bindingMatches)!==process.argv[2]||x.current.configRevision!==2)process.exit(1)' "$@"
+}
+launch show "$name" fixture-workspace fixture-project fixture-actor | check_show grant-a null
 launch preflight "$name" "$root/a/key" "$root/a/grant"
 launch attach "$name" "$root/a/key" "$root/a/grant"
+launch show "$name" | check_show grant-a false
 [[ $(docker network inspect -f '{{.Internal}}' "$name-go-egress") == true ]]
 [[ $(selected) == grant-a && -z $(events) ]]
 before=$(snapshot)
@@ -111,6 +127,7 @@ wait "$first"
 docker exec "$broker" rm /var/lib/rizzforge-go/.fixture-hold /var/lib/rizzforge-go/.fixture-drop
 
 RF_RENEW_ONLY=1 launch renew "$name" grant-b "$root/b/key" "$root/b/grant"
+launch show "$name" | check_show grant-b true
 [[ $(selected) == grant-b && $(snapshot) == "$before" ]]
 [[ $(ask grant-a 2 rejected-old-id) == go_grant_binding_stale ]]
 [[ $(ask grant-b 1 rejected-old-revision) == go_grant_binding_stale ]]
