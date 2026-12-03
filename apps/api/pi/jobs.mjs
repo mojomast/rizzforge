@@ -19,12 +19,17 @@ const jobColumns = 'id,revision,state,reason,config_revision,profile_id,profile_
 const whereLive = 'deadline>clock_timestamp()';
 const findJob = (client, key, lock = false) => one(client,
   `SELECT *,${whereLive} AS live FROM rf_pi_test_job WHERE ${jobKey}${lock ? ' FOR UPDATE' : ''}`, key);
-const candidates = async (client) => (await client.query('SELECT * FROM public.rf_pi_test_candidates()')).rows;
+const candidates = async (client) => (await client.query('SELECT * FROM rf_pi_test_candidates()')).rows;
 
 export async function initPiJobs(migrations) {
   await transaction(migrations, async c => {
     await c.query('SELECT pg_advisory_xact_lock(78343276)');
-    await c.query(await readFile(new URL('./jobs.sql', import.meta.url), 'utf8'));
+    // Resolve the installation schema from the migration connection, not an
+    // HTTP input. Pin the privileged locator read even for schema-isolated DBs.
+    const {rows:[{schema}]}=await c.query('SELECT quote_ident(current_schema()) AS schema');
+    if (!schema) throw Error('No Pi migration schema');
+    const ddl=await readFile(new URL('./jobs.sql', import.meta.url), 'utf8');
+    await c.query(ddl.replace('public.rf_pi_test_locator',()=>`${schema}.rf_pi_test_locator`));
     if (process.env.MIGRATION_DATABASE_URL) await c.query(`
       GRANT SELECT,INSERT,UPDATE ON rf_pi_test_wallet,rf_pi_test_job TO rizzforge;
       GRANT SELECT,INSERT,UPDATE,DELETE ON rf_pi_test_locator TO rizzforge;
