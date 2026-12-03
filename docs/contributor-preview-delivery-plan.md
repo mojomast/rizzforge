@@ -8,6 +8,7 @@ Baseline: [draft PR #4](https://github.com/mojomast/rizzforge/pull/4) at `fc732b
 | --- | --- |
 | [Pi chat and interviews](pi-chat-interviews-plan.md) | Participant UX, package selection and fit check, shared thread protocol, workflows and typed outputs |
 | [Tailcat onboarding](tailcat-contributor-plan.md) | Owner invitations, companion, browser/API forwarding, identity and lifecycle |
+| [Studio graph and canvas](graph-canvas-plan.md) | MIT package selection, Pi command parity, deterministic project-state projection and acceptance |
 | [Existing Pi contract](../contracts/pi-settings.md) · [backend handoff](backend-handoff.md) | Current provider/test jobs, browser scopes and event recovery |
 | [Product requirements](product.md) · [release and acceptance](acceptance.md) | Product boundaries and gates |
 
@@ -30,7 +31,7 @@ Baseline: [draft PR #4](https://github.com/mojomast/rizzforge/pull/4) at `fc732b
 
 ## Implementation tickets
 
-Start **C0** and **N0** in parallel. Lead owns shared contracts, server entry point, migrations, build and notices, production launcher and any global UI changes. Freeze interface fixtures so component work can proceed early. Use separate worktrees. A ticket can start when its required fixture/input is available and may integrate only after its dependent boundary passes. Keep new code separate from the plan branch.
+Start **C0**, **N0**, and [**G0**](graph-canvas-plan.md#tickets-and-proof) in parallel. Coordinate the chat and canvas build boundary and shared context IDs. Run G1–G4 as a Studio workstream with its own proof while chat and transport proceed. Lead owns shared contracts, server entry point, migrations, build and notices, production launcher and any global UI changes. Freeze interface fixtures so component work can proceed early. Use separate worktrees. A ticket can start when its required fixture/input is available and may integrate only after its dependent boundary passes. Keep new code separate from the plan branch.
 
 | Ticket | Inputs and owned boundary | Deliverables and verification |
 | --- | --- | --- |
@@ -64,4 +65,4 @@ Existing commands are `npm run check`, `npm run test:release -- --profile self-h
 - **Q2 · Trusted artifacts.** Signer and distribution remain owner decisions. Verify per-build candidates with documented fixture/public-key boundaries. Keep published support claims gated.
 - **Q3 · Live Pi.** Keep existing paid-provider activation disabled until explicitly approved and bounded. The contributor preview can be used and tested first. Any later collaborator paid grant needs an explicit owner policy.
 
-**First ready tickets:** C0 and N0. Finish the integrated deterministic contributor experience before requesting infrastructure and spend decisions that it does not need.
+**First ready tickets:** C0, N0 and G0. Finish the integrated deterministic contributor experience before requesting infrastructure and spend decisions that it does not need.
