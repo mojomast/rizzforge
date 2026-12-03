@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"unicode/utf8"
 )
@@ -54,8 +56,10 @@ func bounded(r io.Reader) ([]byte, error) {
 func readInput(path string, stdin *os.File) ([]byte, error) {
 	if path == "-" {
 		var st syscall.Stat_t
-		// A pathname FIFO has a link; an anonymous pipe doesn't.
-		if syscall.Fstat(int(stdin.Fd()), &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFIFO || st.Nlink != 0 {
+		// Linux procfs reports pipe:[inode] for anonymous pipes; named
+		// FIFOs report a path, even if unlinked after opening.
+		link, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(stdin.Fd())))
+		if err != nil || !strings.HasPrefix(link, "pipe:[") || syscall.Fstat(int(stdin.Fd()), &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFIFO {
 			return nil, errPrivate
 		}
 		return bounded(stdin)
