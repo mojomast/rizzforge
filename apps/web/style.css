@@ -901,6 +901,8 @@ svg.icon {
   border-radius: var(--radius-sm);
   min-width: 0;
 }
+/* The lane can be narrower than a single-line action label. */
+.work-card > .btn { white-space: normal; }
 .work-card.state-ready { border-left-color: var(--ok-border); }
 .work-card.state-active { border-left-color: var(--info-border); }
 .work-card.state-parked { border-left-color: var(--warn-border); background: #fffdf5; }
