@@ -159,7 +159,8 @@ let navEpoch = 0;
 
 // Resilient authenticated event sync (snapshot + cursor + Rizzforge-Event-History)
 const EVENT_BACKOFF_MS = [500, 1000, 2000, 4000, 8000, 10000];
-const DECIMAL_SEQ_RE = /^\d{1,19}$/;
+const DECIMAL_SEQ_RE = /^(0|[1-9]\d{0,18})$/;
+const HISTORY_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const MAX_SEQ_BIGINT = 9223372036854775807n;
 
 const eventSync = {
@@ -186,6 +187,10 @@ const eventSync = {
 
 // Authoritative provider merge intents retrieved via GET /api/v1/projects/:id/merge-intents/:intentId
 const mergeIntents = new Map();
+const pendingIntents = new Map();
+let refreshRunning = false;
+let pendingEvent = null;
+let projectionQueue = Promise.resolve();
 
 // In-memory draft preservation across recoverable errors, disconnects & fresh review checks
 const decisionDrafts = new Map();
@@ -281,6 +286,7 @@ function errorTag(code, requestId) {
 }
 
 async function request(path, body, { idempotencyKey } = {}) {
+  const epoch = eventSync.epoch;
   const headers = { Accept: 'application/json' };
   const opts = { headers, cache: 'no-store', credentials: 'same-origin', redirect: 'error' };
   if (body !== undefined) {
@@ -300,6 +306,7 @@ async function request(path, body, { idempotencyKey } = {}) {
     throw err;
   }
   const data = await res.json().catch(() => null);
+  if (epoch !== eventSync.epoch) throw new Error('Workspace changed during the request.');
   if (!res.ok) {
     const code = typeof data?.code === 'string' ? data.code : '';
     const requestId = typeof data?.requestId === 'string' ? data.requestId : null;
@@ -307,13 +314,29 @@ async function request(path, body, { idempotencyKey } = {}) {
     err.status = res.status;
     err.code = code;
     err.requestId = requestId;
+    if (res.status === 401 && projectId) forgetWorkspace(err);
     throw err;
   }
   return data;
 }
 
-async function loadAllData({ includePeople = false, refreshOpenReport = true } = {}) {
-  model = await request(localPath('view'));
+function loadAllData(options = {}) {
+  const epoch = eventSync.epoch;
+  const next = projectionQueue.then(() => {
+    if (epoch !== eventSync.epoch) throw new Error('Workspace changed during refresh.');
+    return readProjections(options);
+  });
+  projectionQueue = next.catch(() => {});
+  return next;
+}
+
+async function readProjections({ includePeople = false, refreshOpenReport = true } = {}) {
+  const nextModel = await request(localPath('view'));
+  if (nextModel.project?.id !== projectId || (session?.actor?.actorId && nextModel.authority?.actorId !== session.actor.actorId)) {
+    forgetWorkspace({code:'scope_changed'});
+    throw new Error('Workspace identity changed. Reopen the workspace.');
+  }
+  model = nextModel;
   needsRefresh = false;
   remoteUpdateNotice = false;
   if (!arr(model.artifacts).some(a => a.id === selectedId)) {
@@ -499,6 +522,8 @@ function reconcileDrafts() {
 
 function stopEventSync() {
   eventSync.epoch++;
+  pendingIntents.clear();
+  pendingEvent = null;
   if (eventSync.retryTimer) { clearTimeout(eventSync.retryTimer); eventSync.retryTimer = null; }
   if (eventSync.refreshTimer) { clearTimeout(eventSync.refreshTimer); eventSync.refreshTimer = null; }
   if (eventSync.controller) {
@@ -507,14 +532,26 @@ function stopEventSync() {
   }
 }
 
+function forgetWorkspace(err) {
+  stopEventSync();
+  clearOneTimeDelivery();
+  for (const dlg of document.querySelectorAll('dialog')) dlg.remove();
+  decisionDrafts.clear(); reviewDrafts.clear(); mergeIntents.clear(); snapshotCache.clear();
+  graphObserver?.disconnect(); graphObserver = null;
+  session = projectId = model = inbox = missionData = windowReport = peopleData = selectedId = null;
+  projects = [];
+  Object.assign(eventSync, {status:'auth_required', history:null, cursor:null, projectId:null, pendingLiveRender:false});
+  announce('', 'Live updates stopped. Sign in to open the workspace again.' + errorTag(err.code, err.requestId));
+  renderGate('Session required', 'Your session expired, was revoked, or changed identity. Private workspace data was cleared.', true);
+}
+
 function applyEventSnapshot(snapshot, history, reason) {
-  if (!snapshot || snapshot.projectId !== projectId || !isValidWatermark(snapshot.sequence) ||
+  if (!snapshot || snapshot.projectId !== projectId || snapshot.workspaceId !== session?.actor?.workspaceId || !HISTORY_RE.test(history) || !isValidWatermark(snapshot.sequence) ||
       !Array.isArray(snapshot.cards) || !Array.isArray(snapshot.decisions)) {
     throw new Error('Invalid event snapshot received from server.');
   }
   eventSync.projectId = projectId;
-  eventSync.cursor = snapshot.sequence;
-  eventSync.history = history || null;
+  eventSync.history = history;
   eventSync.lastResyncAt = new Date().toISOString();
   eventSync.lastResyncReason = reason;
   if (model) {
@@ -522,6 +559,8 @@ function applyEventSnapshot(snapshot, history, reason) {
     model.decisions = snapshot.decisions;
     model.watermark = snapshot.sequence;
   }
+  snapshotCache.clear();
+  eventSync.cursor = snapshot.sequence;
 }
 
 async function fetchEventSnapshot({ expectedHistory } = {}) {
@@ -549,6 +588,7 @@ async function fetchEventSnapshot({ expectedHistory } = {}) {
 
 async function fetchAuthoritativeMergeIntent(intentId, eventSequence = null) {
   if (!projectId || !intentId) return null;
+  const epoch = eventSync.epoch;
   try {
     const data = await request(apiPath(`merge-intents/${pathId(intentId)}`));
     const record = {
@@ -566,6 +606,7 @@ async function fetchAuthoritativeMergeIntent(intentId, eventSequence = null) {
     mergeIntents.set(data.id, record);
     return record;
   } catch (err) {
+    if (epoch !== eventSync.epoch) return null;
     const record = {
       id: intentId,
       revision: null,
@@ -652,6 +693,10 @@ async function performFullResync(reason, { errorCode = null, requestId = null, e
       renderTopBanner();
       updateConnectionChip();
       announce('', `Live updates stopped: session expired or revoked${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}.`);
+      return;
+    }
+    if (['workspaceId','projectId','actorId','deviceId'].some(k => freshSession.actor?.[k] !== session?.actor?.[k])) {
+      forgetWorkspace({code:'scope_changed'});
       return;
     }
     session = freshSession;
@@ -799,14 +844,20 @@ async function readSseFrames(body, onFrame, signal) {
 
 function scheduleLiveProjectionRefresh(event, epoch) {
   if (epoch !== eventSync.epoch) return;
-  if (eventSync.refreshTimer) clearTimeout(eventSync.refreshTimer);
+  pendingEvent = event;
+  if (event.type === 'merge.changed' && event.subjectId) pendingIntents.set(event.subjectId, event.sequence);
+  if (eventSync.refreshTimer || refreshRunning) return;
   eventSync.refreshTimer = setTimeout(async () => {
     eventSync.refreshTimer = null;
-    if (epoch !== eventSync.epoch || busy || eventSync.resyncInFlight) return;
+    if (epoch !== eventSync.epoch) return;
+    if (busy || eventSync.resyncInFlight) { scheduleLiveProjectionRefresh(pendingEvent, epoch); return; }
+    refreshRunning = true;
+    pendingEvent = null;
     try {
-      if (event.type === 'merge.changed' && event.subjectId) {
-        await fetchAuthoritativeMergeIntent(event.subjectId, event.sequence);
-      }
+      const dirty = [...pendingIntents];
+      pendingIntents.clear();
+      for (const [id, seq] of dirty) await fetchAuthoritativeMergeIntent(id, seq);
+      if (epoch !== eventSync.epoch) return;
       const { newlyFlagged } = await loadAllData({ refreshOpenReport: true });
       if (epoch !== eventSync.epoch) return;
       renderPreservingDraftFocus();
@@ -825,9 +876,11 @@ function scheduleLiveProjectionRefresh(event, epoch) {
         updateConnectionChip();
         announce('', `Live updates stopped: session expired or revoked${errorTag(err.code, err.requestId)}.`);
       } else {
-        remoteUpdateNotice = true;
-        renderTopBanner();
+        await performFullResync('refresh_failed', { epoch });
       }
+    } finally {
+      refreshRunning = false;
+      if (pendingEvent && projectId) scheduleLiveProjectionRefresh(pendingEvent, eventSync.epoch);
     }
   }, 120);
 }
@@ -880,13 +933,7 @@ async function openEventStream(epoch) {
 
   if (res.status === 401) {
     const problem = await res.json().catch(() => null);
-    eventSync.status = 'auth_required';
-    eventSync.lastErrorCode = problem?.code || 'authentication_required';
-    eventSync.lastRequestId = problem?.requestId || null;
-    eventSync.lastErrorMessage = friendlyError(401, problem?.code, problem);
-    renderTopBanner();
-    updateConnectionChip();
-    announce('', `Live updates stopped: session expired or revoked${errorTag(eventSync.lastErrorCode, eventSync.lastRequestId)}.`);
+    if (!controller.signal.aborted && epoch === eventSync.epoch) forgetWorkspace(problem || {code:'authentication_required'});
     return;
   }
 
@@ -917,13 +964,10 @@ async function openEventStream(epoch) {
   }
 
   const streamHistory = res.headers.get('Rizzforge-Event-History') || null;
-  if (eventSync.history && streamHistory && streamHistory !== eventSync.history) {
+  if (!HISTORY_RE.test(streamHistory) || streamHistory !== eventSync.history || !/^text\/event-stream(?:;|$)/i.test(res.headers.get('Content-Type') || '')) {
     try { controller.abort(); } catch { /* ignore */ }
     await performFullResync('history_changed', { errorCode: 'history_changed', epoch });
     return;
-  }
-  if (!eventSync.history && streamHistory) {
-    eventSync.history = streamHistory;
   }
 
   const recovered = previousStatus === 'reconnecting' || previousStatus === 'resyncing';
@@ -947,10 +991,11 @@ async function openEventStream(epoch) {
       if (epoch !== eventSync.epoch) return;
       let payload;
       try { payload = JSON.parse(frame.data.join('\n')); } catch { return; }
-      if (!payload || payload.projectId !== projectId) return;
-      const seq = isValidWatermark(frame.id) ? frame.id : (isValidWatermark(payload.sequence) ? payload.sequence : null);
-      if (!seq) return;
+      if (!payload || payload.projectId !== projectId || payload.workspaceId !== session?.actor?.workspaceId ||
+          !isValidWatermark(frame.id) || frame.id !== payload.sequence || frame.event !== payload.type) throw Error('Invalid scoped change notification');
+      const seq = frame.id;
       if (eventSync.cursor && BigInt(seq) <= BigInt(eventSync.cursor)) return;
+      if (BigInt(seq) !== BigInt(eventSync.cursor) + 1n) throw Error('Noncontiguous change notification');
       eventSync.cursor = seq;
       eventSync.lastEventType = payload.type || frame.event || 'project.changed';
       eventSync.lastEventAt = payload.occurredAt || new Date().toISOString();
@@ -969,7 +1014,7 @@ async function openEventStream(epoch) {
     }, controller.signal);
   } catch {
     if (controller.signal.aborted || epoch !== eventSync.epoch) return;
-    scheduleReconnect(epoch, { reason: 'stream_error', errorCode: 'stream_disconnected', message: 'Event stream interrupted.' });
+    scheduleReconnect(epoch, { reason: 'stream_error', errorCode: 'stream_disconnected', message: 'Event stream interrupted.', needsSnapshotResync:true });
     return;
   }
 
@@ -998,7 +1043,9 @@ async function startEventSync() {
     const { snapshot, history } = await fetchEventSnapshot();
     if (epoch !== eventSync.epoch) return;
     applyEventSnapshot(snapshot, history, 'initial');
-    reconcileDrafts();
+    const loaded = await loadAllData();
+    if (epoch !== eventSync.epoch) return;
+    if (loaded.newlyFlagged.length || !document.activeElement?.closest('form')) renderPreservingDraftFocus();
   } catch (err) {
     if (epoch !== eventSync.epoch) return;
     if (err.status === 401) {
@@ -2833,7 +2880,7 @@ function renderStudio(sub) {
       el('div', 'stack-xs',
         el('h2', '', studioSubView === 'canvas' ? 'Semantic canvas' : 'Recorded relationships'),
         muted(studioSubView === 'canvas'
-          ? 'Select any artifact to inspect context, edit, open its collaborative draft, or view snapshot history.'
+          ? (auth.canEditGraph ? 'Drag one work package onto its prerequisite to propose a dependency, or use Add relationship. Review the endpoints before submitting.' : 'Select an artifact to inspect its context and snapshot history.')
           : 'Keyboard-operable semantic edge list. Decorative links never create planning prerequisites.')),
       canvasSubnav));
 
@@ -2881,6 +2928,8 @@ function confirmLoadSample() {
 }
 
 function buildCanvasGraph(artifacts, edges) {
+  const revision = model.revision;
+  let draggedPackage = null;
   const wrap = el('div', 'canvas-wrap');
   const svg = svgEl('svg', { class: 'graph-lines', 'aria-hidden': 'true' });
   const grid = el('div', 'graph-grid');
@@ -2905,6 +2954,24 @@ function buildCanvasGraph(artifacts, edges) {
       const b = el('button', `node-card type-${a.type}`);
       b.type = 'button';
       b.dataset.artifactId = a.id;
+      if (getAuthority().canEditGraph && a.type === 'work_package') {
+        b.draggable = true;
+        b.addEventListener('dragstart', e => {
+          draggedPackage = a.id;
+          e.dataTransfer.effectAllowed = 'link';
+          e.dataTransfer.setData('text/plain', a.id);
+        });
+        b.addEventListener('dragend', () => { draggedPackage = null; });
+        b.addEventListener('dragover', e => {
+          if (draggedPackage && draggedPackage !== a.id) { e.preventDefault(); e.dataTransfer.dropEffect = 'link'; }
+        });
+        b.addEventListener('drop', e => {
+          if (!draggedPackage || draggedPackage === a.id) return;
+          e.preventDefault();
+          openEdgeModal({ from: draggedPackage, to: a.id, revision });
+          draggedPackage = null;
+        });
+      }
       b.setAttribute('aria-pressed', String(a.id === selectedId));
       b.append(
         el('span', 'node-type', readable(a.type)),
@@ -3291,8 +3358,9 @@ function openArtifactModal(existing, defaultType = 'requirement') {
     });
 }
 
-function openEdgeModal() {
-  openDialog('Add typed relationship', 'Typed edges link source notes, requirements, acceptance criteria, and work packages.', (dlg, cancelBtn) => {
+function openEdgeModal(proposal) {
+  const expectedRevision = proposal?.revision ?? model.revision;
+  openDialog(proposal ? 'Review proposed dependency' : 'Add typed relationship', `Review this relationship against working revision ${expectedRevision}. Submitting changes only the working graph.`, (dlg, cancelBtn) => {
     const relSelect = el('select');
     for (const [key, spec] of RELATION_SPECS) relSelect.append(new Option(`${spec.label} — ${spec.help}`, key));
     const fromSelect = el('select'); fromSelect.required = true;
@@ -3314,6 +3382,13 @@ function openEdgeModal() {
       if (toCandidates.some(a => a.id === prev)) toSelect.value = prev;
     });
     refreshEndpoints();
+    if (proposal) {
+      relSelect.value = 'depends_on';
+      refreshEndpoints();
+      fromSelect.value = proposal.from;
+      fromSelect.dispatchEvent(new Event('change'));
+      toSelect.value = proposal.to;
+    }
 
     const submit = el('button', 'btn btn-primary', 'Add relationship'); submit.type = 'submit';
     const form = el('form', 'form-stack',
@@ -3325,7 +3400,7 @@ function openEdgeModal() {
       e.preventDefault();
       if (!fromSelect.value || !toSelect.value) return;
       dlg.close();
-      await mutate(localPath('graph'), { action: 'addEdge', expectedRevision: model.revision, type: relSelect.value, from: fromSelect.value, to: toSelect.value }, 'Relationship added.');
+      await mutate(localPath('graph'), { action: 'addEdge', expectedRevision, type: relSelect.value, from: fromSelect.value, to: toSelect.value }, 'Relationship added.');
     });
     return form;
   });
