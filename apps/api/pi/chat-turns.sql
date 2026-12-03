@@ -50,6 +50,10 @@ DO $$ DECLARE old_check record; BEGIN
   END IF;
 END $$;
 
+-- Store the source CAS references and digest, not a second copy of the excerpts.
+ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS plan_binding jsonb
+  CHECK (plan_binding IS NULL OR (go_grant_id IS NOT NULL AND role='owner'));
+
 CREATE TABLE IF NOT EXISTS rf_pi_chat_locator (
   w text NOT NULL,
   p text NOT NULL,

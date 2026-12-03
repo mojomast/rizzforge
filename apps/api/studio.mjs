@@ -7,6 +7,7 @@ import {graph,updateTrace} from './graph.mjs';
 import {verifyInterviewSource} from './contributor/conversation.mjs';
 import {applyCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {makeProposal} from '../planner/domain.mjs';
+import {verifyGoPlanApply} from './pi/go-plan.mjs';
 
 const vals = o => Object.values(o || {});
 const byId = (map,id) => map && Object.hasOwn(map,id) ? map[id] : fail(404,'not_found');
@@ -91,8 +92,12 @@ export function studio(ctx){
     requireScope(ctx,'proposal:apply');const p=byId(s.proposals,params.proposalId);
     if(p.state!=='open'||canonical(b.baseRevisions)!==canonical(p.baseRevisions))fail(409,'stale_proposal');
     checkRev(b.expectedRevision,p.revision);
-    for(const base of p.baseRevisions)checkRev(base.revision,base.id==='brief'?s.revision:byId(s.artifacts,base.id).revision);
     const change=p.changes[0];
+    if(change?.type==='set_requirement'&&change.provenance?.mode==='go'){
+      if(actor.actorType!=='human')fail(403,'human_session_required');
+      return verifyGoPlanApply(ctx,p,change.provenance).then(()=>applyTyped(ctx,p,change));
+    }
+    for(const base of p.baseRevisions)checkRev(base.revision,base.id==='brief'?s.revision:byId(s.artifacts,base.id).revision);
     if(['propose_edge','graph_operation'].includes(change?.type)||(change?.type==='add_requirement'&&change.sourceKind==='sketch')){
       const result=applyCanvasProposal(ctx,p,change);emit('artifact.updated',p.id,p.revision);return result;
     }
@@ -129,9 +134,9 @@ export function studio(ctx){
 function applyTyped(ctx,p,change){
   const {actor,state:s,piConfig:config}=ctx,m=change.provenance;
   const profile=config?.profiles.find(row=>row.id===config.activeProfileId);
-  if(!m||m.mode!=='test'||config?.mode!=='test'||config.revision!==m.configRevision||!profile||
+  if(m?.mode!=='go'&&(!m||m.mode!=='test'||config?.mode!=='test'||config.revision!==m.configRevision||!profile||
     profile.id!==m.profileId||profile.revision!==m.profileRevision||profile.credentialVersion!==m.credentialVersion||
-    profile.credentialState==='missing'||profile.modelId!==m.modelId||profile.providerId!==m.providerId)fail(409,'pi_config_changed');
+    profile.credentialState==='missing'||profile.modelId!==m.modelId||profile.providerId!==m.providerId))fail(409,'pi_config_changed');
   if(p.changes.length!==1)fail(422,'unsupported_proposal');
   const selection=p.baseRevisions.map(({id,revision})=>{
     const a=byId(s.artifacts,id);
