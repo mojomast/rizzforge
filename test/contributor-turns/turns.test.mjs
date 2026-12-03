@@ -16,6 +16,8 @@ import { admitChat, cancelChat, initChatTurns, startChatScheduler } from '../../
 import { runTestWorker } from '../../apps/api/pi/test-client.mjs';
 import { SOCKET_PATH } from '../../apps/planner/test-worker/protocol.mjs';
 import { workerChat } from '../../apps/planner/test-worker/chat.mjs';
+import { chatResult } from '../../apps/planner/test-worker/chat-protocol.mjs';
+import { suggestCanvasRequest } from '../../apps/planner/test-worker/chat-canvas.mjs';
 
 const project = 'paper-garden', workspace = 'garden-workshop';
 const actors = ['owner', 'director', 'contributor', 'reviewer'];
@@ -26,14 +28,37 @@ test('the chat branch admits only closed synthetic pairs and gates its sole faux
   let gates = 0;
   const actual = await workerChat(input, signal(), () => { gates++; });
   assert.match(actual.text, /^PI sandbox \(Atlas Precise\)/);
+  assert.equal(Object.hasOwn(actual, 'canvasRequest'), false);
   assert.equal(gates, 1);
   const gate = () => { assert.fail('unauthorized invocation reached the gate'); };
   await assert.rejects(workerChat({ ...input, tools: [] }, signal(), gate), { code: 'invalid_invocation' });
   await assert.rejects(workerChat({ ...input, modelId: 'cedar-planner-v1' }, signal(), gate), { code: 'pi_model_unavailable' });
 });
 
+test('V3: typed canvas suggestions are exact bounded asks, not model-authored commands', async () => {
+  const providerId = 'atlas-test', modelId = 'atlas-small-v1';
+  const ask = 'add note: Review the paper prototype';
+  const result = await workerChat({ type: 'chat', providerId, modelId, text: ask }, signal(), () => {});
+  assert.equal(result.canvasRequest, ask);
+  assert.match(result.text, /Review this canvas suggestion/);
+  for (const request of ['arrange map', 'pin path_1', 'label marker: Ready for review', 'move node path_1 to 30, 40',
+    'resize marker to 160x90', 'arrow A to B: Before', 'group A as kickoff', 'undo', 'propose A depends_on B']) {
+    assert.equal(suggestCanvasRequest(request), request);
+  }
+  for (const request of ['add note: <img>', 'add note: https://example.invalid', 'add note: a\nremove marker',
+    'add note: a\u202eb', 'add note: '+ 'x'.repeat(1200), 'pin node/other', 'arrange map then undo',
+    'move node A to 100001, 1', 'resize A to 0x90', 'arrow A to A', 'propose A unknown B', 'export canvas']) {
+    assert.equal(suggestCanvasRequest(request), undefined);
+    assert.throws(() => chatResult({ ...result, canvasRequest: request }, providerId, modelId, request), { code: 'invalid_output' });
+  }
+  assert.throws(() => chatResult(result, providerId, modelId, 'Please check the prototype'), { code: 'invalid_output' });
+  assert.throws(() => chatResult({ ...result, canvasRequest: 'arrange map' }, providerId, modelId, ask), { code: 'invalid_output' });
+  assert.throws(() => chatResult({ ...result, canvasRequest: { kind: 'add' } }, providerId, modelId, ask), { code: 'invalid_output' });
+  assert.throws(() => chatResult({ ...result, expectedRevision: 1 }, providerId, modelId, ask), { code: 'invalid_output' });
+});
+
 const url = process.env.RF_CHAT_TEST_DATABASE_URL;
-test('disposable PG and real socket: durable scoped turns, authority/config fences, shared budget and PR4 parity',
+test('V3 disposable PG and real socket: durable preview-only chat, authority/config fences, shared budget and PR4 parity',
   { skip: !url, timeout: 35_000 }, async t => {
     const schema = `chat_${randomUUID().replaceAll('-', '')}`;
     const admin = new pg.Pool({ connectionString: url });
@@ -61,6 +86,7 @@ test('disposable PG and real socket: durable scoped turns, authority/config fenc
     await initPiSettings(migrations);
     await initPiJobs(migrations);
     await initChatTurns(migrations);
+    await migrations.query('ALTER TABLE rf_pi_chat_turn DROP COLUMN demo_canvas_request'); // prior queue schema
     await initChatTurns(migrations);
     const tokens = Object.fromEntries(actors.map(role => [role, secret()]));
     await migrations.query(`INSERT INTO identity_workspaces VALUES($1,'Workshop');`, [workspace]);
@@ -83,11 +109,11 @@ test('disposable PG and real socket: durable scoped turns, authority/config fenc
     const write = fn => req('owner', {}, ({ state }) => { fn(state); return {}; });
     const read = () => scoped(async c => (await one(c, 'SELECT value,seq FROM rf_project')).value.conversation);
     const balance = () => scoped(c => one(c, 'SELECT remaining,pending FROM rf_pi_test_wallet'));
-    const ask = (role = 'contributor') => req(role, { kind: 'ask' }, async ctx => {
+    const ask = (role = 'contributor', text = 'How should we validate a paper prototype?') => req(role, { kind: 'ask', text }, async ctx => {
       const c = ctx.state.conversation;
       const id = randomUUID();
       c.messages = [...c.messages, { id, seq: (c.messages.at(-1)?.seq ?? 0) + 1, authorId: role, authorName: role,
-        kind: 'ask', text: 'How should we validate a paper prototype?', at: new Date(ctx.now).toISOString(), sourceIds: [] }].slice(-100);
+        kind: 'ask', text, at: new Date(ctx.now).toISOString(), sourceIds: [] }].slice(-100);
       c.turn = await admitChat(ctx, { text: c.messages.at(-1).text, sourceIds: [id] });
       ctx.emit('artifact.updated', 'conversation', ++c.revision);
       return c.turn;
@@ -107,8 +133,6 @@ test('disposable PG and real socket: durable scoped turns, authority/config fenc
       active_profile_id=CASE WHEN $1='test' THEN 'cedar' ELSE NULL END`, [mode]));
 
     await write(s => { s.conversation = { revision: 1, messages: [], interview: null, turn: null }; });
-    await assert.rejects(ask(), { code: 'pi_demo_unavailable' });
-    await write(s => { s.fixture = true; });
     await assert.rejects(ask('reviewer'), { code: 'contributor_required' });
     const demo = await ask();
     assert.equal(demo.modelId, 'local-demo');
@@ -121,8 +145,17 @@ test('disposable PG and real socket: durable scoped turns, authority/config fenc
     assert.equal(done.turn.state, 'completed');
     assert.match(done.messages.at(-1).text, /^Local demo \(no provider\)/);
     assert.deepEqual(done.messages.at(-1).sourceIds, [done.messages.at(-2).id]);
+    assert.equal(Object.hasOwn(done.messages.at(-1), 'canvasRequest'), false);
     const event = await scoped(c => one(c, 'SELECT value FROM rf_event ORDER BY seq DESC LIMIT 1'));
     assert.deepEqual([event.value.type, event.value.subjectId, event.value.subjectRevision], ['artifact.updated', 'conversation', done.revision]);
+    assert.equal(await balance(), undefined);
+    const canvas = () => scoped(c => one(c, `SELECT value->'canvas' AS canvas,value->'fixture' AS fixture FROM rf_project`));
+    const demoAsk = 'add note: A paper prototype';
+    await ask('contributor', demoAsk);
+    const demoSuggestion = (await terminal()).messages.at(-1);
+    assert.equal(demoSuggestion.canvasRequest, demoAsk);
+    assert.equal(demoSuggestion.authorName, 'Pi local demo');
+    assert.deepEqual(await canvas(), { canvas: null, fixture: null });
     assert.equal(await balance(), undefined);
     stop();
 
@@ -172,13 +205,14 @@ test('disposable PG and real socket: durable scoped turns, authority/config fenc
     assert.equal(completed.messages.length, 100);
     assert.equal(completed.messages.at(-1).seq, 111);
     assert.match(completed.messages.at(-1).text, /Cedar Planner/);
+    assert.equal(Object.hasOwn(completed.messages.at(-1), 'canvasRequest'), false);
     assert.deepEqual(await balance(), { remaining: 8192 - 27, pending: 0 });
 
-    const runningCanceled = await ask('director');
+    const runningCanceled = await ask('director', 'arrange map');
     await waitFor(launched);
     assert.equal((await cancel(runningCanceled, 'director')).state, 'canceled');
     assert.deepEqual(await balance(), { remaining: 8192 - 27 - 1024, pending: 0 });
-    await ask('director');
+    await ask('director', 'pin synthetic_node');
     await waitFor(launched);
     assert.equal((await read()).messages.filter(m => m.kind === 'pi').length, 1);
     await write(s => { s.conversation.interview = { id: randomUUID(), revision: 1, state: 'awaiting_answer' }; });
@@ -198,6 +232,15 @@ test('disposable PG and real socket: durable scoped turns, authority/config fenc
     stop = startChatScheduler(runtime);
     assert.equal((await terminal()).turn.reason, 'worker_restarted');
     assert.deepEqual(await balance(), { remaining: 8192 - 27 - 4096, pending: 0 });
+
+    const sandboxAsk = 'label marker: Ready for review';
+    await ask('director', sandboxAsk);
+    const suggestion = await terminal();
+    assert.equal(suggestion.turn.state, 'completed');
+    assert.equal(suggestion.messages.at(-1).authorName, 'Pi sandbox');
+    assert.equal(suggestion.messages.at(-1).canvasRequest, sandboxAsk);
+    assert.deepEqual(suggestion.messages.at(-1).sourceIds, [suggestion.messages.at(-2).id]);
+    assert.deepEqual(await canvas(), { canvas: null, fixture: null }); // marker lookup belongs to preview
 
     // The original, unchanged PR4 coordinator client still speaks its distinct
     // proposal protocol and gets two independently gated turns on this socket.

@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS rf_pi_chat_turn (
   CHECK ((prompt IS NOT NULL)=(profile IS NOT NULL AND fence IS NULL))
 );
 
+-- Demo turns need no model prompt. Keep only the bounded, recognized request
+-- until settlement; older queued demo turns safely have no suggestion.
+ALTER TABLE rf_pi_chat_turn ADD COLUMN IF NOT EXISTS demo_canvas_request text
+  CHECK (demo_canvas_request IS NULL OR (profile IS NULL AND char_length(demo_canvas_request) BETWEEN 1 AND 1200));
+
 CREATE TABLE IF NOT EXISTS rf_pi_chat_locator (
   w text NOT NULL,
   p text NOT NULL,

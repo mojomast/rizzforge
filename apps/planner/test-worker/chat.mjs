@@ -1,6 +1,7 @@
 import { fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
 import { exact, fail } from '../domain.mjs';
 import { chatInvocation, chatResult, CHAT_OUTPUT_TOKENS } from './chat-protocol.mjs';
+import { suggestCanvasRequest } from './chat-canvas.mjs';
 
 const replies = new Map([
   ['atlas-small-v1', 'PI sandbox (Atlas Small): What would a successful result look like? Write one acceptance check the team can verify.'],
@@ -13,9 +14,11 @@ export async function workerChat(value, signal, permit) {
   const { providerId, modelId, text } = chatInvocation(value.providerId, value.modelId, value.text);
   const faux = fauxProvider({ api: 'faux', provider: providerId, models: [{ id: modelId, input: ['text'] }] });
   const model = faux.getModel(modelId);
+  const canvasRequest = suggestCanvasRequest(text);
+  const reply = 'PI sandbox: Review this canvas suggestion before making any shared change.';
   faux.setResponses([(_context, _options, _state, m) => {
     if (m?.provider !== providerId || m.id !== modelId || m.api !== 'faux') fail('provider_error');
-    return fauxAssistantMessage(replies.get(modelId));
+    return fauxAssistantMessage(canvasRequest ? JSON.stringify({ text: reply, canvasRequest }) : replies.get(modelId));
   }]);
   await permit();
   signal.throwIfAborted();
@@ -29,7 +32,13 @@ export async function workerChat(value, signal, permit) {
   signal.throwIfAborted();
   if (faux.state.callCount !== 1 || message.role !== 'assistant' || message.stopReason !== 'stop' ||
       message.content.length !== 1 || message.content[0].type !== 'text') fail('invalid_output');
-  const result = { type: 'chat_result', providerId, modelId, text: message.content[0].text, outputTokens: message.usage?.output };
-  chatResult(result, providerId, modelId);
+  const output = message.content[0].text;
+  let fields = { text: output };
+  if (canvasRequest) {
+    try { fields = JSON.parse(output); } catch { fail('invalid_output'); }
+    if (!exact(fields, ['text', 'canvasRequest'])) fail('invalid_output');
+  }
+  const result = { ...fields, type: 'chat_result', providerId, modelId, outputTokens: message.usage?.output };
+  chatResult(result, providerId, modelId, text);
   return result;
 }

@@ -1,5 +1,6 @@
 import { exact, fail } from '../domain.mjs';
 import { inRange, MAX_OUTPUT_TOKENS, modelStatement } from './protocol.mjs';
+import { suggestCanvasRequest } from './chat-canvas.mjs';
 
 export const CHAT_OUTPUT_TOKENS = MAX_OUTPUT_TOKENS;
 export const CHAT_INPUT_BYTES = 8192;
@@ -12,10 +13,14 @@ export function chatInvocation(providerId, modelId, text) {
   return { type: 'chat', providerId, modelId, text };
 }
 
-export function chatResult(value, providerId, modelId) {
-  if (!exact(value, ['type', 'providerId', 'modelId', 'text', 'outputTokens']) ||
+export function chatResult(value, providerId, modelId, ask) {
+  const keys = ['type', 'providerId', 'modelId', 'text', 'outputTokens'];
+  const hasRequest = value != null && Object.hasOwn(value, 'canvasRequest');
+  if (hasRequest) keys.push('canvasRequest');
+  if (!exact(value, keys) ||
       value.type !== 'chat_result' || value.providerId !== providerId || value.modelId !== modelId ||
       !chatText(value.text, 2048)) fail('invalid_output');
   if (!inRange(value.outputTokens, 1, CHAT_OUTPUT_TOKENS)) fail('budget_exceeded');
-  return { text: value.text, outputTokens: value.outputTokens };
+  if (hasRequest && (typeof value.canvasRequest !== 'string' || value.canvasRequest !== suggestCanvasRequest(ask))) fail('invalid_output');
+  return { text: value.text, outputTokens: value.outputTokens, ...(hasRequest ? { canvasRequest: value.canvasRequest } : {}) };
 }

@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { schemas } from '../../../packages/contracts/index.mjs';
 import { exact, isId } from '../../planner/domain.mjs';
 import { CHAT_INPUT_BYTES, chatText } from '../../planner/test-worker/chat-protocol.mjs';
+import { suggestCanvasRequest } from '../../planner/test-worker/chat-canvas.mjs';
 import { isWorkerError } from '../../planner/test-worker/protocol.mjs';
 import { fail, scope, transaction } from '../store.mjs';
 import { hash, one, tokenFormat } from '../identity/common.mjs';
@@ -12,6 +13,7 @@ import { runChatWorker } from './chat-client.mjs';
 
 const DEMO_MODEL = 'local-demo';
 const DEMO_REPLY = 'Local demo (no provider): Pick one question the team can answer together, then write down what would count as a good answer.';
+const DEMO_CANVAS_REPLY = 'Local demo (no provider): Review this canvas suggestion before making any shared change.';
 // Use the same reservation quantum and workspace pending limit as PR4.
 const RESERVATION = 1024, QUEUE_MS = 30_000, RUN_MS = 8_000;
 const leaderLock = 78343281, admissionLock = 78343282;
@@ -98,7 +100,6 @@ export async function admitChat(ctx, input) {
       (actor.role === 'owner' && !owner)) fail(403, 'authority_changed');
   const settings = await readPiSettings(ctx, { lock: true });
   const profile = profileBinding(settings);
-  if (!profile && state.fixture !== true) fail(409, 'pi_demo_unavailable');
   if (profile) {
     if (!enabled()) fail(503, 'pi_worker_unavailable');
     await client.query('INSERT INTO rf_pi_test_wallet(w) VALUES($1) ON CONFLICT DO NOTHING', [w]);
@@ -109,12 +110,12 @@ export async function admitChat(ctx, input) {
   await client.query('SELECT pg_advisory_xact_lock($1)', [admissionLock]);
   if ((await candidates(client)).length >= 64) fail(429, 'rate_limited');
   const row = await one(client, `INSERT INTO rf_pi_chat_turn(w,p,id,actor,device,role,session_hash,owner_generation,
-      actor_generation,device_generation,correlation_id,deadline,config_revision,model_id,profile,interview_binding,source_ids,prompt)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1ms',$13,$14,$15,$16,$17,$18) RETURNING *`,
+      actor_generation,device_generation,correlation_id,deadline,config_revision,model_id,profile,interview_binding,source_ids,prompt,demo_canvas_request)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+$12*interval '1ms',$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
   [w, p, randomUUID(), actor.actorId, actor.deviceId, actor.role, digest, owner?.owner_generation ?? null,
     binding.actor_generation, binding.device_generation, ctx.requestId, QUEUE_MS, settings.revision, profile?.[4] ?? DEMO_MODEL,
     profile && JSON.stringify(profile), JSON.stringify(interviewBinding(conversation?.interview)), JSON.stringify(input.sourceIds),
-    profile ? input.text : null]);
+    profile ? input.text : null, profile ? null : suggestCanvasRequest(input.text) ?? null]);
   await client.query('INSERT INTO rf_pi_chat_locator(w,p,id) VALUES($1,$2,$3)', keyOf(row));
   if (profile) await client.query('UPDATE rf_pi_test_wallet SET remaining=remaining-$2,pending=pending+1 WHERE w=$1', [w, RESERVATION]);
   return turnView(row);
@@ -190,7 +191,7 @@ function withTurn(c, target, signal, work) {
     else if (settings.revision !== Number(row.config_revision)) reason = 'pi_config_changed';
     else {
       try {
-        if (!same(profileBinding(settings), row.profile) || (!row.profile && project.value.fixture !== true)) reason = 'pi_config_changed';
+        if (!same(profileBinding(settings), row.profile)) reason = 'pi_config_changed';
         else if (row.profile && !enabled()) reason = 'pi_worker_unavailable';
       } catch (err) {
         if (!err.status) throw err;
@@ -211,7 +212,8 @@ async function publish(c, job, reason, outcome, signal) {
     if (!reason && outcome) {
       const message = { id: randomUUID(), seq: (convo.messages.at(-1)?.seq ?? 0) + 1,
         authorId: 'pi', authorName: row.profile ? 'Pi sandbox' : 'Pi local demo', kind: 'pi',
-        text: outcome.text, at: now.toISOString(), sourceIds: row.source_ids };
+        text: outcome.text, at: now.toISOString(), sourceIds: row.source_ids,
+        ...(outcome.canvasRequest ? { canvasRequest: outcome.canvasRequest } : {}) };
       conversation.messages = [...convo.messages, message].slice(-100);
       if (Buffer.byteLength(JSON.stringify({ ...project.value, conversation })) > 8_000_000) {
         conversation.messages = convo.messages;
@@ -240,7 +242,10 @@ function claim(c, address, signal) {
   return withTurn(c, address, signal, async job => {
     const { row, reason, expiresAt } = job;
     if (row.fence || reason) return publish(c, job, row.fence ? 'worker_restarted' : reason, null, signal);
-    if (!row.profile) return publish(c, job, null, { text: DEMO_REPLY }, signal);
+    if (!row.profile) {
+      const canvasRequest = suggestCanvasRequest(row.demo_canvas_request);
+      return publish(c, job, null, canvasRequest ? { text: DEMO_CANVAS_REPLY, canvasRequest } : { text: DEMO_REPLY }, signal);
+    }
     const key = keyOf(row);
     const claimed = await one(c, `UPDATE rf_pi_chat_turn SET prompt=NULL,fence=$4,deadline=clock_timestamp()+$5*interval '1ms'
       WHERE ${jobKey} AND LEAST(deadline,$6::timestamptz)>clock_timestamp() RETURNING *`, [...key, randomUUID(), RUN_MS, expiresAt]);

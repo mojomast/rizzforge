@@ -30,7 +30,7 @@ export async function runChatWorker({ providerId, modelId, text, signal, beforeT
       } else if (exact(frame, ['type', 'code']) && frame.type === 'error' && isWorkerError(frame.code)) {
         terminal = frame;
       } else if (permitted) {
-        terminal = chatResult(frame, providerId, modelId);
+        terminal = chatResult(frame, providerId, modelId, text);
       } else fail('provider_error');
     }
     signal.throwIfAborted();
