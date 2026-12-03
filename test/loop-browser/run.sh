@@ -5,7 +5,11 @@ set +x
 cd "$(dirname "$0")/../.."
 : "${RIZZFORGE_TEST_IMAGE:?supply the built local production image}"
 image=$(docker image inspect -f '{{.Id}}' "$RIZZFORGE_TEST_IMAGE")
-[[ $# == 0 ]] || { echo "Usage: run.sh" >&2; exit 2; }
+case "$#/${1:-}" in
+  0/) probe=test/loop-browser/browser.test.mjs ;;
+  1/findings) probe=test/findings-shipped/browser.test.mjs ;;
+  *) echo 'Usage: run.sh [findings]' >&2; exit 2 ;;
+esac
 docker image inspect "$image" >/dev/null
 id=$(cat /proc/sys/kernel/random/uuid)
 name="rizzforge-go-test-$id"
@@ -54,4 +58,4 @@ for ((i=0;i<160;i++)); do
   if [[ $i == 159 ]]; then echo 'Disposable stack not ready' >&2; exit 1; fi
   sleep .25
 done
-RF_GO_NAME="$name" RF_GO_ORIGIN="http://127.0.0.1:$port" node --test test/loop-browser/browser.test.mjs
+RF_GO_NAME="$name" RF_GO_ORIGIN="http://127.0.0.1:$port" node --test "$probe"
