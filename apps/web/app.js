@@ -3552,6 +3552,27 @@ function renderPiInvocationForm(artifacts, summary) {
   stale.dataset.piFormReload = '';
   form.append(stale);
   const markEdited = () => { form.dataset.edited = ''; };
+  if (live) {
+    const details = el('pre', 'mono');
+    details.hidden = true;
+    let version = 0;
+    const clear = () => { version++; details.textContent = ''; details.hidden = true; };
+    form.addEventListener('change', clear);
+    const inspect = btn('Preview provider input locally', async () => {
+      clear(); const seq = version;
+      const primary = requirements.find(a => a.id === requirement.value);
+      const ref = ({id,revision}) => ({id,revision});
+      const selected = sources.filter(s => s.input.checked).map(s => ref(s.artifact));
+      if (!primary || !selected.length) { inputMessage.textContent = 'Choose a requirement and its acceptance criteria first.'; return; }
+      try {
+        const result = await request(localPath('conversation/plan-preview'), {requirement:ref(primary), acceptance:selected}, piOptions);
+        if (version !== seq || !form.isConnected) return;
+        details.textContent = `${result.providerId} / ${result.modelId} · configuration ${result.configRevision}\nPrompt SHA-256: ${result.promptSha256}\n\n${result.text}`;
+        details.hidden = false;
+      } catch { if (seq === version && form.isConnected) inputMessage.textContent = 'Could not preview the current selection. Reload planning status.'; }
+    }, 'btn-sm');
+    form.append(inspect, details);
+  }
   form.addEventListener('input', markEdited);
   form.addEventListener('change', markEdited);
   form.addEventListener('submit', async event => {
