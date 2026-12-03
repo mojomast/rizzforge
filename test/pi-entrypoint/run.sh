@@ -6,8 +6,8 @@ cd "$(dirname "$0")/../.."
 : "${RIZZFORGE_TEST_IMAGE:?Build and name the production image for this revision}"
 case ${1:-} in
   browser) : "${PI_BROWSER_PLAYWRIGHT:?Absolute Playwright module path}" "${PI_BROWSER_CHROMIUM:?Chromium executable}";;
-  lifecycle) export RIZZFORGE_PI_TEST_TURN_DELAY_MS=1500 RIZZFORGE_PI_TEST_CLAIM_DELAY_MS=750;;
-  *) echo 'Usage: run.sh browser|lifecycle' >&2; exit 2;;
+  lifecycle|runtime|queue) export RIZZFORGE_PI_TEST_TURN_DELAY_MS=1500 RIZZFORGE_PI_TEST_CLAIM_DELAY_MS=750;;
+  *) echo 'Usage: run.sh browser|lifecycle|runtime|queue' >&2; exit 2;;
 esac
 name="rizzforge-pi-$(cat /proc/sys/kernel/random/uuid)"
 port=$(node -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})")
@@ -24,5 +24,6 @@ bash infra/pi-test/run.sh start "$name" "$port" "$RIZZFORGE_TEST_IMAGE"
 if [[ $1 == browser ]]; then
   PI_BROWSER_CONTAINER="$name" PI_BROWSER_ORIGIN="http://127.0.0.1:$port" node --test test/pi-browser/browser.test.mjs
 else
-  RF_PI_NAME="$name" RF_PI_ORIGIN="http://127.0.0.1:$port" node --test test/pi-lifecycle/settings.test.mjs
+  check=$1; if [[ $check == lifecycle ]]; then check=settings; fi
+  RF_PI_NAME="$name" RF_PI_ORIGIN="http://127.0.0.1:$port" node --test "test/pi-lifecycle/$check.test.mjs"
 fi

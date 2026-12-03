@@ -31,6 +31,8 @@ The probe creates its own random-named Docker volume. All containers have no ext
 
 ## Observed result
 
+**Full same-volume probe passed** with the shipped `776174b` image below and integrated backend `201ddb1` (Docker config `sha256:5720ac8e9e5ed28e2f4c0c5959a83c55dcb8c39b38f5deb65956193c1e506582`). The original owner session, approved snapshot and open fixture proposal survived and legacy apply succeeded. Both new jobs used their selected test models and staged proposals without mutating the old approval. No credential was found in the inspected fixture logs. The earlier source-only run follows for provenance.
+
 2026-12-03 UTC — **source phase passed; full V4 not run (integrated candidate image pending).** The pre-existing local preview `rizzforge:final-776174b` resolved to `sha256:0bff91d9150533f0b25b7480e225250ea2f8cf8a7da4b7865f136218e48ff08f` (Linux/amd64). Its tag identifies `776174bbbc2c5d12bbbb20ec9ddde6e71bc4b4b6`; it has no revision label and this drill does not independently attest build provenance. Source runtime: Node `22.23.5`, PostgreSQL `17.12` (`17.12-1.pgdg12+1`). Host: Debian 13, Linux `6.12.113+deb13-cloud-amd64`, Docker `26.1.5+dfsg1`, Node `20.19.6`.
 
 Redacted source result: setup, sample, approval, open fixture proposal and clean PostgreSQL stop passed; no fixture credentials in runtime logs; no probe containers or volumes left behind. Candidate assertions above are test expectations, not observed results. A04 real-provider and full A12 remain outside this proof.

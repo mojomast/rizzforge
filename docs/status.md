@@ -45,6 +45,8 @@ The full-scenario decisions above still apply. These narrower checks materially 
 
 ### Owner decisions
 
+**Pi settings browser milestone (PR #4):** The [owner quickstart](pi-planner-quickstart.md) runs configured deterministic jobs using a networkless Pi sidecar. Settings, explicit local credential checks, job cancellation, human apply and immutable snapshot export are separate operations. [Same-volume upgrade](proofs/pi-settings-upgrade.md) verified that existing demo proposals and approved snapshots survive. Live A04 remains blocked on a registered deployment, an approved exact model/budget and enforcement in a credential-bound provider broker.
+
 **Round 4 engineering:** [Two independent tenant deployments](proofs/tenant-provision.md) each use their own owner setup, enrollments, PostgreSQL instance and volume. Use separate browser profiles (ports do not isolate cookies). The optional [offline worker](proofs/worker-isolated.md) has separate OS and DB identities, no provider egress and only assigned fence/recover capabilities. The API and database still share a backend OS identity. [GitHub runtime inputs and App setup handoff](proofs/github-runtime-handoff.md) remain offline, with independent GitHub review deferred and dispatch disabled. The [notice follow-up](proofs/distribution-disposition.md) resolves the Standard Webhooks subtree conflict. The browser build includes its collected notices in delivered JS, and the production image packages the Svix and Deno notices. Shipped `proxy-agent-negotiate`, the Plan 9 fork for affected distributions, the Ed25519 advisory and the application license still require disposition. No publication authorized.
 
 Provide only nonsecret identifiers and limits here; provision credentials out of band.
