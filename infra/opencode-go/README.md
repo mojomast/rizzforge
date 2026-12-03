@@ -30,6 +30,8 @@ Open `http://127.0.0.1:17411/setup`. Retrieve `/data/setup-token` privately (`do
 
 ## 2. Collect and approve the exact bindings
 
+On a running managed installation with a broker, `infra/opencode-go/run.sh show "$name"` compares the issued binding with the current profile and configuration revisions. Before attachment, supply `WORKSPACE_ID PROJECT_ID ACTOR_ID` after the name. It reads no Go key and makes no provider request. See [report fields and volumes to back up](../../docs/opencode-go-operations.md).
+
 Use the intended human Ask author and the selected project. In the authenticated browser, use the Network panel's local `GET /internal/session` response for `actor.workspaceId` and `actor.actorId` (do not copy CSRF/cookies); get the selected `projectId` from the owner Settings network request `GET /internal/projects/<projectId>/pi/settings`. From the Settings response *after* save/check/activate, confirm `mode` is `go`, copy `activeProfileId`, the active profile's `revision` (`profileRevision`), and top-level `revision` (`configRevision`). Do not change, check or reactivate the profile after capturing these revisions without re-approving the resulting exact binding.
 
 Approve one short, plain-text prompt. Use the precise UTF-8 text Studio will submit (the composer trims outer whitespace); hash those bytes without a trailing newline. A one-line prompt is easiest. Review everything before making it eligible for external transmission. Do not put credentials, private project records or confidential identifiers in a prompt used for a preview proof.
@@ -131,7 +133,7 @@ Use `infra/opencode-go/run.sh stop "$name"` to stop the installation without rem
 
 If a crash leaves the launcher reservation behind, first make sure **no operator process or its helpers are still running** against the installation. Inspect `rizzforge.go.lock.NAME`; check it is in `created` state and has label `org.rizzforge.go.operator-lock=NAME`. Check for a corresponding `rizzforge.go.import.FULL_LOCK_CONTAINER_ID` volume, verifying label `org.rizzforge.go.operator-import=FULL_LOCK_CONTAINER_ID`. Remove only that temporary import (check there are no remaining helper mounts), then remove the verified reservation by its full container ID with `docker rm -v`. If cleanup reported an import ID but already removed the reservation, the same import label check applies. Never prune volumes or remove receipts to clear a launcher lock.
 
-Launcher installations created before the managed selector are not adopted in place. Preserve the old receipt volume when upgrading; the new broker rejects prior flat one-use and per-turn receipt IDs if they are present in the ledger, even if their files are partial. Do not downgrade the broker against an upgraded ledger.
+For a recognized Go installation created before the selector, this launcher supports **stop only**. It checks the historical allocation, roles, mounts and image IDs before stopping by container ID. Repeating stop preserves the existing volumes and receipts. The managed-v1/v2 layouts support both stop and resume. Unlabelled or mismatched containers are not adopted. Do not downgrade a broker against an upgraded ledger or discard historical receipt files.
 
 ### Cleanup
 

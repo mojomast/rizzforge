@@ -1,22 +1,24 @@
-# Shipped browser findings (independent synthetic run)
+# Managed-v2 findings: release evidence
 
-Base under review: `27729be85957faeb70818b9c6134611570d71530`. On 2026-12-03 the runner below passed against local production image `rizzforge:verify-8586d42`, image ID `sha256:96d364d462345e68f9682972a18579234e05787eca3bed4e85018eed8de4d55d`. The image tag names a different commit; its exact correspondence to the reviewed source has not been established. This is **not** evidence for the integrated candidate or for a real provider.
+The [original operator report](managed-v2-live-planning-2026-12-03.md) covers one live DeepSeek account on `27729be`. The verification below used separate disposable installations and synthetic provider data.
+
+| Finding | Verification |
+| --- | --- |
+| N1: Studio appears blocked after load | Chromium navigated directly to Studio, selected a requirement and criterion, then repeated the check over three full reloads. Send became usable each time without clicking Reload planning status. Zero provider calls or conversation writes occurred during those reads. |
+| N2: status stays queued | One explicit Send produced a queued turn. The fixture held the upstream reply until the browser displayed queued, then released it. Studio displayed completed and the exact proposal ID from the terminal conversation. Counts were one entitlement check, one inference, one action. The approved digest and graph did not change at staging. |
+| N3: missing consequence | A trusted click selected the glossy marker. The corresponding consequence appeared, the alternative was absent, and the decision was still open. Confirmation displayed that same consequence; the public detail read then returned the selected option ID. Separate browser cases cover keyboard selection, stale confirmation and read-only roles. |
+| N4: historical launcher stop | [Historical lifecycle fixture](../../test/findings-legacy/README.md): stop by exact container IDs, retained volumes/receipts, refusal on mismatched ownership or unsupported layout. |
+| N5: Docker-group operation | [Socket fixture](../../test/findings-operator/README.md): real root/nonroot contention and owner-only input import on a local rootful daemon. [Operator guide](../../infra/opencode-go/README.md). |
+
+## Reproduce the UI checks
 
 ```sh
-RIZZFORGE_TEST_IMAGE=rizzforge:verify-8586d42 \
-CONTRIBUTOR_PLAYWRIGHT=/tmp/opencode/rf-map-fit/node_modules/playwright-core/index.mjs \
-CONTRIBUTOR_CHROMIUM=/home/mojo/.opencode-v2/cache/ms-playwright/chromium-1243/chrome-linux64/chrome \
+docker build --target production -t rizzforge:findings .
+export RIZZFORGE_TEST_IMAGE=rizzforge:findings
+export CONTRIBUTOR_PLAYWRIGHT=/absolute/path/to/playwright-core/index.mjs
+export CONTRIBUTOR_CHROMIUM=/absolute/path/to/chromium
 bash test/findings-shipped/run.sh
+bash test/loop-browser/run.sh
 ```
 
-Host: Linux x86-64, Node v20.19.6, Docker server 26.1.5+dfsg1, Playwright 1.57.0, Chromium 153.0.8010.12. Container runtime and built UI are from the inspected image. The test uses the existing offline synthetic broker response and a disposable scoped synthetic grant, networkless broker and worker, an isolated API network, real HTTP API and browser assets, and no mocked API. Browser foreign requests are blocked. No live installation, provider or key was used. The fixture is not evidence of live Go availability or production timing.
-
-The run directly opened Studio, then opened chat and performed two browser reloads without pressing a status-reload button. At each chat load the Ask Pi control became enabled; no provider calls occurred before sending. One synthetic Ask Pi completed with the expected synthetic response and exactly one recorded ask. A separate explicit planning request yielded the exact expected synthetic proposal, one additional synthetic provider call, unchanged graph before application, and after application the expected text and both new and retained links. No unexpected browser document navigation or page error was observed. This tests readiness through an enabled chat control, **not** an explicit visible “ready” status. It does not establish Studio status readiness after direct Studio reloads. Screenshot capture, if `LOOP_BROWSER_SCREENSHOT` is set, contains synthetic content only.
-
-**Not run / limitations:** The human decision option, pre-confirmation consequence, and persisted decision choice are not covered by this runner. The original field failures were not reproduced by this fast synthetic upstream; no deliberately delayed/racing responses were injected. The unrelated approval step in an earlier exploratory extension timed out waiting for an approval POST; it was removed from this bounded runner and remains uninvestigated, not a pass. The integrated candidate was not supplied at the time of this run; rerun the exact command with its immutable image ID and record the result before claiming acceptance. These limitations prevent claiming N1–N3 complete.
-
-## Incremental acceptance runner (candidate pending)
-
-The runner was extended after the preceding historical run. It now has three separately reported Chromium subtests: (1) direct `#studio` boot plus three reloads, selecting a requirement and criterion each time and asserting that the real send control becomes usable and the status settles, without clicking a reload-status control; (2) one explicit plan, asserting queued receipt, visible completed status, terminal HTTP turn ID and state, and exact matching DOM proposal ID, plus zero/one provider and action counts; (3) a synthetic decision created through the real authenticated API, a browser trusted click on the glossy radio option, the matching visible consequence before recording, and the persisted HTTP answer. The UI represents ready here as the enabled (`aria-disabled=false`) send control, not necessarily a literal “ready” label. Subtests continue after an assertion failure so the other cases remain reported. No API response is replaced or mocked. No screenshot is produced by this incremental test.
-
-On the same baseline image and environment, an initial run of the extended test passed the first two subtests. The decision subtest reached the real radio click, but its first instrumentation incorrectly attached to a DOM node subsequently replaced by rendering, so it failed to establish click trust; the instrumentation was changed to a passive capturing document listener. Subsequent reruns encountered Chromium `ERR_INSUFFICIENT_RESOURCES` or a renderer crash on this shared host before completing the cases. Thus the revised decision subtest and the final full suite are **not verified as passing**, and the decision issue is not classified as fixed or reproduced. The baseline image's source correspondence remains unknown. The same reproduction command above runs the full incremental test; set `RIZZFORGE_TEST_IMAGE` to the integrated candidate's immutable image ID for candidate verification. This fixture's immediate synthetic upstream does not deterministically reproduce timing races; no live-provider claim follows.
+Both passed with the unmodified production app image built at `812a4d2` (local config ID `sha256:55c12b681a4aa9e06521cce1a4afd7dc70406ee52194f88e926053eb78f9b9f9`), Node 22.19.0 and Docker 26.1.5 on Linux. The browser reached the real HTTP app on loopback. The Go worker and grant broker had no external network; a test-only transport supplied the response. The second suite also delayed the initial project read and legacy jobs feed and completed apply, approve, compile and release without reloading. The original operator's exact UI timing was not consistently reproduced by the initial fast baseline fixture. These results cover the shipped fixes, not new live inference.
