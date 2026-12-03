@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import test from 'node:test';
+import {fixtureClients, check} from '../e2e/device-helper.mjs';
+
+const {RF_GO_NAME:name, RF_GO_ORIGIN:origin, CONTRIBUTOR_PLAYWRIGHT:playwright, CONTRIBUTOR_CHROMIUM:executablePath} = process.env;
+function docker(args,input) {
+  const r=spawnSync('docker',args,{input,encoding:'utf8',timeout:30000});
+  check(r.status===0,'disposable fixture operation failed'); return r.stdout;
+}
+
+test('PR13 case 9: empty project to graph with one plan turn and inline apply', {timeout:180000}, async t=>{
+  check(/^rizzforge-go-test-[a-f0-9-]{36}$/.test(name||'') && origin && playwright && executablePath,'disposable fixture and Chromium required');
+  for (const suffix of ['-sidecar','-worker']) assert.equal(JSON.parse(docker(['inspect',`${name}${suffix}`]))[0].HostConfig.NetworkMode,'none');
+  assert.equal(JSON.parse(docker(['network','inspect',`${name}-net`]))[0].Internal,true);
+  const clients=fixtureClients(origin);
+  const token=clients.remember(execFileSync('docker',['exec',name,'cat','/data/setup-token'],{encoding:'utf8'}).trim());
+  const setup=await clients.anonymous.send('setup','/internal/setup',{setupSecret:token,displayName:'Synthetic owner',projectName:'Synthetic review project'});
+  assert.equal(setup.status,201);
+  const owner=clients.human(setup), {workspaceId,projectId,actorId}=setup.body.actor;
+  const base=`/internal/projects/${projectId}`, pi=`${base}/pi`;
+  const call=(label,status,path,body)=>owner.expect(label,status,path,body);
+  const view=()=>call('view',200,`${base}/view`);
+  let settings=await call('settings',200,`${pi}/settings`);
+  settings=await call('save Go',200,`${pi}/profiles`,{expectedRevision:settings.revision,providerId:'opencode-go',modelId:'deepseek-v4.1-flash'});
+  const profile=settings.profiles.find(p=>p.providerId==='opencode-go'); assert.ok(profile);
+  settings=await call('check Go',200,`${pi}/profiles/${profile.id}/check`,{expectedRevision:settings.revision,profileRevision:profile.revision});
+  settings=await call('select Go',200,`${pi}/selection`,{expectedRevision:settings.revision,mode:'go',profileId:profile.id,profileRevision:profile.revision});
+  docker(['exec','-i',`${name}-sidecar`,'node','/opt/go-test/grant.mjs'],JSON.stringify({workspaceId,projectId,actorId,profileId:profile.id,profileRevision:profile.revision,configRevision:settings.revision}));
+  const before=await view(); assert.equal(before.artifacts.length,0); assert.equal(before.edges.length,0);
+  const cookie=setup.headers.getSetCookie()[0].split(';')[0].split('=')[1];
+  const {chromium}=await import(pathToFileURL(playwright));
+  const browser=await chromium.launch({executablePath,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']}); t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+  await context.addCookies([{name:'rizzforge_session',value:cookie,url:origin,httpOnly:true,sameSite:'Strict'}]);
+  const page=await context.newPage(); page.setDefaultTimeout(12000);
+  const cdp=await context.newCDPSession(page);
+  const errors=[],foreign=[]; let sends=0, dialogs=0;
+  page.on('pageerror',()=>errors.push('page error'));
+  page.on('dialog',d=>{dialogs++; void d.dismiss();});
+  page.on('request',r=>{if(r.method()==='POST' && new URL(r.url()).pathname===`${base}/conversation/action`) sends++;});
+  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(foreign.push('foreign request'),r.abort()));
+  await page.goto(`${origin}/#chat`); await cdp.send('Page.bringToFront');
+  assert.equal(await page.evaluate(()=>document.hidden),false,'foreground visible tab');
+  // Observe transient DOM dialogs too, not just dialogs left open at checkpoints.
+  await page.evaluate(()=>{window.__rfDialogs=0; new MutationObserver(()=>{if(document.querySelector('dialog[open],[role=dialog]:not([hidden])')) window.__rfDialogs++;}).observe(document.body,{subtree:true,childList:true,attributes:true});});
+  await page.getByRole('radio',{name:'Plan with Pi'}).check();
+  await page.locator('#rf-chat-compose').fill('We need a synthetic code review workflow from submission through completion.');
+  await page.getByRole('button',{name:/send to pi/i}).click();
+  docker(['exec',`${name}-sidecar`,'touch','/test-control/release-chat']);
+  const apply=page.getByRole('button',{name:'Apply plan'}); await apply.waitFor({timeout:40000});
+  const staged=await view(); assert.deepEqual(staged.artifacts,before.artifacts); assert.deepEqual(staged.edges,before.edges);
+  assert.equal(sends,1,'one explicit turn');
+  assert.deepEqual(JSON.parse(docker(['exec',`${name}-sidecar`,'cat','/test-control/calls.json'])),{usage:1,chat:1});
+  const response=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname.endsWith('/apply'));
+  await apply.click(); assert.equal((await response).status(),201);
+  const after=await view(); assert.equal(after.artifacts.length,9); assert.equal(after.edges.length,11);
+  assert.deepEqual(['requirement','acceptance','work_package'].map(type=>after.artifacts.filter(a=>a.type===type).length),[1,4,4]);
+  assert.deepEqual(['verifies','implements','depends_on'].map(type=>after.edges.filter(e=>e.type===type).length),[4,4,3]);
+  assert.equal(dialogs,0); assert.equal(await page.evaluate(()=>window.__rfDialogs),0,'no DOM dialog opened during graph authoring');
+  await page.goto(`${origin}/#studio`);
+  for (const artifact of after.artifacts) await page.locator(`[data-artifact-id="${artifact.id}"]`).first().waitFor();
+  const positions=await page.locator('.node-card').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];}));
+  assert.equal(positions.length,9); assert.ok(positions.every(p=>p.every(Number.isFinite) && p[2]>0 && p[3]>0));
+  assert.equal(new Set(positions.map(p=>`${p[0]},${p[1]}`)).size,9,'nodes have distinct positions');
+  await page.goto(`${origin}/#map`);
+  const map=page.getByRole('region',{name:'Project map'}); await map.waitFor();
+  for (const artifact of after.artifacts) await map.getByText(artifact.title,{exact:true}).first().waitFor();
+  // Specification approval and release are deliberately separate human decisions.
+  await page.goto(`${origin}/#specification`);
+  await page.getByRole('button',{name:'Approve specification'}).click();
+  let dialog=page.getByRole('dialog');
+  let reply=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname.endsWith('/approve'));
+  await dialog.getByRole('button',{name:'Approve revision'}).click(); assert.equal((await reply).status(),201);
+  await page.goto(`${origin}/#plan`);
+  reply=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname.endsWith('/plan'));
+  await page.getByRole('button',{name:'Preview plan'}).click(); assert.equal((await reply).status(),201);
+  const compiled=await view(); assert.equal(compiled.specification.state,'approved');
+  assert.deepEqual(compiled.plans.at(-1).manifest.waves.map(w=>w.packages.length),[1,1,1,1]);
+  await page.getByRole('button',{name:'Release wave 1'}).click(); dialog=page.getByRole('dialog');
+  reply=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname.endsWith('/release'));
+  await dialog.getByRole('button',{name:'Release wave'}).click(); assert.equal((await reply).status(),201);
+  assert.equal((await view()).cards.length,1);
+  assert.deepEqual(errors,[]); assert.deepEqual(foreign,[]);
+});

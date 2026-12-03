@@ -8,7 +8,8 @@ image=$(docker image inspect -f '{{.Id}}' "$RIZZFORGE_TEST_IMAGE")
 case "$#/${1:-}" in
   0/) probe=test/loop-browser/browser.test.mjs ;;
   1/findings) probe=test/findings-shipped/browser.test.mjs ;;
-  *) echo 'Usage: run.sh [findings]' >&2; exit 2 ;;
+  1/graph-authoring) probe=test/graph-authoring/shipped.test.mjs ;;
+  *) echo 'Usage: run.sh [findings|graph-authoring]' >&2; exit 2 ;;
 esac
 docker image inspect "$image" >/dev/null
 id=$(cat /proc/sys/kernel/random/uuid)
@@ -35,10 +36,15 @@ docker run --rm "${safe[@]}" --cap-add CHOWN --cap-add FOWNER --network none --u
   -v "$name-broker-secrets:/broker-secrets" -v "$name-pi-secrets:/pi-secrets" -v "$name-control:/control" "$image" -ceu \
   'chmod 700 /data /worker /broker /ledger /broker-secrets /pi-secrets /control; umask 077; head -c 32 /dev/urandom >/pi-secrets/rizzforge-pi-key; chmod 400 /pi-secrets/rizzforge-pi-key; chown 999:999 /pi-secrets/rizzforge-pi-key; chown 999:999 /data /worker /broker /ledger /broker-secrets /pi-secrets /control'
 mounts=(--mount "type=bind,src=$PWD/test/loop-browser,dst=/opt/go-test,readonly")
+scenario=()
+if [[ ${1:-} == graph-authoring ]]; then
+  mounts+=(--mount "type=bind,src=$PWD/test/graph-authoring,dst=/opt/graph-test,readonly")
+  scenario=(graph-authoring)
+fi
 docker run -d "${safe[@]}" --network none --read-only --user 999:999 --name "$name-sidecar" --label "$label=$name" \
   "${mounts[@]}" -v "$name-broker:/run/rizzforge-go-broker" \
   -v "$name-ledger:/var/lib/rizzforge-go" -v "$name-broker-secrets:/run/secrets" -v "$name-control:/test-control" \
-  --entrypoint node "$image" /opt/go-test/bootstrap.mjs broker >/dev/null
+  --entrypoint node "$image" /opt/go-test/bootstrap.mjs broker "${scenario[@]}" >/dev/null
 docker run -d "${safe[@]}" --network none --read-only --user 999:999 --name "$name-worker" --label "$label=$name" \
   -v "$name-worker:/run/rizzforge-go" -v "$name-broker:/run/rizzforge-go-broker:ro" \
   --entrypoint node "$image" /app/apps/planner/opencode-go/worker.mjs >/dev/null
