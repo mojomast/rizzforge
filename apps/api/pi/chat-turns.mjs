@@ -44,7 +44,7 @@ export async function initChatTurns(migrations) {
     if (process.env.MIGRATION_DATABASE_URL) await c.query(`
       GRANT SELECT,INSERT,UPDATE,DELETE ON rf_pi_chat_turn,rf_pi_chat_locator TO rizzforge;
       GRANT SELECT,INSERT,DELETE ON rf_pi_go_allowance TO rizzforge;
-      GRANT UPDATE (phase,busy_until,charged_input,charged_output) ON rf_pi_go_allowance TO rizzforge;
+      GRANT UPDATE (phase,busy_until,charged_input,charged_output,billing_source,used_allowance_usd) ON rf_pi_go_allowance TO rizzforge;
       GRANT EXECUTE ON FUNCTION rf_pi_chat_candidates() TO rizzforge`);
   });
 }

@@ -27,7 +27,7 @@ const timeout = async fn => {
 };
 
 test('Go API independently bounds plain responses and accepts only an exact typed canvas suggestion', () => {
-  assert.deepEqual(goResult(reply, askText), { text: reply.text, inputTokens: 120, outputTokens: 20 });
+  assert.deepEqual(goResult(reply, askText), { text: reply.text, inputTokens: 120, outputTokens: 20, billingSource:'go', allowance:0.001 });
   assert.ok(goText('📝'.repeat(256)));
   assert.ok(!goText('📝'.repeat(257)));
   for (const result of [{ ...reply, inputTokens: 2049 }, { ...reply, outputTokens: 513 }, { ...reply, outputTokens: 0 }]) {
@@ -173,6 +173,7 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     assert.deepEqual(completed.messages.at(-1).sourceIds, [second.messages.at(-1).id]);
     const settled = await receipt('local-synthetic-b');
     assert.deepEqual([settled.phase, settled.charged_input, settled.charged_output], ['settled', 120, 20]);
+    assert.equal(settled.billing_source, 'go'); assert.equal(Number(settled.used_allowance_usd), 0.001);
     assert.deepEqual([settled.profile_id, settled.profile_revision, settled.config_revision, settled.model_id],
       [profile.id, String(profile.revision), String(active.revision), 'kimi-k3']);
     await assert.rejects(submit(), { code: 'pi_go_grant_consumed' });

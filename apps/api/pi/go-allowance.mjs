@@ -44,8 +44,8 @@ export async function settleGo(c, row, outcome) {
   if (!row.permitted) {
     await c.query(`DELETE FROM rf_pi_go_allowance WHERE ${binding} AND phase='reserved'`, key(row));
   } else if (outcome) {
-    await c.query(`UPDATE rf_pi_go_allowance SET phase='settled',busy_until=NULL,charged_input=$5,charged_output=$6
-      WHERE ${binding} AND phase='uncertain'`, [...key(row), outcome.inputTokens, outcome.outputTokens]);
+    await c.query(`UPDATE rf_pi_go_allowance SET phase='settled',busy_until=NULL,charged_input=$5,charged_output=$6,billing_source=$7,used_allowance_usd=$8
+      WHERE ${binding} AND phase='uncertain'`, [...key(row), outcome.inputTokens, outcome.outputTokens, outcome.billingSource, outcome.allowance]);
   }
   // No confirmed outcome after permit: retain the worst-case charge forever;
   // busy_until prevents any overlapping replacement during the uncertainty.

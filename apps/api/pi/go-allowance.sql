@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   CHECK (phase='settled' OR (charged_input=2048 AND charged_output=512))
 );
 ALTER TABLE rf_pi_go_allowance ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rf_pi_go_allowance ADD COLUMN IF NOT EXISTS billing_source text CHECK (billing_source IN ('go','go-plus')),
+  ADD COLUMN IF NOT EXISTS used_allowance_usd numeric CHECK (used_allowance_usd > 0 AND used_allowance_usd <= 1);
 ALTER TABLE rf_pi_go_allowance FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rf_pi_go_scope ON rf_pi_go_allowance;
 CREATE POLICY rf_pi_go_scope ON rf_pi_go_allowance USING (w=current_setting('rf.workspace',true));

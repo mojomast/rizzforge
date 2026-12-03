@@ -7,7 +7,7 @@ import { GO_INPUT, GO_OUTPUT, GO_PROVIDER, GO_MODEL } from './go-allowance.mjs';
 
 const SOCKET = '/run/rizzforge-go/worker.sock';
 const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_consumed', 'go_entitlement',
-  'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout']);
+  'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout', 'go_credential_missing', 'go_invalid_key', 'go_rate_limited']);
 export const isGoError = code => errors.has(code);
 
 // Reserve half the conservative byte/token envelope for the sealed system
@@ -22,11 +22,11 @@ export function goResult(frame, ask) {
   if (!exact(frame, keys) || frame.type !== 'go_result' || !chatText(frame.text, 2048) ||
       /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(frame.text) ||
       !['go', 'go-plus'].includes(frame.billingSource) || typeof frame.allowance !== 'number' ||
-      !Number.isFinite(frame.allowance) || frame.allowance <= 0 ||
+      !Number.isFinite(frame.allowance) || frame.allowance <= 0 || frame.allowance > 1 ||
       (hasCanvas && (typeof frame.canvasRequest !== 'string' || frame.canvasRequest !== suggestCanvasRequest(ask)))) fail('invalid_output');
   if (!Number.isSafeInteger(frame.inputTokens) || frame.inputTokens < 1 || frame.inputTokens > GO_INPUT ||
       !Number.isSafeInteger(frame.outputTokens) || frame.outputTokens < 1 || frame.outputTokens > GO_OUTPUT) fail('budget_exceeded');
-  return { text: frame.text, inputTokens: frame.inputTokens, outputTokens: frame.outputTokens,
+  return { text: frame.text, inputTokens: frame.inputTokens, outputTokens: frame.outputTokens, billingSource: frame.billingSource, allowance: frame.allowance,
     ...(hasCanvas ? { canvasRequest: frame.canvasRequest } : {}) };
 }
 
