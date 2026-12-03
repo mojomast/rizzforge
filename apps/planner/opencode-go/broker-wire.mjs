@@ -14,7 +14,9 @@ const canvas = () => ({ type: 'function', function: {
 
 export function prepareChat(body, binding, policy) {
   const text = body?.messages?.[1]?.content;
-  if (typeof text !== 'string' || !text.trim() || /\p{Cs}|\x00/u.test(text) || sha256(text) !== binding.promptSha256) fail('go_invalid_request');
+  const exactPrompt = policy.promptScope !== 'any';
+  if (typeof text !== 'string' || !text.trim() || /\p{Cs}|\x00/u.test(text) ||
+      (exactPrompt && sha256(text) !== binding.promptSha256)) fail('go_invalid_request');
   const fixed = {
     model: MODEL,
     messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }],

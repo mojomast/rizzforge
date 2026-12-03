@@ -18,7 +18,9 @@ const binding = 'w=$1 AND p=$2 AND turn_id=$3 AND grant_id=$4';
 // The caller holds the workspace settings row lock, so separate projects
 // cannot race for a workspace slot, even when an operator rotates the grant.
 export async function reserveGo(c, row) {
-  if (await one(c, `SELECT 1 FROM rf_pi_go_allowance WHERE w=$1 AND grant_id=$2`, [row.w, row.go_grant_id])) {
+  // A grant may cover many turns; only the same turn may not be reserved twice,
+  // and one Ask per workspace may be in flight at a time.
+  if (await one(c, `SELECT 1 FROM rf_pi_go_allowance WHERE w=$1 AND turn_id=$2`, [row.w, row.id])) {
     fail(429, 'pi_go_grant_consumed');
   }
   if (await one(c, `SELECT 1 FROM rf_pi_go_allowance WHERE w=$1

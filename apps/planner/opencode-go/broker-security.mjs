@@ -13,7 +13,10 @@ export const MAX_OUTPUT = 512;
 export const MAX_TIME = 30_000;
 export const INPUT_RATE = 3;
 export const OUTPUT_RATE = 15;
-const AUDIT_AGE = 86_400_000;
+// Operator-controlled installs may issue a long-lived grant; the account audit
+// behind it is re-attested on each renewal, so cap the window rather than the
+// original 24h one-shot assumption.
+const MAX_GRANT_AGE = 90 * 86_400_000;
 const MINUTE = 60_000;
 const SHA = /^[a-f0-9]{64}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -21,7 +24,11 @@ const ID_FIELDS = ['grantId', 'workspaceId', 'projectId', 'actorId', 'profileId'
 const SKOPED = [...ID_FIELDS, 'profileRevision', 'configRevision', 'modelId', 'promptSha256'];
 const CONTROLS = ['dedicatedAccount', 'extraUsageDisabled', 'creditSpendingDisabled', 'autoRefillDisabled'];
 const POLICY = [...CONTROLS, 'balanceUSD', 'verifiedAt', 'keySha256', 'maxAllowanceUSD',
-  'worstInputUSDPerMTok', 'worstOutputUSDPerMTok', 'maxRequests', 'maxInputTokens', 'maxOutputTokens', 'maxDurationMs'];
+  'worstInputUSDPerMTok', 'worstOutputUSDPerMTok', 'maxRequests', 'maxInputTokens', 'maxOutputTokens',
+  'maxDurationMs', 'promptScope'];
+// 'exact' binds one prompt hash (upstream review model); 'any' lets the operator
+// ask anything until the grant expires, still inside the per-request envelope.
+const PROMPT_SCOPES = ['exact', 'any'];
 
 export class BrokerError extends Error {}
 export const fail = code => { throw new BrokerError(code); };
@@ -52,19 +59,22 @@ export function validateBinding(binding) {
 }
 
 export function matchGrant(grant, binding, key, now) {
-  if (!exact(grant, [...SKOPED, 'policy', 'expiresAt']) || !scope(grant) ||
-      !SKOPED.every(k => grant[k] === binding[k])) fail('go_grant_denied');
+  if (!exact(grant, [...SKOPED, 'policy', 'expiresAt']) || !scope(grant)) fail('go_grant_denied');
   const p = grant.policy;
+  const compared = exact(p, POLICY) && p.promptScope === 'any'
+    ? SKOPED.filter(k => k !== 'promptSha256') : SKOPED;
+  if (!compared.every(k => grant[k] === binding[k])) fail('go_grant_denied');
   const expiresAt = timestamp(grant.expiresAt);
   if (!exact(p, POLICY) || !CONTROLS.every(k => p[k] === true) || p.balanceUSD !== 0 ||
-      p.keySha256 !== sha256(key) || p.maxRequests !== 1 ||
+      p.keySha256 !== sha256(key) || !PROMPT_SCOPES.includes(p.promptScope) ||
+      !int(p.maxRequests, 1, 100_000) ||
       !int(p.maxInputTokens, 1, MAX_INPUT) || !int(p.maxOutputTokens, 1, MAX_OUTPUT) ||
       !int(p.maxDurationMs, 1, MAX_TIME) || !finite(p.maxAllowanceUSD, Number.MIN_VALUE, 1) ||
       !finite(p.worstInputUSDPerMTok, INPUT_RATE, 1_000) || !finite(p.worstOutputUSDPerMTok, OUTPUT_RATE, 1_000)) {
     fail('go_grant_denied');
   }
   const verifiedAt = timestamp(p.verifiedAt);
-  if (!(verifiedAt <= now && now < expiresAt && expiresAt - verifiedAt <= AUDIT_AGE &&
+  if (!(verifiedAt <= now && now < expiresAt && expiresAt - verifiedAt <= MAX_GRANT_AGE &&
       expiresAt - now > p.maxDurationMs)) fail('go_grant_denied');
   return { ...p, expiresAt };
 }
@@ -132,7 +142,8 @@ export async function consumeGrant(directory, grantId, turnId) {
     const s = await dir.stat();
     if (s.uid !== process.getuid() || (s.mode & 0o7777) !== 0o700) fail('go_unavailable');
     // Anchor the creation at the checked directory even if its path is replaced. Linux only.
-    const path = join('/proc/self/fd', String(dir.fd), grantId);
+    // One receipt per (grant, turn): a repeated turn is refused, a new turn is allowed.
+    const path = join('/proc/self/fd', String(dir.fd), `${grantId}-${turnId}`);
     let receipt;
     try {
       receipt = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);

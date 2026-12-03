@@ -16,12 +16,12 @@ CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   busy_until timestamptz,
   charged_input integer NOT NULL DEFAULT 2048 CHECK (charged_input BETWEEN 1 AND 2048),
   charged_output integer NOT NULL DEFAULT 512 CHECK (charged_output BETWEEN 1 AND 512),
-  PRIMARY KEY (w,grant_id),
-  UNIQUE (w,turn_id),
+  PRIMARY KEY (w,turn_id),
   FOREIGN KEY (w,p) REFERENCES rf_project(w,p),
   CHECK ((phase='uncertain')=(busy_until IS NOT NULL)),
   CHECK (phase='settled' OR (charged_input=2048 AND charged_output=512))
 );
+CREATE INDEX IF NOT EXISTS rf_pi_go_allowance_grant ON rf_pi_go_allowance(w,grant_id);
 ALTER TABLE rf_pi_go_allowance ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rf_pi_go_allowance ADD COLUMN IF NOT EXISTS billing_source text CHECK (billing_source IN ('go','go-plus')),
   ADD COLUMN IF NOT EXISTS used_allowance_usd numeric CHECK (used_allowance_usd > 0 AND used_allowance_usd <= 1);

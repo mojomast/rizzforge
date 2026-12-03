@@ -42,7 +42,11 @@ sudo install -d -o root -g root -m 0700 "$secret_dir"
 sudo install -o 999 -g 999 -m 0400 /absolute/path/to/protected-key-file "$secret_dir/opencode-go-key"
 ```
 
-Create `opencode-go-grant` in that directory as exact JSON. Every angle-bracket value below is a placeholder (revision fields must be JSON integers, not strings). Use UTC timestamps in `YYYY-MM-DDTHH:mm:ss.sssZ` format; make expiry short, within 24 hours of the actual account review and with more than 30 seconds remaining when approved. The `policy` Booleans attest to facts, not suggested defaults. The example allowance is USD (not a percentage) and covers the full reviewed rates of $3/M input and $15/M output plus rounding. If current rates exceed these, do not issue a grant using this example; re-review the price ceiling and the required buffer. The broker permits at most one POST, 2,048 total input tokens including message/tool overhead, 512 output tokens and 30 seconds.
+Create `opencode-go-grant` in that directory as exact JSON. Every angle-bracket value below is a placeholder (revision fields must be JSON integers, not strings). Use UTC timestamps in `YYYY-MM-DDTHH:mm:ss.sssZ` format; make expiry short, within 24 hours of the actual account review and with more than 30 seconds remaining when approved. The `policy` Booleans attest to facts, not suggested defaults. The example allowance is USD (not a percentage) and covers the full reviewed rates of $3/M input and $15/M output plus rounding. If current rates exceed these, do not issue a grant using this example; re-review the price ceiling and the required buffer. `promptScope` is `exact` for the reviewed one-prompt grant and `any` for an
+operator-controlled install that wants to ask freely until expiry; `maxRequests`
+may be larger than 1, in which case receipts are keyed per `(grant, turn)`. The
+broker permits at most 2,048 total input tokens including message/tool overhead,
+512 output tokens and 30 seconds per request.
 
 ```json
 {
@@ -68,6 +72,7 @@ Create `opencode-go-grant` in that directory as exact JSON. Every angle-bracket 
     "worstInputUSDPerMTok": 3,
     "worstOutputUSDPerMTok": 15,
     "maxRequests": 1,
+    "promptScope": "exact",
     "maxInputTokens": 2048,
     "maxOutputTokens": 512,
     "maxDurationMs": 30000
