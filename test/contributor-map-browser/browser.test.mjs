@@ -1,0 +1,44 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import test from 'node:test';
+import {check, expectReply, fixtureClients, enrollDevice} from '../e2e/device-helper.mjs';
+
+const {RIZZFORGE_ORIGIN: origin, RIZZFORGE_TEST_CONTAINER: name} = process.env;
+const docker = promisify(execFile);
+
+test('contributor canvas production HTTP: enrolled humans, approved baseline and attribution', {timeout: 90000}, async () => {
+  check(/^rizzforge-map-[a-f0-9-]{36}$/.test(name), 'use the disposable map runner');
+  const inspected = await docker('docker', ['inspect', '--type', 'container', '--format', '{{.Id}}\n{{json .Mounts}}\n{{json .NetworkSettings.Ports}}', name]);
+  const [id, mounts, ports] = inspected.stdout.trim().split('\n');
+  const data = JSON.parse(mounts).find(m => m.Destination === '/data');
+  const binding = JSON.parse(ports)?.['7410/tcp'];
+  check(/^[a-f0-9]{64}$/.test(id) && data?.Type === 'volume' && data.Name === name && binding?.length === 1 && binding[0].HostIp === '127.0.0.1' && binding[0].HostPort === new URL(origin).port, 'dedicated local container');
+  const clients = fixtureClients(origin);
+  const token = await docker('docker', ['exec', id, 'cat', '/data/setup-token']);
+  const setup = await clients.anonymous.send('setup synthetic project', '/internal/setup', {setupSecret: clients.remember(token.stdout.trim()), displayName: 'Synthetic owner', projectName: 'Synthetic map'});
+  const {actor} = expectReply(setup, 201, 'setup');
+  const owner = clients.human(setup), base = `/internal/projects/${actor.projectId}`;
+  const protocol = await clients.anonymous.expect('enrollment protocol', 200, '/enroll/v1/protocol');
+  const contributor = (await enrollDevice(clients, owner, protocol.instanceFingerprint, {role: 'contributor', purpose: 'human_device', displayName: 'Synthetic contributor'})).client;
+  const observer = (await enrollDevice(clients, owner, protocol.instanceFingerprint, {role: 'observer', purpose: 'human_device', displayName: 'Synthetic observer'})).client;
+  await owner.expect('seed synthetic graph', 201, `${base}/sample`, {});
+  const {specification} = await owner.expect('baseline view', 200, `${base}/view`);
+  const approved = await owner.expect('approve baseline', 201, `/api/v1/projects/${actor.projectId}/specifications/brief/approve`, {expectedRevision: specification.revision, snapshotDigest: specification.digest});
+  const snapshot = await owner.request('approved snapshot', `${base}/snapshots/${approved.digest}`);
+  check(snapshot.status === 200, 'approved snapshot readable');
+  const bytes = await snapshot.text();
+  await owner.expect('compile baseline', 201, `${base}/plan`, {});
+  let canvas = await contributor.expect('contributor canvas projection', 200, `${base}/canvas`);
+  check(canvas.version === 1 && canvas.approvedDigest === approved.digest && Array.isArray(canvas.nodes) && Array.isArray(canvas.edges), 'contract canvas projection and digest');
+  check(canvas.capabilities.edit === true, 'contributor can edit presentation');
+  const readonly = await observer.expect('observer canvas projection', 200, `${base}/canvas`);
+  check(readonly.capabilities.edit === false, 'observer cannot edit');
+  const command = {kind: 'add', type: 'note', text: 'Synthetic field note', x: 10, y: 20, width: 200, height: 100};
+  await observer.expect('observer denied human write', 403, `${base}/canvas/command`, {expectedRevision: readonly.revision, via: 'human', command});
+  await observer.expect('observer denied Pi write', 403, `${base}/canvas/command`, {expectedRevision: readonly.revision, via: 'pi', command});
+  canvas = await contributor.expect('human sketch', 200, `${base}/canvas/command`, {expectedRevision: canvas.revision, via: 'human', command});
+  canvas = await contributor.expect('Pi-attributed sketch', 200, `${base}/canvas/command`, {expectedRevision: canvas.revision, via: 'pi', command: {...command, text: 'Synthetic Pi note', x: 240}});
+  check(canvas.approvedDigest === approved.digest && canvas.elements.some(e => e.text === 'Synthetic field note') && canvas.elements.some(e => e.text === 'Synthetic Pi note'), 'sketch is present and does not change approval');
+  const after = await owner.request('approved snapshot after sketch', `${base}/snapshots/${approved.digest}`);
+  check(after.status === 200 && await after.text() === bytes, 'approved immutable bytes unchanged');
+});
