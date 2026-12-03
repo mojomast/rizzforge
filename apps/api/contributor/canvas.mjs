@@ -90,11 +90,12 @@ function removing(canvas, initialId, write) {
 
 export function mutateCanvas(ctx) {
   const caps = capabilities(ctx);
-  const {expectedRevision, via, command} = parseCanvas(ctx.body);
+  const {expectedRevision, expectedGraphRevision, via, command} = parseCanvas(ctx.body);
   authorizeCommand(ctx, caps, command);
   const canvas = structuredClone(ctx.state.canvas ?? empty());
   if (expectedRevision !== canvas.revision) fail(409, 'stale_revision');
   const semantic = projectCanvasGraph(ctx);
+  if (expectedGraphRevision !== undefined && expectedGraphRevision !== semantic.graphRevision) fail(409, 'stale_revision');
   const nodesById = new Map(semantic.nodes.map(n => [n.id, n]));
   const needNode = id => nodesById.get(id) ?? fail(404, 'not_found');
   const next = canvas.revision + 1;

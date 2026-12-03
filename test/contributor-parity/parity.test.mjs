@@ -37,7 +37,8 @@ test('exact closed command payloads for shape, connector, group, remove, map, un
     ...[['task-a', 'depends_on', 'task-b'], ['task-b', 'implements', 'req'], ['criterion', 'verifies', 'req'], ['req', 'derived_from', 'source'],
       ['source', 'decorative', 'criterion']].map(([from, type, to]) => [`propose ${from} ${type} ${to}`, {kind: 'proposeEdge', from, to, type, graphRevision: 3}]),
   ];
-  for (const [text, command] of rows) assert.deepEqual(JSON.parse(request(text).json), {expectedRevision: 7, via: 'pi', command}, text);
+  for (const [text, command] of rows) assert.deepEqual(JSON.parse(request(text).json), {expectedRevision: 7,
+    ...(['position','promote'].includes(command.kind) ? {expectedGraphRevision: 3} : {}), via: 'pi', command}, text);
   assert.deepEqual(request('remove note-a').sources.map(s => s.id), ['note-a', 'arrow-a', 'arrow-b']);
   assert.equal(request('promote note-a').sources[0].text, 'Review keyboard navigation');
   assert.deepEqual(JSON.parse(prepare('update', {id: 'note-a', text: ' A\nB ', x: '3', width: '4096', group: 'g'}, p, actor).json).command.patch,

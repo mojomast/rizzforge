@@ -163,7 +163,8 @@ export function prepare(action, fields, projection, actor) {
     }
     default: error('Choose an action.');
   }
-  return {json: JSON.stringify({expectedRevision: projection.revision, via: 'pi', command}, null, 2), sources,
+  const graphBinding = ['arrange','position','promote'].includes(command.kind) ? {expectedGraphRevision: projection.graphRevision} : {};
+  return {json: JSON.stringify({expectedRevision: projection.revision, ...graphBinding, via: 'pi', command}, null, 2), sources,
     scope: scope(actor), projectId: projection.projectId, workspaceId: projection.workspaceId, graphRevision: projection.graphRevision};
 }
 

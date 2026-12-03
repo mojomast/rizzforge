@@ -53,7 +53,8 @@ export function graphAction(value) {
 }
 
 export function parseCanvas(body) {
-  fields(body, ['expectedRevision', 'via', 'command']);
+  const graphBound = record(body) && Object.hasOwn(body, 'expectedGraphRevision');
+  fields(body, ['expectedRevision', 'via', 'command', ...(graphBound ? ['expectedGraphRevision'] : [])]);
   const {via, command: c} = body;
   if (!['human', 'pi'].includes(via) || !record(c) || !Object.hasOwn(c, 'kind')) invalid();
   const {kind} = c;
@@ -112,5 +113,5 @@ export function parseCanvas(body) {
       break;
     default: invalid();
   }
-  return {expectedRevision, via, command: {kind, ...data}};
+  return {expectedRevision, ...(graphBound ? {expectedGraphRevision: revision(body.expectedGraphRevision)} : {}), via, command: {kind, ...data}};
 }

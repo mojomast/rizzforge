@@ -90,6 +90,17 @@ test('strict commands, scoped roles, pinned layout and independent positions', (
   }
 });
 
+test('a graph edit between preview and send invalidates the reviewed promotion even if the sketch is unchanged', () => {
+  const ctx = context();
+  const scene = command(ctx, add('Confirmed later'));
+  const body = {expectedRevision:scene.revision, expectedGraphRevision:scene.graphRevision, via:'pi', command:{kind:'promote', id:scene.elements[0].id}};
+  studio({...ctx, op:'studioSample', body:{}});
+  assert.equal(readCanvas(ctx).revision, scene.revision);
+  const before = structuredClone(ctx.state);
+  assert.throws(() => mutateCanvas({...ctx, body}), {status:409, code:'stale_revision'});
+  assert.deepEqual(ctx.state, before);
+});
+
 test('real board, approval and decision states project coherently; membership and ordering never reflow old nodes', () => {
   const ctx = context();
   studio({...ctx, op: 'studioSample', body: {}});
