@@ -482,6 +482,7 @@ test('Flow B: full redesigned journey (enrollment, Pi, waves, parked decision, s
   assert.equal(await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).isDisabled(), true);
   await parkedDecisionCard.getByLabel(/I reviewed the updated decision revision/).check();
   await parkedDecisionCard.getByRole('button', { name: 'Record decision' }).click();
+  await ownerPage.getByRole('dialog').getByRole('button', { name: 'Confirm answer' }).click();
   await ownerPage.getByText('Decision recorded.').waitFor();
 
   // 6. Stale Review Recovery (agent resumes & submits exact head -> reviewer drafts -> head changes -> preserves draft & requires fresh review -> accepts)
@@ -913,6 +914,7 @@ test('Flow C: Mission Control live event resilience (interruption, restart, stal
   await ownerPage.keyboard.press('Space');
   assert.equal(await dec1Card.getByRole('button', { name: 'Record decision' }).isDisabled(), false);
   await dec1Card.getByRole('button', { name: 'Record decision' }).click();
+  await ownerPage.getByRole('dialog').getByRole('button', { name: 'Confirm answer' }).click();
   await ownerPage.getByText('Decision recorded.').waitFor();
 
   // 4. SCENARIO C: Real Stale Cursor (Last-Event-ID past seq -> real 410 resync_required from shipped Docker API)

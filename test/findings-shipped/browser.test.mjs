@@ -119,7 +119,10 @@ test('shipped browser: Studio readiness, exact plan completion and decision cons
     assert.doesNotMatch(await preview.innerText(),/The synthetic route uses matte markers\./);
     const untouched=await call('read decision before confirmation',200,`${api}/decisions/${decision.id}`);
     assert.equal(untouched.state,'open','no answer before confirmation');
-    await clickPost('/answer',()=>card.getByRole('button',{name:'Record decision'}).click(),201);
+    await card.getByRole('button',{name:'Record decision'}).click();
+    const dialog=page.getByRole('dialog',{name:'Confirm decision answer'});
+    assert.match(await dialog.innerText(),/The synthetic route uses glossy markers\./);
+    await clickPost('/answer',()=>dialog.getByRole('button',{name:'Confirm answer'}).click(),201);
     const persisted=await call('read persisted decision',200,`${api}/decisions/${decision.id}`);
     assert.equal(persisted.state,'answered');
     assert.equal(persisted.answer.choiceId,'gloss');
