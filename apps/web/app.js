@@ -3752,10 +3752,12 @@ function updatePiStudio() {
   const planStatus = root.querySelector('#pi-planning-status');
   if (planStatus) {
     const turn = plan?.turn;
-    const state = !plan?.known ? (plan?.message ? '' : 'Checking live planning status…')
+    const paused = document.hidden;
+    const state = !plan?.known ? (paused || plan?.message ? '' : 'Checking live planning status…')
       : turn?.kind === 'plan' ? `Live planning: ${readable(turn.state)}${turn.reason ? ` · ${readable(turn.reason)}` : ''}.`
       : piPendingJob(turn ?? {}) ? 'Another Pi turn is in progress.' : 'No live planning request in progress.';
-    const text = [plan?.message, state, turn?.proposalId && !goProposalMissing(plan) ? 'A staged proposal is available for review below.' : ''].filter(Boolean).join(' ');
+    const text = [paused && 'Live planning status polling is paused. It resumes when this tab is visible.',
+      plan?.message, state, turn?.proposalId && !goProposalMissing(plan) ? 'A staged proposal is available for review below.' : ''].filter(Boolean).join(' ');
     if (planStatus.textContent !== text) planStatus.textContent = text;
     root.querySelector('#pi-reload-plan').disabled = !plan || plan.reading || pi.planWriting || offline;
   }
@@ -5363,6 +5365,7 @@ window.addEventListener('blur', clearPiSecret);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearPiSecret();
   scheduleGoPlan({ refresh: true });
+  updatePiStudio();
   schedulePiJobs(0);
 });
 window.addEventListener('pagehide', () => { clearOneTimeDelivery(); stopEventSync(); });
