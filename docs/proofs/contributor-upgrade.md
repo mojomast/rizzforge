@@ -20,9 +20,26 @@ The runner adapts [the Pi upgrade probe](../../test/pi-upgrade/run.mjs). It allo
 
 ## Observed result
 
-2026-12-03 UTC — **source phase passed; full upgrade not yet run (candidate image pending).** The existing `rizzforge:pi-final` and `rizzforge:verify-fc732b6` tags resolved to `sha256:f0e8d15a55432bb2ea4cbf0a4909b7525d9dfe2818910c4c6e201febf2b9f814` (Linux/amd64), associated with PR #4 at `fc732b6bd823fd5def5d3580fc78a3b4ee35d214`. There is no revision label; the test pins the local image ID, not build provenance. Runtime: Node `22.23.5`, PostgreSQL `17.12` (`17.12-1.pgdg12+1`). Host: Debian 13, Linux `6.12.113+deb13-cloud-amd64`, Docker `26.1.5+dfsg1`, Node `20.19.6`.
+2026-12-03 UTC — **full same-volume upgrade passed (exit 0).** The original owner reused their session and posted the first shared-thread message after upgrade. The prior approval, both proposals, selected Pi profile/model, settings revision, and settled job with its history were unchanged. No fixture credentials were found in the inspected logs. No probe containers or volumes remained.
 
-Redacted `--source-only` output (exit 0):
+| Phase | Local production image | Source revision | Docker image ID (Linux/amd64) |
+| --- | --- | --- | --- |
+| PR #4 source | `rizzforge:pi-final` (also `rizzforge:verify-fc732b6`) | `fc732b6bd823fd5def5d3580fc78a3b4ee35d214` | `sha256:f0e8d15a55432bb2ea4cbf0a4909b7525d9dfe2818910c4c6e201febf2b9f814` |
+| Contributor candidate | `rizzforge:contrib-r1` | `54621265f26ce3a37d1e5e77ce18f2a61dbf2598` (integrator-supplied) | `sha256:52cd2f88583973b728f7076d07a3c009355e0156e74006adb678a51252168555` |
+
+Neither image had a revision label; these results identify the image IDs exercised, not an independent attestation of build provenance. Source runtime: Node `22.23.5`, PostgreSQL `17.12` (`17.12-1.pgdg12+1`). Host: Debian 13, Linux `6.12.113+deb13-cloud-amd64`, Docker `26.1.5+dfsg1`, Node `20.19.6`.
+
+Redacted result of `RIZZFORGE_NEW_IMAGE=rizzforge:contrib-r1 node test/contributor-upgrade/run.mjs`:
+
+```text
+PASS: PR #4 owner, approved snapshot, open fixture proposal, selected test profile/model and settled job/proposal/history; clean PostgreSQL stop
+PASS: no fixture credentials in PR #4 runtime or worker logs
+PASS: original session, settings revision/model, approved digest/snapshot and both proposals plus job/history survived the same-volume upgrade
+PASS: owner started and reread the shared thread; no Pi turn or change to the pre-upgrade baseline
+PASS: candidate stopped cleanly; no fixture credentials in runtime logs
+```
+
+The earlier `--source-only` run also exited 0, with no candidate assertions:
 
 ```text
 PASS: PR #4 owner, approved snapshot, open fixture proposal, selected test profile/model and settled job/proposal/history; clean PostgreSQL stop
