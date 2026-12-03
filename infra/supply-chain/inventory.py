@@ -2,7 +2,6 @@
 """Create deterministic release evidence from Git, a local image and verified caches."""
 import argparse
 import base64
-import concurrent.futures
 import datetime
 import hashlib
 import io
@@ -13,7 +12,9 @@ import re
 import subprocess
 import tarfile
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import build_opener
+
+from notices import NoRedirect, legal_path, npm_legal, npm_pins, npm_scope, sha
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -23,10 +24,6 @@ LEGAL = re.compile(r'^(licen[cs]es?|copying|copyright|notices?|third[ _-]*party|
 
 def run(*args, **kwargs):
     return subprocess.check_output(args, cwd=ROOT, **kwargs)
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def dump(path, obj):
@@ -84,12 +81,7 @@ def lock_packages(path, data, installed):
                         devOptional=bool(row.get('devOptional')))
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *_args, **_kwargs):
-        return None
-
-
-def npm_notices(row, fetch):
+def npm_notices(row, fetch, packed=()):
     cache = WORK / 'npm-cache' / (row['checksum'] + '.tgz')
     if cache.exists():
         blob = cache.read_bytes()
@@ -105,8 +97,8 @@ def npm_notices(row, fetch):
         cache.write_bytes(blob)
     with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as tar:
         # Read regular files only; never install or extract archive paths.
-        return [(m.name, tar.extractfile(m).read()) for m in tar
-                if m.isfile() and (LEGAL.match(Path(m.name).name) or top_manifest(m.name))]
+        return [(m.name, tar.extractfile(m).read()) for m in tar if m.isfile()
+                and (legal_path(m.name, LEGAL) or top_manifest(m.name) or m.name in packed)]
 
 
 def top_manifest(path):
@@ -120,7 +112,7 @@ def docker_read(image, entry, *args, data=None):
                image, *args, input=data)
 
 
-def go_inventory(source):
+def go_inventory(source, gap):
     env = dict(os.environ, GOWORK='off', GOFLAGS='', GOPROXY='off', GOTOOLCHAIN='local',
                GOOS='linux', GOARCH='amd64')
     toolchain = run('go', 'env', 'GOVERSION', env=env).decode().strip()
@@ -130,6 +122,9 @@ def go_inventory(source):
     graph = run('go', 'list', '-mod=readonly', '-m', '-f',
                 '{{if .Replace}}replace: {{.Path}}{{else}}{{.Path}} {{.Version}}{{end}}',
                 'all', env=env).decode().splitlines()
+    selected = set(run('go', 'list', '-mod=readonly', '-deps', '-f',
+                       '{{if .Module}}{{.Module.Path}} {{.Module.Version}}{{end}}',
+                       './cmd/rizzforge-net', env=env).decode().splitlines())
     rows = []
     for line in sorted(graph):
         name, version = line.split(' ', 1)
@@ -144,7 +139,14 @@ def go_inventory(source):
                         lock='go.sum', module_sum=data['Sum'], go_mod_sum=data['GoModSum'], installed=False)
         path = Path(data['Dir'])
         legal = [(p.name, p.read_bytes()) for p in sorted(path.iterdir()) if p.is_file() and LEGAL.match(p.name)]
-        rows.append((row, legal))
+        row['scope'] = 'go-companion-dependency' if line in selected else 'go-module-graph'
+        if (name, version, row['module_sum']) == (gap['name'], gap['version'], gap['module_sum']):
+            if line not in selected:
+                row['scope'] = 'absent'
+            if not legal:
+                row['notice_review'] = gap['gap']
+        provenance = dict(type='go-module', module=name, version=version, sum=row['module_sum'])
+        rows.append((row, [(p, b, provenance) for p, b in legal]))
     return toolchain, len(graph) - 1 - len(rows), rows
 
 
@@ -162,7 +164,7 @@ def sboms(out, rows, meta, timestamp):
                 packages=[], relationships=[])
     for row in rows:
         ref, name, version = (row[k] for k in ('id', 'name', 'version'))
-        properties = {k: str(row[k]) for k in ('kind', 'location', 'installed', 'lock', 'module_sum',
+        properties = {k: str(row[k]) for k in ('kind', 'location', 'installed', 'scope', 'lock', 'module_sum',
                                               'go_mod_sum', 'source', 'sourceVersion', 'arch', 'sha256') if k in row}
         c = {'type': 'library' if row['kind'] != 'node' else 'application', 'bom-ref': ref,
              'name': name, 'version': version, 'purl': row['purl'],
@@ -208,8 +210,10 @@ def main():
     cli.add_argument('--image', required=True)
     cli.add_argument('--out', default='evidence', help='fresh directory name under .tmp/supply-chain')
     cli.add_argument('--fetch-npm', action='store_true', help='GET missing public tarballs by locked URL')
+    cli.add_argument('--fetch-notices', action='store_true', help='GET missing Git-pinned upstream legal files')
     args = cli.parse_args()
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', args.out) or args.out in ('npm-cache', 'feeds'):
+    if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', args.out)
+            or args.out in ('npm-cache', 'notice-cache', 'feeds')):
         cli.error('expected a fresh local output directory name')
     out = WORK / args.out
     if out.exists():
@@ -222,12 +226,19 @@ def main():
     snapshot = json.loads(docker_read(iid, 'node', '-', data=(HERE / 'image.cjs').read_bytes()))
     locks = {path: git_file(source, path) for path in npm_locks(source)}
     npm = reconcile_npm(locks, snapshot)
+    pin_path = 'infra/supply-chain/notice-pins.json'
+    pins_document = json.loads(git_file(source, pin_path))
+    pins = npm_pins(pins_document)
+    inputs = {p: sha(git_file(source, p)) for p in sorted(locks.keys() | {'go.mod', 'go.sum', 'Dockerfile', pin_path})}
     for path in ('go.mod', 'go.sum'):
         if (ROOT / path).read_bytes() != git_file(source, path):
             raise ValueError(f'{path} differs from {source}')
+    if (subprocess.run(['git', 'diff', '--quiet', source, '--', '*.go'], cwd=ROOT).returncode
+            or run('git', 'ls-files', '--others', '--exclude-standard', '-z', '--', '*.go')):
+        raise ValueError(f'Go source differs from {source}')
     stamp = run('git', 'show', '-s', '--format=%ct', source)
     timestamp = datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    go_version, go_graph_only, go_rows = go_inventory(source)
+    go_version, go_graph_only, go_rows = go_inventory(source, pins_document['go_gap'])
     node_base, = re.findall(r'^FROM (\S+@sha256:[a-f0-9]{64}) AS node$',
                             git_file(source, 'Dockerfile').decode(), flags=re.M | re.I)
     builder = docker_read(node_base, 'node', '-e', '''
@@ -239,16 +250,23 @@ def main():
     if builder['sha256'] != node['sha256']:
         raise ValueError('Image Node binary does not match pinned Node stage')
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        npm_rows = list(zip(npm, pool.map(lambda row: npm_notices(row, args.fetch_npm), npm), strict=True))
-    for row, files in npm_rows:
+    def collect_npm(row):
+        pin = pins.get((row['name'], row['version'], row['checksum']), {})
+        files = npm_notices(row, args.fetch_npm, pin.get('packed', {}))
         manifests = [json.loads(data) for path, data in files if top_manifest(path)]
         if len(manifests) != 1 or (manifests[0]['name'], manifests[0]['version']) != (row['name'], row['version']):
             raise ValueError(f'Locked npm tarball identity mismatch: {row["location"]}')
         row['license'] = row['license'] or manifests[0].get('license')
         if not isinstance(row['license'], str):
             row['license'] = None
-        files[:] = [(p, b) for p, b in files if not top_manifest(p)]
+        row['scope'] = npm_scope(row, pin, inputs, pins_document)
+        if 'gap' in pin:
+            row['notice_review'] = pin['gap']
+        files = [(p, b) for p, b in files if not top_manifest(p)]
+        return row, npm_legal(row, files, pin, WORK / 'notice-cache', args.fetch_notices)
+
+    # Serialize cache writes: several components share one upstream file.
+    npm_rows = [collect_npm(row) for row in npm]
     deb_rows = []
     for deb in sorted(snapshot['dpkg'], key=lambda row: (row['name'], row['arch'])):
         name, version, arch = (deb.pop(k) for k in ('name', 'version', 'arch'))
@@ -257,29 +275,34 @@ def main():
         references = set(re.findall(rb'/usr/share/common-licenses/([a-zA-Z0-9.-]+)', copyright_text or b''))
         common = [(f'/usr/share/common-licenses/{p}', base64.b64decode(snapshot['common'][p]))
                   for p in sorted(ref.decode() for ref in references) if p in snapshot['common']]
-        deb_rows.append((component('deb', name, version, f'{name}:{arch}', installed=True, arch=arch,
+        deb_rows.append((component('deb', name, version, f'{name}:{arch}', installed=True, scope='shipped', arch=arch,
                                    purl=purl('deb', f'{snapshot["distro"]}/{name}', version,
                                              f'?arch={arch}&distro={snapshot["suite"]}'), **deb),
-                         [('copyright', copyright_text)] + common if copyright_text is not None else []))
-    node_rows = [(component('node', 'node', node['version'], '/usr/local/bin/node', installed=True,
+                         [(p, b, dict(type='image-filesystem', image=iid))
+                          for p, b in [('copyright', copyright_text)] + common if b]))
+    node_rows = [(component('node', 'node', node['version'], '/usr/local/bin/node', installed=True, scope='shipped',
                             sha256=node['sha256'], purl=purl('generic', 'node', node['version'])),
-                  [('LICENSE', base64.b64decode(builder['license']))])]
+                  [('/usr/local/LICENSE', base64.b64decode(builder['license']),
+                    dict(type='image-filesystem', image=node_base))])]
     out.mkdir(parents=True)
     rows, notice_index = [], []
     for row, legal in npm_rows + go_rows + deb_rows + node_rows:
         rows.append(row)
         entries = []
-        for idx, (name, data) in enumerate(sorted(legal)):
+        for idx, (name, data, provenance) in enumerate(sorted(legal, key=lambda item: (item[0], item[2]['type']))):
             path = Path('notices') / row['id'] / f'{idx:03d}.txt'
             (out / path).parent.mkdir(parents=True, exist_ok=True)
             (out / path).write_bytes(data)
-            entries.append(dict(original=name, path=path.as_posix(), sha256=sha(data)))
+            entries.append(dict(original=name, path=path.as_posix(), sha256=sha(data), provenance=provenance))
         notice_index.append(dict(id=row['id'], name=row['name'], version=row['version'], kind=row['kind'],
-                                 location=row['location'], license=row.get('license'), files=entries))
+                                 location=row['location'], scope=row['scope'], license=row.get('license'), files=entries,
+                                 status=('review-required' if 'notice_review' in row and entries else
+                                         'collected' if entries else 'missing'),
+                                 **({'review': row['notice_review']} if 'notice_review' in row else {})))
     meta = dict(source=source, image={k: image[k] for k in ('Id', 'Os', 'Architecture')},
                 distro=snapshot['distro'], suite=snapshot['suite'], node_base=node_base, go_version=go_version,
                 go_graph_without_zip_sum=go_graph_only,
-                inputs={p: sha(git_file(source, p)) for p in sorted(locks.keys() | {'go.mod', 'go.sum', 'Dockerfile'})},
+                inputs=inputs,
                 image_locks=snapshot['locks'])
     dump(out / 'inventory.json', dict(metadata=meta, components=rows))
     dump(out / 'notices.json', notice_index)
