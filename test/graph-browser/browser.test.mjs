@@ -47,7 +47,8 @@ test('A03 Graph: trusted drag and keyboard preview the same revision-bound propo
   const baselineBytes = await snapshotBytes(baseline.digest);
 
   let browser;
-  try { browser = await chromium.launch({executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage']}); }
+  const headed = process.env.RIZZFORGE_HEADED === '1';
+  try { browser = await chromium.launch({executablePath, headless: !headed, args: ['--no-sandbox', '--disable-dev-shm-usage']}); }
   catch { throw new Error('Chromium launch failed'); }
   t.after(() => browser.close());
   const context = await browser.newContext({viewport: {width: 1220, height: 1040}});
@@ -56,6 +57,7 @@ test('A03 Graph: trusted drag and keyboard preview the same revision-bound propo
   try { await context.addCookies([{name: 'rizzforge_session', value, url: origin, httpOnly: true, sameSite: 'Strict'}]); }
   catch { throw new Error('fixture session install failed'); }
   const page = await context.newPage();
+  if (headed) await page.bringToFront();
   page.setDefaultTimeout(7000);
   let pageErrors = 0;
   page.on('pageerror', () => pageErrors++);
@@ -69,7 +71,8 @@ test('A03 Graph: trusted drag and keyboard preview the same revision-bound propo
       window.nativeLinkEvents.push([name, event.isTrusted]);
     }, true);
   });
-  await page.goto(`${origin}/graph.html`);
+  check((await page.goto(`${origin}/graph.html`))?.status() === 200, 'graph page loaded');
+  if (headed) check(await page.evaluate(() => !document.hidden && document.hasFocus()), 'foreground Chromium page');
   const status = page.getByRole('status');
   await status.filter({hasText: 'Loaded graph revision'}).waitFor();
   const relation = page.getByLabel('Relation', {exact: true});
@@ -173,7 +176,7 @@ test('A03 Graph: trusted drag and keyboard preview the same revision-bound propo
     'both approved snapshots remain byte-for-byte identical after rejection');
   same(await compile(), manifest, 'last approved graph still compiles to the same manifest');
 
-  await page.reload();
+  check((await page.reload())?.status() === 200, 'graph page reloaded');
   await status.filter({hasText: 'Loaded graph revision'}).waitFor();
   check(await reviewHeading.isHidden(), 'browser reload does not restore the rejected preview');
   await relation.selectOption('decorative');
@@ -188,5 +191,8 @@ test('A03 Graph: trusted drag and keyboard preview the same revision-bound propo
   await submitAndCheck(409, {type: 'decorative', from: 'marker', to: 'pilot', expectedRevision: approved.revision}, () => submit.click(), 'stale_revision');
   await page.getByRole('alert').filter({hasText: 'Someone changed this graph'}).waitFor();
   same(await view(), advanced, 'stale submit could not rebase or change graph');
+  check((await snapshotBytes(approved.digest)) === approvedBytes && (await snapshotBytes(baseline.digest)) === baselineBytes,
+    'stale submit preserves both approved snapshots byte-for-byte');
   check(posts.length === 4 && pageErrors === 0, 'exactly four explicit submits and no uncaught browser exceptions');
+  t.diagnostic('Both cycle rejections and the stale submit preserved the complete project view and approved snapshot bytes. Only four explicit submissions were sent.');
 });

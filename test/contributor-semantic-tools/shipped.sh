@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export TMPDIR="$HOME/.cache/rizzforge-contrib/tmp"
+export TMPDIR="${TMPDIR:-$HOME/.cache/rizzforge-contrib/tmp}"
 mkdir -p "$TMPDIR"
 unset DEBUG NODE_DEBUG PWDEBUG
 : "${SEMANTIC_PLAYWRIGHT:?Set to the installed playwright-core path}"

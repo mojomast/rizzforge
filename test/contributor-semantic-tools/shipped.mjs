@@ -51,13 +51,15 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
   };
 
   const {chromium} = createRequire(import.meta.url)(SEMANTIC_PLAYWRIGHT);
-  const browser = await chromium.launch({executablePath:SEMANTIC_CHROMIUM, args:['--no-sandbox','--disable-dev-shm-usage']});
+  const headed = process.env.RIZZFORGE_HEADED === '1';
+  const browser = await chromium.launch({executablePath:SEMANTIC_CHROMIUM, headless:!headed, args:['--no-sandbox','--disable-dev-shm-usage']});
   t.after(() => browser.close());
   const cookie = /^rizzforge_session=([A-Za-z0-9_-]{43});/.exec(setup.headers.getSetCookie()[0])?.[1];
   check(cookie, 'local facilitator session cookie');
   const context = await browser.newContext({viewport:{width:1440,height:1000}});
   await context.addCookies([{name:'rizzforge_session',value:cookie,url:origin,httpOnly:true,sameSite:'Strict'}]);
   const page = await context.newPage();
+  if (headed) await page.bringToFront();
   page.setDefaultTimeout(12000);
   const captures = process.env.SEMANTIC_CAPTURE === '1' ? await mkdtemp(join(process.env.TMPDIR, 'semantic-proof-')) : null;
   const capture = async (name, locator) => {
@@ -70,7 +72,7 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
     if (!r.url().startsWith(`${origin}/`)) problems.push('off-origin request');
     if (r.method() === 'POST') posts.push(new URL(r.url()).pathname);
   });
-  const tool = page.getByRole('region', {name:'Semantic graph proposals'});
+  const tool = page.getByRole('region', {name:'Deterministic single graph edit proposal'});
   const preview = tool.getByRole('button', {name:'Preview semantic proposal'});
   const confirm = tool.getByRole('button', {name:'Confirm and stage proposal'});
   const pick = tool.getByLabel('Semantic action');
@@ -79,10 +81,11 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
   const changes = () => tool.getByLabel('Before and after graph changes').textContent().then(JSON.parse);
   async function open(via) {
     await page.goto(`${origin}/#${via === 'pi' ? 'chat' : 'map'}`);
-    const summary = page.locator('summary').getByText(via === 'pi' ? 'Propose a graph change with Pi' : 'Propose a graph change', {exact:true});
+    if (headed) assert.ok(await page.evaluate(() => !document.hidden && document.hasFocus()), 'foreground Chromium page');
+    const summary = page.locator('summary').getByText('Single graph edit proposal (no model)', {exact:true});
     await summary.waitFor();
     if (!(await summary.evaluate(node => node.closest('details').open))) await summary.click();
-    await tool.getByRole('heading', {name:'Propose a graph change'}).waitFor();
+    await tool.getByRole('heading', {name:'Propose one graph edit'}).waitFor();
     await tool.getByLabel('Semantic action').waitFor();
   }
 
@@ -115,7 +118,7 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
     return proposal;
   }
 
-  async function apply(proposal, expected = 201) {
+  async function apply(proposal) {
     await page.goto(`${origin}/#studio`);
     const card = page.locator(`[data-pi-proposal-id="${proposal.id}"]`);
     await card.getByRole('heading', {name:'Review graph operation'}).waitFor();
@@ -133,9 +136,9 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
     const pending = responseTo(page, path);
     await dialog.getByRole('button', {name:'Apply proposal'}).click();
     const response = await pending;
-    assert.equal(response.status(), expected, 'Studio apply status');
+    assert.equal(response.status(), 201, 'Studio apply status');
     assert.deepEqual(response.request().postDataJSON(), {expectedRevision:proposal.revision,baseRevisions:proposal.baseRevisions});
-    if (expected === 201) check((await response.json()).state === 'accepted', 'apply accepts proposal');
+    check((await response.json()).state === 'accepted', 'apply accepts proposal');
     await verifyApproved();
     return view();
   }
@@ -244,23 +247,27 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
   await selectAdd(first.id, second.id);
   await preview.click();
   const buffered = await body();
+  let afterConcurrentEdit;
   // Gate only timing; the route forwards the original request untouched to the
   // production server after an independent, legitimate canvas write.
   await page.route(`**${base}/canvas/command`, async route => {
     try {
       await owner.expect('concurrent canvas edit', 200, `${base}/canvas/command`, {expectedRevision:buffered.expectedRevision,
         via:'human',command:{kind:'add',type:'note',text:'Synthetic race',x:3,y:5,width:160,height:96}});
+      afterConcurrentEdit = {view:await view(), canvas:await canvas()};
       await route.continue();
     } catch { problems.push('race setup failed'); await route.abort(); }
   }, {times:1});
   const wait = responseTo(page, `${base}/canvas/command`);
-  const beforeConflict = await view();
   const beforePosts = posts.length;
   await confirm.click();
-  assert.equal((await wait).status(), 409, 'shipped stale stage rejected');
+  const staleReply = await wait;
+  assert.equal(staleReply.status(), 409, 'shipped stale stage rejected');
+  assert.equal((await staleReply.json()).code, 'stale_revision');
   await tool.getByText('Proposal conflicted with a newer revision. Nothing was retried.', {exact:false}).waitFor();
   assert.deepEqual(posts.slice(beforePosts), [`${base}/canvas/command`]);
-  assert.equal((await view()).proposals.length, beforeConflict.proposals.length);
+  assert.deepEqual(await view(), afterConcurrentEdit.view, 'rejected browser stage preserves the complete project view after the independent edit');
+  assert.deepEqual(await canvas(), afterConcurrentEdit.canvas, 'rejected browser stage preserves the complete canvas view after the independent edit');
   await verifyApproved();
 
   await open('human');
@@ -271,12 +278,31 @@ test('shipped semantic parity: chat and map stage; Studio reviews and applies; p
   await owner.expect('independent draft edit', 201, `${base}/graph`, {action:'createArtifact',expectedRevision:graphRevision,
     type:'note',title:'Synthetic intervening note',text:'Advance only the graph revision.'});
   const freshCanvas = await canvas();
+  const beforeStale = await view();
   await owner.expect('stale graph fence with current canvas revision', 409, `${base}/canvas/command`,
-    {expectedRevision:freshCanvas.revision,via:'human',command:{kind:'proposeGraph',action:{action:'addEdge',expectedRevision:graphRevision,...edge}}});
-  const afterStale = await apply(staleProposal, 409);
+    {expectedRevision:freshCanvas.revision,via:'human',command:{kind:'proposeGraph',action:{action:'addEdge',expectedRevision:graphRevision,...edge}}},
+    {code:'stale_revision'});
+  assert.deepEqual(await view(), beforeStale, 'stale stage leaves the complete project view unchanged');
+  const beforeReviewPosts = posts.length;
+  await page.goto(`${origin}/#studio`);
+  const staleCard = page.locator(`[data-pi-proposal-id="${staleProposal.id}"]`);
+  await staleCard.getByRole('heading', {name:'Review graph operation'}).waitFor({state:'visible'});
+  await staleCard.getByText('A base revision changed. Reload the proposal queue and review the current draft.', {exact:true}).waitFor({state:'visible'});
+  await staleCard.getByText('Exact proposed change', {exact:true}).click();
+  assert.deepEqual(JSON.parse(await staleCard.locator('pre').innerText()), staleProposal.changes[0]);
+  assert.equal(await staleCard.getByRole('button', {name:'Apply proposal'}).count(), 0, 'Studio offers no apply action once it knows the base is stale');
+  assert.deepEqual(posts.slice(beforeReviewPosts), [], 'inspecting the stale proposal in Studio sent no POST');
+  assert.deepEqual(await view(), beforeStale, 'opening the stale card preserves the complete project view');
+  // A stale client can still send the exact reviewed body. Verify the server
+  // fence separately instead of waiting for a control Studio intentionally omits.
+  await owner.expect('apply stale proposal', 409, `${api}/proposals/${staleProposal.id}/apply`,
+    {expectedRevision:staleProposal.revision,baseRevisions:staleProposal.baseRevisions}, {code:'stale_revision'});
+  const afterStale = await view();
+  assert.deepEqual(afterStale, beforeStale, 'stale apply leaves complete project view unchanged');
+  assert.deepEqual(await canvas(), freshCanvas, 'stale stage and apply leave the complete canvas view unchanged');
   check(afterStale.proposals.find(p => p.id === staleProposal.id)?.state === 'open' && !hasEdge(afterStale), 'stale apply neither accepts nor changes draft');
   await verifyApproved();
-  t.diagnostic('Stale stage and stale separate apply returned 409; approved digest and snapshot bytes remained identical.');
+  t.diagnostic('Stale stage and apply returned 409 stale_revision; Studio showed the stale base and made no POST. Project and canvas views, approved digest and snapshot bytes were unchanged.');
   if (captures) t.diagnostic(`Synthetic-only captures: ${captures}`);
   assert.deepEqual(problems, []);
 });

@@ -1,10 +1,11 @@
 import { stream } from '@earendil-works/pi-ai/api/openai-completions';
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
-import { exact, fail } from '../domain.mjs';
+import { exact, fail, isRevision } from '../domain.mjs';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText, CHAT_INPUT_BYTES } from '../test-worker/chat-protocol.mjs';
+import { INVALID_GRAPH_PLAN } from './graph-plan-wire.mjs';
 import {
-  GO_CANVAS_TOOL, GO_CHAT_URL, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
+  GO_CANVAS_TOOL, GO_CHAT_URL, GO_GRAPH_SYSTEM_PROMPT, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
 } from './models.mjs';
 
 const previewText = 'Review this canvas suggestion before making any shared change.';
@@ -49,12 +50,14 @@ function checkedEvents(modelId, canvasRequest) {
 // In the networkless worker. The supplied broker closure is already bound to
 // server-validated context; it receives no URL or headers, including auth.
 export async function workerGoChat(value, signal, permit, relay) {
-  if (!exact(value, ['type', 'providerId', 'modelId', 'text']) || value.type !== 'chat' ||
+  const graph = value?.type === 'graph_plan';
+  if (!exact(value, ['type', 'providerId', 'modelId', 'text', ...(graph ? ['baseRevision'] : [])]) ||
+      (graph ? !isRevision(value.baseRevision) : value.type !== 'chat') ||
       !chatText(value.text, CHAT_INPUT_BYTES) || typeof permit !== 'function' || typeof relay !== 'function') fail('invalid_invocation');
   if (!isGoModel(value.providerId, value.modelId)) fail('pi_model_unavailable');
   const { text, modelId } = value;
   const model = getGoModel(modelId);
-  const canvasRequest = suggestCanvasRequest(text);
+  const canvasRequest = graph ? undefined : suggestCanvasRequest(text);
   signal.throwIfAborted();
   await permit();
   signal.throwIfAborted();
@@ -64,7 +67,7 @@ export async function workerGoChat(value, signal, permit, relay) {
   let message;
   try {
     const response = await stream(model, normalizeContext({
-      systemPrompt: GO_SYSTEM_PROMPT,
+      systemPrompt: graph ? GO_GRAPH_SYSTEM_PROMPT : GO_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: text, timestamp: Date.now() }],
       ...(canvasRequest ? { tools: [GO_CANVAS_TOOL] } : {}),
     }), {
@@ -96,7 +99,8 @@ export async function workerGoChat(value, signal, permit, relay) {
   const outputTokens = message.usage?.output;
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > GO_OUTPUT_TOKENS) fail('budget_exceeded');
   const visible = message.content.filter(block => block.type !== 'thinking');
-  if (visible.length === 1 && visible[0].type === 'text' && message.rawStopReason === 'stop' && plainText(visible[0].text)) {
+  if (visible.length === 1 && visible[0].type === 'text' && message.rawStopReason === 'stop' &&
+      (graph ? chatText(visible[0].text, 2048) : plainText(visible[0].text))) {
     return { text: visible[0].text, outputTokens };
   }
   const [tool] = visible;
@@ -106,5 +110,8 @@ export async function workerGoChat(value, signal, permit, relay) {
         !exact(tool.arguments, ['request']) || tool.arguments.request !== canvasRequest) fail('blocked_tool');
     return { text: previewText, outputTokens, canvasRequest };
   }
+  // Let the worker settle verified usage for a graph answer it cannot use
+  // (e.g. length stop). This is not success and carries no provider content.
+  if (graph) return { graphError: INVALID_GRAPH_PLAN, outputTokens };
   fail('invalid_output');
 }

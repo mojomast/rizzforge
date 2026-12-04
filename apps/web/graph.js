@@ -3,6 +3,12 @@ const types = new Map([['requirement', 'Requirement'], ['acceptance', 'Acceptanc
 const pairs = new Map([['verifies', ['acceptance', 'requirement']], ['implements', ['work_package', 'requirement']],
   ['depends_on', ['work_package', 'work_package']], ['derived_from', ['requirement', 'note']], ['decorative', []]]);
 const workLists = ['ownedPaths', 'resources', 'capabilities'];
+const artifactForm = $('artifact-form');
+const fieldError = document.createElement('p');
+fieldError.id = 'artifact-field-error';
+fieldError.className = 'state-banner danger';
+fieldError.setAttribute('role', 'alert');
+let invalidField;
 let session, base, view, canEdit = false, busy = false, stale = true;
 let drag, proposal, outcome;
 const editable = () => canEdit && !busy && !stale;
@@ -62,12 +68,47 @@ function packageFields(a) {
 }
 
 function loadEditor() {
+  clearArtifactError();
   const a = view?.artifacts.find(a => a.id === $('artifact-id').value);
   $('artifact-type').disabled = !!a;
   $('artifact-type').value = a?.type ?? 'requirement';
   $('artifact-title').value = a?.title ?? '';
   $('artifact-text').value = a?.content.text ?? '';
   packageFields(a);
+}
+
+function clearArtifactError() {
+  invalidField?.removeAttribute('aria-invalid');
+  invalidField?.removeAttribute('aria-describedby');
+  invalidField = undefined;
+  fieldError.remove();
+  fieldError.textContent = '';
+}
+
+function validateArtifact(type) {
+  clearArtifactError();
+  const fields = [['artifact-title', 'Enter a title.'], ['artifact-text', 'Enter a description.']];
+  if (type === 'work_package') fields.push(
+    ['priority', 'Enter a priority.', 'Enter a whole-number priority from 0 to 9999.'],
+    ['effortMinutes', '', 'Enter estimated effort as a positive whole number of minutes.'],
+    ['verification', 'Enter verification instructions.'], ['handoff', 'Enter handoff instructions.'],
+    ['gate', '', 'Enter a manual gate key using letters, numbers, underscores or hyphens, starting with a letter or number.'],
+  );
+  for (const [id, missing, invalidValue] of fields) {
+    const field = $(id);
+    const reason = !field.validity.valid && !field.validity.valueMissing
+      ? invalidValue || field.validationMessage
+      : field.required && !field.value.trim() ? missing : '';
+    if (!reason) continue;
+    invalidField = field;
+    field.closest('.field').append(fieldError);
+    fieldError.textContent = reason;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', fieldError.id);
+    field.focus();
+    return false;
+  }
+  return true;
 }
 
 function linkOptions(reset = false) {
@@ -253,12 +294,15 @@ async function save(body, isProposal = false) {
 
 $('refresh').addEventListener('click', refresh);
 $('artifact-id').addEventListener('change', loadEditor);
-$('artifact-type').addEventListener('change', () => packageFields());
+$('artifact-type').addEventListener('change', () => { clearArtifactError(); packageFields(); });
 $('relation').addEventListener('change', () => { linkOptions(); renderDrag(); });
 $('from').addEventListener('change', () => linkOptions());
-$('artifact-form').addEventListener('submit', e => {
+artifactForm.noValidate = true;
+artifactForm.addEventListener('input', event => { if (event.target === invalidField) clearArtifactError(); });
+artifactForm.addEventListener('submit', e => {
   e.preventDefault();
   const artifactId = $('artifact-id').value, type = $('artifact-type').value;
+  if (!editable() || !validateArtifact(type)) return;
   const body = artifactId ? {action: 'updateArtifact', artifactId} : {action: 'createArtifact', type};
   body.title = $('artifact-title').value;
   body.text = $('artifact-text').value;

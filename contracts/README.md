@@ -49,6 +49,7 @@ Project event sequence increases in commit order. SSE id is the decimal sequence
 | Event | Producer and expected consumer behavior |
 | --- | --- |
 | artifact.updated / spec.approved | Studio or specification commit → update authorized views and impact notices |
+| graph.plan.applied | Human application of a reviewed graph plan → reload the committed graph. Subject: proposal ID. The same transaction emits `artifact.updated` for changed artifacts. |
 | batch.released | Planning release → refresh eligible card list |
 | card.changed | Board lease, park, submit or integration change → refresh ready or active card details |
 | decision.changed | Decision transition → update inbox and reevaluate linked parked work |

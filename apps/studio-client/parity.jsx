@@ -249,7 +249,7 @@ export function mount(host, bridge) {
   const result = el('div');
   const refreshButton = button('Refresh canvas tools', () => void update());
   root.append(el('h3', 'Canvas tools · deterministic command assistant'),
-    hint('Separate from Pi model replies. Nothing here is sent to a model. Only you can authorize a shared change; it will be recorded as your action via Pi.'),
+    hint('These commands are separate from live Pi and do not author graph artifacts or relationships. Nothing here is sent to a model. Only you can authorize a shared change; it is recorded as your action.'),
     textForm, reference, picker, refreshButton, status, result);
   host.append(root);
 

@@ -32,6 +32,8 @@ Open `http://127.0.0.1:17411/setup`. Retrieve `/data/setup-token` privately (`do
 
 ## 2. Collect and approve the exact bindings
 
+For graph authoring, use the local provider-input preview in **Chat with Pi** after writing the description and selecting any source artifacts. An exact grant must cover the generated input, not just the paragraph you typed. Changing the selection or including a rejection reason for repair can change that digest. **Plan with Pi** uses the same per-attempt and cumulative limits as Ask; a rejected proposal does not refund an attempt or authorize another one.
+
 On a running managed installation with a broker, `infra/opencode-go/run.sh show "$name"` compares the issued binding with the current profile and configuration revisions. Before attachment, supply `WORKSPACE_ID PROJECT_ID ACTOR_ID` after the name. It reads no Go key and makes no provider request. See [report fields and volumes to back up](../../docs/opencode-go-operations.md).
 
 Use the intended human Ask author and the selected project. In the authenticated browser, use the Network panel's local `GET /internal/session` response for `actor.workspaceId` and `actor.actorId` (do not copy CSRF/cookies); get the selected `projectId` from the owner Settings network request `GET /internal/projects/<projectId>/pi/settings`. From the Settings response *after* save/check/activate, confirm `mode` is `go`, copy `activeProfileId`, the active profile's `revision` (`profileRevision`), and top-level `revision` (`configRevision`). Do not change, check or reactivate the profile after capturing these revisions without re-approving the resulting exact binding.

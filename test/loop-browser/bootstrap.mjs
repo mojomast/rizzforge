@@ -6,7 +6,9 @@ import { createBroker, listenBroker } from '/app/apps/planner/opencode-go/broker
 import { syntheticUpstream } from './synthetic-upstream.mjs';
 
 if (process.argv[2] === 'broker') {
-  const fixture = syntheticUpstream({ scenario: process.argv[3] });
+  const fixture = process.argv[3] === 'graph-authoring'
+    ? (await import('/opt/graph-test/shipped-upstream.mjs')).graphUpstream()
+    : syntheticUpstream({ scenario: process.argv[3] });
   const count = async () => writeFile('/test-control/calls.json', JSON.stringify(fixture.calls));
   await count();
   const transport = Object.fromEntries(['usage', 'chat'].map(name => [name, async args => {

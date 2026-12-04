@@ -13,6 +13,7 @@ import { runChatWorker } from './chat-client.mjs';
 import { goText, isGoError, runGoChat } from './go-client.mjs';
 import { GO_MS, goGrant, permitGo, reserveGo, settleGo } from './go-allowance.mjs';
 import { buildGoProposal, prepareGoPlan, verifyGoPlanSources } from './go-plan.mjs';
+import { isGraphPlanBinding, isGraphPlanInput, prepareGraphPlan, verifyGraphPlanSources } from './graph-plan-context.mjs';
 
 const DEMO_MODEL = 'local-demo';
 const DEMO_REPLY = 'Local demo (no provider): Pick one question the team can answer together, then write down what would count as a good answer.';
@@ -27,8 +28,8 @@ const jobKey = 'w=$1 AND p=$2 AND id=$3';
 const keyOf = ({ w, p, id }) => [w, p, id];
 const activeInterview = interview => interview && interview.state !== 'complete';
 const interviewBinding = interview => [interview?.id ?? null, interview?.revision ?? null];
-const turnView = (row, state = 'queued', reason = null, proposalId = null) => ({ id: row.id, state, reason, modelId: row.model_id,
-  ...(row.plan_binding ? { kind: 'plan', proposalId } : {}) });
+const turnView = (row, state = 'queued', reason = null, proposalId = null, opIndex) => ({ id: row.id, state, reason, modelId: row.model_id,
+  ...(row.plan_binding ? { kind: 'plan', proposalId } : {}), ...(opIndex === undefined ? {} : { opIndex }) });
 const wallet = (c, w) => one(c, 'SELECT remaining,pending FROM rf_pi_test_wallet WHERE w=$1 FOR UPDATE', [w]);
 const findTurn = (c, key) => one(c, `SELECT * FROM rf_pi_chat_turn WHERE ${jobKey}`, key);
 const candidates = async c => (await c.query('SELECT * FROM rf_pi_chat_candidates()')).rows;
@@ -101,11 +102,14 @@ async function selectedBinding(ctx, goOnly = false) {
 // Public admission runs only in an authenticated, scoped runDomain POST.
 // Its caller publishes the returned projection and appends the initiating human
 // message in the same commit; the queue is never visible before that commit.
-export async function admitChat(ctx, input) {
+export async function admitChat(ctx, input, onPlanAdmitted) {
   if (ctx.body?.kind === 'plan') {
     if (ctx.actor?.actorType !== 'human' || ctx.actor.role !== 'owner') fail(403, 'owner_required');
     if (ctx.method !== 'POST') fail(422, 'invalid_fields');
-    return admitTurn(ctx, prepareGoPlan(ctx.state, ctx.actor, input), true);
+    const prepared = isGraphPlanInput(input) ? prepareGraphPlan(ctx.state, ctx.actor, input) : prepareGoPlan(ctx.state, ctx.actor, input);
+    const turn = await admitTurn(ctx, prepared, true);
+    onPlanAdmitted?.(prepared);
+    return turn;
   }
   if (!exact(input, ['text', 'sourceIds']) || !chatText(input.text, CHAT_INPUT_BYTES) || !Array.isArray(input.sourceIds) ||
       input.sourceIds.length > 16 || !Array.from(input.sourceIds).every(isId) || new Set(input.sourceIds).size !== input.sourceIds.length) {
@@ -242,7 +246,9 @@ function withTurn(c, target, signal, work) {
         if (!same(profile, row.profile)) reason = 'pi_config_changed';
         else if (selected.go && goGrant() !== row.go_grant_id) reason = 'pi_go_grant_unavailable';
         else if (!selected.go && row.profile && !enabled()) reason = 'pi_worker_unavailable';
-        else if (row.plan_binding) verifyGoPlanSources(project.value, ctx.actor, row.plan_binding);
+        else if (isGraphPlanBinding(row.plan_binding)) {
+          verifyGraphPlanSources(project.value, { ...ctx.actor, actorId: row.actor }, row.plan_binding);
+        } else if (row.plan_binding) verifyGoPlanSources(project.value, ctx.actor, row.plan_binding);
       } catch (err) {
         if (!err.status) throw err;
         reason = err.code;
@@ -259,20 +265,38 @@ async function publish(c, job, reason, outcome, signal) {
   if (matches(convo?.turn, row)) {
     const revision = convo.revision + 1;
     const conversation = { ...convo, revision };
-    let proposal;
+    const graph = isGraphPlanBinding(row.plan_binding);
+    let proposal, opIndex;
     if (!reason && outcome && row.plan_binding) {
-      try { proposal = buildGoProposal(project.value, row, outcome); }
-      catch (err) {
-        if (err.code !== 'invalid_output' && err.code !== 'proposal_capacity') throw err;
-        reason = err.code;
+      if (graph && outcome.graphError === 'invalid_graph_plan') {
+        reason = outcome.graphError;
+        opIndex = outcome.opIndex;
+      } else if (graph && outcome.graphPlan) {
+        const { buildGraphPlanProposal } = await import('../graph-plan.mjs');
+        try { proposal = await buildGraphPlanProposal(project.value, row, outcome); }
+        catch (err) {
+          if (!err.status || typeof err.code !== 'string') throw err;
+          reason = err.code;
+          if (Number.isSafeInteger(err.opIndex) && err.opIndex >= 0 && err.opIndex < 60) opIndex = err.opIndex;
+        }
+      } else if (!graph && !outcome.graphPlan) {
+        try { proposal = buildGoProposal(project.value, row, outcome); }
+        catch (err) {
+          if (err.code !== 'invalid_output' && err.code !== 'proposal_capacity') throw err;
+          reason = err.code;
+        }
       }
     }
+    // A typed frame on Ask or the legacy Plan is a protocol error, never a
+    // proposal. Graph Plan prose is a normal answer with no proposal at all.
+    if (!reason && outcome && ((!graph && outcome.graphPlan) || (graph && !proposal && typeof outcome.text !== 'string'))) reason = 'invalid_output';
     let next = { ...project.value, conversation };
     if (!reason && outcome) {
       const message = { id: randomUUID(), seq: (convo.messages.at(-1)?.seq ?? 0) + 1,
         authorId: 'pi', authorName: row.go_grant_id ? 'Pi · OpenCode Go' : row.profile ? 'Pi sandbox' : 'Pi local demo', kind: 'pi',
-        text: proposal?.changes[0].value.statement ?? outcome.text, at: now.toISOString(), sourceIds: row.source_ids,
-        ...(outcome.canvasRequest ? { canvasRequest: outcome.canvasRequest } : {}) };
+        text: (graph ? proposal?.summary : proposal?.changes[0].value.statement) ?? outcome.text,
+        at: now.toISOString(), sourceIds: row.source_ids,
+        ...(!graph && outcome.canvasRequest ? { canvasRequest: outcome.canvasRequest } : {}) };
       conversation.messages = [...convo.messages, message].slice(-100);
       if (proposal) next.proposals = { ...next.proposals, [proposal.id]: proposal };
       conversation.turn = turnView(row, 'completed', null, proposal?.id);
@@ -283,7 +307,7 @@ async function publish(c, job, reason, outcome, signal) {
         next = { ...project.value, conversation };
       }
     }
-    conversation.turn = reason ? turnView(row, 'failed', reason) : turnView(row, 'completed', null, proposal?.id);
+    conversation.turn = reason ? turnView(row, 'failed', reason, null, opIndex) : turnView(row, 'completed', null, proposal?.id);
     let seq = BigInt(project.seq);
     const updated = (subjectId, subjectRevision) => {
       const event = { schemaVersion: 1, eventId: randomUUID(), workspaceId: row.w, projectId: row.p,
@@ -358,7 +382,9 @@ async function dispatch(c, { claimed, text }, ownerSignal, remaining) {
   const finish = fallback => withTurn(c, claimed, ownerSignal, job => {
     if (job.row.fence !== claimed.fence) return;
     const reason = job.reason ?? fallback ?? failure ?? (!job.row.permitted || !outcome ? 'invalid_output' : null);
-    return publish(c, job, reason, reason ? null : outcome, ownerSignal);
+    // A revoked/expired turn cannot settle from a late reply. An authorized
+    // turn may still settle verified usage if publish rejects the batch.
+    return publish(c, job, reason, reason ? undefined : outcome, ownerSignal);
   });
   try { await finish(); }
   catch (err) { if (err.code !== 'publication_expired') throw err; await finish('timeout'); }

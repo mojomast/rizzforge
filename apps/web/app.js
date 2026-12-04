@@ -1535,7 +1535,7 @@ let islandDrafts=new Map();
 const islandViews=new Set(['chat','map','sketch']);
 const islandAuthority=()=>JSON.stringify([session?.actor?.workspaceId,projectId,session?.actor?.actorId,session?.actor?.deviceId,session?.actor?.role,model?.authority?.role]);
 let draftAuthority='';
-const islandKey=view=>`${islandAuthority()}:${view}:${['map','sketch'].includes(view)?currentRoute().sub:''}`;
+const islandKey=view=>`${islandAuthority()}:${view}:${['map','sketch'].includes(view)?currentRoute().sub:view==='chat'?`${eventSync.epoch}:${currentRoute().sub==='next'?'':currentRoute().sub}`:''}`;
 function leaveIsland(clear=false){
   const prev=studioIsland;studioIsland=null;prev?.destroy();if(clear)islandDrafts=new Map();
 }
@@ -1558,6 +1558,35 @@ function islandContent(view){
       }
       const data=await request(localPath(suffix),body);if(!active())throw Error('Workspace changed.');return data;
     }};
+  if(view==='chat'){
+    const workspacePending=()=>offline||busy||needsRefresh||pendingEvent||refreshRunning!==null||eventSync.resyncInFlight!==null;
+    const scoped=()=>active()&&model?.project?.id===projectId&&getAuthority().actorId===bridge.actor.actorId;
+    bridge.planReviewRef=selectedRef==='next'?null:selectedRef;
+    bridge.readPlanStudio=async()=>{
+      if(!scoped())throw Error('Workspace changed.');
+      const data=await request(localPath('view'));
+      if(!scoped()||data.project?.id!==projectId||data.authority?.actorId!==bridge.actor.actorId)throw Error('Workspace changed.');
+      return data;
+    };
+    bridge.planRequest=async(kind,body,projection,proposalId)=>{
+      const authority=getAuthority();
+      if(!scoped()||authority.actorType!=='human'||projection?.authority?.actorId!==authority.actorId||projection?.project?.id!==projectId)
+        throw Object.assign(Error('Workspace changed.'),{status:403});
+      if(workspacePending()||[eventSync.cursor,model.watermark].some(w=>isValidWatermark(w)&&isValidWatermark(projection.watermark)&&BigInt(w)>BigInt(projection.watermark)))
+        throw Object.assign(Error('Workspace review is stale.'),{status:409,code:'stale_revision'});
+      const ownerGo=authority.role==='owner'&&projection.authority.role==='owner'&&projection.pi?.mode==='go';
+      const mayApply=authority.canApplyProposal&&projection.authority.canApplyProposal;
+      let path;
+      if(kind==='preview'&&ownerGo)path=localPath('conversation/plan-preview');
+      if(kind==='plan'&&ownerGo)path=localPath('conversation/action');
+      if(kind==='reject'&&ownerGo&&mayApply)path=localPath('conversation/action');
+      if(kind==='apply'&&mayApply&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(proposalId))path=apiPath(`proposals/${pathId(proposalId)}/apply`);
+      if(!path)throw Object.assign(Error('Not authorized.'),{status:403});
+      const data=await request(path,body);
+      if(!scoped())throw Error('Workspace changed.');
+      return data;
+    };
+  }
   async function mount(name,target){
     try{
       const css=document.createElement('link');css.rel='stylesheet';css.href=`/studio-ui/${name}.css`;styles.push(css);document.head.append(css);
@@ -1568,7 +1597,7 @@ function islandContent(view){
   }
   void mount(view,host);
   if(view==='chat'){
-    const detail=el('details','sheet');const body=el('div','sheet-body');detail.append(el('summary','','Canvas commands with Pi'),body);section.append(detail);
+    const detail=el('details','sheet');const body=el('div','sheet-body');detail.append(el('summary','','Canvas commands (no model)'),body);section.append(detail);
     let loaded;const load=()=>loaded??=mount('parity',body);
     detail.addEventListener('toggle',()=>{if(detail.open&&active())void load();});
     let canvasReview = Promise.resolve(), reviewId = 0;
@@ -1583,7 +1612,7 @@ function islandContent(view){
   }
   if(['map','chat'].includes(view)&&['owner','director'].includes(bridge.actor.role)){
     const details=el('details','sheet');const form=el('div','sheet-body');
-    details.append(el('summary','',view==='map'?'Propose a graph change':'Propose a graph change with Pi'),form);section.append(details);
+    details.append(el('summary','','Single graph edit proposal (no model)'),form);section.append(details);
     let loaded=false;details.addEventListener('toggle',()=>{if(details.open&&!loaded&&active()){loaded=true;void mount('semantic-tools',form);}});
   }
   return [section];
@@ -4248,6 +4277,15 @@ function applyReviewedProposal(p, expectedGraphRevision) {
 }
 
 function renderProposalCard(p) {
+  if(p.kind==='graph_plan'){
+    const card=el('article','package-item stack-sm',
+      el('div','row',badge(readable(p.state),p.state==='open'?'warn':'ok'),badge(`Proposal rev ${p.revision}`,'neutral')),
+      el('h3','','Pi graph plan'),el('p','prose',p.summary),
+      muted(`${p.operations?.length ?? 0} operations · base graph revision ${p.baseRevision}`),
+      navAnchor(`#chat/${pathId(p.id)}`,'Review graph plan in Chat','btn btn-sm'));
+    card.dataset.piProposalId=p.id;
+    return card;
+  }
   const auth = getAuthority();
   const sources = arr(p.sourceIds);
   const base = arr(p.baseRevisions);
@@ -4420,27 +4458,102 @@ function openNoteModal() {
   });
 }
 
+// Show validation in the sheet, rather than relying on a native bubble that can
+// be obscured by the scrollable modal. Only the first invalid field gets focus.
+function graphDialogValidation(form, fields) {
+  form.noValidate = true;
+  const error = el('p', 'state-banner danger');
+  error.id = `graph-field-error-${crypto.randomUUID().slice(0, 8)}`;
+  error.setAttribute('role', 'alert');
+  let invalid;
+  const clear = () => {
+    invalid?.removeAttribute('aria-invalid');
+    invalid?.removeAttribute('aria-describedby');
+    invalid = null;
+    error.remove();
+    error.textContent = '';
+  };
+  form.addEventListener('input', event => { if (event.target === invalid) clear(); });
+  form.addEventListener('change', clear);
+  return () => {
+    clear();
+    for (const [control, missing, invalidValue] of fields) {
+      if (control.matches(':disabled')) continue;
+      const reason = !control.validity.valid && !control.validity.valueMissing
+        ? invalidValue || control.validationMessage
+        : control.required && !control.value.trim() ? missing : '';
+      if (!reason) continue;
+      invalid = control;
+      control.closest('label').after(error);
+      error.textContent = reason;
+      control.setAttribute('aria-invalid', 'true');
+      control.setAttribute('aria-describedby', error.id);
+      control.focus();
+      return false;
+    }
+    return true;
+  };
+}
+
+function graphDialogWriter(dlg, cancelBtn, submit, error) {
+  const origin = location.hash, scope = islandAuthority();
+  let submitting = false;
+  dlg.addEventListener('cancel', event => { if (submitting) event.preventDefault(); });
+  return async (payload, successMsg) => {
+    if (!dlg.open || !dlg.isConnected || submitting || origin !== location.hash || scope !== islandAuthority()) return;
+    if (!getAuthority().canEditGraph || offline || needsRefresh || busy) {
+      error.textContent = 'Editing is unavailable right now. Cancel and refresh the working graph before trying again.';
+      return;
+    }
+    error.textContent = '';
+    submitting = true;
+    submit.disabled = cancelBtn.disabled = true;
+    dlg.setAttribute('aria-busy', 'true');
+    const form = submit.form;
+    const inputs = Array.from(form.elements).filter(control => control.matches('input, select, textarea') && !control.disabled);
+    for (const control of inputs) control.disabled = true;
+    let acknowledged = false;
+    try {
+      await act(async () => {
+        await request(localPath('graph'), payload);
+        acknowledged = true;
+      }, successMsg, { preserveOnError: true });
+      if (!dlg.open) return;
+      if (acknowledged) dlg.close();
+      else error.textContent = errorEl.textContent || 'The graph was not saved. Refresh to verify the working graph before retrying.';
+    } finally {
+      submitting = false;
+      for (const control of inputs) control.disabled = false;
+      submit.disabled = cancelBtn.disabled = false;
+      dlg.removeAttribute('aria-busy');
+      if (dlg.open) { error.focus(); }
+    }
+  };
+}
+
 function openArtifactModal(existing, defaultType = 'requirement') {
   const creating = !existing;
+  const expectedRevision = model.revision;
   openDialog(creating ? 'Create artifact' : `Edit ${existing.title}`,
-    `Saves directly to the project graph at revision ${model.revision}.`, (dlg, cancelBtn) => {
+    `Saves directly to the project graph at revision ${expectedRevision}.`, (dlg, cancelBtn) => {
       const typeSelect = el('select');
+      typeSelect.name = 'type';
       for (const [val, lbl] of ARTIFACT_TYPES) typeSelect.append(new Option(lbl, val));
       typeSelect.value = existing?.type || defaultType;
       typeSelect.disabled = !creating;
 
-      const title = el('input'); title.required = true; title.maxLength = 256; title.value = existing?.title || '';
-      const text = el('textarea'); text.required = true; text.maxLength = 12000; text.rows = 4; text.value = artifactText(existing);
+      const title = el('input'); title.name = 'title'; title.required = true; title.maxLength = 256; title.value = existing?.title || '';
+      const text = el('textarea'); text.name = 'text'; text.required = true; text.maxLength = 12000; text.rows = 4; text.value = artifactText(existing);
 
       const work = existing?.content?.work;
-      const priority = el('input'); priority.type = 'number'; priority.min = '0'; priority.max = '9999'; priority.value = String(work?.priority ?? 1);
-      const verification = el('textarea'); verification.rows = 2; verification.maxLength = 16000; verification.value = work?.verification || '';
-      const handoff = el('textarea'); handoff.rows = 2; handoff.maxLength = 16000; handoff.value = work?.handoff || '';
+      const priority = el('input'); priority.name = 'priority'; priority.type = 'number'; priority.min = '0'; priority.max = '9999'; priority.value = String(work?.priority ?? 1);
+      const verification = el('textarea'); verification.name = 'verification'; verification.rows = 2; verification.maxLength = 16000; verification.value = work?.verification || '';
+      const handoff = el('textarea'); handoff.name = 'handoff'; handoff.rows = 2; handoff.maxLength = 16000; handoff.value = work?.handoff || '';
       const ownedPaths = el('textarea'); ownedPaths.rows = 2; ownedPaths.value = arr(work?.ownedPaths).join('\n');
       const resources = el('textarea'); resources.rows = 2; resources.value = arr(work?.resources).join('\n');
       const capabilities = el('textarea'); capabilities.rows = 2; capabilities.value = arr(work?.capabilities).join('\n') || (creating ? 'implement' : '');
-      const effort = el('input'); effort.type = 'number'; effort.min = '1'; effort.value = work?.effortMinutes ?? '';
-      const gate = el('input'); gate.maxLength = 96; gate.value = work?.gate ?? '';
+      const effort = el('input'); effort.type = 'number'; effort.min = '1'; effort.max = String(Number.MAX_SAFE_INTEGER); effort.value = work?.effortMinutes ?? '';
+      const gate = el('input'); gate.maxLength = 96; gate.pattern = '[A-Za-z0-9][A-Za-z0-9_\\-]{0,95}'; gate.value = work?.gate ?? '';
 
       const workFieldset = el('fieldset', 'form-stack',
         el('legend', '', 'Work package metadata'),
@@ -4459,27 +4572,37 @@ function openArtifactModal(existing, defaultType = 'requirement') {
         const isWork = typeSelect.value === 'work_package';
         workFieldset.hidden = !isWork;
         workFieldset.disabled = !isWork;
-        verification.required = isWork;
-        handoff.required = isWork;
+        priority.required = verification.required = handoff.required = isWork;
       };
       typeSelect.addEventListener('change', syncWorkVisibility);
       syncWorkVisibility();
 
       const submit = el('button', 'btn btn-primary', creating ? 'Create artifact' : 'Save changes');
       submit.type = 'submit';
+      const error = el('p', 'state-banner danger'); error.setAttribute('role', 'alert'); error.tabIndex = -1;
       const form = el('form', 'form-stack',
         field('Artifact type', typeSelect),
         field('Title', title),
         field('Description', text),
         workFieldset,
+        error,
         el('div', 'modal-actions', cancelBtn, submit));
+      const validate = graphDialogValidation(form, [
+        [title, 'Enter a title.'], [text, 'Enter a description.'],
+        [priority, 'Enter a priority.', 'Enter a whole-number priority from 0 to 9999.'],
+        [effort, '', 'Enter estimated effort as a positive whole number of minutes.'],
+        [verification, 'Enter verification instructions.'], [handoff, 'Enter handoff instructions.'],
+        [gate, '', 'Enter a manual gate key using letters, numbers, underscores or hyphens, starting with a letter or number.'],
+      ]);
+      const save = graphDialogWriter(dlg, cancelBtn, submit, error);
 
-      form.addEventListener('submit', async e => {
+      form.addEventListener('submit', e => {
         e.preventDefault();
+        if (submit.disabled || !validate()) return;
         const type = typeSelect.value;
         const payload = creating
-          ? { action: 'createArtifact', type, expectedRevision: model.revision, title: title.value.trim(), text: text.value.trim() }
-          : { action: 'updateArtifact', artifactId: existing.id, expectedRevision: model.revision, title: title.value.trim(), text: text.value.trim() };
+          ? { action: 'createArtifact', type, expectedRevision, title: title.value.trim(), text: text.value.trim() }
+          : { action: 'updateArtifact', artifactId: existing.id, expectedRevision, title: title.value.trim(), text: text.value.trim() };
         if (type === 'work_package') {
           const splitLines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
           payload.work = {
@@ -4493,8 +4616,7 @@ function openArtifactModal(existing, defaultType = 'requirement') {
             gate: gate.value.trim() || null,
           };
         }
-        dlg.close();
-        await mutate(localPath('graph'), payload, creating ? 'Artifact created.' : 'Artifact updated.');
+        void save(payload, creating ? 'Artifact created.' : 'Artifact updated.');
       });
       return form;
     });
@@ -4533,16 +4655,19 @@ function openEdgeModal(proposal) {
     }
 
     const submit = el('button', 'btn btn-primary', 'Add relationship'); submit.type = 'submit';
+    const error = el('p', 'state-banner danger'); error.setAttribute('role', 'alert'); error.tabIndex = -1;
     const form = el('form', 'form-stack',
       field('Relation type', relSelect),
       field('Source artifact', fromSelect),
       field('Target artifact', toSelect),
+      error,
       el('div', 'modal-actions', cancelBtn, submit));
-    form.addEventListener('submit', async e => {
+    const validate = graphDialogValidation(form, [[fromSelect, 'Choose a source artifact.'], [toSelect, 'Choose a target artifact.']]);
+    const save = graphDialogWriter(dlg, cancelBtn, submit, error);
+    form.addEventListener('submit', e => {
       e.preventDefault();
-      if (!fromSelect.value || !toSelect.value) return;
-      dlg.close();
-      await mutate(localPath('graph'), { action: 'addEdge', expectedRevision, type: relSelect.value, from: fromSelect.value, to: toSelect.value }, 'Relationship added.');
+      if (submit.disabled || !validate()) return;
+      void save({ action: 'addEdge', expectedRevision, type: relSelect.value, from: fromSelect.value, to: toSelect.value }, 'Relationship added.');
     });
     return form;
   });

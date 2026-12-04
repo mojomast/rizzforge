@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { MAX_OUTPUT, exact, fail, finite, int, object, sha256 } from './broker-security.mjs';
-import { getGoModel } from './models.mjs';
+import { getGoModel, GO_GRAPH_PROMPT_PREFIX, graphPromptHeader } from './models.mjs';
 
 // Independent mirror of the reviewed P1 template. A Pi payload never becomes
 // the provider payload, even if the inbound SDK changes or is compromised.
 const SYSTEM = 'Give a short, plain-text collaboration suggestion. Do not take any actions. If the canvas preview tool is available, you may use it once with the exact user request (trim surrounding spaces) and no accompanying text.';
+const GRAPH_SYSTEM = 'Draft a proposal only; take no actions. Follow the graph output format in the user prompt, or reply briefly in plain text if you cannot propose a plan.';
 const canvas = () => ({ type: 'function', function: {
   name: 'suggest_canvas_request',
   description: 'Suggest a preview of the exact canvas request. Does not execute any action.',
@@ -16,15 +17,20 @@ const canvas = () => ({ type: 'function', function: {
 export function prepareChat(body, binding, policy) {
   const text = body?.messages?.[1]?.content;
   const exactPrompt = policy.promptScope !== 'any';
+  const graph = Object.hasOwn(binding, 'baseRevision');
   if (!getGoModel(binding.modelId) || typeof text !== 'string' || !text.trim() || /\p{Cs}|\x00/u.test(text) ||
       (exactPrompt && sha256(text) !== binding.promptSha256)) fail('go_invalid_request');
+  // An exact grant already signs the user bytes. Tie the choice of sealed
+  // template and the graph revision to those bytes, not just to IPC fields.
+  if (graph ? !int(binding.baseRevision, 1) || !text.startsWith(graphPromptHeader(binding.baseRevision)) :
+    text.startsWith(GO_GRAPH_PROMPT_PREFIX)) fail('go_invalid_request');
   const fixed = {
     model: binding.modelId,
-    messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }],
+    messages: [{ role: 'system', content: graph ? GRAPH_SYSTEM : SYSTEM }, { role: 'user', content: text }],
     stream: true,
     stream_options: { include_usage: true },
     max_tokens: MAX_OUTPUT,
-    ...(suggestCanvasRequest(text) ? { tools: [canvas()], tool_choice: 'auto' } : {}),
+    ...(!graph && suggestCanvasRequest(text) ? { tools: [canvas()], tool_choice: 'auto' } : {}),
   };
   if (!isDeepStrictEqual(body, fixed)) fail('go_invalid_request');
   fixed.max_tokens = policy.maxOutputTokens;
