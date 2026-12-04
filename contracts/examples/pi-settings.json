@@ -4,9 +4,9 @@
   "activeProfileId": null,
   "catalog": [
     {"providerId":"atlas-test","label":"Atlas (test)","modelIds":["atlas-small-v1","atlas-precise-v1"],"endpoint":"local-deterministic","checkSupported":true},
-    {"providerId":"cedar-test","label":"Cedar (test)","modelIds":["cedar-planner-v1"],"endpoint":"local-deterministic","checkSupported":true},
-    {"providerId":"opencode-go","label":"OpenCode Go","modelIds":["kimi-k3","deepseek-v4.1-flash"],"endpoint":"server-broker","checkSupported":true}
+    {"providerId":"cedar-test","label":"Cedar (test)","modelIds":["cedar-planner-v1"],"endpoint":"local-deterministic","checkSupported":true}
   ],
   "profiles": [],
-  "liveEnabled": false
+  "liveEnabled": false,
+  "goEnabled": false
 }
