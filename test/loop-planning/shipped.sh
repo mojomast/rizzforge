@@ -14,8 +14,9 @@ trap cleanup EXIT
 safe=(--pull never --cap-drop ALL --security-opt no-new-privileges)
 for volume in data worker broker control selector; do docker volume create "$name-$volume" >/dev/null; done
 docker run --rm "${safe[@]}" --cap-add CHOWN --cap-add FOWNER --network none --user 0:0 --entrypoint sh \
-  -v "$name-data:/data" -v "$name-worker:/worker" -v "$name-broker:/broker" -v "$name-control:/control" "$image" -ceu \
-  'umask 077; mkdir /control/ledger; chown 999:999 /data /worker /broker /control/ledger /control; chmod 700 /data /worker /broker /control'
+  -v "$name-data:/data" -v "$name-worker:/worker" -v "$name-broker:/broker" -v "$name-control:/control" -v "$name-selector:/selector" "$image" -ceu \
+  'umask 077; mkdir /control/ledger; chown 999:999 /data /worker /broker /control/ledger /control; chmod 700 /data /worker /broker /control;
+   printf "%s\n" synthetic-prepared >/selector/current; chmod 444 /selector/current'
 docker run -d "${safe[@]}" --network none --read-only --user 999:999 --name "$name-broker" \
   -v "$name-broker:/run/rizzforge-go-broker" -v "$name-control:/test-control" \
   -v "$PWD/test/loop-planning/broker-fixture.mjs:/opt/fixture.mjs:ro" --entrypoint node "$image" /opt/fixture.mjs >/dev/null
