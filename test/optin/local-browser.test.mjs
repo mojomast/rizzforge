@@ -50,12 +50,12 @@ test('fresh local workspace: owner can use demo and Atlas from the shipped brows
   assert.equal(turns,0);
   await ask('What should we check before handing off the change?','local-demo');
   await settings();
-  await page.getByLabel('Provider',{exact:true}).selectOption('atlas-test');
-  await page.getByLabel('Model',{exact:true}).selectOption('atlas-small-v1');
+  await page.getByLabel(/^Provider/).selectOption('atlas-test');
+  await page.getByLabel(/^Model/).selectOption('atlas-small-v1');
   await page.getByRole('button',{name:'Save profile',exact:true}).click();
   await page.locator('#pi-check').click();
   await page.locator('#pi-activate').click();
-  await page.getByText('Test profile activated.',{exact:true}).waitFor();
+  await page.locator('#pi-settings').getByText('Test profile activated.',{exact:true}).waitFor();
   assert.equal(turns,1,'settings never send a turn');
   await ask('Suggest a verification step for the next contributor.','atlas-small-v1');
   assert.deepEqual({turns,errors,foreign},{turns:2,errors:0,foreign:0});

@@ -32,4 +32,5 @@ jobs:
           RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/findings-shipped/run.sh
           RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/loop-browser/run.sh graph-authoring
           RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/loop-browser/run.sh plan-scale
+          RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/optin/local-browser.sh
           CHROMIUM_BIN="$CONTRIBUTOR_CHROMIUM" PLAYWRIGHT_CORE="$PWD/test/contributor-scale/node_modules/playwright-core" RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/graph-authoring/manual.sh

@@ -9,6 +9,7 @@ node --test test/graph/*.test.mjs test/draft-browser/model.test.mjs
 node --test test/loop-relations/proposal.test.mjs
 node --test test/graph-authoring/{domain,turn-context,wire}.test.mjs
 node --test test/plan-scale/{relay,budget-broker,graph-domain}.test.mjs
+node --test test/optin/agent-trace.test.mjs
 node --test test/pi-settings/apply.test.mjs test/pi-settings/contract.test.mjs
 node --test test/opencode-go-adapter/*.test.mjs test/opencode-go-broker/*.test.mjs test/opencode-go-worker/*.test.mjs test/opencode-go-integrated/synthetic-upstream.test.mjs
 node --test test/loop-wire/*.test.mjs test/loop-planning/go-plan.test.mjs test/loop-grants/grants.test.mjs test/loop-e2e/synthetic-upstream.test.mjs test/loop-workflow/*.test.mjs test/loop-upgrade/broker.test.mjs
@@ -21,6 +22,7 @@ node test/docs.mjs
 image="rizzforge:verify-$(git rev-parse --short HEAD)"
 docker build -q -t "$image" .
 RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-turns/image.sh
+RIZZFORGE_TEST_IMAGE="$image" bash test/optin/agent-shipped.sh
 RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh tool
 RIZZFORGE_TEST_IMAGE="$image" bash test/opencode-go-integrated/run.sh bad-billing
 RIZZFORGE_TEST_IMAGE="$image" bash test/loop-e2e/run.sh
