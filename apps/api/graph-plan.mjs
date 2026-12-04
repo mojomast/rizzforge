@@ -7,11 +7,13 @@ import {MAX_POSITIONS} from './contributor/canvas-input.mjs';
 import {baselinePosition,inScope} from './contributor/canvas-projection.mjs';
 
 const types = ['note','requirement','acceptance','work_package'];
+const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const plain = (value,max) => typeof value === 'string' && value.length <= max && value.trim() &&
   !/[<>`\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uD800-\uDFFF]|\]\s*[([]/u.test(value) &&
   !/\/\/|\b(?:www\.|https?:|ftp:|file:|data:|javascript:|mailto:|tel:|blob:)/i.test(value) &&
   !/^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s)|(?:\*\*|__|~~)\S/u.test(value.trim());
 const own = (map,id) => map && Object.hasOwn(map,id) ? map[id] : undefined;
+const boundedOperations = value => Array.isArray(value) && value.length>0 && value.length<=60;
 const refs = value => Array.isArray(value) && Array.from(value).every(r=>exact(r,['id','revision']) && isId(r.id) && isRevision(r.revision)) &&
   new Set(value.map(r=>r.id)).size === value.length;
 const invalid = (code='invalid_output',opIndex) => {
@@ -38,6 +40,70 @@ function verifySources(state,actor,{refs: selected,sourceDigest,repairProposalId
 
 const workDefaults = () => ({priority:1,verification:'Verify the linked acceptance criteria.',
   handoff:'Record results and any remaining questions.',ownedPaths:[],resources:[],capabilities:[],effortMinutes:null,gate:null});
+
+function assignArtifactIds(operations) {
+  return {artifactIdVersion:1,artifactIdsByOp:Object.freeze(Object.fromEntries(
+    operations.flatMap((op,i)=>op?.action==='createArtifact' ? [[i,randomUUID()]] : [])))};
+}
+
+function validateArtifactIds(state,p) {
+  const ids=p.artifactIdsByOp;
+  if (own(p,'artifactIdVersion')!==1 || !Object.hasOwn(p,'artifactIdsByOp') || !ids || typeof ids!=='object' || Array.isArray(ids)) {
+    invalid('invalid_artifact_id_mapping');
+  }
+  const creates=new Set(), seen=new Set([p.id]);
+  for (const [i,op] of p.operations.entries()) if (op?.action==='createArtifact') {
+    const id=own(ids,i);
+    if (typeof id!=='string' || !uuidV4.test(id) || seen.has(id) || Object.hasOwn(state.artifacts ?? {},id)) {
+      invalid('invalid_artifact_id_mapping',i);
+    }
+    creates.add(String(i));
+    seen.add(id);
+  }
+  for (const key of Object.keys(ids)) if (!creates.has(key)) {
+    const i=Number(key);
+    invalid('invalid_artifact_id_mapping',String(i)===key && Number.isSafeInteger(i) && i>=0 && i<p.operations.length ? i : undefined);
+  }
+}
+
+const traceType = {verifies:'acceptance',implements:'work_package'};
+const traceKey = (type,direction,id) => `${type}:${direction}:${id}`;
+function traceCoverage({artifacts,edges},actor) {
+  const covered=new Set();
+  for (const {type,from,to} of edges) {
+    if (!Object.hasOwn(traceType,type)) continue;
+    const source=own(artifacts,from), requirement=own(artifacts,to);
+    if (source?.type!==traceType[type] || requirement?.type!=='requirement' ||
+        !inScope(source,actor) || !inScope(requirement,actor)) continue;
+    covered.add(traceKey(type,'out',from));
+    covered.add(traceKey(type,'in',to));
+  }
+  return covered;
+}
+
+function checkTrace(state,graph,actor,created,removed) {
+  const covered=traceCoverage(graph,actor);
+  const required=new Map();
+  for (const {id,type,opIndex} of created) {
+    if (type==='acceptance' || type==='requirement') {
+      required.set(traceKey('verifies',type==='requirement' ? 'in' : 'out',id),opIndex);
+    }
+    if (type==='work_package' || type==='requirement') {
+      required.set(traceKey('implements',type==='requirement' ? 'in' : 'out',id),opIndex);
+    }
+  }
+  // A removal must not regress either end's previous coverage. Incomplete
+  // legacy nodes do not pick up new obligations just because a plan edits them.
+  const previous=removed.size ? traceCoverage(state,actor) : new Set();
+  for (const [key,opIndex] of removed) {
+    if (required.has(key) || previous.has(key)) required.set(key,opIndex);
+  }
+  let failure;
+  for (const [key,opIndex] of required) if (!covered.has(key) && (!failure || opIndex<failure.opIndex)) {
+    failure={code:key.startsWith('verifies:') ? 'missing_verify' : 'missing_implements',opIndex};
+  }
+  if (failure) invalid(failure.code,failure.opIndex);
+}
 
 // A dependency wave is the earliest possible wave (the longest chain to any
 // prerequisite), before execution scheduling throttles parallelism or defers
@@ -84,12 +150,14 @@ function checkOverlap({packages,byId},opIndex) {
 // replaces records/arrays rather than editing them. Nothing is published in
 // either a successful dry run or a failed apply.
 function simulate(state,actor,p) {
-  if (!Array.isArray(p.operations) || !p.operations.length || p.operations.length>60 || !plain(p.summary,256)) invalid();
-  const graph={revision:p.baseRevision,artifacts:state.artifacts ?? {},edges:state.edges ?? []};
+  if (!boundedOperations(p.operations) || !plain(p.summary,256)) invalid();
+  validateArtifactIds(state,p);
+  const baseline={artifacts:state.artifacts ?? {},edges:state.edges ?? []};
+  const graph={revision:p.baseRevision,...baseline};
   const authorized=new Set(p.baseRevisions.map(r=>r.id));
-  const aliases=new Map();
-  const resolve=(name,opIndex,code)=>{
-    if (!isId(name) || (!aliases.has(name) && !authorized.has(name))) invalid(code,opIndex);
+  const aliases=new Map(), created=[], removed=new Map();
+  const resolve=(name,opIndex)=>{
+    if (!isId(name) || (!aliases.has(name) && !authorized.has(name))) invalid('unknown_ref',opIndex);
     return aliases.get(name) ?? name;
   };
   let lastDependencyOp;
@@ -101,20 +169,17 @@ function simulate(state,actor,p) {
       case 'createArtifact':
         if (!exact(op,['action','ref','type','title','text']) || !isId(op.ref) || aliases.has(op.ref) ||
             Object.hasOwn(graph.artifacts,op.ref) || !types.includes(op.type) || !plain(op.title,256) || !plain(op.text,12000)) invalid('invalid_output',i);
-        // Stable across dry run and apply, never derived from a title or used
-        // as a path, and namespaced by a random server-generated proposal ID.
-        createId=`plan_${digest([p.id,i]).slice(0,48)}`;
+        createId=p.artifactIdsByOp[i];
         body={...common,type:op.type,title:op.title,text:op.text,...(op.type==='work_package' && {work:workDefaults()})};
         break;
       case 'updateArtifact':
         if (!exact(op,['action','id','title','text']) || !plain(op.title,256) || !plain(op.text,12000)) invalid('invalid_output',i);
-        body={...common,artifactId:resolve(op.id,i,'invalid_output'),title:op.title,text:op.text};
+        body={...common,artifactId:resolve(op.id,i),title:op.title,text:op.text};
         break;
       case 'addEdge':
       case 'removeEdge': {
         if (!exact(op,['action','type','from','to'])) invalid('invalid_output',i);
-        const code=op.type==='depends_on' ? 'unknown_dependency' : 'invalid_output';
-        body={...common,type:op.type,from:resolve(op.from,i,code),to:resolve(op.to,i,code)};
+        body={...common,type:op.type,from:resolve(op.from,i),to:resolve(op.to,i)};
         if (op.type==='depends_on') lastDependencyOp=i;
         break;
       }
@@ -126,12 +191,23 @@ function simulate(state,actor,p) {
       if (!err.status) throw err;
       invalid(['invalid_edge_type','invalid_edge_endpoints','graph_capacity','dependency_cycle','duplicate_edge','not_found'].includes(err.code) ? err.code : 'invalid_output',i);
     }
-    if (createId) aliases.set(op.ref,createId);
+    if (createId) {
+      aliases.set(op.ref,createId);
+      created.push({id:createId,type:op.type,opIndex:i});
+    }
+    if (action==='removeEdge' && Object.hasOwn(traceType,body.type)) {
+      // Use the last removal for the missing relation, even if it was
+      // temporarily restored earlier in the batch.
+      removed.set(traceKey(body.type,'out',body.from),i);
+      removed.set(traceKey(body.type,'in',body.to),i);
+    }
     return {...op,...(Object.hasOwn(op,'title') && {title:op.title.trim(),text:op.text.trim()})};
   });
+  checkTrace(baseline,graph,actor,created,removed);
   const waves=waveRows(graph,actor);
   checkOverlap(waves,lastDependencyOp);
-  const createdIds=[...aliases.values()];
+  const createdArtifacts=created.map(({id,type})=>({id,type}));
+  const createdIds=createdArtifacts.map(({id})=>id);
   const changed=[];
   for (const [id,a] of Object.entries(graph.artifacts)) {
     const previous=own(state.artifacts,id);
@@ -139,7 +215,7 @@ function simulate(state,actor,p) {
     graph.artifacts[id]={...a,revision:(previous?.revision ?? 0)+1};
     changed.push(graph.artifacts[id]);
   }
-  return {operations,artifacts:graph.artifacts,edges:graph.edges,createdIds,changed,waves};
+  return {operations,artifacts:graph.artifacts,edges:graph.edges,createdIds,createdArtifacts,changed,waves};
 }
 
 function layout(state,{artifacts,createdIds,waves}) {
@@ -182,9 +258,11 @@ export function buildGraphPlanProposal(state,row,outcome) {
       !isRevision(configRevision) || !isRevision(profileRevision)) invalid();
   verifySources(state,actor,binding);
   const {baseRevision,summary,operations}=payload;
+  if (!boundedOperations(operations)) invalid();
   const {sourceDigest,repairProposalId,repairDigest}=binding;
   const p={id:randomUUID(),kind:'graph_plan',actorId:actor.actorId,state:'open',revision:1,baseRevision,
     baseRevisions:structuredClone(binding.refs),sourceIds:binding.refs.map(r=>r.id),changes:[],operations,summary,
+    ...assignArtifactIds(operations),
     provenance:{mode:'go',configRevision,profileId,profileRevision,providerId,modelId,turnId:row.id,sourceDigest,
       ...(repairProposalId!==undefined && {repairProposalId,repairDigest})}};
   const result=simulate(state,actor,p);
@@ -212,12 +290,27 @@ export function applyGraphPlan(ctx,p) {
   if (!piGoSelection ||
       Object.entries({mode,configRevision,profileId,profileRevision,providerId,modelId}).some(([key,value])=>piGoSelection[key]!==value)) fail(409,'pi_config_changed');
   verifySources(state,{...actor,actorId:p.actorId},{...provenance,refs:p.baseRevisions});
+  // Old open proposals never persisted or committed their dry-run IDs.
+  // Upgrade on successful apply under the project lock only; do not rewrite
+  // failed/open proposals, previous applied records or durable receipts.
+  if (!Object.hasOwn(p,'artifactIdVersion') && !Object.hasOwn(p,'artifactIdsByOp')) {
+    if (!boundedOperations(p.operations)) invalid();
+    p={...p,...assignArtifactIds(p.operations)};
+  }
   const result=simulate(state,actor,p), canvas=layout(state,result);
   const applied={...p,revision:p.revision+1,state:'applied',appliedRevision:p.baseRevision+1,appliedBy:actor.actorId,
-    createdIds:result.createdIds};
+    createdIds:result.createdIds,createdArtifacts:result.createdArtifacts};
   Object.assign(state,{artifacts:result.artifacts,edges:result.edges,revision:applied.appliedRevision,
     proposals:{...state.proposals,[p.id]:applied},...(canvas && {canvas})});
   for (const a of result.changed) emit('artifact.updated',a.id,a.revision);
   emit('graph.plan.applied',p.id,applied.appliedRevision);
   return structuredClone(applied);
+}
+
+// Preserve the public v1 Proposal envelope; the receipt names the committed
+// revision and actual server-assigned artifacts, not the internal ID map.
+export function graphPlanApplyReceipt(result) {
+  const {id,revision,baseRevisions,sourceIds,appliedRevision,createdIds,createdArtifacts}=result;
+  return {id,revision,state:'accepted',baseRevisions,sourceIds,
+    changes:[{type:'graph_plan',appliedRevision,createdIds,createdArtifacts}]};
 }

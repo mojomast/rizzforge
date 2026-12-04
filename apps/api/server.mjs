@@ -10,7 +10,7 @@ import {studio,verifyRelease} from './studio.mjs';
 import {board} from './board/index.mjs';
 import {work,authorizeWork} from './work.mjs';
 import {graph,authorizeGraph} from './graph.mjs';
-import {authorizeGraphPlanApply} from './graph-plan.mjs';
+import {authorizeGraphPlanApply,graphPlanApplyReceipt} from './graph-plan.mjs';
 import {mission} from './mission.mjs';
 import {resolveDecisionHttp,authorizeDecisionHttp,decisionHttp} from './decisions/index.mjs';
 import {resolveWindowHttp,authorizeWindowHttp,windowHttp} from './windows/http.mjs';
@@ -96,11 +96,7 @@ async function dispatch(c){
     verifyRelease(ctx);
     const result=eventSnapshot(ctx)??await decisionHttp(ctx)??await mission(ctx)??await windowHttp(ctx)??await handleDraft(ctx)??await work(ctx)??await graph(ctx)??await studio(ctx)??await board(ctx);
     if(result===undefined)fail(501,'capability_unavailable');
-    // Preserve the public v1 Proposal envelope. The complete internal review
-    // record remains available in the project view; the receipt names the
-    // committed revision and actual server-assigned IDs.
-    if(ctx.op==='applyProposal'&&result.kind==='graph_plan')return {id:result.id,revision:result.revision,state:'accepted',
-      baseRevisions:result.baseRevisions,sourceIds:result.sourceIds,changes:[{type:'graph_plan',appliedRevision:result.appliedRevision,createdIds:result.createdIds}]};
+    if(ctx.op==='applyProposal'&&result.kind==='graph_plan')return graphPlanApplyReceipt(result);
     return result;
   },ctx=>{
     if(ctx.op==='conversationRead'||ctx.op==='conversationAction')authorizeConversation(ctx);

@@ -9,7 +9,8 @@ case "$#/${1:-}" in
   0/) probe=test/loop-browser/browser.test.mjs ;;
   1/findings) probe=test/findings-shipped/browser.test.mjs ;;
   1/graph-authoring) probe=test/graph-authoring/shipped.test.mjs ;;
-  *) echo 'Usage: run.sh [findings|graph-authoring]' >&2; exit 2 ;;
+  1/plan-scale) probe=test/plan-scale/shipped.test.mjs ;;
+  *) echo 'Usage: run.sh [findings|graph-authoring|plan-scale]' >&2; exit 2 ;;
 esac
 docker image inspect "$image" >/dev/null
 id=$(cat /proc/sys/kernel/random/uuid)
@@ -40,6 +41,10 @@ scenario=()
 if [[ ${1:-} == graph-authoring ]]; then
   mounts+=(--mount "type=bind,src=$PWD/test/graph-authoring,dst=/opt/graph-test,readonly")
   scenario=(graph-authoring)
+fi
+if [[ ${1:-} == plan-scale ]]; then
+  mounts+=(--mount "type=bind,src=$PWD/test/plan-scale,dst=/opt/scale-test,readonly")
+  scenario=(plan-scale)
 fi
 docker run -d "${safe[@]}" --network none --read-only --user 999:999 --name "$name-sidecar" --label "$label=$name" \
   "${mounts[@]}" -v "$name-broker:/run/rizzforge-go-broker" \

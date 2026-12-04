@@ -163,7 +163,7 @@ test('fresh key-bound operator billing controls and private files are mandatory'
   await b.start();
   for (const [k, v] of Object.entries({ dedicatedAccount: false, extraUsageDisabled: false, creditSpendingDisabled: false,
     autoRefillDisabled: false, balanceUSD: 1, verifiedAt: iso(-172_800_000), maxRequests: 2, maxInputTokens: 2049,
-    maxOutputTokens: 513, maxDurationMs: 30_001, keySha256: hash('not actual key'), worstInputUSDPerMTok: 2,
+    maxOutputTokens: 8193, maxDurationMs: 30_001, keySha256: hash('not actual key'), worstInputUSDPerMTok: 2,
     worstOutputUSDPerMTok: 14 })) {
     const original = b.grant.policy[k];
     b.grant.policy[k] = v;

@@ -97,8 +97,8 @@ def main(container, cwd):
         return hashlib.sha256(label.encode()).hexdigest()
 
     def evidence(row=eligible, suffix="1", **overrides):
-        record = {**first["scope"], **{k: v for k, v in row.items() if k not in
-                 ("createdAt", "busyUntil", "eligibleForManualEvidence", "manuallyAttributed")},
+        record = {**first["scope"], **{k: row[k] for k in ("turnId", "grantId", "providerId", "modelId", "profileId",
+                  "profileRevision", "configRevision")},
                   "version": 1, "verification": "independent-provider-receipt", "verifierId": "fixture-reviewer",
                   "verifiedAt": first["snapshotAt"],
                   "providerEventAt": (datetime.fromisoformat(row["createdAt"]) + timedelta(seconds=10)).isoformat().replace("+00:00", "Z"),
@@ -118,6 +118,8 @@ def main(container, cwd):
     reconcile(evidence(projectId="other-p"), b"evidence-scope-mismatch")
     reconcile(evidence(providerEventAt="2000-01-01T00:00:00Z"), b"not-matching-uncertain-turn")
     reconcile(evidence(inputTokens=2049), b"invalid-evidence")
+    assert eligible["appReservedOutputTokens"] == 512
+    reconcile(evidence(outputTokens=513), b"not-matching-uncertain-turn")
     reconcile(evidence(balanceCostUsd="0.01"), b"invalid-evidence")
     reconcile(evidence(prompt="PROMPT_SENTINEL", key="KEY_SENTINEL", session="SESSION_SENTINEL"), b"invalid-evidence")
     reconcile(evidence(active), b"turn-still-active")

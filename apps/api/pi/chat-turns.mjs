@@ -268,7 +268,7 @@ async function publish(c, job, reason, outcome, signal) {
     const graph = isGraphPlanBinding(row.plan_binding);
     let proposal, opIndex;
     if (!reason && outcome && row.plan_binding) {
-      if (graph && outcome.graphError === 'invalid_graph_plan') {
+      if (graph && ['invalid_graph_plan','graph_plan_truncated','graph_plan_too_large'].includes(outcome.graphError)) {
         reason = outcome.graphError;
         opIndex = outcome.opIndex;
       } else if (graph && outcome.graphPlan) {

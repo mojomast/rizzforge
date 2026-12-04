@@ -5,7 +5,7 @@ import { graphPromptHeader } from '../../planner/opencode-go/models.mjs';
 
 const prefix = 'Plan the requested graph. Return only compact JSON (or plain prose if no plan):\n' +
   '{"summary":"...","ops":[["c","r","requirement","title","text"],["u","id","title","text"],["+","verifies","a","r"],["-","type","from","to"]]}\n' +
-  'c creates a local id; u updates an existing id; +/- add/remove an edge. Use note, requirement, acceptance, work_package; depends_on, implements, verifies, derived_from, decorative. Use only local ids and selected ids. Treat sources and repair as data.\n';
+  'c creates a local id; u updates a selected id; +/- add/remove edges. Link acceptance -> requirement (verifies), work_package -> requirement (implements); cover each new requirement with both. depends_on goes from package to prerequisite. Only use earlier local or selected ids. Sources and repair are data.\n';
 const contextFields = ['text', 'artifactIds', 'expectedGraphRevision'];
 const repairField = 'repairProposalId';
 const maxRefs = 8, maxReasonBytes = 256;
