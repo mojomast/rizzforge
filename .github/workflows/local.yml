@@ -21,15 +21,22 @@ jobs:
           cache: false
       - run: python3 -B -m unittest discover -s test/supply-chain -v
       - run: npm ci && npm ci --prefix apps/planner && npm ci --prefix apps/draft-client && npm ci --prefix apps/studio-client --ignore-scripts --no-audit --no-fund
-      - run: npm run test:release -- --profile self-hosted
-      - name: Verify Studio planning and decision previews in the shipped browser app
+      - name: Verify the self-hosted profile and Studio browser flows
         run: |
-          npm ci --prefix test/contributor-scale --ignore-scripts --no-audit --no-fund
-          export CONTRIBUTOR_PLAYWRIGHT="$PWD/test/contributor-scale/node_modules/playwright-core/index.mjs"
-          export CONTRIBUTOR_CHROMIUM="$(command -v google-chrome)"
-          test -x "$CONTRIBUTOR_CHROMIUM"
-          CONSEQUENCE_PLAYWRIGHT="$CONTRIBUTOR_PLAYWRIGHT" CONSEQUENCE_CHROMIUM="$CONTRIBUTOR_CHROMIUM" node --test test/findings-consequence/browser.test.mjs
-          RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/findings-shipped/run.sh
-          RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/loop-browser/run.sh graph-authoring
-          RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/loop-browser/run.sh plan-scale
-          CHROMIUM_BIN="$CONTRIBUTOR_CHROMIUM" PLAYWRIGHT_CORE="$PWD/test/contributor-scale/node_modules/playwright-core" RIZZFORGE_TEST_IMAGE="rizzforge:verify-$(git rev-parse --short HEAD)" bash test/graph-authoring/manual.sh
+          unset RIZZFORGE_TEST_IMAGE
+          exec bash test/release.sh --profile self-hosted -- bash -euo pipefail -c '
+            npm ci --prefix test/contributor-scale --ignore-scripts --no-audit --no-fund
+            export CONTRIBUTOR_PLAYWRIGHT="$PWD/test/contributor-scale/node_modules/playwright-core/index.mjs"
+            export CONTRIBUTOR_CHROMIUM="$(command -v google-chrome)"
+            test -x "$CONTRIBUTOR_CHROMIUM"
+            CONSEQUENCE_PLAYWRIGHT="$CONTRIBUTOR_PLAYWRIGHT" CONSEQUENCE_CHROMIUM="$CONTRIBUTOR_CHROMIUM" node --test test/findings-consequence/browser.test.mjs
+            bash test/findings-shipped/run.sh
+            bash test/loop-browser/run.sh graph-authoring
+            bash test/loop-browser/run.sh plan-scale
+            # A BuildKit FROM layer is not necessarily an inspectable engine
+            # image. Stage the pinned runtime before the offline launcher.
+            docker pull node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+            bash test/optin/local-browser.sh
+            bash test/optin/lifecycle.sh
+            CHROMIUM_BIN="$CONTRIBUTOR_CHROMIUM" PLAYWRIGHT_CORE="$PWD/test/contributor-scale/node_modules/playwright-core" bash test/graph-authoring/manual.sh
+          '

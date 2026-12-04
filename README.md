@@ -17,16 +17,16 @@ You need Linux/amd64, Git, Bash, curl, Docker with Linux containers, a modern br
 git clone https://github.com/mojomast/rizzforge.git
 cd rizzforge
 docker build --target production -t rizzforge:local .
-bash infra/pi-test/run.sh start rizzforge-preview 7432 rizzforge:local
+bash infra/opencode-go/run.sh start rizzforge-preview 7432 rizzforge:local
 ```
 
-Open **<http://127.0.0.1:7432/setup>**. When the setup form is ready, retrieve the one-time credential privately with `docker exec rizzforge-preview cat /data/setup-token`; enter it **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt, screenshot or log. Stop with `bash infra/pi-test/run.sh stop rizzforge-preview` and resume with `bash infra/pi-test/run.sh resume rizzforge-preview`; named volumes preserve state. Use a separate browser profile for each workspace: ports do not isolate cookies. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
+Open **<http://127.0.0.1:7432/setup>**. When the setup form is ready, retrieve the one-time credential privately with `docker exec rizzforge-preview cat /data/setup-token`; enter it **in the form**, choose your display name and name the first project. Never paste a credential into an agent prompt, screenshot or log. Stop with `bash infra/opencode-go/run.sh stop rizzforge-preview` and resume with `bash infra/opencode-go/run.sh resume rizzforge-preview`; named volumes preserve state. If you originally used `infra/pi-test/run.sh`, continue using that launcher for that installation. Use a separate browser profile for each workspace: ports do not isolate cookies. For a remote Docker host, use the [authorized SSH forward and recovery guide](infra/README.md).
 
 Leave the default **Local demo** selected. Open **Chat with Pi → Ask Pi**, enter `add note: First contribution`, then send. Choose **Review canvas suggestion**: the preview leaves the canvas unchanged. Confirm the edit, then open **Sketch** to see the note. Under **Design interview**, ask a question for the team. Use [the fresh contributor profile steps](docs/contributor-studio-quickstart.md) to invite someone on this computer and see their attributed answer. For deterministic specification proposals, **Load Night garden demo** and follow the [Atlas planner walkthrough](docs/pi-planner-quickstart.md).
 
 ## Connect OpenCode Go
 
-In **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and a model your subscription serves: `deepseek-v4.1-flash` or `kimi-k3`. **Save profile → Activate profile**. Saving, checking and activating make no provider calls. You can try these steps on the keyless installation; select **Local demo** again to continue without a key.
+OpenCode Go is absent from the default installation. To use it, start a fresh installation with `infra/opencode-go/run.sh start NAME PORT IMAGE GRANT_ID`. Under **Workspace settings → Pi planner → New profile**, choose **OpenCode Go** and the model you intend to authorize: `deepseek-v4.1-flash` or `kimi-k3`. **Save profile → Activate profile**. These steps make no provider calls. The picker lists supported models; only the model bound in the broker grant can be used.
 
 Follow the [operator walkthrough](infra/opencode-go/README.md) to provision the broker privately. The default grant covers one exact prompt; choosing a broader grant also requires an explicit cumulative allowance. Verify the dedicated account’s billing controls, including **Extra Usage off**.
 

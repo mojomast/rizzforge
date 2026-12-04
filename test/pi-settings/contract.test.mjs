@@ -10,6 +10,7 @@ const fixture=file=>JSON.parse(readFileSync(new URL(`../../contracts/examples/${
 
 test('every advertised sandbox pair exists as an exact pinned Pi descriptor; no model discovery',async()=>{
   const settings=fixture('pi-settings');assert(piWire.piGetSettings.output(settings));
+  assert.equal(settings.goEnabled,false);
   const {fauxProvider}=await import('../../apps/planner/node_modules/@earendil-works/pi-ai/dist/index.js');
   const sandbox=settings.catalog.filter(row=>row.endpoint==='local-deterministic');
   assert.deepEqual(sandbox,fixture('pi-settings-pr4').catalog);
@@ -26,7 +27,10 @@ test('every advertised sandbox pair exists as an exact pinned Pi descriptor; no 
 });
 
 test('Go profile follows the adapter catalog; strict HTTP settings wire excludes keys and false entitlement claims',()=>{
-  const settings=fixture('pi-settings');
+  const settings=fixture('pi-settings-go');
+  assert(piWire.piGetSettings.output(settings));
+  assert.equal(settings.goEnabled,true);
+  assert.deepEqual(settings.catalog.filter(p=>p.endpoint==='local-deterministic'),fixture('pi-settings').catalog);
   const pair={providerId:GO_PROVIDER_ID,modelId:'deepseek-v4.1-flash'};
   assert.deepEqual(settings.catalog.filter(p=>p.endpoint==='server-broker'),[
     {providerId:GO_PROVIDER_ID,label:'OpenCode Go',modelIds:GO_MODEL_IDS,endpoint:'server-broker',checkSupported:true},

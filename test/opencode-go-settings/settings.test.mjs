@@ -40,6 +40,8 @@ test('old selection upgrades unchanged; Go save, local check, select, restart, a
   await admin.query('CREATE ROLE rizzforge LOGIN');
   process.env.MIGRATION_DATABASE_URL = 'enabled-for-integration-test';
   process.env.RIZZFORGE_PI_WORKER = 'socket';
+  process.env.RIZZFORGE_GO_GRANT_ID = 'settings-fixture';
+  delete process.env.RIZZFORGE_GO_SELECTOR;
   await initIdentity(api, admin);
   await initStore(admin);
   await initPiJobs(admin);

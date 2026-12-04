@@ -3035,6 +3035,7 @@ const PI_ERROR_MESSAGES = new Map([
   ['pi_profile_mode_mismatch', 'OpenCode Go and test profiles are separate. Save a new profile for the other mode.'],
   ['pi_go_required', 'Planning requires an active OpenCode Go profile. Reload Studio and check the active model.'],
   ['pi_go_grant_unavailable', 'No OpenCode Go authorization is available. Ask your server operator to provision access.'],
+  ['pi_go_not_enabled', 'OpenCode Go is not enabled on this installation. The local planner works without it.'],
   ['owner_required', 'Only a workspace owner can request live planning.'],
   ['turn_active', 'A Pi turn is already in progress. Review its status before sending another request.'],
   ['pi_go_legacy_job', 'Legacy planning jobs are not available in OpenCode Go mode. Use Ask Pi in Studio Chat or select a test profile.'],
@@ -3080,7 +3081,7 @@ function piModeLabel(mode = model?.pi?.mode) {
 }
 
 const piGoProvider = 'opencode-go';
-const piGoLocalCheck = 'Local check passed: this model is supported. No provider request was made; subscription entitlement was not verified. Ask your server operator to provision and verify OpenCode Go access.';
+const piGoLocalCheck = 'Local check passed: rizzforge supports this model. No provider request was made and authorization was not verified.';
 const piPath = suffix => localPath(`pi/${suffix}`);
 const piOptions = { sanitized: true };
 const piRevision = n => Number.isSafeInteger(n) && n > 0;
@@ -3093,6 +3094,7 @@ function acceptPiSettings(data) {
   // Retain only the documented safe Settings projection, never request material.
   pi.settings = {
     revision: data.revision, mode: data.mode, activeProfileId: data.activeProfileId,
+    goEnabled: data.goEnabled === true,
     catalog: data.catalog.map(({ providerId, label, modelIds, endpoint, checkSupported }) =>
       ({ providerId, label, modelIds, endpoint, checkSupported })),
     profiles: data.profiles.map(({ id, revision, providerId, modelId, credentialState, credentialVersion, checkState, entitlementState }) =>
@@ -3208,19 +3210,24 @@ function drawPiSettings(root) {
   root.replaceChildren(el('div', 'sheet-head', el('h2', '', 'Pi planner'), canManagePi() && reload));
   if (!canManagePi()) { root.append(el('div', 'sheet-body', muted('Only the current human workspace owner can manage Pi settings.'))); return; }
   const settings = pi.settings;
-  const body = el('div', 'sheet-body stack',
-    el('div', 'state-banner info', el('div', 'stack-xs',
-      el('strong', '', 'Settings do not contact providers'),
-      el('span', '', 'Saving, checking, and activating a profile make no provider requests. Saving or checking does not activate a profile. OpenCode Go is live in Studio planning and Ask Pi; demo and test modes stay local.'))),
-    pi.settingsMessage && muted(pi.settingsMessage));
+  const body = el('div', 'sheet-body stack', pi.settingsMessage && muted(pi.settingsMessage));
   root.append(body);
   if (!settings) { if (!pi.settingsMessage) body.append(muted('Loading Pi settings…')); return; }
 
+  body.prepend(
+    el('div', 'state-banner info', el('div', 'stack-xs',
+      el('strong', '', 'Settings run locally'),
+      el('span', '', 'Saving or checking does not activate a profile. Demo and test modes run locally.'),
+      settings.goEnabled && el('span', '', 'You can prepare an OpenCode Go profile here. The catalog lists models supported by rizzforge, not models authorized by a grant. Saving, checking, and activating never contact the provider or verify access.'))));
+
   const active = settings.profiles.find(p => p.id === settings.activeProfileId);
+  const goUnavailable = settings.mode === 'go' && !settings.goEnabled;
+  const modeLabel = settings.mode === 'go' ? (goUnavailable ? 'OpenCode Go · unavailable' : 'OpenCode Go · selected') : piModeLabel(settings.mode);
   const locked = pi.settingsRead || pi.settingsWrite || pi.settingsBlocked || offline;
   const mode = el('fieldset', 'stack-sm', el('legend', '', 'Planner mode'),
-    summaryList([['Current mode', piModeLabel(settings.mode)], ['Configuration revision', String(settings.revision)],
+    summaryList([['Current mode', modeLabel], ['Configuration revision', String(settings.revision)],
       active && ['Active profile', mono(`${active.providerId} / ${active.modelId} · ${active.id}`)]]),
+    goUnavailable && muted('The saved OpenCode Go selection cannot run on this installation. Select demo or activate a local test profile to resume planning.'),
     el('div', 'row', ...[['demo', 'Use demo planner'], ['disabled', 'Disable planner']].map(([value, label]) => {
       const control = btn(label, () => writePiSettings('selection', { expectedRevision: settings.revision, mode: value },
         `${piModeLabel(value)} selected.`, '#pi-profile'), 'btn-sm');
@@ -3244,6 +3251,8 @@ function drawPiSettings(root) {
   const provider = el('select');
   provider.required = true;
   const savedGo = profile?.providerId === piGoProvider;
+  const unavailableProfile = savedGo && !settings.goEnabled;
+  provider.disabled = unavailableProfile;
   provider.append(new Option('Select a provider', ''), ...settings.catalog
     .filter(c => !profile || (c.providerId === piGoProvider) === savedGo)
     .map(c => new Option(c.label, c.providerId)));
@@ -3272,12 +3281,13 @@ function drawPiSettings(root) {
   secret.autocomplete = 'new-password';
   secret.spellcheck = false;
   const secretSlot = el('div');
-  const credentialFields = el('div', 'stack-sm', field('Credential action', action, 'The credential value is never displayed or reused by this form.'), secretSlot);
-  const brokerHelp = muted('No key can be entered here. Ask your server operator to provision the broker and verify your OpenCode Go subscription.');
+  const credentialFields = el('div', 'stack-sm', field('Credential action', action, 'Optional, for local testing only. Use a synthetic value.'), secretSlot);
+  const brokerHelp = muted('No key can be entered here. A server operator must separately attach the broker and authorize usage.');
   const authFields = el('div');
   function reflectCredential() {
     secret.value = '';
     secretSlot.replaceChildren();
+    if (unavailableProfile) return;
     const go = provider.value === piGoProvider;
     if (go) action.value = 'unchanged';
     authFields.replaceChildren(go ? brokerHelp : credentialFields);
@@ -3295,9 +3305,10 @@ function drawPiSettings(root) {
 
   const save = el('button', 'btn btn-primary btn-sm', 'Save profile');
   save.type = 'submit';
+  save.disabled = unavailableProfile;
   const savedCatalogProvider = settings.catalog.find(c => c.providerId === profile?.providerId && arr(c.modelIds).includes(profile.modelId));
   const usable = profile && profile.credentialState !== 'missing';
-  const check = btn(savedGo ? 'Check local readiness' : 'Check profile', () => writePiSettings(`profiles/${pathId(profile.id)}/check`,
+  const check = btn(savedGo ? 'Check model locally' : 'Check profile', () => writePiSettings(`profiles/${pathId(profile.id)}/check`,
     { expectedRevision: settings.revision, profileRevision: profile.revision }, 'Profile check completed locally.', '#pi-activate'), 'btn-sm');
   check.id = 'pi-check';
   check.disabled = !savedCatalogProvider?.checkSupported;
@@ -3320,7 +3331,8 @@ function drawPiSettings(root) {
       ['Credential', savedGo ? 'Server-managed (not checked)' : `${{ stored: 'Stored', missing: 'Missing', none: 'None (keyless test)' }[profile.credentialState]} · version ${profile.credentialVersion}`],
       ['Local check', { unchecked: 'Not checked', test_ok: 'Test check passed', missing: 'Credential missing', local_only: 'Supported model (local check only)' }[profile.checkState]],
       savedGo && ['Subscription entitlement', 'Not verified by settings']]),
-    profile && !savedCatalogProvider && muted('The saved identity is not in the current catalog. Choose an exact catalog model and save before checking.'),
+    unavailableProfile ? muted('This saved OpenCode Go profile is unavailable here. You can choose or create a local profile instead.') :
+      profile && !savedCatalogProvider && muted('The saved identity is not in the current catalog. Choose an exact catalog model and save before checking.'),
     el('div', 'form-grid-2', field('Provider', provider), field('Model', modelPicker)), endpoint,
     authFields,
     el('div', 'row', save, profile && check, profile && activate),

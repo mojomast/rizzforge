@@ -14,8 +14,8 @@ Follow the [canonical clean-checkout guide](../README.md#try-it-without-a-key), 
 Keep both data and keys between sessions:
 
 ```sh
-bash infra/pi-test/run.sh stop rizzforge-preview
-bash infra/pi-test/run.sh resume rizzforge-preview
+bash infra/opencode-go/run.sh stop rizzforge-preview
+bash infra/opencode-go/run.sh resume rizzforge-preview
 ```
 
 The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Default database backups exclude the separately generated credential-encryption key. Preserve that key volume separately if using write-only credentials; a DB restore by itself must not silently revive the binding. The worker has only the socket, a read-only filesystem, and no provider credentials or network. The API and its local DB remain the trusted preview deployment. Do not publish this preview on a public interface.
@@ -30,6 +30,20 @@ The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Def
 4. Use **Chat with Pi → Ask Pi** without switching profiles. A canvas suggestion opens a local preview; **Authorize and send via Pi** uses your own permissions and the reviewed revision. If a send fails, reload its status before deliberately sending again.
 
 Studio pauses live planning **status checks** while its tab is hidden; bring the tab to the foreground to see the latest status without sending the plan again.
+
+### Default install: no grant, no broker
+
+A normal self-hosted install starts on the local planner and never asks anyone for a key, a grant, a preflight or a broker. `infra/opencode-go/run.sh start NAME PORT IMAGE` (no grant id) creates the API and the deterministic Pi worker only: no selector volume, no generation volume, no Go containers. In Workspace settings the provider list shows the local test planners, and OpenCode Go is absent rather than listed with provisioning instructions.
+
+### Opt in to OpenCode Go
+
+OpenCode Go is an operator decision, made once per installation:
+
+1. Start a new installation with a grant id: `run.sh start NAME PORT IMAGE GRANT_ID`.
+2. Open Workspace settings. The catalog now offers OpenCode Go and its two supported model IDs. Save, check and activate the model you intend to use. At this point the account is not verified and settings have not sent a request.
+3. Bind a grant to that model, workspace, actor and settings revision. Provision the protected key and grant files, run `run.sh preflight NAME KEY GRANT`, then `run.sh attach NAME KEY GRANT` ([details](../infra/opencode-go/README.md)). The broker checks the binding on dispatch.
+
+An installation started without a grant id refuses `attach` with a plain message instead of a selector error, so there is no half-enabled state. Turning Go off again is a new installation, not a toggle: the receipt ledger and the generations stay with the installation that created them.
 
 ### Author a graph from chat
 

@@ -2,6 +2,8 @@
 
 Under `/internal/projects/{projectId}/pi`. Session-derived workspace, project, current human owner, origin/CSRF, no-store; require Idempotency-Key for every POST. Foreign project/ID → 404, unauthenticated → 401, wrong role → 403. No public v1 schema changes. Closed request shapes (unknown fields → 422). IDs use existing project ID syntax. Revisions are positive integers. API integration, routes, contract fixtures and migration startup owned by integrator.
 
+On a local installation `goEnabled:false` means the catalog contains only Atlas and Cedar. On a [Go-prepared installation](examples/pi-settings-go.json), `goEnabled:true` means a grant ID is configured. It does not attest to a mounted key, a running broker, entitlement or permission to spend. The catalog lists supported models; the broker authorizes only the model bound in its grant. A Go save on a local installation returns `422 pi_go_not_enabled`.
+
 | Method and suffix | Body | Success |
 |---|---|---|
 | GET settings | — | 200 Settings, as [initial fixture](examples/pi-settings.json); mode = `demo`, `test`, `go`, `disabled`. [`pi-settings-pr4.json`](examples/pi-settings-pr4.json) is the historical source-image fixture, not the current catalog. |

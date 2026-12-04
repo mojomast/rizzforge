@@ -108,6 +108,27 @@ function loadArtifact(state, actor, artifactId) {
   return record;
 }
 
+function frozenWork(state, actor, plan, pkg) {
+  const specificationDigest = plan.input.specificationDigest;
+  const snapshot = own(state.snapshots, specificationDigest);
+  if (!Array.isArray(snapshot?.artifacts)) return undefined;
+  // Only approved graph content belongs in the work packet. Do not resolve
+  // these IDs through current graph records or the restricted checkpoint store.
+  const artifacts = new Map(snapshot.artifacts.map(a => [a.id, a]));
+  const lookup = (id, type) => {
+    const a = artifacts.get(id);
+    if (a?.type !== type || typeof a.content?.text !== 'string' || !a.content.text.trim() ||
+        (a.workspaceId !== undefined && a.workspaceId !== actor.workspaceId) ||
+        (a.projectId !== undefined && a.projectId !== actor.projectId)) return undefined;
+    return { id: a.id, revision: a.revision, title: a.title, text: a.content.text };
+  };
+  const goal = lookup(pkg.id, 'work_package');
+  const requirements = pkg.requirements.map(id => lookup(id, 'requirement'));
+  const acceptance = pkg.acceptance.map(id => lookup(id, 'acceptance'));
+  if (!goal || requirements.some(a => !a) || acceptance.some(a => !a)) return undefined;
+  return { specificationDigest, goal: goal.text, requirements, acceptance, verification: pkg.verification, handoff: pkg.handoff };
+}
+
 function currentAttempt(store, card) {
   return own(store.attempts, card.view.activeAttemptId);
 }
@@ -498,8 +519,12 @@ function handle(ctx, store) {
   const card = lookupCard(store, params.cardId);
   switch (op) {
     case 'getCard': {
-      const pkg = store.plans[card.view.planDigest].input.packages.find(p => p.id === card.view.packageId);
-      return { ...visibleCard(state, store, card, actor, now), ...(pkg && { requirementIds: pkg.requirements }) };
+      const plan = store.plans[card.view.planDigest];
+      const pkg = plan.input.packages.find(p => p.id === card.view.packageId);
+      // The Studio aggregate also calls getCard internally; keep its rows
+      // lightweight. The detail route returns the full packet once per read.
+      const work = pkg && (!ctx.route || ctx.route.op === 'getCard') && frozenWork(state, actor, plan, pkg);
+      return { ...visibleCard(state, store, card, actor, now), ...(pkg && { requirementIds: pkg.requirements }), ...(work && { work }) };
     }
     case 'checkpointCard': {
       const attempt = liveAttempt(ctx, store, card);

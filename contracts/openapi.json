@@ -3058,6 +3058,28 @@
         "required":["checkpointId"],
         "additionalProperties":false
       },
+      "ApprovedWorkStatement": {
+        "type":"object",
+        "properties":{
+          "id":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"},
+          "revision":{"type":"integer","minimum":1},
+          "title":{"type":"string"},
+          "text":{"type":"string","minLength":1}
+        },
+        "required":["id","revision","title","text"],"additionalProperties":false
+      },
+      "ReleasedWorkPacket": {
+        "type":"object",
+        "properties":{
+          "specificationDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+          "goal":{"type":"string","minLength":1},
+          "requirements":{"type":"array","items":{"$ref":"#/components/schemas/ApprovedWorkStatement"}},
+          "acceptance":{"type":"array","items":{"$ref":"#/components/schemas/ApprovedWorkStatement"}},
+          "verification":{"type":"string","minLength":1,"maxLength":16000},
+          "handoff":{"type":"string","minLength":1,"maxLength":16000}
+        },
+        "required":["specificationDigest","goal","requirements","acceptance","verification","handoff"],"additionalProperties":false
+      },
       "Card": {
         "type": "object",
         "properties": {
@@ -3106,6 +3128,10 @@
             "description":"Frozen package requirement IDs, returned on the card detail read.",
             "type":"array",
             "items":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$"}
+          },
+          "work": {
+            "description":"Returned on detail reads when the package can be resolved against its own approved snapshot. Not an authority or capability grant.",
+            "$ref":"#/components/schemas/ReleasedWorkPacket"
           },
           "activeAttemptId": {
             "anyOf": [

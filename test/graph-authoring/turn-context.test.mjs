@@ -5,6 +5,11 @@ import {mutateConversation} from '../../apps/api/contributor/conversation.mjs';
 import {verifyGraphPlanSources} from '../../apps/api/pi/graph-plan-context.mjs';
 import {previewGoPlan} from '../../apps/api/pi/go-plan-preview.mjs';
 
+// This isolated Node test process represents an installation prepared for Go.
+// No credential, socket or network is involved in a local preview.
+process.env.RIZZFORGE_GO_GRANT_ID = 'synthetic-fixture';
+delete process.env.RIZZFORGE_GO_SELECTOR;
+
 const ref = {id: 'selected', revision: 2};
 const selection = {text: 'Add a review requirement.', artifactIds: [ref], expectedGraphRevision: 3};
 const owner = {actorId: 'owner', actorType: 'human', role: 'owner', workspaceId: 'workspace', projectId: 'project', scopes: ['workspace:read']};
@@ -86,18 +91,11 @@ test('#10: owner Reject preserves the graph and record; only next explicit Plan 
   assert.doesNotMatch(text, /Original bundle|hidden/);
 });
 
-test('explicit repair Plan admits the exact previewed prompt and CAS binding; a stale config reserves nothing', async t => {
+test('explicit repair Plan admits the exact previewed prompt and CAS binding; a stale config reserves nothing', async () => {
   const state = fixture();
   await reject(state);
   const input = {...selection, repairProposalId: 'bundle'};
   const previewed = await preview(state, input);
-  const oldGrant = process.env.RIZZFORGE_GO_GRANT_ID, oldSelector = process.env.RIZZFORGE_GO_SELECTOR;
-  process.env.RIZZFORGE_GO_GRANT_ID = 'synthetic-fixture';
-  delete process.env.RIZZFORGE_GO_SELECTOR;
-  t.after(() => {
-    if (oldGrant === undefined) delete process.env.RIZZFORGE_GO_GRANT_ID; else process.env.RIZZFORGE_GO_GRANT_ID = oldGrant;
-    if (oldSelector !== undefined) process.env.RIZZFORGE_GO_SELECTOR = oldSelector;
-  });
   let queued, reserved;
   const client = {query: async (sql, params) => {
     if (sql.includes('identity_credentials')) return {rows: [{role: 'owner', actor_generation: 1, device_generation: 1}]};

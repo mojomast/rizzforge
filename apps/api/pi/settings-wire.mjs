@@ -28,7 +28,9 @@ const settings = obj({ revision: rev, mode: choice('demo', 'test', 'go', 'disabl
     obj({ providerId: goProviderId, label: { type: 'string' }, modelIds: arr(goModelId),
       endpoint: { const: 'server-broker' }, checkSupported: { type: 'boolean' } }),
   ] }),
-  profiles: arr(profile), liveEnabled: { const: false } });
+  profiles: arr(profile), liveEnabled: { const: false },
+  // A selector is available for preparation; this is not broker or grant status.
+  goEnabled: { type: 'boolean' } });
 const save = { expectedRevision: rev, profileId: id, modelId };
 const ajv = new Ajv({ strict: true });
 const output = ajv.compile(settings);
