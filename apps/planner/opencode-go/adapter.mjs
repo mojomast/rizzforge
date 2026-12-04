@@ -100,7 +100,7 @@ export async function workerGoChat(value, signal, permit, relay) {
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > GO_OUTPUT_TOKENS) fail('budget_exceeded');
   const visible = message.content.filter(block => block.type !== 'thinking');
   if (visible.length === 1 && visible[0].type === 'text' && message.rawStopReason === 'stop' &&
-      (graph ? chatText(visible[0].text, 2048) : plainText(visible[0].text))) {
+      (graph ? chatText(visible[0].text, 262_144) : plainText(visible[0].text))) {
     return { text: visible[0].text, outputTokens };
   }
   const [tool] = visible;

@@ -4,9 +4,9 @@ import { one } from '../identity/common.mjs';
 import { GO_MODEL_ID, GO_PROVIDER_ID, isGoModel } from '../../planner/opencode-go/models.mjs';
 import { readSelector } from '../../planner/opencode-go/broker-security.mjs';
 
-export const GO_MS = 30_000;
+export const GO_MS = 300_000;
 export const GO_INPUT = 2048;
-export const GO_OUTPUT = 512;
+export const GO_OUTPUT = 64_000;
 export { GO_PROVIDER_ID as GO_PROVIDER, GO_MODEL_ID as GO_MODEL };
 export const goGrant = () => {
   const selector = process.env.RIZZFORGE_GO_SELECTOR;
