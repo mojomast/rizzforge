@@ -6,7 +6,7 @@ import test from 'node:test';
 
 // All project content is synthetic. Setup material and browser cookies are kept
 // in memory only. Fixed-stage failures avoid dumping URLs, DOM, or credentials.
-test('V1: synthetic demo review, keyless Go selection, restart and closed failure', {timeout: 240000}, async t => {
+test('Synthetic demo review, default Go refusal, and local settings after restart', {timeout: 240000}, async t => {
   let stage = 'validate disposable installation';
   try {
     const {GO_BROWSER_ORIGIN: origin, GO_BROWSER_CONTAINER: container,
@@ -18,8 +18,12 @@ test('V1: synthetic demo review, keyless Go selection, restart and closed failur
     const binding = info.NetworkSettings.Ports['7410/tcp'];
     assert.ok(binding?.length === 1 && binding[0].HostIp === '127.0.0.1' && binding[0].HostPort === u.port);
     assert.equal(info.Config.Labels['org.rizzforge.pi.installation'], container);
-    // This disposable helper supplies neither an operator Go grant nor a Go key.
-    assert.ok(!(info.Config.Env || []).some(s => /^RIZZFORGE_GO_(?:GRANT_ID|API_KEY|KEY)=/.test(s)));
+    // This disposable helper supplies no Go selector, key, worker or broker.
+    assert.ok(!(info.Config.Env || []).some(s => /^RIZZFORGE_GO_/.test(s)));
+    assert.ok(!info.Mounts.some(m => m.Destination.startsWith('/run/rizzforge-go')));
+    const testWorker = JSON.parse(execFileSync('docker', ['inspect', '--type', 'container', `${container}-worker`], {encoding:'utf8', stdio:['ignore','pipe','ignore']}))[0];
+    assert.equal(testWorker.Config.Labels['org.rizzforge.pi.installation'], container);
+    assert.equal(testWorker.HostConfig.NetworkMode, 'none');
     let token = execFileSync('docker', ['exec', info.Id, 'cat', '/data/setup-token'], {encoding:'utf8', stdio:['ignore','pipe','ignore']}).trim();
     assert.ok(token);
     const {chromium} = await import(pathToFileURL(playwright));
@@ -27,6 +31,10 @@ test('V1: synthetic demo review, keyless Go selection, restart and closed failur
     t.after(() => browser.close());
     const context = await browser.newContext({viewport:{width:1440,height:1000}, reducedMotion:'reduce'});
     const page = await context.newPage(); page.setDefaultTimeout(20000);
+    async function foreground() {
+      await page.bringToFront();
+      await page.waitForFunction(() => document.visibilityState === 'visible');
+    }
     let pageErrors = 0, foreignRequests = 0;
     page.on('pageerror', () => pageErrors++);
     page.on('request', r => { try { if (new URL(r.url()).origin !== origin) foreignRequests++; } catch { foreignRequests++; } });
@@ -34,16 +42,18 @@ test('V1: synthetic demo review, keyless Go selection, restart and closed failur
       const v = new URL(r.url()); return v.origin === origin && v.pathname.endsWith(suffix) && r.request().method() === method;
     });
     async function post(suffix, click) {
-      const wait = reply(suffix); await click(); const r = await wait; assert.ok(r.ok()); return r.json();
+      const [r] = await Promise.all([reply(suffix), click()]);
+      assert.ok(r.ok()); return r.json();
     }
     async function capture(name) {
       if (process.env.GO_BROWSER_CAPTURE !== '1') return;
       assert.equal(await page.locator('input[type=password]:visible').count(), 0);
       assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
-      await page.screenshot({path:`docs/screenshots/go-preview-${name}.png`, fullPage:true, animations:'disabled'});
+      await page.screenshot({path:`docs/screenshots/local-pi-preview-${name}.png`, fullPage:true, animations:'disabled'});
     }
     stage = 'fresh owner setup';
     await page.goto(`${origin}/setup`);
+    await foreground();
     await page.locator('[name=setupSecret]').fill(token); token = undefined;
     await page.locator('[name=displayName]').fill('Synthetic owner');
     await page.locator('[name=projectName]').fill('Synthetic night garden preview');
@@ -113,7 +123,10 @@ test('V1: synthetic demo review, keyless Go selection, restart and closed failur
     let canvasWrites = 0;
     page.on('request', r => { if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/canvas/command')) canvasWrites++; });
     stage = 'submit local demo canvas ask';
-    await page.getByLabel('Ask Pi', {exact:true}).check();
+    await foreground();
+    const ask = page.getByLabel('Ask Pi', {exact:true});
+    await ask.waitFor({state:'visible'});
+    await ask.check();
     await page.getByText(/deterministic local demo/).waitFor();
     await page.getByLabel('Question for Pi').fill('add note: Synthetic lantern canvas idea');
     await post('/conversation/action', () => page.getByRole('button', {name:'Send to Pi'}).click());
@@ -134,25 +147,61 @@ test('V1: synthetic demo review, keyless Go selection, restart and closed failur
     const canvasAfter = await canvas();
     assert.equal(canvasAfter.elements.filter(e => e.text === 'Synthetic lantern canvas idea').length, 1);
 
-    stage = 'configure keyless Go profile';
-    await page.getByRole('link', {name:'Workspace settings', exact:true}).click();
-    await page.getByRole('heading', {name:'Pi planner', exact:true}).waitFor();
+    stage = 'default settings show only local planners';
     const settings = page.locator('#pi-settings');
     const provider = settings.locator('label:has(> span:text-is("Provider")) select');
     const model = settings.locator('label:has(> span:text-is("Model")) select');
-    await provider.selectOption('opencode-go'); await model.selectOption('kimi-k3');
-    await settings.getByText('No key can be entered here.', {exact:false}).waitFor();
-    assert.equal(await settings.locator('input[type=password]:visible').count(), 0);
+    async function openSettings() {
+      const [r] = await Promise.all([reply('/pi/settings', 'GET'),
+        page.getByRole('link', {name:'Workspace settings', exact:true}).click()]);
+      assert.ok(r.ok());
+      const result = await r.json();
+      await provider.waitFor({state:'visible'});
+      assert.deepEqual(await provider.locator('option').evaluateAll(options => options.map(o => o.value)), ['', 'atlas-test', 'cedar-test']);
+      assert.doesNotMatch(await settings.innerText(), /OpenCode Go|broker|grant/i);
+      assert.equal(await settings.locator('input[type=password]:visible').count(), 0);
+      assert.equal(result.goEnabled, false);
+      assert.deepEqual(result.catalog.map(p => [p.providerId, p.endpoint]), [
+        ['atlas-test', 'local-deterministic'], ['cedar-test', 'local-deterministic'],
+      ]);
+      return result;
+    }
+    const fresh = await openSettings();
+    assert.equal(fresh.mode, 'demo');
+    assert.equal(fresh.activeProfileId, null);
+    assert.deepEqual(fresh.profiles, []);
+    await settings.getByText('Deterministic demo', {exact:true}).waitFor({state:'visible'});
+
+    stage = 'default HTTP settings refuses Go without writing a profile';
+    const denied = await page.evaluate(async ({id, expectedRevision}) => {
+      const s = await fetch('/internal/session', {cache:'no-store'});
+      if (!s.ok) throw Error('session read failed');
+      const {csrf} = await s.json();
+      if (!csrf) throw Error('missing CSRF token');
+      const base = `/internal/projects/${encodeURIComponent(id)}/pi`;
+      const r = await fetch(`${base}/profiles`, {method:'POST', headers:{
+        'Content-Type':'application/json', 'X-CSRF-Token':csrf, 'Idempotency-Key':crypto.randomUUID(),
+      }, body:JSON.stringify({expectedRevision, providerId:'opencode-go', modelId:'kimi-k3'})});
+      const error = await r.json();
+      const settings = await fetch(`${base}/settings`, {cache:'no-store'});
+      if (!settings.ok) throw Error('settings read failed');
+      return {status:r.status, code:error.code, settings:await settings.json()};
+    }, {id:project, expectedRevision:fresh.revision});
+    assert.deepEqual(denied, {status:422, code:'pi_go_not_enabled', settings:fresh});
+
+    stage = 'save and activate a keyless deterministic test profile';
+    await provider.selectOption('atlas-test'); await model.selectOption('atlas-small-v1');
     const saved = await post('/profiles', () => settings.getByRole('button', {name:'Save profile'}).click());
-    const profile = saved.profiles.find(p => p.providerId === 'opencode-go' && p.modelId === 'kimi-k3');
-    assert.ok(profile); assert.notEqual(saved.activeProfileId, profile.id);
+    const profile = saved.profiles.find(p => p.providerId === 'atlas-test' && p.modelId === 'atlas-small-v1');
+    assert.ok(profile); assert.equal(profile.credentialState, 'none');
+    assert.equal(saved.mode, 'demo'); assert.notEqual(saved.activeProfileId, profile.id);
     await settings.getByRole('button', {name:'Activate profile'}).waitFor();
     const selected = await post('/selection', () => settings.getByRole('button', {name:'Activate profile'}).click());
-    assert.equal(selected.mode, 'go'); assert.equal(selected.activeProfileId, profile.id);
-    await settings.getByText('OpenCode Go selected for Studio Chat.', {exact:false}).waitFor();
+    assert.equal(selected.mode, 'test'); assert.equal(selected.activeProfileId, profile.id);
+    await settings.getByText('Configured test', {exact:true}).waitFor({state:'visible'});
     await capture('settings');
 
-    stage = 'restart and read back Go selection';
+    stage = 'restart and read back deterministic settings';
     execFileSync('docker', ['restart', '--time', '60', info.Id], {stdio:'ignore', timeout:80000});
     let ready = false;
     for (let i=0; i<120 && !ready; i++) {
@@ -160,39 +209,23 @@ test('V1: synthetic demo review, keyless Go selection, restart and closed failur
       if (!ready) await delay(250);
     }
     assert.ok(ready);
-    await page.goto(`${origin}/#studio`);
-    await page.getByRole('link', {name:'Workspace settings', exact:true}).click();
-    await page.getByRole('heading', {name:'Pi planner', exact:true}).waitFor();
-    await settings.getByText('OpenCode Go', {exact:true}).first().waitFor();
-    await settings.getByText(/opencode-go \/ kimi-k3/).first().waitFor();
+    await page.goto(`${origin}/`);
+    await foreground();
+    assert.deepEqual(await openSettings(), selected);
+    await settings.getByText('Configured test', {exact:true}).waitFor({state:'visible'});
     const picker = settings.locator('#pi-profile');
     await picker.selectOption(profile.id);
-    assert.equal(await provider.inputValue(), 'opencode-go');
-    assert.equal(await model.inputValue(), 'kimi-k3');
+    assert.equal(await provider.inputValue(), 'atlas-test');
+    assert.equal(await model.inputValue(), 'atlas-small-v1');
     assert.equal(await settings.getByRole('button', {name:'Activate profile'}).isDisabled(), true);
 
-    stage = 'explicit Ask fails closed without grant';
-    await page.getByRole('link', {name:'Chat with Pi', exact:true}).first().click();
-    await page.getByRole('heading', {name:'Project chat'}).waitFor();
-    await page.getByLabel('Ask Pi', {exact:true}).check();
-    await page.getByLabel('Question for Pi').fill('Synthetic question: where should the garden lantern go?');
-    const conversation = () => page.evaluate(async id => {
-      const r = await fetch(`/internal/projects/${encodeURIComponent(id)}/conversation`);
-      if (!r.ok) throw Error('conversation read failed'); return r.json();
-    }, project);
-    const beforeFailure = await conversation();
-    const piCount = await page.locator('[data-kind=pi]').count();
-    const failure = reply('/conversation/action');
-    await page.getByRole('button', {name:'Send to Pi'}).click();
-    const response = await failure;
-    assert.equal(response.status(), 503);
-    const error = await response.json(); assert.equal(error.code ?? error.error, 'pi_go_grant_unavailable');
-    await page.getByRole('alert').filter({hasText:'OpenCode Go is not enabled for this turn. Ask your server operator to provision access.'}).waitFor();
-    const afterFailure = await conversation();
-    assert.deepEqual(afterFailure.messages, beforeFailure.messages);
-    assert.deepEqual(afterFailure.turn, beforeFailure.turn);
-    assert.equal(await page.locator('[data-kind=pi]').count(), piCount);
-    await capture('missing-grant');
+    stage = 'no Go dispatch path or allowance used';
+    execFileSync('docker', ['exec', info.Id, 'sh', '-ec', 'test ! -S /run/rizzforge-go/worker.sock && test ! -S /run/rizzforge-go-broker/broker.sock'], {stdio:'ignore'});
+    const goRows = execFileSync('docker', ['exec', '-i', info.Id, 'psql', '-XAtq', '-h', '/run/rizzforge-pg',
+      '-U', 'rizzforge', '-d', 'rizzforge', '-v', 'ON_ERROR_STOP=1', '-v', `workspace=${initial.actor.workspaceId}`], {
+      encoding:'utf8', input:"BEGIN READ ONLY;\nSET LOCAL rf.workspace TO :'workspace';\nSELECT count(*) FROM rf_pi_go_allowance;\nROLLBACK;\n", stdio:['pipe','pipe','ignore'],
+    });
+    assert.equal(goRows.trim(), '0');
     assert.equal(pageErrors, 0); assert.equal(foreignRequests, 0);
-  } catch { throw new Error(`Synthetic Go browser verification failed at: ${stage}`); }
+  } catch { throw new Error(`Synthetic local Pi browser verification failed at: ${stage}`); }
 });
