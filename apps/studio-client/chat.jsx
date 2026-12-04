@@ -405,7 +405,7 @@ function Chat({state, refresh, send, planRequest, bridge, drafts}) {
               <ThreadPrimitive.Messages>{() => <Message messages={messages} bridge={bridge} />}</ThreadPrimitive.Messages>
             </ThreadPrimitive.Viewport>
             {turn && <div className="rf-chat-turn">
-              <p role="status"><strong>{turn.kind === 'plan' ? 'Live planning turn:' : turn.modelId === 'local-demo' ? 'Deterministic demo turn:' : 'Pi turn:'}</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}</p>
+              <p role="status"><strong>{turn.kind === 'plan' ? 'Live planning turn:' : turn.modelId === 'local-demo' ? 'Deterministic demo turn:' : 'Pi turn:'}</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}{Number.isSafeInteger(turn.opIndex) ? ` (operation ${turn.opIndex + 1})` : ''}</p>
               {running(turn) && canPost && <button type="button" disabled={lock} onClick={() => void send({kind:'cancel',turnId:turn.id})}>Cancel Pi turn</button>}
             </div>}
             {proposal?.kind === 'graph_plan' && <PlanReview key={`${proposal.id}:${proposal.revision}`} proposal={proposal} studio={planStudio} locked={lock} request={planRequest} repair={repair} queueRepair={setRepair} />}

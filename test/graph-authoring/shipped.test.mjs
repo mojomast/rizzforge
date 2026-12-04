@@ -130,7 +130,8 @@ test('PR13 case 9: empty project to graph with one plan turn and inline apply', 
   // previewing repair must not contact the provider or change the graph.
   const selected=after.artifacts.find(a=>a.type==='requirement'); assert.ok(selected);
   const prior=await view(); assert.equal(firstTurnBody.kind,'plan');
-  const secondBody={...firstTurnBody,text:'Propose a revised synthetic review workflow.',artifactIds:[selected.id]};
+  const refs=[{id:selected.id,revision:selected.revision}];
+  const secondBody={...firstTurnBody,text:'Propose a revised synthetic review workflow.',artifactIds:refs,expectedGraphRevision:prior.revision};
   const submitted=await owner.expect('stage second explicit plan turn',200,`${base}/conversation/action`,secondBody);
   assert.ok(submitted.turn?.id);
   let settled;
@@ -156,18 +157,18 @@ test('PR13 case 9: empty project to graph with one plan turn and inline apply', 
   await owner.expect('intervening edit makes second proposal stale',409,secondPath,staleBody,{code:'stale_proposal'});
   const stale=await view(); assert.deepEqual(stale.artifacts,changed.artifacts); assert.deepEqual(stale.edges,changed.edges);
   await page.goto(`${origin}/#chat`);
-  const proposalCard=page.locator(`[data-pi-proposal-id="${secondProposal.id}"]`);
+  const proposalCard=page.locator(`[data-proposal-id="${secondProposal.id}"]`);
   await proposalCard.getByRole('button',{name:'Reject with reason'}).click();
   const reason='Synthetic review needs an explicit accessibility check.';
   await proposalCard.getByLabel(/reason/i).fill(reason);
-  const rejection=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname.includes(secondProposal.id) && new URL(r.url()).pathname.endsWith('/reject'));
+  const rejection=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname===`${base}/conversation/action` && r.request().postDataJSON()?.kind==='rejectGraphPlan');
   await proposalCard.getByRole('button',{name:/reject plan/i}).click();
   assert.ok((await rejection).ok(),'human rejection accepted');
   const rejected=await view(); assert.deepEqual(rejected.artifacts,changed.artifacts); assert.deepEqual(rejected.edges,changed.edges);
   assert.equal(rejected.proposals.find(p=>p.id===secondProposal.id)?.state,'rejected');
   assert.deepEqual(counts(),beforeReject,'rejection never dispatches a provider or usage call');
   const preview=await owner.expect('explicit repair preview',200,`${base}/conversation/plan-preview`,{
-    text:'Repair the synthetic review workflow.',artifactIds:[selected.id],rejectedProposalId:secondProposal.id,
+    text:'Repair the synthetic review workflow.',artifactIds:refs,expectedGraphRevision:changed.revision,repairProposalId:secondProposal.id,
   });
   assert.ok(preview.text.includes(reason),'preview contains the human rejection reason');
   assert.deepEqual(preview.sourceIds,[selected.id],'preview binds only the selected artifact');
