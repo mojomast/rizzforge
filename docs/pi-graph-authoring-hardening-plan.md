@@ -6,7 +6,7 @@ Follow-up to [Pi graph authoring](pi-graph-authoring-plan.md) and the [scale pro
 
 PR #14 shipped the bundle authoring path; it works for two operations and fails for a real plan. This plan closes that gap and settles the wiring on evidence rather than on the first patch that stops the error.
 
-Follow-up: [transport, truncation and allowance decision](graph-plan-transport-decision.md). The scale proof records the baseline installations, not a measured maximum operation count.
+Implementation: [transport and allowance decision](graph-plan-transport-decision.md) · [relay reproduction](../test/plan-scale/relay-evidence.md) · [receipt migration and settlement](../test/plan-scale/budget-evidence.md) · [two clean shipped-browser runs](../test/plan-scale/shipped-README.md#observations-and-limitations). The field report and workaround below refer to the baseline installations. No live threshold or p95 has been measured. Instead of reserving an estimated p95 while permitting a larger charge, the broker now reserves against the actual hard cap and settles verified broad-grant usage. Unverified receipts retain their worst-case reservation.
 
 ## Definition of done
 
