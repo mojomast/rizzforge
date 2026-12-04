@@ -6,10 +6,11 @@ import { pathToFileURL } from 'node:url';
 import { allowanceBound, BrokerError, effectivePolicy, exact, fail, LEDGER, loadSecrets, matchGrant, MAX_TIME, SOCKET,
   consumeGrant, lockSelector, readSelector, validateBinding, validateEntitlement, session } from './broker-security.mjs';
 import { readBounded, upstream } from './broker-transport.mjs';
-import { prepareChat, strictJSON, validatedStream } from './broker-wire.mjs';
+import { prepareChat, relaySseCodes, strictJSON, validatedStream } from './broker-wire.mjs';
 
 const MAX_BODY = 12 * 1024;
 const errors = Object.freeze({
+  ...Object.fromEntries(relaySseCodes.map(code=>[code,502])),
   go_unavailable: 503, go_invalid_request: 400, go_grant_denied: 403, go_grant_consumed: 409,
   go_grant_binding_stale: 409,
   go_credential_missing: 503, go_invalid_key: 403, go_rate_limited: 429,
@@ -84,9 +85,10 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       assertLive(signal, deadline);
       validateEntitlement(meters, worstAllowance, Date.now());
       assertGrantLive();
-      const stream = await transport.chat({ ...authenticated, body });
+      const graph = Object.hasOwn(binding, 'baseRevision');
+      const stream = await transport.chat({ ...authenticated, body, graph });
       assertLive(signal, deadline);
-      const result = validatedStream(stream, policy, worstAllowance);
+      const result = validatedStream(stream, policy, worstAllowance, { graph });
       assertLive(signal, deadline);
       assertGrantLive();
       if (res.destroyed) return;

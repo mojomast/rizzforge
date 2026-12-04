@@ -22,7 +22,7 @@ BEGIN
 END;
 $$;
 CREATE TEMP TABLE original_rows AS
-  SELECT jsonb_build_object('billing_source',NULL,'used_allowance_usd',NULL) || to_jsonb(a) AS receipt
+  SELECT jsonb_build_object('billing_source',NULL,'used_allowance_usd',NULL,'reserved_output_limit',512) || to_jsonb(a) AS receipt
   FROM rf_pi_go_allowance a;
 COMMIT;
 

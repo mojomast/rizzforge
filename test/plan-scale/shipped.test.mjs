@@ -38,7 +38,7 @@ test('PR16 synthetic large plan: one explicit turn and one apply', {timeout:1800
   const agent=(await enrollDevice(clients,owner,protocol.instanceFingerprint,{role:'implementer',purpose:'agent_device',displayName:'Synthetic implementer'})).client;
   const cookie=setup.headers.getSetCookie()[0].split(';')[0].split('=')[1];
   const {chromium}=await import(pathToFileURL(playwright));
-  const browser=await chromium.launch({executablePath,headless:false,args:['--no-sandbox','--disable-dev-shm-usage']}); t.after(()=>browser.close());
+  const browser=await chromium.launch({executablePath,headless:process.env.RIZZFORGE_HEADED!=='1',args:['--no-sandbox','--disable-dev-shm-usage']}); t.after(()=>browser.close());
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
   await context.addCookies([{name:'rizzforge_session',value:cookie,url:origin,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage(); page.setDefaultTimeout(12000);
@@ -55,7 +55,14 @@ test('PR16 synthetic large plan: one explicit turn and one apply', {timeout:1800
   await page.locator('#rf-chat-compose').fill('We need a synthetic code review workflow from submission through completion.');
   await page.getByRole('button',{name:'Plan with Pi',exact:true}).click();
   docker(['exec',`${name}-sidecar`,'touch','/test-control/release-chat']);
-  const apply=page.getByRole('button',{name:'Apply plan'}); await apply.waitFor({timeout:40000});
+  const apply=page.getByRole('button',{name:'Apply plan'});
+  for(let i=0;i<160;i++) {
+    const {turn}=await owner.expect('read scale turn',200,`${base}/conversation`);
+    if(turn?.state==='completed')break;
+    assert.ok(!turn || ['queued','running'].includes(turn.state),`Scale turn ${turn?.state}: ${turn?.reason}`);
+    await sleep(200);
+  }
+  await apply.waitFor();
   const staged=await view(); assert.deepEqual(staged.artifacts,before.artifacts); assert.deepEqual(staged.edges,before.edges);
   assert.equal(staged.specification.digest,before.specification.digest);
   assert.equal(sends,1,'one explicit turn');

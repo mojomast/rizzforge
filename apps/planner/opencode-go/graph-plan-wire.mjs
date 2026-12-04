@@ -9,7 +9,7 @@ export const GRAPH_PLAN_TRUNCATED = 'graph_plan_truncated';
 export const GRAPH_PLAN_TOO_LARGE = 'graph_plan_too_large';
 export const GRAPH_TEXT_BYTES = 16 * 1024;
 export const GRAPH_RESULT_BYTES = 64 * 1024;
-export const GRAPH_OUTPUT_TOKENS = 8192; // absolute typed receipt ceiling, not an authorization
+export { GO_GRAPH_OUTPUT_TOKENS as GRAPH_OUTPUT_TOKENS } from './models.mjs'; // receipt ceiling, not an authorization
 export const GRAPH_CONTROL_BYTES = 128;
 export const relayIpcCodes = Object.freeze(['relay_frame_before_permit', 'relay_frame_after_permit',
   'relay_invalid_frame', 'relay_result_too_large', 'relay_eof_before_result', 'relay_sdk_error']);

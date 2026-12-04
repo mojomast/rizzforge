@@ -13,11 +13,14 @@ export function scaleUpstream() {
     async chat({signal}) {signal.throwIfAborted();if(++calls.chat!==1) throw Error('unexpected synthetic provider request');
       const content=JSON.stringify(plan), frames=[];
       // 1170 reasoning chunks plus content, finish and usage = 1173 frames.
-      for(let i=0;i<1170;i++) frames.push({choices:[{index:0,delta:{reasoning_content:'synthetic reasoning '.repeat(2)+'syntheti'},finish_reason:null}]});
+      for(let i=0;i<1170;i++) frames.push({model:'deepseek-v4.1-flash',choices:[{index:0,delta:{reasoning_content:''},finish_reason:null}]});
       frames.push(chunk([{index:0,delta:{content},finish_reason:null}]));
       frames.push(chunk([{index:0,delta:{},finish_reason:'stop'}]));
       frames.push(chunk([],{prompt_tokens:220,completion_tokens:2713,total_tokens:2933,cost:0,opencode:{billing_source:'go',allowance:0.041,list_cost:0.041,tokens:{input:220,output:2713,reasoning:2300,cache_read:0,cache_write_5m:0,cache_write_1h:0}}}));
-      return frames.map(x=>`data: ${JSON.stringify(x)}\n\n`).join('')+'data: [DONE]\n\n';
+      const serialize=()=>frames.map(x=>`data: ${JSON.stringify(x)}\n\n`).join('')+'data: [DONE]\n\n';
+      let remaining=165313-Buffer.byteLength(serialize());
+      for(let i=0;i<1170;i++){const n=Math.ceil(remaining/(1170-i));frames[i].choices[0].delta.reasoning_content='x'.repeat(n);remaining-=n;}
+      return serialize();
     }
   }};
 }
