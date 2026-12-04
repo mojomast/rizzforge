@@ -11,7 +11,7 @@ cleanup() {
   rm -rf "$root"
 }
 trap cleanup EXIT
-cp apps/planner/opencode-go/{broker-security,models}.mjs infra/opencode-go/manage-generations.mjs "$root"
+cp apps/planner/opencode-go/{broker-security,broker-ledger,models}.mjs infra/opencode-go/manage-generations.mjs "$root"
 chmod 0755 "$root"
 for v in "${volumes[@]}"; do docker volume create "$v" >/dev/null; done
 fixed=(--rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges --read-only)

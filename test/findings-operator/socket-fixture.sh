@@ -45,7 +45,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$scratch/build/app/apps/planner" "$scratch/build/app/contracts/examples" "$scratch/bin"
 chmod 0755 "$scratch"
-cp --parents apps/planner/{domain.mjs,opencode-go/{broker-security,models}.mjs,test-worker/chat-canvas.mjs} "$scratch/build/app"
+cp --parents apps/planner/{domain.mjs,opencode-go/{broker-security,broker-ledger,models}.mjs,test-worker/chat-canvas.mjs} "$scratch/build/app"
 cp contracts/examples/pi-settings.json "$scratch/build/app/contracts/examples/"
 planner=$scratch/build/app/apps/planner
 cp test/findings-operator/synthetic.mjs "$planner/opencode-go/broker-fixture.mjs"

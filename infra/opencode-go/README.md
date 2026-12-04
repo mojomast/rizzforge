@@ -1,12 +1,12 @@
 # Launch and renew scoped OpenCode Go grants
 
-**No Go key or no billing approval?** Run the existing keyless Pi preview as-is:
+**Default: local planner.** Omit the grant ID to start an installation with the API and its networkless deterministic Pi worker:
 
 ```sh
-infra/pi-test/run.sh start pi-preview 17410 rizzforge:production
+infra/opencode-go/run.sh start pi-preview 17410 rizzforge:production
 ```
 
-That path needs no OpenCode key, grant, worker or broker. It continues to use the synthetic Pi worker, not Go. If you select a Go profile without a grant and working sidecars, Ask is unavailable; it does not fall back to synthetic chat.
+Open setup at `http://127.0.0.1:17410/setup`. The initial demo and optional Atlas/Cedar test profiles stay local. Use this same launcher for `show`, `stop` and `resume`. Existing installations created by `infra/pi-test/run.sh` still use their original launcher. The rest of this guide applies only if you opt in to Go when creating a separate installation.
 
 ## 1. Start a fresh, Go-prepared installation without any Go key
 
