@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { MAX_OUTPUT, exact, fail, finite, int, object, sha256 } from './broker-security.mjs';
-import { getGoModel } from './models.mjs';
+import { getGoModel, GO_GRAPH_PROMPT_PREFIX, graphPromptHeader } from './models.mjs';
 
 // Independent mirror of the reviewed P1 template. A Pi payload never becomes
 // the provider payload, even if the inbound SDK changes or is compromised.
@@ -20,6 +20,10 @@ export function prepareChat(body, binding, policy) {
   const graph = Object.hasOwn(binding, 'baseRevision');
   if (!getGoModel(binding.modelId) || typeof text !== 'string' || !text.trim() || /\p{Cs}|\x00/u.test(text) ||
       (exactPrompt && sha256(text) !== binding.promptSha256)) fail('go_invalid_request');
+  // An exact grant already signs the user bytes. Tie the choice of sealed
+  // template and the graph revision to those bytes, not just to IPC fields.
+  if (graph ? !int(binding.baseRevision, 1) || !text.startsWith(graphPromptHeader(binding.baseRevision)) :
+    text.startsWith(GO_GRAPH_PROMPT_PREFIX)) fail('go_invalid_request');
   const fixed = {
     model: binding.modelId,
     messages: [{ role: 'system', content: graph ? GRAPH_SYSTEM : SYSTEM }, { role: 'user', content: text }],

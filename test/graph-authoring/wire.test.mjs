@@ -10,6 +10,7 @@ import { goResult, runGoChat } from '../../apps/api/pi/go-client.mjs';
 import { createBroker, listenBroker } from '../../apps/planner/opencode-go/broker.mjs';
 import { allowanceBound } from '../../apps/planner/opencode-go/broker-security.mjs';
 import { validatedStream } from '../../apps/planner/opencode-go/broker-wire.mjs';
+import { graphPromptHeader } from '../../apps/planner/opencode-go/models.mjs';
 import { createGoWorker } from '../../apps/planner/opencode-go/worker-server.mjs';
 
 const baseRevision = 47;
@@ -27,7 +28,8 @@ const graphPlan = { baseRevision, summary: compact.summary, operations: [
   { action: 'addEdge', type: 'verifies', from: 'a', to: 'r' },
   { action: 'removeEdge', type: 'decorative', from: 'old1', to: 'old2' },
 ] };
-const prompt = 'Return {"summary":"...","ops":[["c","r","requirement","title","text"]]} or plain prose.\nDraft a review plan.  ';
+const ordinaryPrompt = 'Return {"summary":"...","ops":[["c","r","requirement","title","text"]]} or plain prose.\nDraft a review plan.  ';
+const prompt = `rizzforge graph-plan v1 @ ${baseRevision}\n` + ordinaryPrompt;
 const receipt = { inputTokens: 250, outputTokens: 490, billingSource: 'go', allowance: 0.004 };
 const binding = { kind: 'graph_plan', baseRevision };
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -60,9 +62,13 @@ async function fixture(t, stream, authorizedText = prompt) {
       worstInputUSDPerMTok: 3, worstOutputUSDPerMTok: 15, maxRequests: 1, maxInputTokens: 2048,
       maxOutputTokens: 512, maxDurationMs: 30_000 } };
   const calls = [];
+  let preflights = 0;
   const broker = await listenBroker(createBroker({ ledger, secrets: async () => ({ key, grant }), transport: {
-    usage: async () => JSON.stringify({ usage: Object.fromEntries(['rolling', 'weekly', 'monthly'].map(name =>
-      [name, { status: 'ok', percent: 1, resetsAt: iso(300_000) }])) }),
+    usage: async () => {
+      preflights++;
+      return JSON.stringify({ usage: Object.fromEntries(['rolling', 'weekly', 'monthly'].map(name =>
+        [name, { status: 'ok', percent: 1, resetsAt: iso(300_000) }])) });
+    },
     chat: async ({ body }) => { calls.push(JSON.parse(body)); return stream; },
   } }), brokerSocketPath);
   const { server, shutdown } = createGoWorker({ brokerSocketPath });
@@ -74,11 +80,11 @@ async function fixture(t, stream, authorizedText = prompt) {
   });
   await once(server.listen(workerPath), 'listening');
   let permits = 0;
-  return { calls, permits: () => permits, attempt: () => {
+  return { calls, permits: () => permits, preflights: () => preflights, attempt: () => {
     const db = new DatabaseSync(join(ledger, '.grant-ledger.sqlite3'), { readOnly: true });
     try { return db.prepare('SELECT charge FROM attempts').all().map(row => row.charge); }
     finally { db.close(); }
-  }, ask: (plan_binding, text = prompt, turn = 'turn1') => runGoChat({
+  }, ask: (plan_binding, text = authorizedText, turn = 'turn1') => runGoChat({
     row: { w: grant.workspaceId, p: grant.projectId, actor: grant.actorId, id: turn, go_grant_id: grant.grantId,
       profile: [grant.profileId, grant.profileRevision, '', 'opencode-go', model], config_revision: grant.configRevision,
       plan_binding }, text, signal: new AbortController().signal, beforeTurn: async () => { permits++; },
@@ -113,6 +119,7 @@ test('API accepts only closed, in-scope graph decline frames with validated rece
 });
 
 test('real API/worker/broker path binds graph intent and revision; the exact user text is all that is sent', async t => {
+  assert.equal(graphPromptHeader(baseRevision) + ordinaryPrompt, prompt);
   const f = await fixture(t, response());
   assert.deepEqual(await f.ask(binding), { graphPlan, ...receipt });
   assert.equal(f.permits(), 1);
@@ -121,17 +128,45 @@ test('real API/worker/broker path binds graph intent and revision; the exact use
   assert.match(f.calls[0].messages[0].content, /proposal only/);
   assert.equal(f.calls[0].tools, undefined);
   assert.equal(f.calls[0].max_tokens, 512);
-  assert(!JSON.stringify(f.calls[0]).includes(String(baseRevision)));
+  assert(!Object.hasOwn(f.calls[0], 'baseRevision'));
 });
 
 test('identical compact text remains prose on an ordinary Ask and on the old Plan path', async t => {
   for (const [name, intent] of [['ask', undefined], ['legacy plan', { refs: [], sourceDigest: 'digest' }]]) {
     await t.test(name, async sub => {
-      const f = await fixture(sub, response({ layout: 'split' }));
+      const f = await fixture(sub, response({ layout: 'split' }), ordinaryPrompt);
       assert.deepEqual(await f.ask(intent), { text: JSON.stringify(compact), ...receipt });
-      assert.equal(f.calls[0].messages[1].content, prompt);
+      assert.equal(f.calls[0].messages[1].content, ordinaryPrompt);
     });
   }
+});
+
+test('a valid exact digest cannot authorize a different mode or graph revision', async t => {
+  for (const [name, intent, text] of [
+    ['reserved header on Ask', undefined, prompt],
+    ['reserved header on legacy Plan', { refs: [] }, prompt],
+    ['graph mode on an ordinary grant', binding, ordinaryPrompt],
+    ['graph mode with a different revision', { ...binding, baseRevision: baseRevision + 1 }, prompt],
+    ['noncanonical graph header', binding, prompt.replace('@ 47', '@ 047')],
+    ['graph header missing LF', binding, prompt.replace('\n', ' ')],
+    ['reserved namespace on Ask', undefined, prompt.replace('v1', 'v2')],
+  ]) {
+    await t.test(name, async sub => {
+      // Deliberately authorize these exact bytes. Rejection must come from
+      // the binding/header check, before any upstream traffic or grant spend.
+      const f = await fixture(sub, response(), text);
+      await assert.rejects(f.ask(intent), { code: 'go_invalid_request' });
+      assert.equal(f.preflights(), 0);
+      assert.equal(f.calls.length, 0);
+    });
+  }
+  await t.test('rejected mode and revision do not spend an otherwise valid grant', async sub => {
+    const f = await fixture(sub, response());
+    await assert.rejects(f.ask(undefined), { code: 'go_invalid_request' });
+    await assert.rejects(f.ask({ ...binding, baseRevision: baseRevision + 1 }), { code: 'go_invalid_request' });
+    assert.equal(f.preflights(), 0);
+    assert.deepEqual(await f.ask(binding), { graphPlan, ...receipt });
+  });
 });
 
 test('graph turn permits only prose fallback or closed tuples; exact grants and server revisions fail closed', async t => {
@@ -187,7 +222,7 @@ test('long Go failure reproduction: finish, verified bounded billing and DONE ar
 test('a capped graph completion supplies valid usage but no plan; ordinary chat behavior is unchanged', async t => {
   for (const [name, intent] of [['graph', binding], ['ask', undefined], ['legacy', { refs: [] }]]) {
     await t.test(name, async sub => {
-      const f = await fixture(sub, response({ output: 512, reason: 'length' }));
+      const f = await fixture(sub, response({ output: 512, reason: 'length' }), intent === binding ? prompt : ordinaryPrompt);
       if (intent === binding) assert.deepEqual(await f.ask(intent), { graphError: 'invalid_graph_plan', ...receipt, outputTokens: 512 });
       else await assert.rejects(f.ask(intent), { code: 'go_invalid_usage' });
     });
