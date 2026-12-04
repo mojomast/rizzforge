@@ -138,5 +138,21 @@ test('PR16 synthetic large plan: one explicit turn and one apply', {timeout:1800
   await page.getByRole('button',{name:'Preview plan'}).click(); assert.equal((await reply).status(),201);
   const compiled=await view(); assert.equal(compiled.specification.state,'approved');
   assert.deepEqual(compiled.plans.at(-1).manifest.waves.map(w=>w.packages.length),[1,2,2,2]);
+  // Connect the graph authoring proof to the scoped work read. An agent must
+  // receive the approved statements, not have to reverse-engineer their IDs.
+  await page.getByRole('button',{name:'Release wave 1'}).click();
+  reply=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname.endsWith('/release'));
+  await page.getByRole('dialog').getByRole('button',{name:'Release wave'}).click();
+  assert.equal((await reply).status(),201);
+  const [card]=(await view()).cards;
+  const {work}=await agent.expect('read released graph package',200,`${api}/cards/${card.id}`);
+  const artifact=id=>after.artifacts.find(a=>a.id===id);
+  const requirement=artifact(after.edges.find(e=>e.from===card.packageId && e.type==='implements').to);
+  const criterion=artifact(after.edges.find(e=>e.to===requirement.id && e.type==='verifies').from);
+  const statement=({id,revision,title,content})=>({id,revision,title,text:content.text});
+  assert.equal(work.specificationDigest,compiled.specification.digest);
+  assert.equal(work.goal,artifact(card.packageId).content.text);
+  assert.deepEqual(work.requirements,[statement(requirement)]);
+  assert.deepEqual(work.acceptance,[statement(criterion)]);
   assert.deepEqual(errors,[]); assert.deepEqual(foreign,[]);
 });

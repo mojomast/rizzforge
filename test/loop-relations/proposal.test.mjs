@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+
+// The fixtures review proposals created on a Go-prepared installation.
+process.env.RIZZFORGE_GO_GRANT_ID = 'relations-fixture';
+delete process.env.RIZZFORGE_GO_SELECTOR;
 import test from 'node:test';
 import { graph, MAX_GRAPH_EDGES } from '../../apps/api/graph.mjs';
 import { actor, fixture, verifies } from './fixture.mjs';

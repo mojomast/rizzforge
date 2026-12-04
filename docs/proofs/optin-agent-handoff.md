@@ -1,0 +1,14 @@
+# Default install to agent handoff
+
+PR #18, 2026-12-04. Disposable Linux/amd64 workspaces; production image built from the product tree at `fee5a61`, local Docker config ID `sha256:5b24ec06fb3c2332e0cb4e7371f634400a6fb29a270610b8e18a1ef60c40de78`. Node 22.19.0, Docker 26.1.5, Playwright 1.57.0 and Chromium 143.0.7499.4. Local launcher tests used a trusted runner on the rootful daemon's Unix socket; browser tests brought the page forward and checked visibility. No test contacted a model provider or used an operator workspace.
+
+| Path | Result |
+| --- | --- |
+| [Local browser](../../test/optin/local-browser.sh) | Fresh setup offered only Atlas and Cedar. `goEnabled` was false; a direct Go save was refused. Demo Ask returned a `local-demo` reply. The owner saved, checked and activated Atlas and received an `atlas-small-v1` reply from the networkless worker. Settings generated no turn. |
+| [Local lifecycle](../../test/optin/lifecycle.sh) | Only the Pi worker image was built beside the API; three named volumes and no broker network. `show` worked running or stopped. Repeated stop/resume kept the container IDs. Go-only verbs refused before importing inputs. The archived first-generation keyless layout also passed. A damaged managed layout and name collisions were refused. |
+| [Go-prepared browser](../../test/plan-scale/shipped.test.mjs) | One synthetic Go plan and one human apply produced seven requirements, seven criteria, seven packages and 22 edges. The owner separately approved, compiled and released wave 1. An enrolled agent read the matching goal, approved requirement and acceptance statement through the released card. |
+| [Agent CLI](../../test/optin/agent-shipped.sh) | In a separate keyless workspace, a human specified a local summary-recording task, approved it and released it. The implementer used the CLI to discover and claim it, produced a temporary local deliverable, checked trimmed and blank input, checkpointed the actual results and submitted `local-only` evidence. `local_submitted` did not unblock the next wave. A read-only device could not claim or checkpoint. Later specification edits and approval did not change the packet. |
+
+The old combined legacy launcher drill passed guarded pre-selector stop and managed-v1 stop/resume; its final managed-v2 API readiness wait timed out in that harness. The separate [managed-v2 regression](../../test/findings-operator/managed-fixture.sh) passed attach, in-flight renewal refusal, zero-restart renewal and resume with receipts intact. These checks are compatibility evidence on disposable fixtures, not an upgrade of the operator's running installations.
+
+For the CLI workflow and credential handling see [the client guide](../client.md). The tests establish that released work carries usable instructions and can receive evidence. They do not evaluate an external coding model, live inference, remote agent transport, or GitHub merge.
