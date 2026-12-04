@@ -6,6 +6,8 @@ Follow-up to [Pi graph authoring](pi-graph-authoring-plan.md) and the [scale pro
 
 PR #14 shipped the bundle authoring path; it works for two operations and fails for a real plan. This plan closes that gap and settles the wiring on evidence rather than on the first patch that stops the error.
 
+Follow-up: [transport, truncation and allowance decision](graph-plan-transport-decision.md). The scale proof records the baseline installations, not a measured maximum operation count.
+
 ## Definition of done
 
 A person describes a project in one paragraph in **Chat with Pi**, presses **Plan with Pi** once, reviews, presses **Apply plan** once, and gets a correct canvas: every requirement has its acceptance criteria attached, every package implements a requirement, dependencies are acyclic and produce the intended parallel waves, and nothing needs hand-wiring afterwards. That must hold for at least 40 operations and for a model that spends most of its output budget on reasoning.

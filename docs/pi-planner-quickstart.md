@@ -40,6 +40,8 @@ With Go active and an authorized grant, open **Chat with Pi** as the owner. Desc
 
 Those two actions author the **draft**. To release work, approve the specification, compile the approved revision and release an eligible wave as usual. Use **Ask Pi** instead when you want a conversational answer.
 
+For a multi-package plan, describe the intended dependencies and which packages can start together. Each new acceptance criterion must verify a requirement; each new package must implement one. When extending an existing requirement, select it so Pi can use its actual ID. If the answer reaches its output limit, no partial plan is staged. Ask for a smaller slice or review the grant limit. For a graph-rule failure, **Copy correction into draft** adds the rule and, when available, the operation number to the composer. Review the description and context before pressing **Plan with Pi** again; copying a correction makes no request.
+
 ### Historical Anthropic A04 proposal (not selectable)
 
 Requested provider: **Anthropic**, exact model **`claude-haiku-4-5-20251001`**, fixed `POST https://api.anthropic.com/v1/messages`. Pi AI 1.7.0's installed `anthropicProvider().getModels()` lists that dated ID with `api: anthropic-messages`. That offline compatibility check neither verifies account entitlement nor authorizes traffic.
