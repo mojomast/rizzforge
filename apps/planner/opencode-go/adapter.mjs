@@ -3,7 +3,7 @@ import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { exact, fail, isRevision } from '../domain.mjs';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText, CHAT_INPUT_BYTES } from '../test-worker/chat-protocol.mjs';
-import { INVALID_GRAPH_PLAN } from './graph-plan-wire.mjs';
+import { GRAPH_OUTPUT_TOKENS, GRAPH_PLAN_TOO_LARGE, GRAPH_PLAN_TRUNCATED, GRAPH_TEXT_BYTES, INVALID_GRAPH_PLAN } from './graph-plan-wire.mjs';
 import {
   GO_CANVAS_TOOL, GO_CHAT_URL, GO_GRAPH_SYSTEM_PROMPT, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
 } from './models.mjs';
@@ -15,13 +15,13 @@ const plainText = text => chatText(text, 2048) &&
 // Pi assembles and parses the stream. Check its raw event hook too: Pi consumes
 // only the first choice and may coalesce duplicate tool IDs/indices. Do not let
 // those SDK conveniences hide extra choices, tools, or conflicting identities.
-function checkedEvents(modelId, canvasRequest) {
+function checkedEvents(modelId, canvasRequest, graph) {
   let toolId, argumentBytes = 0, finished = false;
   return chunk => {
     if (chunk?.model !== modelId || !Array.isArray(chunk.choices) || chunk.choices.length > 1) fail('invalid_output');
     if (chunk.choices.length === 0) return;
-    if (finished) fail('invalid_output');
     const choice = chunk.choices[0];
+    if (finished) fail(graph ? (choice?.finish_reason == null ? 'relay_frame_after_finish' : 'relay_double_terminal') : 'invalid_output');
     if (choice?.index !== 0 || choice.usage != null) fail('invalid_output');
     if (choice.finish_reason != null) finished = true;
     if ((choice.delta?.content != null && typeof choice.delta.content !== 'string') || choice.delta?.refusal) fail('invalid_output');
@@ -63,7 +63,7 @@ export async function workerGoChat(value, signal, permit, relay) {
   signal.throwIfAborted();
 
   let dispatched = false, eventFailure;
-  const checkEvent = checkedEvents(modelId, canvasRequest);
+  const checkEvent = checkedEvents(modelId, canvasRequest, graph);
   let message;
   try {
     const response = await stream(model, normalizeContext({
@@ -90,18 +90,21 @@ export async function workerGoChat(value, signal, permit, relay) {
     message = await response.result();
   } catch {
     signal.throwIfAborted();
-    fail('provider_error');
+    fail(eventFailure ?? (graph ? 'relay_sdk_error' : 'provider_error'));
   }
   signal.throwIfAborted();
   if (eventFailure) fail(eventFailure);
-  if (!dispatched || message.stopReason === 'error' || message.stopReason === 'aborted') fail('provider_error');
+  if (!dispatched || message.stopReason === 'error' || message.stopReason === 'aborted') fail(graph ? 'relay_sdk_error' : 'provider_error');
   if (message.role !== 'assistant' || message.model !== modelId || message.responseModel) fail('invalid_output');
   const outputTokens = message.usage?.output;
-  if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > GO_OUTPUT_TOKENS) fail('budget_exceeded');
+  if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > (graph ? GRAPH_OUTPUT_TOKENS : GO_OUTPUT_TOKENS)) fail('budget_exceeded');
+  if (graph && message.rawStopReason === 'length') return { graphError: GRAPH_PLAN_TRUNCATED, outputTokens };
   const visible = message.content.filter(block => block.type !== 'thinking');
   if (visible.length === 1 && visible[0].type === 'text' && message.rawStopReason === 'stop' &&
-      (graph ? chatText(visible[0].text, 2048) : plainText(visible[0].text))) {
-    return { text: visible[0].text, outputTokens };
+      (graph || plainText(visible[0].text))) {
+    const text = visible[0].text;
+    if (graph && Buffer.byteLength(text) > GRAPH_TEXT_BYTES) return { graphError: GRAPH_PLAN_TOO_LARGE, outputTokens };
+    if (!graph || chatText(text, GRAPH_TEXT_BYTES)) return { text, outputTokens };
   }
   const [tool] = visible;
   if (visible.some(block => block.type === 'toolCall')) {
@@ -110,8 +113,7 @@ export async function workerGoChat(value, signal, permit, relay) {
         !exact(tool.arguments, ['request']) || tool.arguments.request !== canvasRequest) fail('blocked_tool');
     return { text: previewText, outputTokens, canvasRequest };
   }
-  // Let the worker settle verified usage for a graph answer it cannot use
-  // (e.g. length stop). This is not success and carries no provider content.
+  // A complete but unusable graph answer still carries verified usage.
   if (graph) return { graphError: INVALID_GRAPH_PLAN, outputTokens };
   fail('invalid_output');
 }

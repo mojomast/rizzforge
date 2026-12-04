@@ -88,39 +88,72 @@ function validateUsage(usage, policy, worstAllowance) {
   return { inputTokens: input, outputTokens: output, billingSource: op.billing_source, allowance: op.allowance };
 }
 
-export function validatedStream(stream, policy, worstAllowance) {
-  // Only this compact SSE dialect is accepted; no comments, alternate events,
-  // post-usage content, or additional terminal records. Bound sizes in transport.
-  const frames = stream.replaceAll('\r\n', '\n').split('\n\n');
-  if (!getGoModel(policy.modelId) || frames.length < 3 || frames.length > 4098 ||
-      frames.pop() !== '' || frames.pop() !== 'data: [DONE]') fail('go_invalid_usage');
-  let receipt, finished = false;
-  const last = frames.length - 1;
-  const out = [];
-  for (const [i, frame] of frames.entries()) {
-    if (!frame.startsWith('data: ') || frame.includes('\n') || frame.includes('\r')) fail('go_invalid_usage');
-    let item;
-    try { item = strictJSON(frame.slice(6)); } catch { fail('go_invalid_usage'); }
-    if (!object(item) || item.model !== policy.modelId || Object.hasOwn(item, 'error') || !Array.isArray(item.choices)) fail('go_invalid_usage');
-    // Usage is terminal: it may ride on its own empty-choices frame or on the
-    // same frame as the final choice (the Go relay's inline `include_usage`).
-    if (item.usage != null) {
-      if (i !== last) fail('go_invalid_usage');
-      receipt = validateUsage(item.usage, policy, worstAllowance);
+export const SSE_BYTES = 256 * 1024;
+const SSE_EVENTS = 4096;
+const DONE = 'data: [DONE]';
+const FINISH_REASONS = new Set(['stop', 'tool_calls', 'length', 'content_filter']);
+export const relaySseCodes = Object.freeze(['relay_sse_too_large', 'relay_frame_after_finish',
+  'relay_double_terminal', 'relay_eof_before_usage']);
+
+// Both hops check framing and sequence. The broker verifies cost against its
+// authorization before settlement; the worker separately verifies the receipt
+// against the terminal usage and the SDK's assembled verdict.
+export function inspectRelayStream(stream, modelId, { graph = false, canonical = false, stats } = {}) {
+  const bytes = Buffer.byteLength(stream);
+  if (stats) stats.sseBytes = bytes;
+  const invalid = (code = 'go_invalid_usage') => fail(graph ? code : 'go_invalid_usage');
+  if (bytes > SSE_BYTES) invalid('relay_sse_too_large');
+  const frames = (canonical ? stream : stream.replaceAll('\r\n', '\n')).split('\n\n');
+  const tail = frames.pop();
+  if (frames.length > SSE_EVENTS + 1) invalid('relay_sse_too_large');
+  let usage, finishReason, done = false;
+  const items = [];
+  for (const frame of frames) {
+    if (done) invalid(frame === DONE ? 'relay_double_terminal' : 'relay_frame_after_finish');
+    if (frame === DONE) {
+      done = true;
+      continue;
     }
+    if (!frame.startsWith('data: ') || /[\r\n]/.test(frame)) invalid();
+    let item;
+    try { item = strictJSON(frame.slice(6)); } catch { invalid(); }
+    if (!object(item) || item.model !== modelId || Object.hasOwn(item, 'error') || !Array.isArray(item.choices) ||
+        (canonical && JSON.stringify(item) !== frame.slice(6))) invalid();
+    const hasUsage = item.usage != null;
+    const choice = item.choices[0];
+    const ending = choice?.finish_reason != null;
+    if (stats) {
+      const shape = ending ? (hasUsage ? 'finish_usage' : 'finish') : hasUsage ? 'usage' : 'delta';
+      if (!stats.events) stats.first = shape;
+      stats.events++;
+      stats.last = shape;
+    }
+    if ((hasUsage && usage !== undefined) || (ending && finishReason)) invalid('relay_double_terminal');
     if (item.choices.length === 0) {
-      if (item.usage == null || !finished) fail('go_invalid_usage');
+      if (!hasUsage || !finishReason) invalid();
     } else if (item.choices.length === 1) {
-      if (finished) fail('go_invalid_usage');
-      const choice = item.choices[0];
-      if (!object(choice) || choice.index !== 0 || !object(choice.delta) || choice.usage != null) fail('go_invalid_usage');
-      if (choice.finish_reason != null) {
-        if (!['stop', 'tool_calls', 'length', 'content_filter'].includes(choice.finish_reason)) fail('go_invalid_usage');
-        finished = true;
+      if (finishReason || usage !== undefined) invalid('relay_frame_after_finish');
+      if (!object(choice) || choice.index !== 0 || !object(choice.delta) || choice.usage != null) invalid();
+      if (ending) {
+        if (!FINISH_REASONS.has(choice.finish_reason)) invalid();
+        finishReason = choice.finish_reason;
+        if (stats) stats.stopReason = finishReason;
       }
-    } else fail('go_invalid_usage');
-    out.push(`data: ${JSON.stringify(item)}\n\n`);
+      if (graph && hasUsage && !ending) invalid();
+    } else invalid();
+    if (hasUsage) usage = item.usage;
+    items.push(item);
   }
-  if (receipt === undefined || !finished) fail('go_invalid_usage');
-  return { ...receipt, sse: out.join('') + 'data: [DONE]\n\n' };
+  if (usage === undefined) invalid('relay_eof_before_usage');
+  if (!finishReason || !done || tail !== '') invalid();
+  return { items, usage, finishReason };
+}
+
+export function validatedStream(stream, policy, worstAllowance, { graph = false } = {}) {
+  if (!getGoModel(policy.modelId)) fail('go_invalid_usage');
+  const { items, usage } = inspectRelayStream(stream, policy.modelId, { graph });
+  const receipt = validateUsage(usage, policy, worstAllowance);
+  const sse = items.map(item => `data: ${JSON.stringify(item)}\n\n`).join('') + DONE + '\n\n';
+  if (Buffer.byteLength(sse) > SSE_BYTES) fail(graph ? 'relay_sse_too_large' : 'go_invalid_usage');
+  return { ...receipt, sse };
 }

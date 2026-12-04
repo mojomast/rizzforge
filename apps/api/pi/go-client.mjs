@@ -3,13 +3,14 @@ import { chatText } from '../../planner/test-worker/chat-protocol.mjs';
 import { suggestCanvasRequest } from '../../planner/test-worker/chat-canvas.mjs';
 import { isWorkerError } from '../../planner/test-worker/protocol.mjs';
 import { exchangeChat } from './chat-client.mjs';
-import { GO_INPUT, GO_OUTPUT } from './go-allowance.mjs';
-import { isGoModel } from '../../planner/opencode-go/models.mjs';
-import { INVALID_GRAPH_PLAN, isGraphOpIndex, validGraphPlan } from '../../planner/opencode-go/graph-plan-wire.mjs';
+import { GO_INPUT } from './go-allowance.mjs';
+import { GO_OUTPUT_TOKENS, isGoModel } from '../../planner/opencode-go/models.mjs';
+import { GRAPH_OUTPUT_TOKENS, INVALID_GRAPH_PLAN, isGraphOpIndex, isGraphResultError, relayIpcCodes, validGraphPlan } from '../../planner/opencode-go/graph-plan-wire.mjs';
+import { relaySseCodes } from '../../planner/opencode-go/broker-wire.mjs';
 
 const SOCKET = '/run/rizzforge-go/worker.sock';
 const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_binding_stale', 'go_grant_consumed', 'go_entitlement',
-  'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout', 'go_credential_missing', 'go_invalid_key', 'go_rate_limited']);
+  'go_allowance', 'go_upstream', 'go_invalid_usage', 'go_timeout', 'go_credential_missing', 'go_invalid_key', 'go_rate_limited', ...relaySseCodes, ...relayIpcCodes]);
 export const isGoError = code => errors.has(code);
 
 // Reserve half the conservative byte/token envelope for the sealed system
@@ -29,8 +30,8 @@ export function goResult(frame, ask, baseRevision) {
   } else if (frame?.type === 'graph_plan_error') {
     const hasIndex = Object.hasOwn(frame, 'opIndex');
     if (!exact(frame, [...keys, 'baseRevision', 'graphError', ...(hasIndex ? ['opIndex'] : [])]) ||
-        !isRevision(baseRevision) || frame.baseRevision !== baseRevision || frame.graphError !== INVALID_GRAPH_PLAN ||
-        (hasIndex && !isGraphOpIndex(frame.opIndex))) fail('invalid_output');
+        !isRevision(baseRevision) || frame.baseRevision !== baseRevision || !isGraphResultError(frame.graphError) ||
+        (hasIndex && (frame.graphError !== INVALID_GRAPH_PLAN || !isGraphOpIndex(frame.opIndex)))) fail('invalid_output');
     answer = { graphError: frame.graphError, ...(hasIndex ? { opIndex: frame.opIndex } : {}) };
   } else {
     if (!exact(frame, [...keys, 'text', ...(hasCanvas ? ['canvasRequest'] : [])]) || frame.type !== 'go_result' || !chatText(frame.text, 2048) ||
@@ -41,7 +42,7 @@ export function goResult(frame, ask, baseRevision) {
   if (!['go', 'go-plus'].includes(frame.billingSource) || typeof frame.allowance !== 'number' ||
       !Number.isFinite(frame.allowance) || frame.allowance <= 0 || frame.allowance > 1) fail('invalid_output');
   if (!Number.isSafeInteger(frame.inputTokens) || frame.inputTokens < 1 || frame.inputTokens > GO_INPUT ||
-      !Number.isSafeInteger(frame.outputTokens) || frame.outputTokens < 1 || frame.outputTokens > GO_OUTPUT) fail('budget_exceeded');
+      !Number.isSafeInteger(frame.outputTokens) || frame.outputTokens < 1 || frame.outputTokens > (baseRevision === undefined ? GO_OUTPUT_TOKENS : GRAPH_OUTPUT_TOKENS)) fail('budget_exceeded');
   return { ...answer, inputTokens: frame.inputTokens, outputTokens: frame.outputTokens, billingSource: frame.billingSource, allowance: frame.allowance };
 }
 
@@ -58,6 +59,6 @@ export function runGoChat({ row, text, signal, beforeTurn }, { path = SOCKET } =
       !isGoModel(providerId, modelId) || !goText(text)) fail('invalid_invocation');
   return exchangeChat({ path, invocation: { ...(graph ? { type: 'go_graph_plan', baseRevision } : { type: 'go_chat' }),
     providerId, modelId, text, workspaceId, projectId,
-    actorId, turnId, configRevision, profileId, profileRevision, grantId }, signal, beforeTurn,
+    actorId, turnId, configRevision, profileId, profileRevision, grantId }, signal, beforeTurn, graph,
     result: frame => goResult(frame, text, baseRevision), isError: code => isGoError(code) || isWorkerError(code) });
 }
