@@ -3,6 +3,7 @@ import { fail } from '../store.mjs';
 import { positiveInt, tokenId } from '../github/values.mjs';
 import { credentialAvailable, readMasterKey, sealCredential } from './secrets-local.mjs';
 import { GO_MODEL_IDS, GO_PROVIDER_ID as PI_GO_PROVIDER_ID } from '../../planner/opencode-go/models.mjs';
+import { goGrant } from './go-allowance.mjs';
 
 export { initPiSettings } from './settings-migration.mjs';
 
@@ -13,8 +14,13 @@ const catalog = [
   { providerId: PI_GO_PROVIDER_ID, label: 'OpenCode Go', modelIds: GO_MODEL_IDS, endpoint: 'server-broker', checkSupported: true },
 ];
 const isGo = providerId => providerId === PI_GO_PROVIDER_ID;
+// OpenCode Go is opt-in: an operator enables it by provisioning a grant on this
+// installation. Without one, the provider is absent from the catalog so a fresh
+// install never asks a person to deal with keys, grants or brokers.
+export const goEnabled = () => { try { return goGrant() !== null; } catch { return false; } };
 const modelAvailable = (providerId, modelId) => catalog.some(p => p.providerId === providerId && p.modelIds.includes(modelId));
 const checkModel = (providerId, modelId) => {
+  if (isGo(providerId) && !goEnabled()) fail(422, 'pi_go_not_enabled');
   if (!modelAvailable(providerId, modelId)) fail(422, 'pi_model_unavailable');
 };
 
@@ -75,7 +81,9 @@ export async function readPiSettings(ctx, { lock = false } = {}) {
     });
     return {
       revision: Number(rows[0]?.config_revision ?? 1), mode: rows[0]?.mode ?? 'demo',
-      activeProfileId: rows[0]?.active_profile_id ?? null, catalog: structuredClone(catalog), profiles, liveEnabled: false,
+      activeProfileId: rows[0]?.active_profile_id ?? null,
+      catalog: structuredClone(catalog).filter(p => goEnabled() || !isGo(p.providerId)),
+      goEnabled: goEnabled(), profiles, liveEnabled: false,
     };
   } finally { key?.fill(0); }
 }

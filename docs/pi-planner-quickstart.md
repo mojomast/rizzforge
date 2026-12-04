@@ -31,6 +31,20 @@ The launcher creates distinctly named `-data`, `-socket` and `-key` volumes. Def
 
 Studio pauses live planning **status checks** while its tab is hidden; bring the tab to the foreground to see the latest status without sending the plan again.
 
+### Default install: no grant, no broker
+
+A normal self-hosted install starts on the local planner and never asks anyone for a key, a grant, a preflight or a broker. `infra/opencode-go/run.sh start NAME PORT IMAGE` (no grant id) creates the API and the deterministic Pi worker only: no selector volume, no generation volume, no Go containers. In Workspace settings the provider list shows the local test planners, and OpenCode Go is absent rather than listed with provisioning instructions.
+
+### Opt in to OpenCode Go
+
+OpenCode Go is an operator decision, made once per installation:
+
+1. Start a new installation with a grant id: `run.sh start NAME PORT IMAGE GRANT_ID`.
+2. Provision the protected key and grant files, run `run.sh preflight NAME KEY GRANT`, then `run.sh attach NAME KEY GRANT` ([details](../infra/opencode-go/README.md)).
+3. Reload Workspace settings: OpenCode Go now appears with the exact model ids the grant may use.
+
+An installation started without a grant id refuses `attach` with a plain message instead of a selector error, so there is no half-enabled state. Turning Go off again is a new installation, not a toggle: the receipt ledger and the generations stay with the installation that created them.
+
 ### Author a graph from chat
 
 With Go active and an authorized grant, open **Chat with Pi** as the owner. Describe the work, for example: “Design a code review workflow. Include intake, reviewer assignment, checks and final review. Show which packages can start together.” You can start with an empty project. To work on existing artifacts, select the ones Pi may reference. The provider input preview lets you inspect what will be sent and obtain its digest for an exact grant.

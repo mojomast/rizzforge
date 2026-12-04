@@ -5,13 +5,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage() {
   cat >&2 <<'USAGE'
-Usage: run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE GRANT_ID
+Usage: run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE [GRANT_ID]
        run.sh preflight NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh attach NAME /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh renew NAME NEW_GRANT_ID /absolute/protected/opencode-go-key /absolute/protected/opencode-go-grant
        run.sh show NAME [WORKSPACE_ID PROJECT_ID ACTOR_ID]
        run.sh stop NAME | resume NAME
-Keyless Pi without Go: infra/pi-test/run.sh start NAME PORT LOCAL_PRODUCTION_IMAGE
+Without GRANT_ID the install runs the local planner only; OpenCode Go stays
+disabled until an operator starts an installation with a grant or attaches one.
 USAGE
   exit 2
 }
@@ -20,8 +21,9 @@ fail(){ printf 'rizzforge Go: %s\n' "$1" >&2; exit 1; }
 action=$1 name=$2
 [[ $name =~ ^[a-z][a-z0-9-]{2,48}$ ]] || usage
 case "$action" in
-  start) [[ $# == 5 ]] || usage ;;
-  preflight|attach) [[ $# == 4 ]] || usage ;;
+  start) [[ $# == 4 || $# == 5 ]] || usage ;;
+  attach) [[ $# == 4 ]] || usage ;;
+  preflight) [[ $# == 4 ]] || usage ;;
   renew) [[ $# == 5 ]] || usage ;;
   show) [[ $# == 2 || $# == 5 ]] || usage ;;
   stop|resume) [[ $# == 2 ]] || usage ;;
@@ -278,8 +280,9 @@ show)
   docker exec -i --user 999:999 --workdir /app "$api_id" node --input-type=module - selection "$issued" "${@:3}" < infra/opencode-go/show.mjs
   ;;
 start)
-  [[ $# == 5 && $3 =~ ^[1-9][0-9]{0,4}$ && $3 -le 65535 && $5 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || usage
-  port=$3 grant_id=$5
+  [[ $3 =~ ^[1-9][0-9]{0,4}$ && $3 -le 65535 ]] || usage
+  if [[ $# == 5 ]]; then [[ $5 =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$ ]] || usage; fi
+  port=$3 grant_id=${5:-}
   new_names
   image=$(docker image inspect -f '{{.Id}}' -- "$4")
   local_source
@@ -288,12 +291,19 @@ start)
   worker_image=$(build infra/opencode-go go-worker) || fail 'Go worker image build failed.'
   broker_image=$(build infra/opencode-go broker) || fail 'Go broker image build failed.'
   allocation=$(cat /proc/sys/kernel/random/uuid)
-  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt" "$selector" "$generations"; do create_volume "$v"; done
+  for v in "$data" "$pi_sock" "$pi_key" "$go_sock" "$broker_sock" "$receipt"; do create_volume "$v"; done
   for v in "$pi_sock" "$go_sock" "$broker_sock" "$receipt"; do init_volume "$v" "$pi_image"; done
   init_volume "$pi_key" "$pi_image" key
-  init_volume "$selector" "$pi_image" selector
-  init_volume "$generations" "$pi_image" generations
-  manage init "$grant_id"
+  # The selector and generation volumes exist only when this installation was
+  # started for OpenCode Go. A default install keeps no grant state at all.
+  go_args=()
+  if [[ -n $grant_id ]]; then
+    for v in "$selector" "$generations"; do create_volume "$v"; done
+    init_volume "$selector" "$pi_image" selector
+    init_volume "$generations" "$pi_image" generations
+    manage init "$grant_id"
+    go_args=(-e RIZZFORGE_GO_SELECTOR=managed --mount "$(vol "$selector" "$selector_path" ,readonly)")
+  fi
   docker network create --driver bridge --label "$label=$name" --label "$alloc_label=$allocation" "$egress" >/dev/null
   check_network
   mark pi
@@ -303,15 +313,19 @@ start)
   docker create "${safe[@]}" "${role[@]}" --name "$api" --stop-timeout 60 \
     --label org.rizzforge.go.selector=managed-v2 --label "org.rizzforge.go.worker-image=$worker_image" --label "org.rizzforge.go.broker-image=$broker_image" \
     -p "127.0.0.1:$port:7410" -e "RIZZFORGE_ORIGIN=http://127.0.0.1:$port" \
-    -e RIZZFORGE_PI_WORKER=socket -e RIZZFORGE_GO_SELECTOR=managed \
+    -e RIZZFORGE_PI_WORKER=socket "${go_args[@]}" \
     --mount "type=volume,src=$data,dst=/data" --mount "$(vol "$pi_sock" /run/rizzforge-pi ,readonly)" \
     --mount "$(vol "$pi_key" /run/secrets ,readonly)" --mount "$(vol "$go_sock" "$api_path" ,readonly)" \
-    --mount "$(vol "$selector" "$selector_path" ,readonly)" "$image" >/dev/null
+    "$image" >/dev/null
   start_one "$pi"
   wait_socket "$pi" /run/rizzforge-pi/worker.sock
   start_one "$api"
   wait_api
-  printf 'Ready with no Go worker or broker: http://127.0.0.1:%s/setup (installation %s)\n' "$port" "$name"
+  if [[ -n $grant_id ]]; then
+    printf 'Ready with no Go worker or broker: http://127.0.0.1:%s/setup (installation %s; OpenCode Go enabled)\n' "$port" "$name"
+  else
+    printf 'Ready on the local planner: http://127.0.0.1:%s/setup (installation %s; OpenCode Go not enabled)\n' "$port" "$name"
+  fi
   ;;
 stop|resume)
   [[ $# == 2 ]] || usage
@@ -344,6 +358,9 @@ stop|resume)
   ;;
 preflight|attach)
   [[ $# == 4 ]] || usage
+  # A default install is created without grant state on purpose. Say so plainly
+  # before the loader inspects volumes that were never created.
+  docker volume inspect "$selector" >/dev/null 2>&1 || fail "Installation $name was started without OpenCode Go. Start a new installation with a grant id, or keep using the local planner."
   load_installation
   ((have_worker == 0 && have_broker == 0)) || fail 'Go containers already exist. Use resume; attach never replaces a grant or removes receipts.'
   prepare_secrets "$3" "$4"

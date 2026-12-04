@@ -3035,6 +3035,7 @@ const PI_ERROR_MESSAGES = new Map([
   ['pi_profile_mode_mismatch', 'OpenCode Go and test profiles are separate. Save a new profile for the other mode.'],
   ['pi_go_required', 'Planning requires an active OpenCode Go profile. Reload Studio and check the active model.'],
   ['pi_go_grant_unavailable', 'No OpenCode Go authorization is available. Ask your server operator to provision access.'],
+  ['pi_go_not_enabled', 'OpenCode Go is not enabled on this installation. The local planner works without it.'],
   ['owner_required', 'Only a workspace owner can request live planning.'],
   ['turn_active', 'A Pi turn is already in progress. Review its status before sending another request.'],
   ['pi_go_legacy_job', 'Legacy planning jobs are not available in OpenCode Go mode. Use Ask Pi in Studio Chat or select a test profile.'],
@@ -3211,7 +3212,9 @@ function drawPiSettings(root) {
   const body = el('div', 'sheet-body stack',
     el('div', 'state-banner info', el('div', 'stack-xs',
       el('strong', '', 'Settings do not contact providers'),
-      el('span', '', 'Saving, checking, and activating a profile make no provider requests. Saving or checking does not activate a profile. OpenCode Go is live in Studio planning and Ask Pi; demo and test modes stay local.'))),
+      el('span', '', 'Saving, checking, and activating a profile make no provider requests. Saving or checking does not activate a profile. '
+        + (settings.goEnabled ? 'OpenCode Go is live in Studio planning and Ask Pi; demo and test modes stay local.'
+          : 'This installation runs the local planners only; OpenCode Go has not been enabled by an operator.')))),
     pi.settingsMessage && muted(pi.settingsMessage));
   root.append(body);
   if (!settings) { if (!pi.settingsMessage) body.append(muted('Loading Pi settings…')); return; }

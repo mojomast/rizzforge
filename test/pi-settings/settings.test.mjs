@@ -7,7 +7,10 @@ import { digest, initStore, runDomain, scope, transaction } from '../../apps/api
 import { credentialAvailable, sealCredential } from '../../apps/api/pi/secrets-local.mjs';
 import { initPiSettings, piSettings, readPiSettings } from '../../apps/api/pi/settings.mjs';
 
-const initial = JSON.parse(await readFile(new URL('../../contracts/examples/pi-settings.json', import.meta.url)));
+const fixture = JSON.parse(await readFile(new URL('../../contracts/examples/pi-settings.json', import.meta.url)));
+// OpenCode Go is opt-in: an installation without a provisioned grant does not
+// advertise the broker-backed provider at all.
+const initial = { ...fixture, catalog: fixture.catalog.filter(p => p.providerId !== 'opencode-go'), goEnabled: false };
 const rejected = (status, code) => e => e.status === status && e.code === code;
 
 test('AES-GCM binds workspace, profile and version, and rejects a wrong key or corrupt envelope', () => {
@@ -64,6 +67,15 @@ test('Pi settings in a disposable PostgreSQL database (set PI_SETTINGS_TEST_DATA
       assert.deepEqual(await readPiSettings({ client, actor: a }, { lock: true }), initial);
       assert.deepEqual(await scoped(b, c => readPiSettings({ client: c, actor: b })), initial);
     });
+  });
+
+  await t.test('OpenCode Go is opt-in and absent without a provisioned grant', async () => {
+    const settings = await get(a);
+    assert.equal(settings.goEnabled, false);
+    assert.equal(settings.catalog.some(p => p.providerId === 'opencode-go'), false);
+    // The broker-backed provider takes no credential, so no credential field is sent.
+    await assert.rejects(call('piSaveProfile', a, { expectedRevision: settings.revision,
+      providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' }), rejected(422, 'pi_go_not_enabled'));
   });
 
   let profile;
