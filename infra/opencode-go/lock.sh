@@ -40,14 +40,9 @@ cleanup_operator() {
 }
 
 acquire_operator_lock() {
-  local lock_image lock_name="rizzforge.go.lock.$name"
-  # Inspecting before acquisition is read-only. The image is never executed
-  # (even if someone starts this object, the entrypoint is deliberately invalid).
-  if [[ $action == start ]]; then
-    lock_image=$(docker image inspect -f '{{.Id}}' -- "$1" 2>/dev/null) || fail 'The local production image is missing.'
-  else
-    lock_image=$(docker container inspect -f '{{.Image}}' "$api" 2>/dev/null) || fail 'Unknown Go installation.'
-  fi
+  local lock_image=$1 lock_name="rizzforge.go.lock.$name"
+  # Use the immutable ID resolved by the caller's read-only validation. The
+  # image is never executed; the lock entrypoint is deliberately invalid.
   [[ $lock_image =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'Unexpected Docker image ID.'
   trap cleanup_operator EXIT
   trap 'exit 129' HUP
