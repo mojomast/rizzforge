@@ -3,6 +3,7 @@ import { request, Agent } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { checkServerIdentity, rootCertificates } from 'node:tls';
 import { decode, fail } from './broker-security.mjs';
+import { SSE_BYTES } from './broker-wire.mjs';
 
 const HOST = 'opencode.ai';
 const USAGE = '/inference/go/v1/usage';
@@ -18,12 +19,15 @@ const blocked = [
 ].map(([ip, width]) => [numeric(ip), width]);
 export const publicIPv4 = ip => isIPv4(ip) && !blocked.some(([prefix, width]) => inRange(numeric(ip), prefix, width));
 
-export async function readBounded(stream, max) {
+export async function readBounded(stream, max, sizeError) {
   let size = 0;
   const chunks = [];
   for await (const part of stream) {
     size += part.length;
-    if (size > max) throw new RangeError('response size');
+    if (size > max) {
+      if (sizeError) fail(sizeError);
+      throw new RangeError('response size');
+    }
     chunks.push(part);
   }
   return decode(Buffer.concat(chunks, size));
@@ -50,7 +54,7 @@ async function pinAddress(signal) {
   }
 }
 
-async function send(path, { key, sessionId, signal, body }) {
+async function send(path, { key, sessionId, signal, body, graph = false }) {
   const chat = path === CHAT;
   const address = await pinAddress(signal);
   const mime = chat ? 'text/event-stream' : 'application/json';
@@ -76,7 +80,7 @@ async function send(path, { key, sessionId, signal, body }) {
         (resp.headers['content-encoding'] && resp.headers['content-encoding'] !== 'identity')) {
       fail(chat ? 'go_invalid_usage' : 'go_entitlement');
     }
-    return await readBounded(resp, chat ? 256 * 1024 : 8192);
+    return await readBounded(resp, chat ? SSE_BYTES : 8192, chat && graph ? 'relay_sse_too_large' : undefined);
   } finally {
     agent.destroy();
   }
@@ -91,5 +95,5 @@ export function checkRemoteStatus(status) {
 
 export const upstream = Object.freeze({
   usage: ({ key, sessionId, signal }) => send(USAGE, { key, sessionId, signal }),
-  chat: ({ key, sessionId, signal, body }) => send(CHAT, { key, sessionId, signal, body }),
+  chat: ({ key, sessionId, signal, body, graph }) => send(CHAT, { key, sessionId, signal, body, graph }),
 });

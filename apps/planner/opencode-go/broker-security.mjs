@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { open, opendir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { GO_MODEL_ID, GO_PROVIDER_ID, isGoModel } from './models.mjs';
+import { GO_GRAPH_OUTPUT_TOKENS, GO_MODEL_ID, GO_OUTPUT_TOKENS, GO_PROVIDER_ID, isGoModel } from './models.mjs';
+import { consumeAttempt, settleAttempt } from './broker-ledger.mjs';
 
 export const SOCKET = '/run/rizzforge-go-broker/broker.sock';
 export const KEY_PATH = '/run/secrets/opencode-go-key';
@@ -13,7 +14,7 @@ export const SELECTOR = '/run/rizzforge-go-selector/current';
 export const GENERATIONS = '/run/rizzforge-go-generations';
 export const MODEL = GO_MODEL_ID;
 export const MAX_INPUT = 2048;
-export const MAX_OUTPUT = 512;
+export const MAX_OUTPUT = GO_GRAPH_OUTPUT_TOKENS;
 export const MAX_TIME = 30_000;
 export const INPUT_RATE = 3;
 export const OUTPUT_RATE = 15;
@@ -101,6 +102,11 @@ function chargeUnits(policy) {
     policy.maxOutputTokens * policy.worstOutputUSDPerMTok) * 100 + 1);
 }
 export const allowanceBound = policy => chargeUnits(policy) / USD_UNITS;
+// Derive only after authenticating the grant. Keep the fingerprint tied to the
+// original grant, so ordinary and graph turns share the same cumulative ledger.
+export const effectivePolicy = (policy, graph) => ({ ...policy,
+  maxOutputTokens: Math.min(policy.maxOutputTokens, graph ? GO_GRAPH_OUTPUT_TOKENS : GO_OUTPUT_TOKENS),
+});
 
 export function validateEntitlement(payload, worstAllowance, now) {
   if (!object(payload) || !object(payload.usage)) fail('go_entitlement');
@@ -268,22 +274,19 @@ export async function consumeGrant(directory, grantId, turnId, policy) {
   if (!id(grantId) || !id(turnId)) fail('go_invalid_request');
   const charge = chargeUnits(policy);
   if (charge > policy.requestUnits || charge > policy.totalUnits) fail('go_allowance');
-  await withLedger(directory, grantId, true, db => {
-    db.exec('BEGIN IMMEDIATE');
-    // Count and sum full attempt costs, even after failure, settlement or an
-    // uncertain disconnect. One transaction gates all turns and processes.
-    db.exec(`CREATE TABLE IF NOT EXISTS attempts (
-      grant_id TEXT NOT NULL, turn_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
-      charge INTEGER NOT NULL CHECK(charge>0), consumed_at TEXT NOT NULL,
-      PRIMARY KEY(grant_id,turn_id)
-    ) STRICT, WITHOUT ROWID`);
-    if (db.prepare('SELECT 1 FROM attempts WHERE grant_id=? AND turn_id=?').get(grantId, turnId)) fail('go_grant_consumed');
-    const prior = db.prepare(`SELECT count(*) AS count, coalesce(sum(charge),0) AS charge,
-      min(fingerprint) AS lo, max(fingerprint) AS hi FROM attempts WHERE grant_id=?`).get(grantId);
-    if (prior.count && (prior.lo !== policy.fingerprint || prior.hi !== policy.fingerprint)) fail('go_grant_consumed');
-    if (prior.count >= policy.maxRequests) fail('go_grant_consumed');
-    if (prior.charge + charge > policy.totalUnits) fail('go_allowance');
-    db.prepare('INSERT INTO attempts VALUES (?,?,?,?,?)').run(grantId, turnId, policy.fingerprint, charge, new Date().toISOString());
-    db.exec('COMMIT');
-  });
+  await withLedger(directory, grantId, true, db => consumeAttempt(db, grantId, turnId, policy, charge, fail));
+  // Historical attempts have no settlement capability, nor do single-use
+  // exact grants (no future capacity to free). Only the broker with a freshly
+  // committed reservation can settle, after it verifies the full provider SSE.
+  if (policy.promptScope !== 'any') return;
+  return async (verifiedAllowance, beforeCommit) => {
+    if (!finite(verifiedAllowance, Number.MIN_VALUE, charge / USD_UNITS)) fail('go_invalid_usage');
+    // Round upward, allowing for parse/multiplication imprecision. The full
+    // reserved amount is already a verified upper bound, including at equality.
+    const used = Math.min(charge, Math.ceil((verifiedAllowance + Number.EPSILON) * USD_UNITS));
+    await withLedger(directory, grantId, true, db => {
+      beforeCommit?.();
+      settleAttempt(db, grantId, turnId, used, fail);
+    });
+  };
 }

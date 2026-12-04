@@ -44,7 +44,7 @@ The verifier supplies an exact JSON object (regular nonsymlink mode-0600 file, o
 | `providerEventAt`, `verifiedAt` | UTC RFC3339 timestamps ending in `Z`, optional microseconds; verified event must fall between `createdAt` and `busyUntil`, and verification cannot precede the event or be in the future |
 | `providerReceiptIdSha256` | Lowercase SHA-256 of the exact UTF-8 bytes of the canonical, globally unique provider receipt/event ID (no added newline); do not create a new ID from local scope or export filename |
 | `evidenceSha256`, `correlationSha256` | Lowercase SHA-256 of the retained authenticated receipt and retained independent one-to-one correlation record, respectively; no raw text or IDs from either record |
-| `inputTokens`, `outputTokens` | Confirmed JSON integers, `1..2048` and `1..512` |
+| `inputTokens`, `outputTokens` | Confirmed positive JSON integers within that turn's original bounds. Input ≤2,048. The app records unconfirmed output bounds of 512 (chat/Studio planning) or 8,192 (explicit graph plan); retained 64k experimental rows keep their historical ceiling. `appReservedOutputTokens` is not a secret grant limit or a dollar amount. |
 | `billingSource`, `usedAllowanceUsd`, `balanceCostUsd` | `go` or `go-plus`; exact positive decimal string (no exponent, at most 1); exact string `0` for no balance cost |
 
 ```sh

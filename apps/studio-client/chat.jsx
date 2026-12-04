@@ -5,6 +5,18 @@ import './chat.css';
 
 const labels = {team:'Team', ask:'Ask Pi', pi:'Pi', question:'Interview question', answer:'Interview answer', recap:'Interview recap', system:'System'};
 const turnLabels = {queued:'Queued', running:'Running', complete:'Completed', completed:'Completed', succeeded:'Completed', failed:'Failed', canceled:'Canceled', cancelled:'Canceled', interrupted:'Interrupted', unavailable:'Unavailable'};
+const graphRules = new Map([
+  ['missing_verify','Connect each acceptance criterion to its requirement with a verifies edge.'],
+  ['missing_implements','Connect each work package to its requirement with an implements edge.'],
+  ['unknown_ref','Select the existing artifact or create the referenced artifact before using it in an edge.'],
+  ['unknown_dependency','Create or select the prerequisite package before linking the dependency.'],
+  ['dependency_cycle','Remove the circular dependency between work packages.'],
+  ['invalid_edge_endpoints','Check the edge direction and artifact types.'],
+  ['owned_path_overlap','Resolve overlapping owned paths in the same dependency wave.'],
+  ['invalid_graph_plan','Ask for one complete batch with only supported operations.'],
+  ['graph_plan_truncated','The model reached its output limit before it finished the plan. Request a smaller slice or ask the operator to review the grant limit.'],
+  ['graph_plan_too_large','The response exceeded the graph plan size limit. Request a smaller slice.'],
+]);
 const goErrors = new Map([
   ['pi_go_grant_unavailable', 'OpenCode Go is not enabled for this turn. Ask your server operator to provision access.'],
   ['pi_go_grant_consumed', 'This OpenCode Go authorization has already been used. Ask your server operator for a new one.'],
@@ -416,6 +428,18 @@ function Chat({state, refresh, send, planRequest, bridge, drafts}) {
             {turn && <div className="rf-chat-turn">
               <p role="status"><strong>{turn.kind === 'plan' ? 'Live planning turn:' : turn.modelId === 'local-demo' ? 'Deterministic demo turn:' : 'Pi turn:'}</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}{Number.isSafeInteger(turn.opIndex) ? ` (operation ${turn.opIndex + 1})` : ''}</p>
               {running(turn) && canPost && <button type="button" disabled={lock} onClick={() => void send({kind:'cancel',turnId:turn.id})}>Cancel Pi turn</button>}
+              {turn.kind==='plan' && turn.state==='failed' && graphRules.has(turn.reason) && <>
+                <p>{graphRules.get(turn.reason)} Nothing was staged.</p>
+                {ownerGo(planStudio) && <button type="button" disabled={lock} onClick={()=>{
+                  const composer=runtime.thread.composer;
+                  const hint=`${turn.reason}${Number.isSafeInteger(turn.opIndex)?` at operation ${turn.opIndex+1}`:''}: ${graphRules.get(turn.reason)}`;
+                  const current=composer.getState().text.trim();
+                  if(!current.includes(hint)) {
+                    const text=[current,hint].filter(Boolean).join('\n');
+                    drafts.set(draftKeys.compose,{text,mode,askBase}); composer.setText(text);
+                  }
+                }}>Copy correction into draft</button>}
+              </>}
             </div>}
             {proposal?.kind === 'graph_plan' && <PlanReview key={`${proposal.id}:${proposal.revision}`} proposal={proposal} studio={planStudio} locked={lock} request={planRequest} repair={repair} queueRepair={setRepair} drafts={drafts} />}
             {proposal && proposal.kind !== 'graph_plan' && <p>Live planning staged a proposal. <a href="#studio">Review it in the Studio proposal queue</a>; apply and approval are separate actions.</p>}

@@ -3,13 +3,14 @@ import { chmod, lstat, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
-import { allowanceBound, BrokerError, exact, fail, LEDGER, loadSecrets, matchGrant, MAX_TIME, SOCKET,
+import { allowanceBound, BrokerError, effectivePolicy, exact, fail, LEDGER, loadSecrets, matchGrant, MAX_TIME, SOCKET,
   consumeGrant, lockSelector, readSelector, validateBinding, validateEntitlement, session } from './broker-security.mjs';
 import { readBounded, upstream } from './broker-transport.mjs';
-import { prepareChat, strictJSON, validatedStream } from './broker-wire.mjs';
+import { prepareChat, relaySseCodes, strictJSON, validatedStream } from './broker-wire.mjs';
 
 const MAX_BODY = 12 * 1024;
 const errors = Object.freeze({
+  ...Object.fromEntries(relaySseCodes.map(code=>[code,502])),
   go_unavailable: 503, go_invalid_request: 400, go_grant_denied: 403, go_grant_consumed: 409,
   go_grant_binding_stale: 409,
   go_credential_missing: 503, go_invalid_key: 403, go_rate_limited: 429,
@@ -53,7 +54,7 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       const { binding } = input;
       validateBinding(binding);
       const { key, grant, selected } = await secrets();
-      const policy = matchGrant(grant, binding, key, Date.now());
+      const policy = effectivePolicy(matchGrant(grant, binding, key, Date.now()), Object.hasOwn(binding, 'baseRevision'));
       const assertGrantLive = () => {
         if (Date.now() >= policy.expiresAt) fail('go_grant_denied');
         if (selected !== undefined && selected !== readSelector()) fail('go_grant_binding_stale');
@@ -76,7 +77,7 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
         assertLive(signal, deadline);
       }
       // Consume even for a failed preflight: one authorized attempt, no retries.
-      await consumeGrant(ledger, binding.grantId, binding.turnId, policy);
+      const settle = await consumeGrant(ledger, binding.grantId, binding.turnId, policy);
       assertLive(signal, deadline);
       assertGrantLive();
       const authenticated = { key, sessionId: session(binding, key), signal };
@@ -84,12 +85,26 @@ export function createBroker({ secrets = loadSecrets, ledger = LEDGER, transport
       assertLive(signal, deadline);
       validateEntitlement(meters, worstAllowance, Date.now());
       assertGrantLive();
-      const stream = await transport.chat({ ...authenticated, body });
+      const graph = Object.hasOwn(binding, 'baseRevision');
+      const stream = await transport.chat({ ...authenticated, body, graph });
       assertLive(signal, deadline);
-      const result = validatedStream(stream, policy, worstAllowance);
+      const result = validatedStream(stream, policy, worstAllowance, { graph });
       assertLive(signal, deadline);
       assertGrantLive();
       if (res.destroyed) return;
+      // A fully verified receipt is the only reason to lower the reservation.
+      // Commit before replying so the credit survives broker restart. If
+      // validation/transport failed (including disconnect) we never reach here.
+      if (settle) {
+        await settle(result.allowance, () => {
+          assertLive(signal, deadline);
+          assertGrantLive();
+          if (res.destroyed) fail('go_unavailable');
+        });
+        assertLive(signal, deadline);
+        assertGrantLive();
+        if (res.destroyed) return;
+      }
       // Never expose a prefix or receipt until the entire response passed.
       res.writeHead(200, {
         'content-type': 'text/event-stream', 'content-length': Buffer.byteLength(result.sse),

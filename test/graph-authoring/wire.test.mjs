@@ -115,7 +115,7 @@ test('API accepts only closed, in-scope graph decline frames with validated rece
     { billingSource: 'balance' }, { allowance: 0 }]) {
     assert.throws(() => goResult({ ...frame, ...changes }, prompt, baseRevision), { code: 'invalid_output' });
   }
-  assert.throws(() => goResult({ ...frame, outputTokens: 513 }, prompt, baseRevision), { code: 'budget_exceeded' });
+  assert.throws(() => goResult({ ...frame, outputTokens: 8193 }, prompt, baseRevision), { code: 'budget_exceeded' });
 });
 
 test('real API/worker/broker path binds graph intent and revision; the exact user text is all that is sent', async t => {
@@ -211,7 +211,7 @@ test('long Go failure reproduction: finish, verified bounded billing and DONE ar
   })) {
     await t.test(name, async sub => {
       const f = await fixture(sub, response(variant));
-      await assert.rejects(f.ask(binding), { code: 'go_invalid_usage' });
+      await assert.rejects(f.ask(binding), { code: ['missing','interrupted'].includes(variant.layout) ? 'relay_eof_before_usage' : 'go_invalid_usage' });
       assert.deepEqual(f.attempt(), [1382401]); // no capacity returned after an unverified turn
       await assert.rejects(f.ask(binding, prompt, 'turn2'), { code: 'go_grant_consumed' });
       assert.equal(f.calls.length, 1);
@@ -223,7 +223,7 @@ test('a capped graph completion supplies valid usage but no plan; ordinary chat 
   for (const [name, intent] of [['graph', binding], ['ask', undefined], ['legacy', { refs: [] }]]) {
     await t.test(name, async sub => {
       const f = await fixture(sub, response({ output: 512, reason: 'length' }), intent === binding ? prompt : ordinaryPrompt);
-      if (intent === binding) assert.deepEqual(await f.ask(intent), { graphError: 'invalid_graph_plan', ...receipt, outputTokens: 512 });
+      if (intent === binding) assert.deepEqual(await f.ask(intent), { graphError: 'graph_plan_truncated', ...receipt, outputTokens: 512 });
       else await assert.rejects(f.ask(intent), { code: 'go_invalid_usage' });
     });
   }

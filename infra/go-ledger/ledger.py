@@ -65,7 +65,9 @@ def binding_valid(record):
 
 
 def usage_valid(record):
-    return integer(record["inputTokens"], 2048) and integer(record["outputTokens"], 512)
+    # Historical PR15 reports may still contain the retired 64k limit.
+    # Attribution additionally checks the actual app bound for its linked turn.
+    return integer(record["inputTokens"], 2048) and integer(record["outputTokens"], 64000)
 
 
 def parse(data, code):
@@ -176,6 +178,8 @@ def load_audit(file, scope):
 def evidence_matches(row, evidence):
     if row is None or row["phase"] != "uncertain" or key(row, BINDING) != key(evidence, BINDING):
         return False
+    if evidence["outputTokens"] > row["outputTokens"] or evidence["inputTokens"] > row["inputTokens"]:
+        return False
     event = timestamp(evidence["providerEventAt"], "invalid-evidence")
     return (timestamp(row["createdAt"], "unsupported-snapshot") <= event <=
             timestamp(row["busyUntil"], "unsupported-snapshot"))
@@ -194,9 +198,12 @@ def report(scope, data, reconciled):
                 "unattributedUncertainTurns": app["uncertain"]["turns"] - len(attributed)}
 
     return {"version": 1, "scope": scope, "snapshotAt": data["snapshotAt"], "total": summarize(rows),
+            "accounting": {"reservedAndUncertain": "app token bounds, not broker grant reservations",
+                           "settled": "app recorded usage; billing may be absent on historical rows"},
             "byGrantModel": [{"grantId": g, "providerId": p, "modelId": m, **summarize(group)}
                              for (g, p, m), group in sorted(grouped.items())],
             "uncertainTurns": [{**{k: r[k] for k in (*BINDING, "createdAt", "busyUntil", "eligibleForManualEvidence")},
+                                "appReservedOutputTokens": r["outputTokens"],
                                 "manuallyAttributed": r["turnId"] in reconciled}
                                for r in rows if r["phase"] == "uncertain"]}
 

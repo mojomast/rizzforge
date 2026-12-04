@@ -5,6 +5,16 @@ const artifactTypes = new Set(['note', 'requirement', 'acceptance', 'work_packag
 const edgeTypes = new Set(['depends_on', 'implements', 'verifies', 'derived_from', 'decorative']);
 const maxOperations = 60;
 export const INVALID_GRAPH_PLAN = 'invalid_graph_plan';
+export const GRAPH_PLAN_TRUNCATED = 'graph_plan_truncated';
+export const GRAPH_PLAN_TOO_LARGE = 'graph_plan_too_large';
+export const GRAPH_TEXT_BYTES = 16 * 1024;
+export const GRAPH_RESULT_BYTES = 64 * 1024;
+export { GO_GRAPH_OUTPUT_TOKENS as GRAPH_OUTPUT_TOKENS } from './models.mjs'; // receipt ceiling, not an authorization
+export const GRAPH_CONTROL_BYTES = 128;
+export const relayIpcCodes = Object.freeze(['relay_frame_before_permit', 'relay_frame_after_permit',
+  'relay_invalid_frame', 'relay_result_too_large', 'relay_eof_before_result', 'relay_sdk_error']);
+export const isGraphResultError = code => [INVALID_GRAPH_PLAN, GRAPH_PLAN_TRUNCATED, GRAPH_PLAN_TOO_LARGE].includes(code);
+
 export const isGraphOpIndex = index => Number.isSafeInteger(index) && index >= 0 && index < maxOperations;
 const decline = opIndex => ({ graphError: INVALID_GRAPH_PLAN, ...(opIndex === undefined ? {} : { opIndex }) });
 // Graph plans are text-only. Reject escaped controls and link targets in the
