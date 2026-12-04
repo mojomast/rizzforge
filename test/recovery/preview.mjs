@@ -49,6 +49,20 @@ async function replay(owner, api, through, after = '0') {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
+// Compute from the historical snapshot, never from the returned card. This
+// lets the source image (which lacks detail fields) and the restored candidate
+// be compared without discarding fields from the integrity comparison.
+function approvedWork(snapshot, digest, packageId) {
+  const artifact = id => snapshot.artifacts.find(a => a.id === id);
+  const {text: goal, work: pkg} = artifact(packageId).content;
+  const statement = id => {
+    const {revision, title, content} = artifact(id);
+    return {id, revision, title, text:content.text};
+  };
+  return {specificationDigest:digest, goal, requirements:pkg.requirements.map(statement), acceptance:pkg.acceptance.map(statement),
+    verification:pkg.verification, handoff:pkg.handoff};
+}
+
 async function capture(owner, fixture) {
   const { base, api } = context(fixture.projectId);
   const { canonical } = await import('./packages/contracts/index.mjs');
@@ -80,7 +94,9 @@ async function capture(owner, fixture) {
     const requirementIds = content.artifacts.find(a => a.id === card.packageId)?.content.work?.requirements;
     need(Array.isArray(requirementIds));
     if (Object.hasOwn(card, 'requirementIds')) need(equal(card.requirementIds, requirementIds));
-    cards.push({ ...card, requirementIds });
+    const work = approvedWork(content, fixture.digest, card.packageId);
+    if (Object.hasOwn(card, 'work')) need(equal(card.work, work));
+    cards.push({ ...card, requirementIds, work });
   }
   const decisions = (await ok(owner, `${api}/decisions`)).items;
   need(fixture.reservations.every(r => decisions.some(d => equal(d, r.decision))));
@@ -281,9 +297,10 @@ async function advance(fixture, clients, recoveryGrant) {
   const replacement = await ok(owner, next.release, next.wave);
   need(replacement.cardIds.length > 0 && replacement.cardIds.every(id => !fixture.reservations.some(r => r.cardId === id)));
   const readyAfter = (await ready(rival)).items.map(c => c.id).sort();
-  const {requirementIds, ...retiredDetail} = await ok(owner, `${api}/cards/${retire.cardId}`);
+  const {requirementIds, work, ...retiredDetail} = await ok(owner, `${api}/cards/${retire.cardId}`);
   const original = await ok(owner, `${base}/snapshots/${fixture.digest}`);
   need(equal(requirementIds,original.artifacts.find(a=>a.id===retired.packageId).content.work.requirements));
+  need(equal(work,approvedWork(original, fixture.digest, retired.packageId)));
   need(equal(readyAfter, [...replacement.cardIds].sort()) && equal(retiredDetail, retired));
 
   step = 'compare historical snapshot and both original checkpoints after candidate mutations';
