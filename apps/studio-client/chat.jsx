@@ -36,7 +36,7 @@ const planActions = {
   createArtifact:'Create artifacts', updateArtifact:'Update artifacts', addEdge:'Add relationships', removeEdge:'Remove relationships',
 };
 const ownerGo = studio => studio?.pi?.mode === 'go' && studio.authority?.actorType === 'human' && studio.authority.role === 'owner';
-const humanApply = studio => studio?.authority?.actorType === 'human' && studio.authority.canApplyProposal;
+const humanApply = studio => studio?.authority?.actorType === 'human' && studio.authority.role === 'owner' && studio.authority.canApplyProposal;
 const sameRef = (a,b) => a.id === b.id && a.revision === b.revision;
 const currentRef = (studio,ref) => studio.artifacts?.some(a => sameRef(a,ref)) ||
   (studio.specification && sameRef(studio.specification,ref));
@@ -57,7 +57,7 @@ function PlanComposer({studio,blocked,repair,clearRepair,planRequest,onAccepted}
   const visiblePreview = preview?.key === key ? preview.result : null;
   const artifacts = (studio.artifacts ?? []).filter(a => `${a.title} ${a.id}`.toLowerCase().includes(filter.toLowerCase()));
   return <div className="rf-chat-controls">
-    <p id="rf-chat-plan-help" className="rf-chat-help">Planning sends this paragraph and short excerpts of only the artifacts you select to OpenCode Go ({pi.modelId}). It can stage a proposal, but cannot apply it or approve the specification. Select only material you can share externally.</p>
+    <p id="rf-chat-plan-help" className="rf-chat-help">Planning sends this paragraph and short excerpts of only the artifacts you select to OpenCode Go ({pi.modelId}). The 1,024-byte input budget includes format instructions, sources and any repair reason. Preview the input to check it fits. Select only material you can share externally. A plan is staged for review before any graph edit.</p>
     <details>
       <summary>Select artifacts for Pi (optional, {selected.length} selected)</summary>
       <fieldset disabled={blocked} className="rf-chat-controls">

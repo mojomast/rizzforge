@@ -1,6 +1,7 @@
 import { exact, isId, isRevision } from '../../planner/domain.mjs';
 import { digest, fail } from '../store.mjs';
 import { goText } from './go-client.mjs';
+import { graphPromptHeader } from '../../planner/opencode-go/models.mjs';
 
 const prefix = 'Plan the requested graph. Return only compact JSON (or plain prose if no plan):\n' +
   '{"summary":"...","ops":[["c","r","requirement","title","text"],["u","id","title","text"],["+","verifies","a","r"],["-","type","from","to"]]}\n' +
@@ -77,7 +78,7 @@ export function prepareGraphPlan(state, actor, input, { preview = false } = {}) 
   const { repairProposalId } = input;
   const context = selectedContext(state, actor, refs, repairProposalId);
   const { sources, repair } = context;
-  const render = quota => prefix + JSON.stringify({ request: paragraphText, sources: sources.map(s =>
+  const render = quota => graphPromptHeader(baseRevision) + prefix + JSON.stringify({ request: paragraphText, sources: sources.map(s =>
     [s.id, s.revision, s.type, excerpt(s.title, Math.floor(quota / 3)), excerpt(s.text, Math.ceil(quota * 2 / 3))]),
     ...(repair ? { repair: [repair.id, repair.reason] } : {}) });
   const overhead = Buffer.byteLength(render(0));

@@ -20,7 +20,7 @@ const invalid = (code='invalid_output',opIndex) => {
 
 // Source representation must match the turns admission binding. No stored
 // unselected artifact data or raw session identifiers appear in the proposal.
-function verifySources(state,actor,{refs: selected,sourceDigest,repairProposalId}) {
+function verifySources(state,actor,{refs: selected,sourceDigest,repairProposalId,repairDigest}) {
   if (!refs(selected)) fail(409,'stale_proposal');
   const sources = selected.map(({id,revision})=>{
     const a=own(state.artifacts,id);
@@ -33,7 +33,7 @@ function verifySources(state,actor,{refs: selected,sourceDigest,repairProposalId
     if (p?.kind!=='graph_plan' || p.state!=='rejected' || p.actorId!==actor.actorId) fail(409,'stale_proposal');
     repair={id:p.id,revision:p.revision,author:p.actorId,rejectedBy:p.rejection?.actorId,reason:p.rejection?.reason};
   }
-  if (digest({sources,...(repair && {repair})})!==sourceDigest) fail(409,'stale_proposal');
+  if (digest(sources)!==sourceDigest || (repair && digest(repair)!==repairDigest)) fail(409,'stale_proposal');
 }
 
 const workDefaults = () => ({priority:1,verification:'Verify the linked acceptance criteria.',
@@ -182,11 +182,11 @@ export function buildGraphPlanProposal(state,row,outcome) {
       !isRevision(configRevision) || !isRevision(profileRevision)) invalid();
   verifySources(state,actor,binding);
   const {baseRevision,summary,operations}=payload;
-  const {sourceDigest,repairProposalId}=binding;
+  const {sourceDigest,repairProposalId,repairDigest}=binding;
   const p={id:randomUUID(),kind:'graph_plan',actorId:actor.actorId,state:'open',revision:1,baseRevision,
     baseRevisions:structuredClone(binding.refs),sourceIds:binding.refs.map(r=>r.id),changes:[],operations,summary,
     provenance:{mode:'go',configRevision,profileId,profileRevision,providerId,modelId,turnId:row.id,sourceDigest,
-      ...(repairProposalId!==undefined && {repairProposalId})}};
+      ...(repairProposalId!==undefined && {repairProposalId,repairDigest})}};
   const result=simulate(state,actor,p);
   layout(state,result);
   return {...p,summary:summary.trim(),operations:result.operations};
@@ -209,7 +209,7 @@ export function applyGraphPlan(ctx,p) {
       canonical(body.baseRevisions)!==canonical(p.baseRevisions)) fail(409,'stale_proposal');
   const provenance=p.provenance;
   const {mode,configRevision,profileId,profileRevision,providerId,modelId}=provenance;
-  if (body.expectedConfigRevision!==configRevision || !piGoSelection ||
+  if (!piGoSelection ||
       Object.entries({mode,configRevision,profileId,profileRevision,providerId,modelId}).some(([key,value])=>piGoSelection[key]!==value)) fail(409,'pi_config_changed');
   verifySources(state,{...actor,actorId:p.actorId},{...provenance,refs:p.baseRevisions});
   const result=simulate(state,actor,p), canvas=layout(state,result);

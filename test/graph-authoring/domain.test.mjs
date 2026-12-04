@@ -20,9 +20,9 @@ const ops = [create('goal','requirement'),
   ...[1,2,3,4].map(i=>edge('implements',`task${i}`,'goal')),
   edge('depends_on','task3','task1'),edge('depends_on','task3','task2'),edge('depends_on','task4','task3')];
 const binding = (state,ids=[]) => ({kind:'graph_plan',baseRevision:state.revision,
-  refs:ids.map(id=>({id,revision:state.artifacts[id].revision})),sourceDigest:digest({sources:ids.map(id=>{
+  refs:ids.map(id=>({id,revision:state.artifacts[id].revision})),sourceDigest:digest(ids.map(id=>{
     const {revision,type,title,content:{text}}=state.artifacts[id];return {id,revision,type,title,text};
-  })})});
+  }))});
 const build = async (state,operations=ops,planBinding=binding(state),overrides={}) => (await domain()).buildGraphPlanProposal(
   state,{id:'turn-id',w:actor.workspaceId,p:actor.projectId,actor:actor.actorId,role:'owner',config_revision:'7',profile,
     plan_binding:planBinding}, {graphPlan:{operations,summary:'Grow the garden',baseRevision:planBinding.baseRevision,...overrides}});
@@ -31,7 +31,7 @@ const stage = async (state,...args) => {
 };
 const context = (state,p,events=[],overrides={}) => ({state,actor,op:'applyProposal',method:'POST',
   params:{projectId:actor.projectId,proposalId:p.id},
-  body:{expectedRevision:p.revision,expectedGraphRevision:p.baseRevision,expectedConfigRevision:selection.configRevision,baseRevisions:p.baseRevisions},
+  body:{expectedRevision:p.revision,expectedGraphRevision:p.baseRevision,baseRevisions:p.baseRevisions},
   piGoSelection:selection, emit:(...event)=>events.push(event),...overrides});
 
 test('one proposal applies the complete nine-node graph with one revision and type/wave layout', async () => {

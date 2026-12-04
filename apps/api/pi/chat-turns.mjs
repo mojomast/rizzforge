@@ -268,7 +268,10 @@ async function publish(c, job, reason, outcome, signal) {
     const graph = isGraphPlanBinding(row.plan_binding);
     let proposal, opIndex;
     if (!reason && outcome && row.plan_binding) {
-      if (graph && outcome.graphPlan) {
+      if (graph && outcome.graphError === 'invalid_graph_plan') {
+        reason = outcome.graphError;
+        opIndex = outcome.opIndex;
+      } else if (graph && outcome.graphPlan) {
         const { buildGraphPlanProposal } = await import('../graph-plan.mjs');
         try { proposal = await buildGraphPlanProposal(project.value, row, outcome); }
         catch (err) {
