@@ -24,7 +24,7 @@ const goErrors = new Map([
 ]);
 const running = turn => ['queued','running'].includes(turn?.state);
 const limits = {post:4000,ask:2048,answer:800,recap:12000,topic:256,selectedAnswers:4};
-const draftKeys = {compose:'chat:composer',answer:'chat:answer',recap:'chat:recap'};
+const draftKeys = {compose:'chat:composer',answer:'chat:answer',recap:'chat:recap',reject:'chat:plan-rejection'};
 const actionDraft = {post:draftKeys.compose,ask:draftKeys.compose,answer:draftKeys.answer,correct:draftKeys.recap};
 const identity = item => item;
 const Text = () => <MessagePartPrimitive.Text smooth={false} />;
@@ -103,9 +103,18 @@ function PlanComposer({studio,blocked,repair,clearRepair,planRequest,onAccepted}
   </div>;
 }
 
-function PlanReview({proposal:p,studio,locked,request,repair,queueRepair}) {
-  const [rejecting,setRejecting] = useState(false);
-  const [reason,setReason] = useState('');
+function PlanReview({proposal:p,studio,locked,request,repair,queueRepair,drafts}) {
+  // The shell can remount this island on a live refresh. Preserve only the
+  // unsent form for this exact proposal/revision in the scoped draft store.
+  const key=`${p.id}:${p.revision}`;
+  const saved=drafts.get(draftKeys.reject);
+  const [rejecting,setRejecting] = useState(saved?.key===key);
+  const [reason,setReason] = useState(saved?.key===key ? saved.reason : '');
+  function editRejection(value) {
+    if(value===null) drafts.delete(draftKeys.reject);
+    else drafts.set(draftKeys.reject,{key,reason:value});
+    setReason(value??''); setRejecting(value!==null);
+  }
   const configMatches = currentConfig(studio,p);
   const baseMatches = studio.revision === p.baseRevision && Array.isArray(p.baseRevisions) && p.baseRevisions.every(ref => currentRef(studio,ref));
   const ops = Array.isArray(p.operations) ? p.operations : [];
@@ -149,21 +158,21 @@ function PlanReview({proposal:p,studio,locked,request,repair,queueRepair}) {
         {canApply && <button type="button" disabled={locked} onClick={() => void request('apply',{
           expectedRevision:p.revision,baseRevisions:p.baseRevisions,expectedGraphRevision:p.baseRevision,
         },studio,p.id)}>Apply plan</button>}
-        {humanApply(studio) && ownerGo(studio) && !rejecting && <button type="button" disabled={locked} onClick={() => setRejecting(true)}>Reject with reason</button>}
+        {humanApply(studio) && ownerGo(studio) && !rejecting && <button type="button" disabled={locked} onClick={() => editRejection('')}>Reject with reason</button>}
       </div>
       {humanApply(studio) && ownerGo(studio) && rejecting && <form className="rf-chat-controls" onSubmit={async e => {
         e.preventDefault();
         if (!locked && validReason && await request('reject',{kind:'rejectGraphPlan',proposalId:p.id,expectedRevision:p.revision,reason:reason.trim()},studio,p.id)) {
           if (canRepair) queueRepair(p.id);
-          setRejecting(false);setReason('');
+          editRejection(null);
         }
       }}>
         <label htmlFor="rf-chat-plan-reason">Reason for rejecting this plan</label>
-        <textarea id="rf-chat-plan-reason" rows={3} maxLength={planReasonLimit} value={reason} disabled={locked} onChange={e => setReason(e.target.value)} />
+        <textarea id="rf-chat-plan-reason" rows={3} maxLength={planReasonLimit} value={reason} disabled={locked} onChange={e => editRejection(e.target.value)} />
         {reason.trim() && !validReason && <p role="status">The rejection reason must be at most {planReasonLimit} UTF-8 bytes.</p>}
         <div className="rf-chat-buttons">
           <button type="submit" disabled={locked || !validReason}>Reject plan</button>
-          <button type="button" disabled={locked} onClick={() => {setRejecting(false);setReason('');}}>Cancel rejection</button>
+          <button type="button" disabled={locked} onClick={() => editRejection(null)}>Cancel rejection</button>
         </div>
       </form>}
     </>}
@@ -408,7 +417,7 @@ function Chat({state, refresh, send, planRequest, bridge, drafts}) {
               <p role="status"><strong>{turn.kind === 'plan' ? 'Live planning turn:' : turn.modelId === 'local-demo' ? 'Deterministic demo turn:' : 'Pi turn:'}</strong> {turnLabels[turn.state] ?? 'Status unknown'}{turn.modelId ? ` · ${turn.modelId}` : ''}{turn.reason ? ` · ${goErrors.get(turn.reason) ?? turn.reason}` : ''}{Number.isSafeInteger(turn.opIndex) ? ` (operation ${turn.opIndex + 1})` : ''}</p>
               {running(turn) && canPost && <button type="button" disabled={lock} onClick={() => void send({kind:'cancel',turnId:turn.id})}>Cancel Pi turn</button>}
             </div>}
-            {proposal?.kind === 'graph_plan' && <PlanReview key={`${proposal.id}:${proposal.revision}`} proposal={proposal} studio={planStudio} locked={lock} request={planRequest} repair={repair} queueRepair={setRepair} />}
+            {proposal?.kind === 'graph_plan' && <PlanReview key={`${proposal.id}:${proposal.revision}`} proposal={proposal} studio={planStudio} locked={lock} request={planRequest} repair={repair} queueRepair={setRepair} drafts={drafts} />}
             {proposal && proposal.kind !== 'graph_plan' && <p>Live planning staged a proposal. <a href="#studio">Review it in the Studio proposal queue</a>; apply and approval are separate actions.</p>}
             {state.reviewId && !proposal && <p role="status">{loading ? 'Loading the staged proposal…' : 'The staged proposal is not available in this review. Refresh chat to check again.'}</p>}
             {canPost ? <ComposerPrimitive.Root className="rf-chat-controls" aria-label="Project message composer">

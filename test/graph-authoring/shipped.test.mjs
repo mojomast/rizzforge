@@ -161,6 +161,12 @@ test('PR13 case 9: empty project to graph with one plan turn and inline apply', 
   await proposalCard.getByRole('button',{name:'Reject with reason'}).click();
   const reason='Synthetic review needs an explicit accessibility check.';
   await proposalCard.getByLabel(/reason/i).fill(reason);
+  // A live refresh can remount the chat island. Force a remount before
+  // submission and verify the unsent reason still belongs to this proposal.
+  await page.goto(`${origin}/#studio`);
+  await page.locator('[data-artifact-id]').first().waitFor();
+  await page.goto(`${origin}/#chat`);
+  assert.equal(await proposalCard.getByLabel(/reason/i).inputValue(),reason);
   const rejection=page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname===`${base}/conversation/action` && r.request().postDataJSON()?.kind==='rejectGraphPlan');
   await proposalCard.getByRole('button',{name:/reject plan/i}).click();
   assert.ok((await rejection).ok(),'human rejection accepted');
