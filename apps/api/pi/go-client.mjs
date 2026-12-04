@@ -33,7 +33,7 @@ export function goResult(frame, ask, baseRevision) {
         (hasIndex && !isGraphOpIndex(frame.opIndex))) fail('invalid_output');
     answer = { graphError: frame.graphError, ...(hasIndex ? { opIndex: frame.opIndex } : {}) };
   } else {
-    if (!exact(frame, [...keys, 'text', ...(hasCanvas ? ['canvasRequest'] : [])]) || frame.type !== 'go_result' || !chatText(frame.text, 2048) ||
+    if (!exact(frame, [...keys, 'text', ...(hasCanvas ? ['canvasRequest'] : [])]) || frame.type !== 'go_result' || !chatText(frame.text, 262_144) ||
         /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(frame.text) ||
         (hasCanvas && (baseRevision !== undefined || typeof frame.canvasRequest !== 'string' || frame.canvasRequest !== suggestCanvasRequest(ask)))) fail('invalid_output');
     answer = { text: frame.text, ...(hasCanvas ? { canvasRequest: frame.canvasRequest } : {}) };

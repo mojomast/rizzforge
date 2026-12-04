@@ -19,7 +19,7 @@ const revisions = ['configRevision', 'profileRevision'];
 const bindingFields = [...ids, ...revisions, 'modelId'];
 const errors = new Map([['invalid_invocation', 'go_invalid_request'], ['invalid_output', 'go_invalid_usage'],
   ['blocked_tool', 'go_upstream'], ['budget_exceeded', 'go_invalid_usage'], ['timeout', 'go_timeout']]);
-const plainText = text => chatText(text, 2048) && !/[<>\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(text);
+const plainText = text => chatText(text, 262_144) && !/[<>\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(text);
 
 function readFrame(buffer, code) {
   try {
@@ -115,7 +115,7 @@ function serve(socket, brokerSocketPath, deadlineMs) {
         const decline = opIndex => end({ type: 'graph_plan_error', baseRevision: binding.baseRevision,
           graphError: INVALID_GRAPH_PLAN, ...(opIndex === undefined ? {} : { opIndex }), ...receipt });
         if (exact(adapter, ['graphError', 'outputTokens']) && adapter.graphError === INVALID_GRAPH_PLAN) return decline();
-        if (!exact(adapter, ['text', 'outputTokens']) || !chatText(adapter.text, 2048)) return decline();
+        if (!exact(adapter, ['text', 'outputTokens']) || !chatText(adapter.text, 262_144)) return decline();
         const candidate = graphCandidateFromText(adapter.text, binding.baseRevision);
         if (candidate?.graphError) return decline(candidate.opIndex);
         if (candidate?.graphPlan) return end({ type: 'graph_plan', ...candidate.graphPlan, ...receipt });

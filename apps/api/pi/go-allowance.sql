@@ -15,11 +15,11 @@ CREATE TABLE IF NOT EXISTS rf_pi_go_allowance (
   phase text NOT NULL DEFAULT 'reserved' CHECK (phase IN ('reserved','uncertain','settled')),
   busy_until timestamptz,
   charged_input integer NOT NULL DEFAULT 2048 CHECK (charged_input BETWEEN 1 AND 2048),
-  charged_output integer NOT NULL DEFAULT 512 CHECK (charged_output BETWEEN 1 AND 512),
+  charged_output integer NOT NULL DEFAULT 64000 CHECK (charged_output BETWEEN 1 AND 64000),
   PRIMARY KEY (w,turn_id),
   FOREIGN KEY (w,p) REFERENCES rf_project(w,p),
   CHECK ((phase='uncertain')=(busy_until IS NOT NULL)),
-  CHECK (phase='settled' OR (charged_input=2048 AND charged_output=512))
+  CHECK (phase='settled' OR (charged_input=2048 AND charged_output=64000))
 );
 -- CREATE TABLE IF NOT EXISTS leaves the deployed one-shot grant key intact.
 -- Swap it and the redundant turn UNIQUE constraint in the startup transaction;

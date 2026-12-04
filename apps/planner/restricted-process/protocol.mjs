@@ -3,7 +3,7 @@ import { exact, fail, isId, isRevision } from '../domain.mjs';
 export const MODEL = Object.freeze({ api: 'faux', provider: 'faux', id: 'rizzforge-isolated-synthetic-v1', baseUrl: 'http://localhost:0' });
 export const TURNS = 2;
 export const INPUT_LIMIT = 112 * 1024; // includes JSON escape expansion of a durable projection
-export const OUTPUT_LIMIT = 12 * 1024;
+export const OUTPUT_LIMIT = 320 * 1024;
 export const workerErrors = new Set(['invalid_link', 'invalid_output', 'blocked_tool', 'budget_exceeded', 'provider_error']);
 export const inRange = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
 
