@@ -8,7 +8,9 @@ import { syntheticUpstream } from './synthetic-upstream.mjs';
 if (process.argv[2] === 'broker') {
   const fixture = process.argv[3] === 'graph-authoring'
     ? (await import('/opt/graph-test/shipped-upstream.mjs')).graphUpstream()
-    : syntheticUpstream({ scenario: process.argv[3] });
+    : process.argv[3] === 'plan-scale'
+      ? (await import('/opt/scale-test/shipped-upstream.mjs')).scaleUpstream()
+      : syntheticUpstream({ scenario: process.argv[3] });
   const count = async () => writeFile('/test-control/calls.json', JSON.stringify(fixture.calls));
   await count();
   const transport = Object.fromEntries(['usage', 'chat'].map(name => [name, async args => {
