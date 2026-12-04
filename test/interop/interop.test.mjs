@@ -220,10 +220,13 @@ test('A08: source enrollment and REST CLI on the production image', { timeout: 1
   await anonymous.expect('deny anonymous snapshot', 401, snapshotPath, undefined, { code: 'authentication_required' });
   const stage = await cli('retrieve worker snapshot without moving the cursor', resync);
   const { snapshot, acceptanceDigest } = stage;
+  // Event resync carries card state; the approved work text is detail-only.
+  const {work: detailOnlyWork, ...claimedState} = claimed;
+  check(detailOnlyWork?.goal && snapshot.cards.every(c => !Object.hasOwn(c, 'work')), 'keep approved work on the individual card read');
   const authorizedDecisions = (await worker.agent.expect('read authorized decisions for comparison', 200, api + '/decisions')).items;
   check(snapshot.workspaceId === me.workspaceId && snapshot.projectId === project.id && /^[1-9][0-9]*$/.test(snapshot.sequence) &&
     BigInt(snapshot.sequence) === BigInt(event.sequence) + 1n && snapshot.cards.length === ready.items.length &&
-    snapshot.cards.some(c => isDeepStrictEqual(c, claimed)) &&
+    snapshot.cards.some(c => isDeepStrictEqual(c, claimedState)) &&
     isDeepStrictEqual(snapshot.decisions.slice().sort((a,b) => a.id.localeCompare(b.id)), authorizedDecisions.slice().sort((a,b) => a.id.localeCompare(b.id))) &&
     /^[a-f0-9]{64}$/.test(acceptanceDigest) && await stored() === cursorText(future), 'stage authorized Card and Decision state at its atomic watermark');
   const readOnlySnapshot = await cli('read-only observer can fetch its own snapshot', resync, { bearer: reader.bearer });
