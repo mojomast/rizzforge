@@ -4,6 +4,8 @@ This plan covers the change that lets a person describe a project in chat and ha
 
 Baseline: `main` at `d30ae8f`. Evidence and the manual walkthrough that motivated this are in [the code review workflow proof](proofs/pi-authored-plan-walkthrough-2026-12-03.md). Related: [Pi chat and collaborative interviews](pi-chat-interviews-plan.md) · [graph canvas plan](graph-canvas-plan.md) · [client](../docs/client.md).
 
+**Implementation:** [Walkthrough](pi-planner-quickstart.md#author-a-graph-from-chat) · [acceptance results for cases 1–10](../test/graph-authoring/shipped-README.md#integration-results). The decisions below retain the original design. The two authoring actions produce a draft; approving, compiling and releasing are separate deliberate steps. The public apply receipt uses the existing `accepted` state and reports the graph revision and created IDs inside `changes`; the internal graph proposal keeps its `applied` state and full reviewed batch.
+
 ## The problem, stated precisely
 
 Today three surfaces claim to be "with Pi" and none of them writes the graph:

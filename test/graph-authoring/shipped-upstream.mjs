@@ -18,9 +18,15 @@ export function graphUpstream() {
   ]};
   return {calls,upstream:{
     async usage({signal}) {signal.throwIfAborted(); calls.usage++; const meter={percent:0,status:'ok',resetsAt:new Date(Date.now()+3600000).toISOString()}; return JSON.stringify({usage:{rolling:meter,weekly:meter,monthly:meter}});},
-    async chat({signal}) {signal.throwIfAborted(); if (++calls.chat > 2) throw Error('unexpected third synthetic provider request');
-      const usage={prompt_tokens:120,completion_tokens:24,total_tokens:144,cost:0,opencode:{billing_source:'go',allowance:0.00072,list_cost:0.00072,tokens:{input:120,output:24,reasoning:0,cache_read:0,cache_write_5m:0,cache_write_1h:0}}};
-      return [chunk([{index:0,delta:{content:JSON.stringify(plan)},finish_reason:null}]),chunk([{index:0,delta:{},finish_reason:'stop'}]),chunk([],usage)].map(x=>`data: ${JSON.stringify(x)}\n\n`).join('')+'data: [DONE]\n\n';
+    async chat({signal,body}) {signal.throwIfAborted(); if (++calls.chat > 3) throw Error('unexpected synthetic provider request');
+      let result=plan;
+      if(calls.chat===3){
+        const context=JSON.parse(JSON.parse(body).messages[1].content.split('\n').at(-1));
+        if(context.repair?.[1]!=='Synthetic review needs an explicit accessibility check.' || context.sources.length!==1) throw Error('missing reviewed repair input');
+        result={summary:'Revised synthetic check',ops:[['u',context.sources[0][0],'Accessible review','Review includes an accessibility check.']]};
+      }
+      const usage={prompt_tokens:220,completion_tokens:420,total_tokens:640,cost:0,opencode:{billing_source:'go',allowance:0.006,list_cost:0.006,tokens:{input:220,output:420,reasoning:0,cache_read:0,cache_write_5m:0,cache_write_1h:0}}};
+      return [chunk([{index:0,delta:{content:JSON.stringify(result)},finish_reason:null}]),chunk([{index:0,delta:{},finish_reason:'stop'}]),chunk([],usage)].map(x=>`data: ${JSON.stringify(x)}\n\n`).join('')+'data: [DONE]\n\n';
     },
   }};
 }

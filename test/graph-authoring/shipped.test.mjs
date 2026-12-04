@@ -108,7 +108,7 @@ test('PR13 case 9: empty project to graph with one plan turn and inline apply', 
   assert.equal(positions.length,9); assert.ok(positions.every(p=>p.every(Number.isFinite) && p[2]>0 && p[3]>0));
   assert.equal(new Set(positions.map(p=>`${p[0]},${p[1]}`)).size,9,'nodes have distinct positions');
   await page.goto(`${origin}/#map`);
-  const map=page.getByRole('region',{name:'Project map'}); await map.waitFor();
+  const map=page.getByRole('region',{name:'Project map',exact:true}); await map.waitFor();
   await map.getByRole('button',{name:'Show all artifacts'}).click();
   for (const artifact of after.artifacts) await map.getByText(artifact.title,{exact:true}).first().waitFor();
   // Specification approval and release are deliberately separate human decisions.
@@ -167,15 +167,29 @@ test('PR13 case 9: empty project to graph with one plan turn and inline apply', 
   const rejected=await view(); assert.deepEqual(rejected.artifacts,changed.artifacts); assert.deepEqual(rejected.edges,changed.edges);
   assert.equal(rejected.proposals.find(p=>p.id===secondProposal.id)?.state,'rejected');
   assert.deepEqual(counts(),beforeReject,'rejection never dispatches a provider or usage call');
-  const preview=await owner.expect('explicit repair preview',200,`${base}/conversation/plan-preview`,{
+  const repairInput={
     text:'Repair the synthetic review workflow.',artifactIds:refs,expectedGraphRevision:changed.revision,repairProposalId:secondProposal.id,
-  });
+  };
+  const preview=await owner.expect('explicit repair preview',200,`${base}/conversation/plan-preview`,repairInput);
   assert.ok(preview.text.includes(reason),'preview contains the human rejection reason');
   assert.deepEqual(preview.sourceIds,[selected.id],'preview binds only the selected artifact');
   assert.ok(preview.text.includes(selected.title),'preview includes selected source');
-  const unselected=after.artifacts.find(a=>a.id!==selected.id && a.title!==selected.title); assert.ok(unselected);
-  assert.ok(!preview.text.includes(unselected.title),'preview excludes unselected source');
+  const contextData=JSON.parse(preview.text.split('\n').at(-1));
+  assert.deepEqual(contextData.sources.map(([id,revision])=>({id,revision})),refs,'no unselected source in provider input');
   assert.deepEqual(counts(),beforeReject,'repair preview does not dispatch a provider or usage call');
   const previewed=await view(); assert.deepEqual(previewed.artifacts,changed.artifacts); assert.deepEqual(previewed.edges,changed.edges);
+  const repairTurn=await owner.expect('explicit repair turn',200,`${base}/conversation/action`,{...repairInput,kind:'plan',expectedConfigRevision:settings.revision});
+  for(let i=0;i<150;i++) {
+    settled=await owner.expect('read repair outcome',200,`${base}/conversation`);
+    if(settled.turn?.id===repairTurn.turn.id && !['queued','running'].includes(settled.turn.state)) break;
+    await sleep(100);
+  }
+  assert.equal(settled.turn?.state,'completed',settled.turn?.reason);
+  const repaired=await view(), correction=repaired.proposals.find(p=>p.id===settled.turn.proposalId);
+  assert.equal(correction.provenance.repairProposalId,secondProposal.id);
+  assert.equal(correction.operations[0].id,selected.id);
+  assert.equal(repaired.proposals.find(p=>p.id===secondProposal.id).state,'rejected');
+  assert.deepEqual(repaired.artifacts,changed.artifacts); assert.deepEqual(repaired.edges,changed.edges);
+  assert.deepEqual(counts(),{usage:3,chat:3});
   assert.deepEqual(errors,[]); assert.deepEqual(foreign,[]);
 });
