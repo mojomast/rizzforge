@@ -14,13 +14,13 @@ const catalog = [
   { providerId: PI_GO_PROVIDER_ID, label: 'OpenCode Go', modelIds: GO_MODEL_IDS, endpoint: 'server-broker', checkSupported: true },
 ];
 const isGo = providerId => providerId === PI_GO_PROVIDER_ID;
-// OpenCode Go is opt-in: an operator enables it by provisioning a grant on this
-// installation. Without one, the provider is absent from the catalog so a fresh
-// install never asks a person to deal with keys, grants or brokers.
+// The public selector allows preparing a profile. Its presence says nothing
+// about a broker attachment, matching grant, or subscription entitlement.
 export const goEnabled = () => { try { return goGrant() !== null; } catch { return false; } };
 const modelAvailable = (providerId, modelId) => catalog.some(p => p.providerId === providerId && p.modelIds.includes(modelId));
-const checkModel = (providerId, modelId) => {
-  if (isGo(providerId) && !goEnabled()) fail(422, 'pi_go_not_enabled');
+const requireGo = (enabled, usesGo) => { if (usesGo && !enabled) fail(422, 'pi_go_not_enabled'); };
+const checkModel = (providerId, modelId, enabled) => {
+  requireGo(enabled, isGo(providerId));
   if (!modelAvailable(providerId, modelId)) fail(422, 'pi_model_unavailable');
 };
 
@@ -53,6 +53,7 @@ async function lockSettings(client, w) {
 export async function readPiSettings(ctx, { lock = false } = {}) {
   const w = workspace(ctx), { client } = ctx;
   if (lock) await lockSettings(client, w);
+  const enabled = goEnabled();
   // A single statement gives unlocked readers a consistent config/secret cut.
   const { rows } = await client.query(`SELECT c.revision AS config_revision,c.mode,c.active_profile_id,
       p.id,p.revision,p.provider_id,p.model_id,p.credential_version,p.expects_credential,p.checked,s.sealed
@@ -82,8 +83,8 @@ export async function readPiSettings(ctx, { lock = false } = {}) {
     return {
       revision: Number(rows[0]?.config_revision ?? 1), mode: rows[0]?.mode ?? 'demo',
       activeProfileId: rows[0]?.active_profile_id ?? null,
-      catalog: structuredClone(catalog).filter(p => goEnabled() || !isGo(p.providerId)),
-      goEnabled: goEnabled(), profiles, liveEnabled: false,
+      catalog: structuredClone(catalog.filter(p => enabled || !isGo(p.providerId))),
+      goEnabled: enabled, profiles, liveEnabled: false,
     };
   } finally { key?.fill(0); }
 }
@@ -96,10 +97,12 @@ export async function readPiSummary(ctx){
   return {mode:row?.mode??'demo',revision:Number(row?.revision??1),providerId:row?.provider_id??null,modelId:row?.model_id??null};
 }
 
-// Jobs use this secret-free tuple to bind and revalidate queued Go work.
+// Jobs use this secret-free tuple to bind and revalidate queued Go work. Keep
+// the lock when requested even with no selector: callers may read local mode.
 export async function readPiGoSelection(ctx, { lock = false } = {}) {
   const w = workspace(ctx), { client } = ctx;
   if (lock) await lockSettings(client, w);
+  if (!goEnabled()) return null;
   const { rows: [p] } = await client.query(`SELECT s.revision AS config_revision,p.id,p.revision,p.provider_id,p.model_id
     FROM rf_pi_settings s JOIN rf_pi_profile p ON p.w=s.w AND p.id=s.active_profile_id
     WHERE s.w=$1 AND s.mode='go' AND p.provider_id=$2 AND p.model_id=ANY($3::text[])`, [w, PI_GO_PROVIDER_ID, GO_MODEL_IDS]);
@@ -133,7 +136,7 @@ async function saveProfile(ctx, w) {
   const settings = await readPiSettings(ctx, { lock: true });
   const prior = Object.hasOwn(b, 'profileId') ? findProfile(settings, b.profileId) : null;
   checkRevision(settings, b.expectedRevision);
-  checkModel(b.providerId, b.modelId);
+  checkModel(b.providerId, b.modelId, settings.goEnabled);
   if (!prior && settings.profiles.length>=32) fail(422,'pi_profile_limit');
   if (prior && isGo(prior.providerId) !== go) fail(422, 'pi_profile_mode_mismatch');
   if (prior && prior.providerId!==b.providerId && prior.credentialState!=='none' && action==='unchanged') fail(422,'pi_credential_rebind');
@@ -172,7 +175,7 @@ async function checkProfile(ctx, w) {
   const settings = await readPiSettings(ctx, { lock: true });
   const p = findProfile(settings, ctx.params.profileId);
   checkRevision(settings, b.expectedRevision, p, b.profileRevision);
-  checkModel(p.providerId, p.modelId);
+  checkModel(p.providerId, p.modelId, settings.goEnabled);
   // Durable, workspace-wide limiter; on missing binding still commit the check
   // and report missing. Checking has no outbound dependency or job side effect.
   const { rowCount } = await ctx.client.query(`UPDATE rf_pi_settings SET last_check_at=clock_timestamp()
@@ -192,8 +195,9 @@ async function select(ctx, w) {
   const settings = await readPiSettings(ctx, { lock: true });
   const p = bound ? findProfile(settings, b.profileId) : null;
   checkRevision(settings, b.expectedRevision, p, b.profileRevision);
+  requireGo(settings.goEnabled, b.mode === 'go');
   if (p) {
-    checkModel(p.providerId, p.modelId);
+    checkModel(p.providerId, p.modelId, settings.goEnabled);
     if (isGo(p.providerId) !== (b.mode === 'go')) fail(422, 'pi_profile_mode_mismatch');
     if (p.credentialState === 'missing') fail(503, 'pi_credential_unavailable');
   }

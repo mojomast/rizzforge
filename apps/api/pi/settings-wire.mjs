@@ -29,7 +29,7 @@ const settings = obj({ revision: rev, mode: choice('demo', 'test', 'go', 'disabl
       endpoint: { const: 'server-broker' }, checkSupported: { type: 'boolean' } }),
   ] }),
   profiles: arr(profile), liveEnabled: { const: false },
-  // OpenCode Go is opt-in; this reports whether an operator provisioned a grant here.
+  // A selector is available for preparation; this is not broker or grant status.
   goEnabled: { type: 'boolean' } });
 const save = { expectedRevision: rev, profileId: id, modelId };
 const ajv = new Ajv({ strict: true });

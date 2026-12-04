@@ -5,13 +5,30 @@ import test from 'node:test';
 import pg from 'pg';
 import { digest, initStore, runDomain, scope, transaction } from '../../apps/api/store.mjs';
 import { credentialAvailable, sealCredential } from '../../apps/api/pi/secrets-local.mjs';
-import { initPiSettings, piSettings, readPiSettings } from '../../apps/api/pi/settings.mjs';
+import { initPiSettings, piSettings, readPiGoSelection, readPiSettings, readPiSummary, PI_GO_PROVIDER_ID } from '../../apps/api/pi/settings.mjs';
+import { piSettingsWire } from '../../apps/api/pi/settings-wire.mjs';
 
-const fixture = JSON.parse(await readFile(new URL('../../contracts/examples/pi-settings.json', import.meta.url)));
-// OpenCode Go is opt-in: an installation without a provisioned grant does not
-// advertise the broker-backed provider at all.
-const initial = { ...fixture, catalog: fixture.catalog.filter(p => p.providerId !== 'opencode-go'), goEnabled: false };
+const example = async name => JSON.parse(await readFile(new URL(`../../contracts/examples/${name}.json`, import.meta.url)));
+const initial = await example('pi-settings');
+const goInitial = await example('pi-settings-go');
 const rejected = (status, code) => e => e.status === status && e.code === code;
+
+test('settings snapshots selector availability once per read', async () => {
+  const env = process.env;
+  let reads = 0;
+  process.env = new Proxy(env, { get(target, key) {
+    if (key === 'RIZZFORGE_GO_SELECTOR') return undefined;
+    if (key === 'RIZZFORGE_GO_GRANT_ID') return reads++ === 0 ? 'synthetic-selector' : undefined;
+    return Reflect.get(target, key);
+  } });
+  try {
+    const ctx = { client: { query: async () => ({ rows: [] }) }, actor: { workspaceId: 'test', projectId: 'test' } };
+    assert.deepEqual(await readPiSettings(ctx), goInitial);
+    assert.equal(reads, 1);
+    assert.deepEqual(await readPiSettings(ctx), initial);
+    assert.equal(reads, 2);
+  } finally { process.env = env; }
+});
 
 test('AES-GCM binds workspace, profile and version, and rejects a wrong key or corrupt envelope', () => {
   const key = randomBytes(32), binding = { workspaceId: 'a', profileId: 'p', credentialVersion: 1 };
@@ -29,6 +46,11 @@ test('AES-GCM binds workspace, profile and version, and rejects a wrong key or c
 test('Pi settings in a disposable PostgreSQL database (set PI_SETTINGS_TEST_DATABASE=1)', {
   skip: process.env.PI_SETTINGS_TEST_DATABASE !== '1',
 }, async t => {
+  for (const key of ['RIZZFORGE_GO_SELECTOR', 'RIZZFORGE_GO_GRANT_ID']) {
+    const prior = process.env[key];
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+    delete process.env[key];
+  }
   const migrations = new pg.Pool({ connectionString: process.env.MIGRATION_DATABASE_URL });
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   t.after(async () => { await pool.end(); await migrations.end(); });
@@ -69,13 +91,53 @@ test('Pi settings in a disposable PostgreSQL database (set PI_SETTINGS_TEST_DATA
     });
   });
 
-  await t.test('OpenCode Go is opt-in and absent without a provisioned grant', async () => {
-    const settings = await get(a);
-    assert.equal(settings.goEnabled, false);
-    assert.equal(settings.catalog.some(p => p.providerId === 'opencode-go'), false);
-    // The broker-backed provider takes no credential, so no credential field is sent.
-    await assert.rejects(call('piSaveProfile', a, { expectedRevision: settings.revision,
-      providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' }), rejected(422, 'pi_go_not_enabled'));
+  await t.test('Go preparation is local-only; restored profiles are inert without a selector', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected network request'); });
+    const optIn = { ...a, workspaceId: `workspace-${randomUUID()}` };
+    const pair = { providerId: PI_GO_PROVIDER_ID, modelId: 'deepseek-v4.1-flash' };
+    const saveGo = { expectedRevision: 1, ...pair };
+    const noGo = rejected(422, 'pi_go_not_enabled');
+    const selection = lock => scoped(optIn, client => readPiGoSelection({ client, actor: optIn }, { lock }));
+    assert.deepEqual(await get(optIn), initial);
+    await assert.rejects(call('piSaveProfile', optIn, saveGo), noGo);
+
+    // Exercise the legacy fixed-ID selector without a worker, broker or grant.
+    process.env.RIZZFORGE_GO_GRANT_ID = 'synthetic-selector';
+    t.after(() => { delete process.env.RIZZFORGE_GO_GRANT_ID; delete process.env.RIZZFORGE_GO_SELECTOR; });
+    assert.deepEqual(await get(optIn), goInitial);
+    const saved = await call('piSaveProfile', optIn, saveGo);
+    const [profile] = saved.profiles;
+    assert.deepEqual(profile, { id: profile.id, revision: 1, ...pair, credentialVersion: 0,
+      credentialState: 'broker_managed', checkState: 'unchecked', entitlementState: 'not_verified' });
+    assert.equal(saved.mode, 'demo');
+    const checked = await check(optIn, 2, profile);
+    assert.equal(checked.mode, 'demo');
+    assert.deepEqual(checked.profiles, [{ ...profile, checkState: 'local_only' }]);
+    const selectGo = { expectedRevision: 2, mode: 'go', profileId: profile.id, profileRevision: profile.revision };
+    const active = await call('piSelect', optIn, selectGo);
+    assert.equal(active.mode, 'go');
+    assert.deepEqual(await selection(true), { mode: 'go', configRevision: 3, profileId: profile.id,
+      profileRevision: profile.revision, ...pair });
+    assert.equal(await scoped(optIn, async c => (await c.query('SELECT 1 FROM rf_pi_secret')).rowCount), 0);
+
+    // An invalid managed selector never falls back to the legacy environment ID.
+    process.env.RIZZFORGE_GO_SELECTOR = 'invalid';
+    assert.equal((await get(optIn)).goEnabled, false);
+    assert.equal(await selection(false), null);
+    delete process.env.RIZZFORGE_GO_SELECTOR;
+    delete process.env.RIZZFORGE_GO_GRANT_ID;
+    const restored = { ...active, goEnabled: false, catalog: initial.catalog };
+    assert.deepEqual(await get(optIn), restored);
+    assert(piSettingsWire.piGetSettings.output(restored));
+    assert.deepEqual(await scoped(optIn, client => readPiSummary({ client, actor: optIn })), { mode: 'go', revision: 3, ...pair });
+    assert.equal(await selection(true), null);
+    await assert.rejects(call('piSaveProfile', optIn, { ...saveGo, expectedRevision: 3, profileId: profile.id }), noGo);
+    await assert.rejects(check(optIn, 3, profile), noGo);
+    await assert.rejects(call('piSelect', optIn, { ...selectGo, expectedRevision: 3 }), noGo);
+    assert.deepEqual(await get(optIn), restored); // no mutation or silent fallback
+    const demo = await call('piSelect', optIn, { mode: 'demo', expectedRevision: 3 });
+    assert.deepEqual(demo, { ...restored, mode: 'demo', activeProfileId: null, revision: 4 });
+    assert.equal(fetch.mock.callCount(), 0);
   });
 
   let profile;
