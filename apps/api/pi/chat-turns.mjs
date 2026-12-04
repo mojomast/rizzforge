@@ -382,11 +382,9 @@ async function dispatch(c, { claimed, text }, ownerSignal, remaining) {
   const finish = fallback => withTurn(c, claimed, ownerSignal, job => {
     if (job.row.fence !== claimed.fence) return;
     const reason = job.reason ?? fallback ?? failure ?? (!job.row.permitted || !outcome ? 'invalid_output' : null);
-    // Confirmed provider usage belongs to the permitted turn even when a
-    // domain fence or batch validation prevents publication. An unpermitted
-    // response, canceled/missing row, or mismatched fence is never settled.
-    const confirmed = job.row.go_grant_id && job.row.permitted ? outcome : undefined;
-    return publish(c, job, reason, reason ? confirmed : outcome, ownerSignal);
+    // A revoked/expired turn cannot settle from a late reply. An authorized
+    // turn may still settle verified usage if publish rejects the batch.
+    return publish(c, job, reason, reason ? undefined : outcome, ownerSignal);
   });
   try { await finish(); }
   catch (err) { if (err.code !== 'publication_expired') throw err; await finish('timeout'); }
