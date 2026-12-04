@@ -96,6 +96,9 @@ async function selectedBinding(ctx, goOnly = false) {
   }
   if (goOnly) return { go: false };
   const settings = await readPiSettings(ctx); // workspace settings row already locked
+  // A restored selection with no installation grant is unavailable, not a
+  // request to run demo or the test worker instead.
+  if (settings.mode === 'go' && !settings.goEnabled) fail(503, 'pi_go_grant_unavailable');
   return { go: false, revision: settings.revision, settings };
 }
 

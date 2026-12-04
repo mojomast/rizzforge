@@ -120,9 +120,13 @@ test('disposable PostgreSQL and synthetic Unix peer: explicit Ask, workspace slo
     });
     const submit = () => conv(ask);
 
-    const saved = await settings('piSaveProfile', { expectedRevision: 1, providerId: 'opencode-go', modelId: 'kimi-k3' });
+    const saveGo = { expectedRevision: 1, providerId: 'opencode-go', modelId: 'kimi-k3' };
+    await assert.rejects(settings('piSaveProfile', saveGo), {code:'pi_go_not_enabled'});
+    grant('local-synthetic-setup');
+    const saved = await settings('piSaveProfile', saveGo);
     const profile = saved.profiles[0];
     const active = await select('go', saved.revision, profile.id, profile.revision);
+    delete process.env.RIZZFORGE_GO_GRANT_ID;
     await assert.rejects(submit(), {code: 'pi_go_grant_unavailable'});
     grant('local-synthetic-a');
     await assert.rejects(conv({kind: 'ask', text: 'é'.repeat(513)}), {code: 'pi_budget_exceeded'});
