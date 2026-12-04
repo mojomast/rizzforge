@@ -38,8 +38,9 @@ function verifySources(state,actor,{refs: selected,sourceDigest,repairProposalId
   if (digest(sources)!==sourceDigest || (repair && digest(repair)!==repairDigest)) fail(409,'stale_proposal');
 }
 
-const workDefaults = () => ({priority:1,verification:'Verify the linked acceptance criteria.',
-  handoff:'Record results and any remaining questions.',ownedPaths:[],resources:[],capabilities:[],effortMinutes:null,gate:null});
+const workDefaults = () => ({priority:1,verification:'Check each linked acceptance statement. Record the command or procedure and its actual outcome.',
+  handoff:'Describe what changed, attach verification evidence, and identify unmet criteria and remaining risks.',
+  ownedPaths:[],resources:[],capabilities:[],effortMinutes:null,gate:null});
 
 function assignArtifactIds(operations) {
   return {artifactIdVersion:1,artifactIdsByOp:Object.freeze(Object.fromEntries(
@@ -84,6 +85,8 @@ function traceCoverage({artifacts,edges},actor) {
 function checkTrace(state,graph,actor,created,removed) {
   const covered=traceCoverage(graph,actor);
   const required=new Map();
+  const verifiedPackages=new Set(graph.edges.filter(e=>e.type==='implements' &&
+    covered.has(traceKey('verifies','in',e.to))).map(e=>e.from));
   for (const {id,type,opIndex} of created) {
     if (type==='acceptance' || type==='requirement') {
       required.set(traceKey('verifies',type==='requirement' ? 'in' : 'out',id),opIndex);
@@ -103,6 +106,9 @@ function checkTrace(state,graph,actor,created,removed) {
     failure={code:key.startsWith('verifies:') ? 'missing_verify' : 'missing_implements',opIndex};
   }
   if (failure) invalid(failure.code,failure.opIndex);
+  // A package implementing only existing requirements without checks cannot
+  // compile. Detect the missing acceptance trace during proposal review.
+  for (const {id,type,opIndex} of created) if (type==='work_package' && !verifiedPackages.has(id)) invalid('missing_verify',opIndex);
 }
 
 // A dependency wave is the earliest possible wave (the longest chain to any
