@@ -5,7 +5,7 @@ import { isWorkerError } from '../../planner/test-worker/protocol.mjs';
 import { exchangeChat } from './chat-client.mjs';
 import { GO_INPUT, GO_OUTPUT } from './go-allowance.mjs';
 import { isGoModel } from '../../planner/opencode-go/models.mjs';
-import { validGraphPlan } from '../../planner/opencode-go/graph-plan-wire.mjs';
+import { INVALID_GRAPH_PLAN, isGraphOpIndex, validGraphPlan } from '../../planner/opencode-go/graph-plan-wire.mjs';
 
 const SOCKET = '/run/rizzforge-go/worker.sock';
 const errors = new Set(['go_unavailable', 'go_invalid_request', 'go_grant_denied', 'go_grant_binding_stale', 'go_grant_consumed', 'go_entitlement',
@@ -18,15 +18,20 @@ export const isGoError = code => errors.has(code);
 export const goText = text => chatText(text, GO_INPUT - 1024);
 
 export function goResult(frame, ask, baseRevision) {
-  const graph = frame?.type === 'graph_plan';
   const keys = ['type', 'outputTokens', 'inputTokens', 'billingSource', 'allowance'];
   const hasCanvas = frame != null && Object.hasOwn(frame, 'canvasRequest');
   let answer;
-  if (graph) {
+  if (frame?.type === 'graph_plan') {
     const graphPlan = { baseRevision: frame.baseRevision, summary: frame.summary, operations: frame.operations };
     if (!exact(frame, [...keys, 'baseRevision', 'summary', 'operations']) ||
         graphPlan.baseRevision !== baseRevision || !validGraphPlan(graphPlan)) fail('invalid_output');
     answer = { graphPlan };
+  } else if (frame?.type === 'graph_plan_error') {
+    const hasIndex = Object.hasOwn(frame, 'opIndex');
+    if (!exact(frame, [...keys, 'baseRevision', 'graphError', ...(hasIndex ? ['opIndex'] : [])]) ||
+        !isRevision(baseRevision) || frame.baseRevision !== baseRevision || frame.graphError !== INVALID_GRAPH_PLAN ||
+        (hasIndex && !isGraphOpIndex(frame.opIndex))) fail('invalid_output');
+    answer = { graphError: frame.graphError, ...(hasIndex ? { opIndex: frame.opIndex } : {}) };
   } else {
     if (!exact(frame, [...keys, 'text', ...(hasCanvas ? ['canvasRequest'] : [])]) || frame.type !== 'go_result' || !chatText(frame.text, 2048) ||
         /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(frame.text) ||

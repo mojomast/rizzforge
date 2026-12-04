@@ -36,8 +36,8 @@ const model = 'deepseek-v4.1-flash';
 const event = (choices, extra) => `data: ${JSON.stringify({ id: 'synthetic', model, choices, ...extra })}\n\n`;
 const delta = (fields, finish_reason = null, extra) => event([{ index: 0, delta: fields, finish_reason }], extra);
 function response({ text = JSON.stringify(compact), layout = 'inline', output = receipt.outputTokens,
-  reason = 'stop', cost = 0 } = {}) {
-  const usage = { cost, prompt_tokens: 250, completion_tokens: output, total_tokens: 250 + output,
+  reason = 'stop', cost = 0, total = 250 + output } = {}) {
+  const usage = { cost, prompt_tokens: 250, completion_tokens: output, total_tokens: total,
     opencode: { billing_source: 'go', allowance: 0.004, list_cost: 0.005,
       tokens: { input: 250, output, reasoning: 270, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 } } };
   const thought = Array.from({ length: 160 }, () => delta({ reasoning_content: 'Internal.' })).join('');
@@ -99,6 +99,19 @@ test('a typed terminal frame is a contract error for Ask, legacy Plan, or a diff
     { code: 'invalid_output' });
 });
 
+test('API accepts only closed, in-scope graph decline frames with validated receipts', () => {
+  const frame = { type: 'graph_plan_error', baseRevision, graphError: 'invalid_graph_plan', opIndex: 0, ...receipt };
+  assert.deepEqual(goResult(frame, prompt, baseRevision), { graphError: 'invalid_graph_plan', opIndex: 0, ...receipt });
+  for (const revision of [undefined, baseRevision + 1]) {
+    assert.throws(() => goResult(frame, prompt, revision), { code: 'invalid_output' });
+  }
+  for (const changes of [{ graphError: 'go_invalid_usage' }, { opIndex: -1 }, { opIndex: 60 }, { text: 'injected' },
+    { billingSource: 'balance' }, { allowance: 0 }]) {
+    assert.throws(() => goResult({ ...frame, ...changes }, prompt, baseRevision), { code: 'invalid_output' });
+  }
+  assert.throws(() => goResult({ ...frame, outputTokens: 513 }, prompt, baseRevision), { code: 'budget_exceeded' });
+});
+
 test('real API/worker/broker path binds graph intent and revision; the exact user text is all that is sent', async t => {
   const f = await fixture(t, response());
   assert.deepEqual(await f.ask(binding), { graphPlan, ...receipt });
@@ -127,17 +140,19 @@ test('graph turn permits only prose fallback or closed tuples; exact grants and 
     const f = await fixture(sub, response({ text }));
     assert.deepEqual(await f.ask(binding), { text, ...receipt });
   });
-  for (const [name, text] of Object.entries({
-    'model-chosen revision': JSON.stringify({ ...compact, baseRevision }),
-    'escaped duplicate key': '{"summary":"one","\\u0073ummary":"two","ops":[]}',
-    'tuple with extra metadata': '{"summary":"Draft","ops":[["c","r","requirement","title","text",["path"]]]}',
-    URL: JSON.stringify({ summary: 'Draft', ops: [['c', 'r', 'requirement', 'Read https://example.invalid', 'text']] }),
-    markup: JSON.stringify({ summary: 'Draft', ops: [['u', 'existing', '<b>Title</b>', 'text']] }),
-    control: JSON.stringify({ summary: 'Draft', ops: [['u', 'existing', 'line\nbreak', 'text']] }),
+  for (const [name, [text, opIndex]] of Object.entries({
+    'malformed JSON': ['{"summary":"Draft","ops":['],
+    'model-chosen revision': [JSON.stringify({ ...compact, baseRevision })],
+    'escaped duplicate key': ['{"summary":"one","\\u0073ummary":"two","ops":[]}'],
+    'tuple with extra metadata': [JSON.stringify({ summary: 'Draft', ops: [...compact.ops, ['c', 'r', 'requirement', 'title', 'text', ['path']]] }), 5],
+    URL: [JSON.stringify({ summary: 'Draft', ops: [['c', 'r', 'requirement', 'Read https://example.invalid', 'text']] }), 0],
+    markup: [JSON.stringify({ summary: 'Draft', ops: [['u', 'existing', '<b>Title</b>', 'text']] }), 0],
+    control: [JSON.stringify({ summary: 'Draft', ops: [['u', 'existing', 'line\nbreak', 'text']] }), 0],
   })) {
     await t.test(`reject ${name} in a plan candidate`, async sub => {
       const f = await fixture(sub, response({ text }));
-      await assert.rejects(f.ask(binding), { code: 'go_invalid_usage' });
+      assert.deepEqual(await f.ask(binding), { graphError: 'invalid_graph_plan', ...receipt,
+        ...(opIndex === undefined ? {} : { opIndex }) });
     });
   }
   await t.test('no dispatch for forged revisions or one changed grant byte', async sub => {
@@ -156,7 +171,8 @@ test('long Go failure reproduction: finish, verified bounded billing and DONE ar
   for (const [name, variant] of Object.entries({
     'stop missing usage': { layout: 'missing' }, 'interrupted transport': { layout: 'interrupted' },
     'usage exceeds ceiling': { output: 513 }, 'charged balance': { cost: 0.001 },
-    'length finish with verified usage (cap hit)': { reason: 'length', output: 512 },
+    'malformed JSON without verified usage': { layout: 'missing', text: '{"summary":' },
+    'malformed JSON with inconsistent usage': { total: 739, text: '{"summary":' },
   })) {
     await t.test(name, async sub => {
       const f = await fixture(sub, response(variant));
@@ -164,6 +180,16 @@ test('long Go failure reproduction: finish, verified bounded billing and DONE ar
       assert.deepEqual(f.attempt(), [1382401]); // no capacity returned after an unverified turn
       await assert.rejects(f.ask(binding, prompt, 'turn2'), { code: 'go_grant_consumed' });
       assert.equal(f.calls.length, 1);
+    });
+  }
+});
+
+test('a capped graph completion supplies valid usage but no plan; ordinary chat behavior is unchanged', async t => {
+  for (const [name, intent] of [['graph', binding], ['ask', undefined], ['legacy', { refs: [] }]]) {
+    await t.test(name, async sub => {
+      const f = await fixture(sub, response({ output: 512, reason: 'length' }));
+      if (intent === binding) assert.deepEqual(await f.ask(intent), { graphError: 'invalid_graph_plan', ...receipt, outputTokens: 512 });
+      else await assert.rejects(f.ask(intent), { code: 'go_invalid_usage' });
     });
   }
 });

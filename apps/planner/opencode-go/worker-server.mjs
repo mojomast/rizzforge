@@ -4,7 +4,7 @@ import { exact, fail, isId, isRevision } from '../domain.mjs';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText } from '../test-worker/chat-protocol.mjs';
 import { workerGoChat } from './adapter.mjs';
-import { graphPlanFromText } from './graph-plan-wire.mjs';
+import { graphCandidateFromText, INVALID_GRAPH_PLAN } from './graph-plan-wire.mjs';
 import { isGoModel } from './models.mjs';
 import { BROKER_SOCKET_PATH, isBrokerError, postBroker } from './worker-broker.mjs';
 
@@ -19,6 +19,7 @@ const revisions = ['configRevision', 'profileRevision'];
 const bindingFields = [...ids, ...revisions, 'modelId'];
 const errors = new Map([['invalid_invocation', 'go_invalid_request'], ['invalid_output', 'go_invalid_usage'],
   ['blocked_tool', 'go_upstream'], ['budget_exceeded', 'go_invalid_usage'], ['timeout', 'go_timeout']]);
+const plainText = text => chatText(text, 2048) && !/[<>\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(text);
 
 function readFrame(buffer, code) {
   try {
@@ -109,14 +110,22 @@ function serve(socket, brokerSocketPath, deadlineMs) {
         }
       });
       active();
-      const hasCanvas = Object.hasOwn(adapter, 'canvasRequest');
-      if (!exact(adapter, ['text', 'outputTokens', ...(hasCanvas ? ['canvasRequest'] : [])]) ||
-          !chatText(adapter.text, 2048) || /[<>\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(adapter.text) ||
-          (hasCanvas && (graph || typeof adapter.canvasRequest !== 'string' || adapter.canvasRequest !== suggestCanvasRequest(text)))) fail('invalid_output');
       if (!receipt || receipt.outputTokens !== adapter.outputTokens) fail('go_invalid_usage');
-      const plan = graph ? graphPlanFromText(adapter.text, binding.baseRevision) : undefined;
-      end(plan ? { type: 'graph_plan', ...plan, ...receipt }
-        : { type: 'go_result', text: adapter.text, ...receipt, ...(hasCanvas ? { canvasRequest: adapter.canvasRequest } : {}) });
+      if (graph) {
+        const decline = opIndex => end({ type: 'graph_plan_error', baseRevision: binding.baseRevision,
+          graphError: INVALID_GRAPH_PLAN, ...(opIndex === undefined ? {} : { opIndex }), ...receipt });
+        if (exact(adapter, ['graphError', 'outputTokens']) && adapter.graphError === INVALID_GRAPH_PLAN) return decline();
+        if (!exact(adapter, ['text', 'outputTokens']) || !chatText(adapter.text, 2048)) return decline();
+        const candidate = graphCandidateFromText(adapter.text, binding.baseRevision);
+        if (candidate?.graphError) return decline(candidate.opIndex);
+        if (candidate?.graphPlan) return end({ type: 'graph_plan', ...candidate.graphPlan, ...receipt });
+        if (!plainText(adapter.text)) return decline();
+        return end({ type: 'go_result', text: adapter.text, ...receipt });
+      }
+      const hasCanvas = Object.hasOwn(adapter, 'canvasRequest');
+      if (!exact(adapter, ['text', 'outputTokens', ...(hasCanvas ? ['canvasRequest'] : [])]) || !plainText(adapter.text) ||
+          (hasCanvas && (typeof adapter.canvasRequest !== 'string' || adapter.canvasRequest !== suggestCanvasRequest(text)))) fail('invalid_output');
+      end({ type: 'go_result', text: adapter.text, ...receipt, ...(hasCanvas ? { canvasRequest: adapter.canvasRequest } : {}) });
     } catch (error) { reject(relayError ? { code: relayError } : error); }
   }
 

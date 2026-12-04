@@ -3,6 +3,7 @@ import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { exact, fail, isRevision } from '../domain.mjs';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText, CHAT_INPUT_BYTES } from '../test-worker/chat-protocol.mjs';
+import { INVALID_GRAPH_PLAN } from './graph-plan-wire.mjs';
 import {
   GO_CANVAS_TOOL, GO_CHAT_URL, GO_GRAPH_SYSTEM_PROMPT, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
 } from './models.mjs';
@@ -98,7 +99,8 @@ export async function workerGoChat(value, signal, permit, relay) {
   const outputTokens = message.usage?.output;
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > GO_OUTPUT_TOKENS) fail('budget_exceeded');
   const visible = message.content.filter(block => block.type !== 'thinking');
-  if (visible.length === 1 && visible[0].type === 'text' && message.rawStopReason === 'stop' && plainText(visible[0].text)) {
+  if (visible.length === 1 && visible[0].type === 'text' && message.rawStopReason === 'stop' &&
+      (graph ? chatText(visible[0].text, 2048) : plainText(visible[0].text))) {
     return { text: visible[0].text, outputTokens };
   }
   const [tool] = visible;
@@ -108,5 +110,8 @@ export async function workerGoChat(value, signal, permit, relay) {
         !exact(tool.arguments, ['request']) || tool.arguments.request !== canvasRequest) fail('blocked_tool');
     return { text: previewText, outputTokens, canvasRequest };
   }
+  // Let the worker settle verified usage for a graph answer it cannot use
+  // (e.g. length stop). This is not success and carries no provider content.
+  if (graph) return { graphError: INVALID_GRAPH_PLAN, outputTokens };
   fail('invalid_output');
 }
