@@ -5,7 +5,7 @@ import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
 import { chatText, CHAT_INPUT_BYTES } from '../test-worker/chat-protocol.mjs';
 import { GRAPH_OUTPUT_TOKENS, GRAPH_PLAN_TOO_LARGE, GRAPH_PLAN_TRUNCATED, GRAPH_TEXT_BYTES, INVALID_GRAPH_PLAN } from './graph-plan-wire.mjs';
 import {
-  GO_CANVAS_TOOL, GO_CHAT_URL, GO_GRAPH_SYSTEM_PROMPT, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
+  GO_CANVAS_TOOL, GO_CHAT_URL, GO_GRAPH_OUTPUT_TOKENS, GO_GRAPH_SYSTEM_PROMPT, GO_OUTPUT_TOKENS, GO_SYSTEM_PROMPT, getGoModel, isGoModel,
 } from './models.mjs';
 
 const previewText = 'Review this canvas suggestion before making any shared change.';
@@ -73,7 +73,7 @@ export async function workerGoChat(value, signal, permit, relay) {
     }), {
       // Non-secret sentinel satisfies the SDK constructor without ambient auth.
       // The custom fetch is mandatory and drops all SDK headers.
-      apiKey: 'broker-only', cacheRetention: 'none', maxTokens: GO_OUTPUT_TOKENS, maxRetries: 0, signal,
+      apiKey: 'broker-only', cacheRetention: 'none', maxTokens: graph ? GO_GRAPH_OUTPUT_TOKENS : GO_OUTPUT_TOKENS, maxRetries: 0, signal,
       ...(canvasRequest ? { toolChoice: 'auto' } : {}),
       fetch: async (url, init) => {
         if (dispatched || String(url) !== GO_CHAT_URL || init?.method !== 'POST' || typeof init.body !== 'string') fail('provider_error');

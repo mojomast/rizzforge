@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { suggestCanvasRequest } from '../test-worker/chat-canvas.mjs';
-import { MAX_OUTPUT, exact, fail, finite, int, object, sha256 } from './broker-security.mjs';
-import { getGoModel, GO_GRAPH_PROMPT_PREFIX, graphPromptHeader } from './models.mjs';
+import { exact, fail, finite, int, object, sha256 } from './broker-security.mjs';
+import { getGoModel, GO_GRAPH_OUTPUT_TOKENS, GO_GRAPH_PROMPT_PREFIX, GO_OUTPUT_TOKENS, graphPromptHeader } from './models.mjs';
 
 // Independent mirror of the reviewed P1 template. A Pi payload never becomes
 // the provider payload, even if the inbound SDK changes or is compromised.
@@ -29,11 +29,11 @@ export function prepareChat(body, binding, policy) {
     messages: [{ role: 'system', content: graph ? GRAPH_SYSTEM : SYSTEM }, { role: 'user', content: text }],
     stream: true,
     stream_options: { include_usage: true },
-    max_tokens: MAX_OUTPUT,
+    max_tokens: graph ? GO_GRAPH_OUTPUT_TOKENS : GO_OUTPUT_TOKENS,
     ...(!graph && suggestCanvasRequest(text) ? { tools: [canvas()], tool_choice: 'auto' } : {}),
   };
   if (!isDeepStrictEqual(body, fixed)) fail('go_invalid_request');
-  fixed.max_tokens = policy.maxOutputTokens;
+  fixed.max_tokens = Math.min(fixed.max_tokens, policy.maxOutputTokens);
   const wire = JSON.stringify(fixed);
   // Bound byte-fallback tokens using *all* wire bytes (including schemas, JSON
   // escapes, keys), plus a reserve for hidden special tokens/chat framing.
