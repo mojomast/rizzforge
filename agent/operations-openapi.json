@@ -3,40 +3,591 @@
   "info": {
     "title": "RizzForge Operations Intelligence API (read-only)",
     "version": "0.1.0",
-    "description": "Authenticated workspace/project-scoped read-only operational intelligence over observed RizzDAW shadow evidence. No GitHub mutations, dispatch, assignment or owner approval authority. JSON by default; request text/markdown or ?format=markdown for agent-friendly Markdown. Supports ETag/If-None-Match and gzip."
+    "description": "Authenticated workspace/project-scoped read-only operational intelligence over observed RizzDAW shadow evidence. No GitHub mutations, dispatch, assignment or owner approval authority. JSON by default; request text/markdown or ?format=markdown for agent-friendly Markdown. Supports ETag/If-None-Match and gzip. Agent logical roles are explicitly assigned by the owner/director per device credential (ops_agent_role_bindings); display names and GitHub logins are never used for authorization. Recorded GitHub owner-approval comments are tracked separately from independently authenticated owner authorization and implementation/package verification stages."
   },
-  "servers": [{ "url": "/internal/projects/{projectId}/operations", "variables": { "projectId": { "default": "project-id" } } }],
-  "security": [{ "bearerAuth": [] }, { "cookieAuth": [] }],
+  "servers": [
+    {
+      "url": "/internal/projects/{projectId}/operations",
+      "variables": {
+        "projectId": {
+          "default": "project-id"
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "cookieAuth": []
+    }
+  ],
   "components": {
     "securitySchemes": {
-      "bearerAuth": { "type": "http", "scheme": "bearer", "description": "Least-privilege agent_device credential (observer/workspace:read). Display name matching a RizzDAW role key restricts role-scoped endpoints." },
-      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "rizzforge_session", "description": "Human owner/director session for the dashboard; never provision this to agents." }
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Least-privilege agent_device credential (observer/workspace:read). Display name matching a RizzDAW role key restricts role-scoped endpoints."
+      },
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "rizzforge_session",
+        "description": "Human owner/director session for the dashboard; never provision this to agents."
+      }
     },
     "parameters": {
-      "role": { "name": "role", "in": "query", "schema": { "type": "string", "enum": ["linux-coordinator", "windows-integrator", "windows-verification", "forge-plugin", "forge-shared-interface", "release-engineering", "human-owner", "advisory"] } },
-      "since": { "name": "since", "in": "query", "schema": { "type": "string" }, "description": "Opaque durable change cursor returned by a prior changes/briefing response." },
-      "format": { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "markdown"] } },
-      "maxTokens": { "name": "maxTokens", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 8000 } },
-      "maxChars": { "name": "maxChars", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 32000 } }
+      "role": {
+        "name": "role",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "linux-coordinator",
+            "windows-integrator",
+            "windows-verification",
+            "forge-plugin",
+            "forge-shared-interface",
+            "release-engineering",
+            "human-owner",
+            "advisory"
+          ]
+        }
+      },
+      "since": {
+        "name": "since",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        },
+        "description": "Opaque durable change cursor returned by a prior changes/briefing response."
+      },
+      "format": {
+        "name": "format",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "maxTokens": {
+        "name": "maxTokens",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        }
+      },
+      "maxChars": {
+        "name": "maxChars",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32000
+        }
+      }
     },
     "schemas": {
-      "Error": { "type": "object", "properties": { "type": { "type": "string" }, "title": { "type": "string" }, "status": { "type": "integer" }, "code": { "type": "string" }, "requestId": { "type": "string" } } },
-      "ApplicabilityStates": { "type": "object", "description": "Independent dimensions: observed, claimed, implemented, independentlyVerified, integrated, packaged, superseded, deferred, blocked, released, unknown" },
-      "ChangeCursor": { "type": "object", "properties": { "revision": { "type": "string" }, "cursor": { "type": "string" }, "previousCursor": { "type": ["string", "null"] }, "noChanges": { "type": "boolean" }, "resyncRequired": { "type": "boolean" }, "reason": { "type": "string" }, "entries": { "type": "array", "items": { "type": "object" } }, "snapshotHint": { "type": "string" } } },
-      "Briefing": { "type": "object", "properties": { "schemaVersion": { "type": "integer" }, "revision": { "type": "string" }, "role": { "type": "object" }, "currentAssignment": { "type": "object" }, "currentCandidate": { "type": "object" }, "changes": { "type": "object" }, "relevantFindings": { "type": "array" }, "incomingHandoffs": { "type": "array" }, "outgoingHandoffs": { "type": "array" }, "verificationNeeded": { "type": "object" }, "readyWork": { "type": "array" }, "ownerDecisions": { "type": "array" }, "recommendedNextActions": { "type": "array" }, "budget": { "type": "object" }, "fullEvidencePaths": { "type": "object" }, "markdown": { "type": "string" } } },
-      "Eligibility": { "type": "object", "properties": { "id": { "type": "string" }, "cardId": { "type": ["string", "null"] }, "eligibility": { "type": "string", "enum": ["READY", "BLOCKED", "IN_PROGRESS", "AWAITING_VERIFICATION", "AWAITING_REVIEW", "AWAITING_OWNER", "POTENTIAL_CONFLICT", "SUPERSEDED", "COMPLETED", "UNKNOWN"] }, "reasons": { "type": "array", "items": { "type": "object", "properties": { "code": { "type": "string" }, "detail": { "type": "string" } } } }, "availability": { "type": "string", "enum": ["unknown_not_confirmed"] }, "assignedByAuthority": { "type": "string" } } }
+      "Error": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        }
+      },
+      "ApplicabilityStates": {
+        "type": "object",
+        "description": "Independent dimensions: observed, claimed, implemented, independentlyVerified, integrated, packaged, superseded, deferred, blocked, released, unknown"
+      },
+      "ChangeCursor": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "previousCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "noChanges": {
+            "type": "boolean"
+          },
+          "resyncRequired": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "snapshotHint": {
+            "type": "string"
+          }
+        }
+      },
+      "Briefing": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "role": {
+            "type": "object"
+          },
+          "currentAssignment": {
+            "type": "object"
+          },
+          "currentCandidate": {
+            "type": "object"
+          },
+          "changes": {
+            "type": "object"
+          },
+          "relevantFindings": {
+            "type": "array"
+          },
+          "incomingHandoffs": {
+            "type": "array"
+          },
+          "outgoingHandoffs": {
+            "type": "array"
+          },
+          "verificationNeeded": {
+            "type": "object"
+          },
+          "readyWork": {
+            "type": "array"
+          },
+          "ownerDecisions": {
+            "type": "array"
+          },
+          "recommendedNextActions": {
+            "type": "array"
+          },
+          "budget": {
+            "type": "object"
+          },
+          "fullEvidencePaths": {
+            "type": "object"
+          },
+          "markdown": {
+            "type": "string"
+          }
+        }
+      },
+      "Eligibility": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "cardId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "eligibility": {
+            "type": "string",
+            "enum": [
+              "READY",
+              "BLOCKED",
+              "IN_PROGRESS",
+              "AWAITING_VERIFICATION",
+              "AWAITING_REVIEW",
+              "AWAITING_OWNER",
+              "POTENTIAL_CONFLICT",
+              "SUPERSEDED",
+              "COMPLETED",
+              "UNKNOWN"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "availability": {
+            "type": "string",
+            "enum": [
+              "unknown_not_confirmed"
+            ]
+          },
+          "assignedByAuthority": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "paths": {
-    "/briefing/{role}": { "get": { "summary": "Role-specific deterministic briefing (JSON or Markdown)", "parameters": [{ "name": "role", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/since" }, { "$ref": "#/components/parameters/maxTokens" }, { "$ref": "#/components/parameters/maxChars" }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Briefing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Briefing" } }, "text/markdown": { "schema": { "type": "string" } } } }, "304": { "description": "Unchanged (ETag)" }, "403": { "description": "Role binding required or forbidden" } } } },
-    "/changes": { "get": { "summary": "Durable resumable change feed", "parameters": [{ "$ref": "#/components/parameters/since" }, { "$ref": "#/components/parameters/role" }, { "name": "limit", "in": "query", "schema": { "type": "integer", "maximum": 200 } }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Changes or explicit resyncRequired", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChangeCursor" } }, "text/markdown": { "schema": { "type": "string" } } } }, "304": { "description": "Unchanged" } } } },
-    "/ready-work": { "get": { "summary": "Advisory deterministic work eligibility", "parameters": [{ "$ref": "#/components/parameters/role" }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Items with machine-readable eligibility reasons and availability caveat" } } } },
-    "/handoffs": { "get": { "summary": "Handoffs and integration decisions", "parameters": [{ "$ref": "#/components/parameters/role" }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Incoming/outgoing handoffs" } } } },
-    "/conflicts": { "get": { "summary": "Conflict/contradiction incidents with preserved rule IDs", "parameters": [{ "$ref": "#/components/parameters/role" }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Incidents" } } } },
-    "/verification-needed": { "get": { "summary": "Outstanding verification requirements, claims, stale evidence and applicability", "parameters": [{ "$ref": "#/components/parameters/role" }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Verification needs" } } } },
-    "/owner-decisions": { "get": { "summary": "Pending owner decisions and recorded directives", "parameters": [{ "$ref": "#/components/parameters/role" }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Owner decisions; recommendations are never approval" } } } },
-    "/release-readiness": { "get": { "summary": "Release readiness for RizzDAW Desktop and independent Forge VST3", "parameters": [{ "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Candidate applicability, artifacts, defects, blockers, independent Forge evidence" } } } },
-    "/coordination-health": { "get": { "summary": "Deterministic coordination metrics and missing-telemetry labels", "parameters": [{ "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Metrics with sample counts and missing telemetry notes" } } } },
-    "/evidence/{id}": { "get": { "summary": "Evidence lookup by finding, verification or entity id", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/format" }], "responses": { "200": { "description": "Evidence record" }, "404": { "$ref": "#/components/schemas/Error" } } } }
+    "/briefing/{role}": {
+      "get": {
+        "summary": "Role-specific deterministic briefing (JSON or Markdown)",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/since"
+          },
+          {
+            "$ref": "#/components/parameters/maxTokens"
+          },
+          {
+            "$ref": "#/components/parameters/maxChars"
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Briefing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Briefing"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged (ETag)"
+          },
+          "403": {
+            "description": "Role binding required or forbidden"
+          }
+        }
+      }
+    },
+    "/changes": {
+      "get": {
+        "summary": "Durable resumable change feed",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/since"
+          },
+          {
+            "$ref": "#/components/parameters/role"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "maximum": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Changes or explicit resyncRequired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeCursor"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged"
+          }
+        }
+      }
+    },
+    "/ready-work": {
+      "get": {
+        "summary": "Advisory deterministic work eligibility",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/role"
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Items with machine-readable eligibility reasons and availability caveat"
+          }
+        }
+      }
+    },
+    "/handoffs": {
+      "get": {
+        "summary": "Handoffs and integration decisions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/role"
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Incoming/outgoing handoffs"
+          }
+        }
+      }
+    },
+    "/conflicts": {
+      "get": {
+        "summary": "Conflict/contradiction incidents with preserved rule IDs",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/role"
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Incidents"
+          }
+        }
+      }
+    },
+    "/verification-needed": {
+      "get": {
+        "summary": "Outstanding verification requirements, claims, stale evidence and applicability",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/role"
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verification needs"
+          }
+        }
+      }
+    },
+    "/owner-decisions": {
+      "get": {
+        "summary": "Pending owner decisions and recorded directives",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/role"
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owner decisions; recommendations are never approval"
+          }
+        }
+      }
+    },
+    "/release-readiness": {
+      "get": {
+        "summary": "Release readiness for RizzDAW Desktop and independent Forge VST3",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate applicability, artifacts, defects, blockers, independent Forge evidence"
+          }
+        }
+      }
+    },
+    "/coordination-health": {
+      "get": {
+        "summary": "Deterministic coordination metrics and missing-telemetry labels",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metrics with sample counts and missing telemetry notes"
+          }
+        }
+      }
+    },
+    "/evidence/{id}": {
+      "get": {
+        "summary": "Evidence lookup by finding, verification or entity id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/format"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Evidence record"
+          },
+          "404": {
+            "$ref": "#/components/schemas/Error"
+          }
+        }
+      }
+    },
+    "/agent-binding": {
+      "get": {
+        "summary": "Current agent device logical role binding",
+        "responses": {
+          "200": {
+            "description": "Bound logical role and device binding state; roleBindingRequired true when unbound"
+          }
+        }
+      }
+    },
+    "/agent-bindings": {
+      "get": {
+        "summary": "Owner-only list of agent device role bindings and agent devices",
+        "responses": {
+          "200": {
+            "description": "Bindings, devices and configured logical roles"
+          },
+          "403": {
+            "description": "Owner/director required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Owner-only explicit logical role assignment to an agent device credential",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "deviceId",
+                  "logicalRoleKey"
+                ],
+                "properties": {
+                  "deviceId": {
+                    "type": "string"
+                  },
+                  "logicalRoleKey": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Binding assigned per device credential (display names are not used)"
+          },
+          "403": {
+            "description": "Owner/director required"
+          },
+          "404": {
+            "description": "Agent device not found"
+          },
+          "409": {
+            "description": "Device revoked"
+          }
+        }
+      }
+    },
+    "/agent-bindings/{deviceId}/revoke": {
+      "post": {
+        "summary": "Owner-only revoke logical role binding for an agent device",
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Binding revoked"
+          },
+          "403": {
+            "description": "Owner/director required"
+          },
+          "404": {
+            "description": "Binding not found"
+          }
+        }
+      }
+    }
   }
 }

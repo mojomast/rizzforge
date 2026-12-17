@@ -15,7 +15,9 @@ How it is exposed:
 - A small host proxy (`/home/mojo/rizz-operations/tailscale-proxy.mjs`) binds **only** to the host's Tailscale address `100.72.41.9:18084` and forwards to `127.0.0.1:18080`, rewriting `Host`/`Origin` for the loopback Rizzforge origin.
 - `tailscale serve` CLI was not usable in this environment (`401 Unauthorized` due uid mapping), so this explicit tailnet-bound proxy is the exposure path. It is not a public listener.
 
-Using it from a laptop:
+All RizzDAW agents are on the tailnet, so the intended connection for agents is the same private tailnet URL (`http://mail.tailec998.ts.net:18084` or `http://100.72.41.9:18084`); the proxy binds only the host's Tailscale IP and the enrollment protocol + device-auth helper accept tailnet origins. No SSH tunnel, public exposure, or external infrastructure change is required. `http://127.0.0.1:18080` remains available for same-host loopback clients.
+
+Using it from a laptop/agent:
 
 1. Install/start Tailscale and sign in to the same tailnet as the VPS.
 2. Verify the tailnet address is reachable (for example `tailscale status` and `curl -I http://100.72.41.9:18084/healthz` from the laptop).

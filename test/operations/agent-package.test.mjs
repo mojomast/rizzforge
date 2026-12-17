@@ -22,3 +22,12 @@ test('portable agent package ships skill, OpenAPI schema, CLI and all role promp
 test('CLI refuses plain HTTP to non-loopback/non-tailnet hosts without explicit private-tunnel flag', () => {
   assert.throws(() => execFileSync(process.execPath, [new URL('../../agent/rizzforge.mjs', import.meta.url).pathname, 'status', '--url', 'http://example.com'], { encoding: 'utf8', stdio: 'pipe' }), /Refusing plain HTTP/);
 });
+
+test('device-auth origin policy accepts loopback and private tailnet but rejects public plain HTTP', async () => {
+  const { allowedOrigin } = await import('../../agent/device-auth.mjs');
+  assert.equal(allowedOrigin('http://127.0.0.1:18080/'), 'http://127.0.0.1:18080');
+  assert.equal(allowedOrigin('http://mail.tailec998.ts.net:18084/'), 'http://mail.tailec998.ts.net:18084');
+  assert.equal(allowedOrigin('http://100.72.41.9:18084/'), 'http://100.72.41.9:18084');
+  assert.throws(() => allowedOrigin('http://example.com/'), /Tailscale|HTTP|HTTPS/);
+  assert.throws(() => allowedOrigin('http://127.0.0.1:18080/path?x=1'), /origin only/);
+});
