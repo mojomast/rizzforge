@@ -29,6 +29,7 @@ RUN npm ci --prefix apps/draft-client --include=dev --no-audit --no-fund
 COPY apps/studio-client/package*.json apps/studio-client/
 RUN npm ci --prefix apps/studio-client --include=dev --ignore-scripts --no-audit --no-fund
 COPY apps/ apps/
+COPY infra/operations/ infra/operations/
 COPY infra/supply-chain/notice-browser-draft.txt infra/supply-chain/notice-browser-draft.txt
 COPY infra/supply-chain/webhook-notices/ third-party-notices/standardwebhooks/
 RUN npm run build --prefix apps/draft-client && cp apps/draft-client/dist/draft.js apps/web/draft.js && rm -rf apps/draft-client

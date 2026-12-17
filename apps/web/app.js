@@ -1,6 +1,8 @@
 // rizzforge unified workspace application
 // Strict CSP safe: zero inline styles, zero innerHTML, zero web storage.
 
+import { renderOperationsView } from './operations.js';
+
 const app = document.querySelector('#app');
 const statusEl = document.querySelector('#status');
 const errorEl = document.querySelector('#error');
@@ -8,6 +10,7 @@ const feedback = statusEl.parentElement;
 
 const PRIMARY_VIEWS = [
   { id: 'mission', label: 'Mission Control', glyph: 'radar' },
+  { id: 'operations', label: 'Operations', glyph: 'pulse' },
   { id: 'studio', label: 'Studio', glyph: 'canvas' },
   { id: 'chat', label: 'Chat with Pi', glyph: 'spark' },
   { id: 'map', label: 'Project map', glyph: 'layers' },
@@ -62,6 +65,7 @@ const ICONS = {
   file: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
   layers: 'M12 3 3 8l9 5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
   radar: 'M12 3a9 9 0 1 0 9 9 M12 7a5 5 0 1 0 5 5 M12 12l7-7',
+  pulse: 'M2 12h4l2-7 4 14 2-7h8',
   users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1 M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 19v-1a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
   plus: 'M12 5v14M5 12h14',
   refresh: 'M20 11a8 8 0 1 0-2 6 M20 4v7h-7',
@@ -1707,6 +1711,10 @@ function render() {
 
   const content = {
     mission: () => renderMissionControl(route.sub),
+    operations: () => renderOperationsView({
+      projectId, session, request, localPath, announce,
+      el, btn, badge, icon, muted, mono, stamp, readable, navAnchor, codeBlock,
+    }),
     studio: () => renderStudio(route.sub),
     specification: () => renderSpecification(),
     plan: () => renderPlanAndBoard(),

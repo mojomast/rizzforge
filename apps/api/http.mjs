@@ -1,8 +1,28 @@
 import {readFile} from 'node:fs/promises';
 import {routes} from '../../packages/contracts/index.mjs';
 import {fail} from './store.mjs';
+function resolveOperationsRoute(req,url){
+  const project='([A-Za-z0-9][A-Za-z0-9_-]{0,95})';
+  const patterns=[
+    [new RegExp(`^/internal/projects/${project}/operations/dashboard$`),'GET','operationsDashboard',()=>({})],
+    [new RegExp(`^/internal/projects/${project}/operations/sync$`),'POST','operationsSyncRequest',()=>({})],
+    [new RegExp(`^/internal/projects/${project}/operations/identities/correct$`),'POST','operationsIdentityCorrect',()=>({})],
+    [new RegExp(`^/internal/projects/${project}/operations/identities/([A-Za-z0-9_-]{1,120})/revoke$`),'POST','operationsIdentityRevoke',m=>({correctionId:m[2]})],
+    [new RegExp(`^/internal/projects/${project}/operations/findings/([A-Za-z0-9_-]{1,80})/(acknowledge|dismiss|reopen|resolve)$`),'POST','operationsFindingAction',m=>({findingId:m[2],action:m[3]})],
+    [new RegExp(`^/internal/projects/${project}/operations/findings/([A-Za-z0-9_-]{1,80})$`),'GET','operationsFinding',m=>({findingId:m[2]})],
+    [new RegExp(`^/internal/projects/${project}/operations/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]})],
+  ];
+  for(const [regex,method,op,paramFn] of patterns){
+    const match=regex.exec(url.pathname);if(!match)continue;
+    if(req.method!==method)fail(405,'method_not_allowed');
+    if(url.search)fail(400,'invalid_query');
+    return {params:{projectId:match[1],...paramFn(match)},op,route:{scope:'workspace:read',status:method==='POST'?201:200}};
+  }
+  return undefined;
+}
 export function resolve(req,url){
   if(url.searchParams.size>8)fail(400,'invalid_query');
+  const operations=resolveOperationsRoute(req,url);if(operations)return operations;
   for(const r of routes){
     if(req.method!==r.method)continue;
     const match=r.regex.exec(url.pathname);if(!match)continue;
@@ -97,7 +117,7 @@ export function rejectWorkflowInput(issue) {
 export function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));}
 export async function staticPage(req,res,path){
   if(req.method!=='GET')return false;
-  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js','/review.html':'review.html','/review.js':'review.js'})[path];
+  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/operations.js':'operations.js','/operations.css':'operations.css','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js','/review.html':'review.html','/review.js':'review.js'})[path];
   if(typeof name!=='string')return false;
   const file=await readFile(new URL(`../web/${name}`,import.meta.url));
   res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css'})[name.split('.').at(-1)]+'; charset=utf-8'});res.end(file);return true;

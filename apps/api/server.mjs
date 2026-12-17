@@ -28,6 +28,10 @@ import {authorizeCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {initChatTurns,startChatScheduler} from './pi/chat-turns.mjs';
 import {previewGoPlan} from './pi/go-plan-preview.mjs';
 import {initContributorSchema,startContributorIngress} from './transport/contributor.mjs';
+import {initOperationsSchema} from './operations/store.mjs';
+import {operationsHttp,authorizeOperations} from './operations/http.mjs';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 
 const port=Number(process.env.PORT||7410);
 const origin=new URL(process.env.RIZZFORGE_ORIGIN||`http://127.0.0.1:${port}`).origin;
@@ -41,6 +45,7 @@ await initPiSettings(migrations);
 await initPiJobs(migrations);
 await initChatTurns(migrations);
 await initContributorSchema(pool,migrations);
+await initOperationsSchema(pool,migrations);
 if(migrations!==pool)await migrations.query('GRANT SELECT (w,p,id,revision,state,target,window_id,card_id,receipt_sha) ON rf_merge_intent TO rizzforge');
 if(migrations!==pool)await migrations.end();
 const stopPi = process.env.RIZZFORGE_PI_WORKER==='socket' ? startPiScheduler(pool) : ()=>{};
@@ -68,6 +73,7 @@ async function dispatch(c){
   if(c.op==='getOpenApi')return {status,body:document};
   if(c.op==='getMe'){const {actorId,actorType,deviceId,workspaceId,scopes}=c.actor;return {status,body:{actorId,actorType,deviceId,workspaceId,scopes,protocolVersion:'1'}};}
   const value=await runDomain(c,async ctx=>{
+    if(ctx.op?.startsWith('operations'))return await operationsHttp(ctx);
     if(ctx.op==='conversationRead')return readConversation(ctx);
     if(ctx.op==='conversationAction')return mutateConversation(ctx);
     if(ctx.op==='canvasRead')return readCanvas(ctx);
@@ -99,6 +105,7 @@ async function dispatch(c){
     if(ctx.op==='applyProposal'&&result.kind==='graph_plan')return graphPlanApplyReceipt(result);
     return result;
   },ctx=>{
+    authorizeOperations(ctx);
     if(ctx.op==='conversationRead'||ctx.op==='conversationAction')authorizeConversation(ctx);
     if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
     const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
@@ -142,7 +149,33 @@ async function serve(req,res,{origin:requestOrigin=origin}={}){
   }
 }
 const ingress=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?await startContributorIngress({pool,dispatch:serve,configFile:process.env.RIZZFORGE_CONTRIBUTOR_CONFIG}):null;
+// Optional read-only operations synchronization worker (separate process; GET-only GitHub client).
+const operationsWorker={child:null,respawn:null,stopping:false};
+function startOperationsWorker(){
+  if(process.env.RIZZFORGE_OPERATIONS_SYNC!=='1'||operationsWorker.stopping||operationsWorker.child)return;
+  const script=fileURLToPath(new URL('../workers/operations/sync.mjs',import.meta.url));
+  const args=[script];
+  if(process.env.RIZZFORGE_OPERATIONS_CONFIG)args.push('--config',process.env.RIZZFORGE_OPERATIONS_CONFIG);
+  if(process.env.RIZZFORGE_OPERATIONS_INTERVAL_MS)args.push('--interval-ms',process.env.RIZZFORGE_OPERATIONS_INTERVAL_MS);
+  if(process.env.RIZZFORGE_PROJECT_ID)args.push('--project',process.env.RIZZFORGE_PROJECT_ID);
+  const child=spawn(process.execPath,args,{env:process.env,stdio:['ignore','inherit','inherit']});
+  operationsWorker.child=child;
+  child.once('exit',()=>{
+    if(operationsWorker.child===child)operationsWorker.child=null;
+    if(!operationsWorker.stopping){
+      operationsWorker.respawn=setTimeout(()=>{operationsWorker.respawn=null;startOperationsWorker();},5000);
+      operationsWorker.respawn.unref?.();
+    }
+  });
+  child.once('error',()=>{});
+}
+startOperationsWorker();
 const server=http.createServer((req,res)=>serve(req,res));
 server.requestTimeout=15000;server.headersTimeout=10000;
 server.listen(port,process.env.RIZZFORGE_BIND||'127.0.0.1',()=>console.log(`rizzforge ready: ${origin}/setup\nFirst setup only: retrieve the credential in a private terminal with docker exec rizzforge cat /data/setup-token`));
-for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{stopChat();void chatPool.end();stopPi();ingress?.close();ingress?.closeAllConnections();server.closeAllConnections();server.close(()=>pool.end());});
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>{
+  operationsWorker.stopping=true;
+  if(operationsWorker.respawn)clearTimeout(operationsWorker.respawn);
+  operationsWorker.child?.kill('SIGTERM');
+  stopChat();void chatPool.end();stopPi();ingress?.close();ingress?.closeAllConnections();server.closeAllConnections();server.close(()=>pool.end());
+});
