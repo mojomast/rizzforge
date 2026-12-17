@@ -1,5 +1,5 @@
 # Linux Coordinator briefing
-Revision: bc767a96bffe · freshness: fresh · availability: unknown (no live heartbeat)
+Revision: e622c5d40cf3 · freshness: fresh · availability: unknown (no live heartbeat)
 
 ## Current candidate
 - Active formal candidate: `ade891149c697030cdfde09803f814e01df3aea9` tree `0791f229611c7080d7b42bb38e301d26bf5cb711` (task/091-integration), frontend Rune, manifest matches: yes.
@@ -10,7 +10,7 @@ Revision: bc767a96bffe · freshness: fresh · availability: unknown (no live hea
 
 ## Licensing / owner approval provenance
 - Recorded approval: comment 7822021886 by @mojomast (shared GitHub login: yes; attribution human-owner/tentative; relayed_third_person_record). Recorded in a GitHub comment by @mojomast via a shared account used by both the human owner and agents (role attribution: human-owner, confidence tentative). RizzForge cannot independently authenticate that the human owner authored the comment. The wording is a third-person relay (“Owner decision received… Kyle confirmed…”).
-- Release Engineering recognition: comment 7822078573 (human-owner); policy blocker no longer pending an owner decision, implementation/verification remains.
+- Release Engineering recognition: comment 7822078573 by @devin-ai-integration[bot] (bot account; attributed role human-owner/tentative; recognition of recorded approval, implementation/verification remains).
 - Independently authenticated owner authorization: NOT established — No independently authenticated RizzForge owner authorization is observed. GitHub comments, including relayed “Owner decision received” comments via shared @mojomast, are recorded evidence only and are not elevated to authenticated owner authority.
 - Implementation stages: configuration=not_observed; Rune notices=not_observed; packaged notices verified=not_observed.
 

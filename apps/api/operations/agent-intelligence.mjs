@@ -769,7 +769,8 @@ function markdownForBriefing(b) {
     if (b.licensing.recordedOwnerApproval) {
       const a = b.licensing.recordedOwnerApproval;
       lines.push(`- Recorded approval: comment ${a.commentId} by @${a.authorLogin || 'unknown'} (shared GitHub login: ${a.sharedGitHubLogin ? 'yes' : 'no'}; attribution ${a.roleKey || 'unknown'}/${a.attributionConfidence || 'unknown'}; ${a.provenance}). ${a.provenanceUncertainty}`);
-      lines.push(`- Release Engineering recognition: ${b.licensing.releaseEngineeringRecognition?.commentId ? `comment ${b.licensing.releaseEngineeringRecognition.commentId} (${b.licensing.releaseEngineeringRecognition.roleKey || 'role unknown'}); policy blocker no longer pending an owner decision, implementation/verification remains` : 'not observed'}.`);
+      const rec = b.licensing.releaseEngineeringRecognition;
+      lines.push(`- Release Engineering recognition: ${rec ? `comment ${rec.commentId} by @${rec.authorLogin || 'unknown'} (${/\[bot\]$/.test(String(rec.authorLogin || '')) ? 'bot account; ' : ''}attributed role ${rec.roleKey || 'unknown'}/${rec.attributionConfidence || 'unknown'}; recognition of recorded approval, implementation/verification remains)` : 'not observed'}.`);
     } else if (b.licensing.ownerDecisionPending) {
       lines.push('- Owner decision pending for BSL-1.0 policy (clipboard-win 5.5.0, error-code 3.4.0); no recorded owner approval observed.');
     }
