@@ -10,6 +10,7 @@ import { reconcile } from '../../apps/api/operations/drift.mjs';
 
 export const FIXTURE_PATH = new URL('./fixtures/rizzdaw-history/corpus.json', import.meta.url);
 export const CONFIG_PATH = new URL('../../infra/operations/rizzdaw.config.json', import.meta.url);
+export const CANDIDATE_DELTA_PATH = new URL('./fixtures/rizzdaw-091-candidate/delta.json', import.meta.url);
 export const REQUIRED_SOURCES = ['repo', 'branches', 'pulls', 'issues', 'issue_comments', 'review_comments', 'reviews', 'releases', 'tags', 'documents', 'commits', 'checks'];
 
 export function loadCorpus() {
@@ -17,6 +18,28 @@ export function loadCorpus() {
 }
 export function loadConfig() {
   return validateConfig(JSON.parse(readFileSync(CONFIG_PATH, 'utf8')));
+}
+export function loadExtendedCorpus() {
+  const base = loadCorpus();
+  const delta = JSON.parse(readFileSync(CANDIDATE_DELTA_PATH, 'utf8'));
+  const mergeBy = (left, right, keyFn) => {
+    const map = new Map();
+    for (const item of left || []) map.set(keyFn(item), item);
+    for (const item of right || []) {
+      const key = keyFn(item);
+      map.set(key, left && map.has(key) && typeof item === 'object' && typeof map.get(key) === 'object' ? { ...map.get(key), ...item } : item);
+    }
+    return [...map.values()];
+  };
+  return {
+    ...base,
+    meta: { ...base.meta, extendedWith: delta.meta },
+    comments: mergeBy(base.comments, delta.comments, (comment) => comment.commentKey),
+    documents: mergeBy(base.documents, delta.documents, (doc) => `${doc.path}|${doc.ref}|${doc.refSha}`),
+    commits: mergeBy(base.commits, delta.commits, (commit) => commit.sha),
+    branches: mergeBy(base.branches, delta.branches, (branch) => branch.name),
+    pulls: mergeBy(base.pulls, delta.pulls, (pull) => String(pull.number)),
+  };
 }
 
 const ms = (value) => { const parsed = Date.parse(value || 0); return Number.isFinite(parsed) ? parsed : 0; };
@@ -129,7 +152,8 @@ export function cloneCorpus(corpus) {
 
 export function addReadinessVersion(corpus, { generatedAt, mutate }) {
   const next = cloneCorpus(corpus);
-  const base = next.documents.find((doc) => doc.path.endsWith('091-readiness.json'));
+  const base = next.documents.filter((doc) => doc.path.endsWith('091-readiness.json'))
+    .sort((a, b) => String(b.refHeadCommittedAt || '').localeCompare(String(a.refHeadCommittedAt || '')))[0];
   const json = JSON.parse(base.content);
   mutate(json);
   json.release.generated_utc = generatedAt;

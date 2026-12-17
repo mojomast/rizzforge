@@ -248,6 +248,73 @@ export function detectD02(config, model, now) {
       },
     }));
   }
+  // Stale candidate/version readiness actions contradicted by a later candidate declaration.
+  const latestCandidate = model.latestCandidate || null;
+  const desktopRelease = model.release || (model.products || []).find((product) => product.key === 'rizzdaw-desktop')?.release || null;
+  const desktopProduct = (model.products || []).find((product) => product.key === 'rizzdaw-desktop') || null;
+  const manifestCandidate = desktopRelease?.candidateSourceRevision || desktopProduct?.candidateRevision || null;
+  if (latestCandidate && latestCandidate.revision) {
+    const openDesktopGates = (model.releaseBlockers || []).filter((gate) =>
+      (gate.productKey || 'rizzdaw-desktop') === 'rizzdaw-desktop' && gate.gateType === 'release_blocker' &&
+      !['passed', 'closed', 'done', 'resolved', 'explicitly_deferred'].includes(gate.status));
+    const candidateGates = openDesktopGates.filter((gate) => /candidate[-_ ]not[-_ ]selected|no .*candidate.*selected/i.test(`${gate.id} ${gate.title}`));
+    const versionGates = openDesktopGates.filter((gate) => /version[-_ ]not[-_ ]bumped|version.*not.*bumped/i.test(`${gate.id} ${gate.title}`));
+    const coveredGates = [];
+    if (manifestCandidate !== latestCandidate.revision) coveredGates.push(...candidateGates);
+    if (latestCandidate.versionBumped && manifestCandidate !== latestCandidate.revision) coveredGates.push(...versionGates);
+    const uniqueCovered = [...new Map(coveredGates.map((gate) => [gate.id, gate])).values()];
+    if (uniqueCovered.length) {
+      const manifestGeneratedAt = desktopRelease?.generatedAt || desktopProduct?.generatedAt || null;
+      const candidateShort = latestCandidate.revision.slice(0, 12);
+      const coveredVersion = uniqueCovered.some((gate) => versionGates.some((item) => item.id === gate.id));
+      const coveredCandidate = uniqueCovered.some((gate) => candidateGates.some((item) => item.id === gate.id));
+      const evidence = [
+        {
+          label: `Candidate declared: ${latestCandidate.branch || 'branch unknown'} @ ${candidateShort}${latestCandidate.tree ? ` (tree ${latestCandidate.tree.slice(0, 12)})` : ''}`,
+          url: latestCandidate.sourceUrl, sourceType: 'comment', sourceId: latestCandidate.commentId,
+          revision: latestCandidate.revision, observedAt: latestCandidate.declaredAt,
+          excerpt: `Version ${latestCandidate.version || 'unknown'}; frontend ${latestCandidate.frontend || 'unspecified'}; version bumped: ${latestCandidate.versionBumped ? 'yes' : 'no'}`,
+        },
+        ...uniqueCovered.map((gate) => ({
+          label: `Stale readiness blocker: ${gate.id} (${gate.status})${manifestGeneratedAt ? ` · manifest generated ${manifestGeneratedAt}` : ''}`,
+          url: gate.docUrl || desktopRelease?.docUrl || gate.evidence?.[0]?.url || null,
+          sourceType: 'document', sourceId: gate.sourceId, revision: gate.docRefSha || null,
+          observedAt: gate.docGeneratedAt || manifestGeneratedAt, excerpt: truncate(gate.title, 220),
+        })),
+      ];
+      const summaryParts = [
+        `Candidate ${candidateShort}${latestCandidate.tree ? ` (tree ${latestCandidate.tree.slice(0, 12)})` : ''} was declared at ${latestCandidate.declaredAt} on ${latestCandidate.branch || 'an unknown branch'}${latestCandidate.version ? ` for intended version ${latestCandidate.version}` : ''}${latestCandidate.versionBumped ? ' with an in-candidate version bump' : ''}.`,
+        `The readiness manifest${manifestGeneratedAt ? ` generated at ${manifestGeneratedAt}` : ''} still records candidate_source_revision=${manifestCandidate ? manifestCandidate.slice(0, 12) : 'not set'} and lists ${uniqueCovered.map((gate) => `${gate.id} (${gate.status})`).join(', ')} as outstanding.`,
+        `Candidate for closure of these${uniqueCovered.length === 1 ? '' : ' bookkeeping'} gate${uniqueCovered.length === 1 ? '' : 's'} (${[coveredCandidate ? 'candidate selected' : null, coveredVersion ? 'version bumped' : null].filter(Boolean).join(', ')}) — NOT a release-ready verdict: candidate gate verification, packaging and manual/hardware evidence still remain separate.`,
+      ];
+      findings.push(makeFinding(model, now, {
+        category: 'D02', severity: 'high', productKey: 'rizzdaw-desktop',
+        subjectKey: `d02:rizzdaw-desktop:candidate-declaration:${latestCandidate.revision}`,
+        title: uniqueCovered.length > 1
+          ? `Stale release blockers: candidate ${candidateShort} declared and version bumped, but readiness manifest still lists both outstanding`
+          : `Stale release blocker: readiness manifest still lists ${uniqueCovered[0].id} despite declared candidate ${candidateShort}`,
+        summary: summaryParts.join(' '),
+        responsibleRoleKey: 'release-engineering',
+        evidence,
+        revisions: [
+          { sha: latestCandidate.revision, treeSha: latestCandidate.tree || null, branch: latestCandidate.branch || null, role: 'declared_candidate' },
+          ...(latestCandidate.includedRevisions || []).filter((item) => item.revision).slice(0, 8).map((item) => ({ sha: item.revision, branch: item.branch, role: 'declared_parent' })),
+        ],
+        confidence: latestCandidate.confidence === 'confirmed' ? 'strongly_inferred' : (latestCandidate.roleKey ? 'strongly_inferred' : 'tentative'),
+        confidenceRationale: 'Candidate declaration comment explicitly names the candidate commit/tree and version status; the readiness manifest still lists the contradictory blocked actions.',
+        suggestedResolution: `Regenerate the readiness manifest from the declared candidate ${candidateShort}${latestCandidate.tree ? ` / tree ${latestCandidate.tree.slice(0, 12)}` : ''}: set release.candidate_source_revision and candidate_tree, record intended frontend ${latestCandidate.frontend || 'decision'}, and close ${uniqueCovered.map((gate) => gate.id).join(', ')} while keeping the remaining candidate verification, packaging and manual gates open.`,
+        humanIntervention: true,
+        closureCondition: `The authoritative readiness manifest records candidate_source_revision ${latestCandidate.revision}${latestCandidate.tree ? ` / candidate_tree ${latestCandidate.tree}` : ''}${coveredVersion ? ' and version bump evidence' : ''}, and ${uniqueCovered.map((gate) => gate.id).join(', ')} are no longer outstanding.`,
+        raw: {
+          gateIds: uniqueCovered.map((gate) => gate.id), coveredGroups: [coveredCandidate ? 'candidate_declared' : null, coveredVersion ? 'version_bumped' : null].filter(Boolean),
+          uncoveredGroups: ['candidate_gate_verification', 'packaging', 'manual_checks'], satisfaction: 'full', candidateForClosure: true, gateSatisfied: false,
+          candidateRevision: latestCandidate.revision, candidateTree: latestCandidate.tree, version: latestCandidate.version,
+          frontend: latestCandidate.frontend, versionBumped: latestCandidate.versionBumped, manifestCandidate, manifestGeneratedAt,
+          sourceUrl: latestCandidate.sourceUrl,
+        },
+      }));
+    }
+  }
   return findings;
 }
 

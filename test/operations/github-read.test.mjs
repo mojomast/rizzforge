@@ -53,6 +53,35 @@ test('pagination follows Link headers and refuses truncation or loops', async ()
   assert.equal(result.etag, '"p1"');
 });
 
+test('paginated reads never let an unchanged first page conceal changes on later pages', async () => {
+  const seenHeaders = [];
+  let requests = 0;
+  const fetchImpl = async (url, options) => {
+    requests += 1;
+    seenHeaders.push(options.headers['if-none-match'] || null);
+    const parsed = new URL(url);
+    if (options.headers['if-none-match'] === '"collection-v1"') {
+      // A naive implementation would treat this 304 on page 1 as unchanged and never see page 2.
+      return new Response(null, { status: 304, headers: head({ etag: '"collection-v1"' }) });
+    }
+    if ((parsed.searchParams.get('page') || '1') === '1') {
+      return new Response(JSON.stringify([{ name: 'a' }, { name: 'b' }]), {
+        status: 200,
+        headers: head({ etag: '"collection-v1"', link: '<https://api.github.com/repos/mojomast/rizzdaw/branches?per_page=2&page=2>; rel="next"' }),
+      });
+    }
+    return new Response(JSON.stringify([{ name: 'c' }, { name: 'd-new-on-page-two' }]), {
+      status: 200, headers: head({ etag: '"page-2-changed"' }),
+    });
+  };
+  const github = await createGitHubReadClient({ fetch: fetchImpl });
+  const result = await github.getPaginated('/repos/mojomast/rizzdaw/branches', { perPage: 2, conditional: { etag: '"collection-v1"' } });
+  assert.equal(result.notModified, false);
+  assert.deepEqual(result.items.map((item) => item.name), ['a', 'b', 'c', 'd-new-on-page-two']);
+  assert.equal(requests, 2);
+  assert.deepEqual(seenHeaders, [null, null], 'collection conditional is ignored so page 1 cannot conceal later pages');
+});
+
 test('conditional requests, bounded retries and rate limits are respected', async () => {
   let calls = 0;
   const waits = [];

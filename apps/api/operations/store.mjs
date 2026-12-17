@@ -32,7 +32,7 @@ export async function initOperationsSchema(pool, migrations = pool) {
         ops_config, ops_repositories, ops_sync_state, ops_sync_runs, ops_sync_requests,
         ops_records, ops_documents, ops_branches, ops_commits, ops_pull_requests, ops_comments,
         ops_releases, ops_tags, ops_checks, ops_entities, ops_events, ops_findings,
-        ops_finding_events, ops_identity_corrections TO ${grantee}`);
+        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state TO ${grantee}`);
       await client.query(`GRANT USAGE, SELECT ON SEQUENCE
         ops_sync_runs_id_seq, ops_sync_requests_id_seq, ops_finding_events_id_seq TO ${grantee}`);
     }
@@ -122,7 +122,7 @@ export async function updateRepositoryStatus(client, w, p, repoId, patch = {}) {
   add('last_error', patch.lastError);
   add('last_synced_at', patch.lastSyncedAt);
   add('last_full_sync_at', patch.lastFullSyncAt);
-  if (patch.metadata) add('metadata', JSON.stringify(patch.metadata));
+  if (patch.metadata) { values.push(JSON.stringify(patch.metadata)); fields.push(`metadata=COALESCE(metadata,'{}'::jsonb)||$${values.length}::jsonb`); }
   if (patch.remoteId) add('remote_id', patch.remoteId);
   if (!fields.length) return;
   await client.query(`UPDATE ops_repositories SET ${fields.join(', ')}, updated_at=clock_timestamp() WHERE w=$1 AND p=$2 AND id=$3`, values);
@@ -421,14 +421,114 @@ export async function loadEvidence(client, w, p, repoId, config) {
 export async function loadRawRecord(client, w, p, repoId, sourceType, sourceId) {
   const { rows } = await client.query(`SELECT * FROM ops_records WHERE w=$1 AND p=$2 AND repo_id=$3 AND source_type=$4 AND source_id=$5`,
     [w, p, repoId, sourceType, sourceId]);
+  if (rows[0]) {
+    const row = rows[0];
+    return {
+      sourceType: row.source_type, sourceId: row.source_id, sourceKey: row.source_key, sourceUrl: row.source_url,
+      revision: row.revision, sourceTimestamp: iso(row.source_timestamp), firstObservedAt: iso(row.first_observed_at),
+      observedAt: iso(row.observed_at), extractionMethod: row.extraction_method, confidence: row.confidence,
+      contentHash: row.content_hash, deletedAt: iso(row.deleted_at), body: row.body, provenance: row.provenance,
+    };
+  }
+  if (sourceType === 'verification') {
+    const entity = (await client.query(`SELECT entity_id, data, source_urls, confidence, updated_at FROM ops_entities
+      WHERE w=$1 AND p=$2 AND entity_type='verification' AND entity_id=$3`, [w, p, sourceId])).rows[0];
+    if (!entity) return null;
+    const data = entity.data || {};
+    return {
+      sourceType, sourceId, sourceKey: entity.entity_id,
+      sourceUrl: data.source?.url || entity.source_urls?.[0] || null,
+      revision: data.primaryRevision || data.sourceRevision || null,
+      observedAt: iso(data.observedAt || data.occurredAt || entity.updated_at),
+      confidence: data.confidence || entity.confidence || null,
+      body: data,
+      provenance: { source: 'ops_entities', entityType: 'verification', entityId: entity.entity_id },
+    };
+  }
+  if (sourceType === 'branch') {
+    const name = sourceId.startsWith('branch:') ? sourceId.slice('branch:'.length) : sourceId;
+    const row = (await client.query(`SELECT name, head_sha, protected, updated_at FROM ops_branches
+      WHERE w=$1 AND p=$2 AND repo_id=$3 AND name=$4`, [w, p, repoId, name])).rows[0];
+    if (!row) return null;
+    const repo = (await client.query('SELECT html_url FROM ops_repositories WHERE w=$1 AND p=$2 AND id=$3', [w, p, repoId])).rows[0];
+    return {
+      sourceType, sourceId, sourceKey: sourceId,
+      sourceUrl: repo?.html_url ? `${repo.html_url}/tree/${encodeURIComponent(name)}` : null,
+      revision: row.head_sha, observedAt: iso(row.updated_at),
+      body: { name: row.name, headSha: row.head_sha, protected: row.protected },
+      provenance: { source: 'ops_branches', branch: name },
+    };
+  }
+  return null;
+}
+
+export async function getSnapshot(client, w, p, repoId) {
+  const { rows } = await client.query('SELECT * FROM ops_snapshots WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId]);
   if (!rows[0]) return null;
-  const row = rows[0];
   return {
-    sourceType: row.source_type, sourceId: row.source_id, sourceKey: row.source_key, sourceUrl: row.source_url,
-    revision: row.revision, sourceTimestamp: iso(row.source_timestamp), firstObservedAt: iso(row.first_observed_at),
-    observedAt: iso(row.observed_at), extractionMethod: row.extraction_method, confidence: row.confidence,
-    contentHash: row.content_hash, deletedAt: iso(row.deleted_at), body: row.body, provenance: row.provenance,
+    repoId: rows[0].repo_id, revision: rows[0].revision, lastReconciledAt: iso(rows[0].last_reconciled_at),
+    summary: rows[0].summary || {}, updatedAt: iso(rows[0].updated_at),
   };
+}
+
+export async function loadSyncPages(client, w, p, repoId, sourceKey) {
+  const { rows } = await client.query('SELECT * FROM ops_sync_pages WHERE w=$1 AND p=$2 AND repo_id=$3 AND source_key=$4 ORDER BY page_index', [w, p, repoId, sourceKey]);
+  return rows.map((row) => ({
+    index: row.page_index, path: row.page_path, query: row.page_query || {}, etag: row.etag,
+    lastModified: row.last_modified, linkNext: row.link_next, items: row.items || [], itemCount: row.item_count,
+  }));
+}
+
+export async function saveSyncPage(client, w, p, repoId, sourceKey, page) {
+  await client.query(`INSERT INTO ops_sync_pages (w,p,repo_id,source_key,page_index,page_path,page_query,etag,last_modified,link_next,items,item_count,updated_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp())
+    ON CONFLICT (w,p,repo_id,source_key,page_index) DO UPDATE SET page_path=EXCLUDED.page_path,
+      page_query=EXCLUDED.page_query, etag=EXCLUDED.etag, last_modified=EXCLUDED.last_modified,
+      link_next=EXCLUDED.link_next, items=EXCLUDED.items, item_count=EXCLUDED.item_count, updated_at=clock_timestamp()`,
+  [w, p, repoId, sourceKey, page.index, page.path, JSON.stringify(page.query || {}), page.etag || null,
+    page.lastModified || null, page.linkNext || null, JSON.stringify(page.items || []), (page.items || []).length]);
+}
+
+export async function deleteSyncPagesAfter(client, w, p, repoId, sourceKey, lastIndex) {
+  await client.query('DELETE FROM ops_sync_pages WHERE w=$1 AND p=$2 AND repo_id=$3 AND source_key=$4 AND page_index > $5',
+    [w, p, repoId, sourceKey, lastIndex]);
+}
+
+export async function clearSyncPages(client, w, p, repoId, sourceKey) {
+  await client.query('DELETE FROM ops_sync_pages WHERE w=$1 AND p=$2 AND repo_id=$3 AND source_key=$4', [w, p, repoId, sourceKey]);
+}
+
+export async function getViewState(client, w, p, actorId) {
+  const { rows } = await client.query('SELECT * FROM ops_view_state WHERE w=$1 AND p=$2 AND actor_id=$3', [w, p, actorId]);
+  if (!rows[0]) return null;
+  return { actorId: rows[0].actor_id, lastSeenAt: iso(rows[0].last_seen_at), lastSeenRevision: rows[0].last_seen_revision };
+}
+
+export async function setViewState(client, w, p, actorId, patch = {}) {
+  const previous = await getViewState(client, w, p, actorId);
+  const lastSeenAt = patch.lastSeenAt !== undefined ? patch.lastSeenAt : previous?.lastSeenAt || null;
+  const lastSeenRevision = patch.lastSeenRevision !== undefined ? patch.lastSeenRevision : previous?.lastSeenRevision || null;
+  await client.query(`INSERT INTO ops_view_state (w,p,actor_id,last_seen_at,last_seen_revision,updated_at)
+    VALUES ($1,$2,$3,$4,$5,clock_timestamp())
+    ON CONFLICT (w,p,actor_id) DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at, last_seen_revision=EXCLUDED.last_seen_revision, updated_at=clock_timestamp()`,
+  [w, p, actorId, lastSeenAt, lastSeenRevision]);
+  return { actorId, lastSeenAt, lastSeenRevision };
+}
+
+export async function updateRepoTelemetry(client, w, p, repoId, telemetry) {
+  await client.query(`UPDATE ops_repositories SET metadata = jsonb_set(COALESCE(metadata,'{}'::jsonb), '{syncTelemetry}', $4::jsonb, true), updated_at=clock_timestamp()
+    WHERE w=$1 AND p=$2 AND id=$3`, [w, p, repoId, JSON.stringify(telemetry || {})]);
+}
+
+export async function bumpSnapshotRevision(client, w, p, seed = '') {
+  await client.query('SELECT 1 FROM ops_snapshots WHERE w=$1 AND p=$2 FOR UPDATE', [w, p]);
+  const { rows } = await client.query('SELECT repo_id, revision, summary FROM ops_snapshots WHERE w=$1 AND p=$2 ORDER BY updated_at DESC LIMIT 1', [w, p]);
+  if (!rows[0]) return null;
+  const next = sha256(`${rows[0].revision}|${seed}|${Date.now()}`);
+  await client.query(`UPDATE ops_snapshots SET revision=$4, updated_at=clock_timestamp(),
+    summary=jsonb_set(COALESCE(summary,'{}'::jsonb), '{revision}', to_jsonb($4::text), true)
+    WHERE w=$1 AND p=$2 AND repo_id=$3`, [w, p, rows[0].repo_id, next]);
+  return next;
 }
 
 export { randomUUID, trackedBranch, sha256, canonicalize };

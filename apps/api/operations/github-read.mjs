@@ -11,7 +11,12 @@ export const GITHUB_READONLY = Object.freeze({ readOnly: true, methods: Object.f
 export const GITHUB_OBSERVATION_API_VERSION = '2026-03-10';
 
 const REPO_ROOT = '^/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+';
+const REPO_ID_ROOT = '^/repositories/[0-9]+';
 const ALLOWED_PATHS = [
+  // GitHub pagination Link headers may use the canonical numeric repository path.
+  new RegExp(`${REPO_ID_ROOT}/(?:branches|pulls|pulls/comments|issues|issues/comments|commits|releases|tags)$`),
+  new RegExp(`${REPO_ID_ROOT}/pulls/[0-9]{1,10}/(?:files|commits|reviews|comments)$`),
+  new RegExp(`${REPO_ID_ROOT}/commits/[0-9a-f]{7,40}(?:/(?:check-runs|status))?$`),
   new RegExp(`${REPO_ROOT}$`),
   new RegExp(`${REPO_ROOT}/branches$`),
   new RegExp(`${REPO_ROOT}/pulls$`),
@@ -144,6 +149,7 @@ export async function createGitHubReadClient({
   const authToken = await resolveToken({ token, tokenFile, env });
   let rateLimit = { limit: null, remaining: null, resetAt: null, retryAfterSeconds: null };
   let requests = 0;
+  const telemetry = { requests: 0, notModified: 0, conditional: 0, retries: 0, rateLimitWaits: 0, errors: 0, secondaryRateLimits: 0 };
 
   function headersFor({ accept = 'application/vnd.github+json', conditional } = {}) {
     const headers = {
@@ -173,6 +179,7 @@ export async function createGitHubReadClient({
     if (attempt >= 2 || waitMs > maxRateWaitMs) {
       throw new GitHubReadError('rate_limited', { status: 429, rateLimit: { ...responseRate }, retryAt: responseRate.resetAt || now + waitMs });
     }
+    telemetry.rateLimitWaits += 1;
     if (waitMs > 0) await sleep(waitMs);
     return true;
   }
@@ -193,6 +200,10 @@ export async function createGitHubReadClient({
         await sleep(waitMs);
       }
       requests += 1;
+      telemetry.requests += 1;
+      if (attempt > 1) telemetry.retries += 1;
+      const sendConditional = conditional?.etag || conditional?.lastModified;
+      if (sendConditional) telemetry.conditional += 1;
       let response;
       try {
         response = await fetchImpl(url.toString(), {
@@ -204,6 +215,7 @@ export async function createGitHubReadClient({
         });
       } catch (error) {
         lastError = new GitHubReadError('provider_unavailable', { cause: error?.name || 'fetch_error' });
+        telemetry.errors += 1;
         if (attempt < maxAttempts) { await sleep(Math.min(4000, 250 * (2 ** (attempt - 1)) + Math.floor(random() * 100))); continue; }
         throw lastError;
       }
@@ -216,6 +228,7 @@ export async function createGitHubReadClient({
         rateLimit: responseRate,
       };
       if (response.status === 304) {
+        telemetry.notModified += 1;
         return { ok: true, notModified: true, status: 304, headers: rateHeaders, data: null, text: null, url: url.toString(), path };
       }
       if (response.status === 200 || response.status === 201) {
@@ -236,6 +249,7 @@ export async function createGitHubReadClient({
         throw new GitHubReadError('not_found', { status: 404, rateLimit: responseRate });
       }
       if (response.status === 429 || (response.status === 403 && (responseRate.remaining === 0 || responseRate.retryAfterSeconds !== null || responseRate.remaining === null))) {
+        telemetry.secondaryRateLimits += 1;
         const limited = { ...responseRate, retryAfterSeconds: responseRate.retryAfterSeconds ?? (response.status === 429 ? 1 : null) };
         observeRateLimit(limited, clock());
         try { await waitForRateLimit(attempt, limited, clock()); }
@@ -274,7 +288,13 @@ export async function createGitHubReadClient({
     return { ...result, text };
   }
 
-  async function getPaginated(path, { query = {}, headers, conditional, maxPages: limit = maxPages, perPage = 100 } = {}) {
+  // Paginated collections are always enumerated page by page. Conditional
+  // request headers are intentionally NOT applied to a collection: a 304 or
+  // ETag match on page 1 says nothing about later pages (a comment, branch or
+  // PR can be added to page 2+ while page 1 stays byte-identical). Callers may
+  // pass conditional for interface compatibility, but it cannot short-circuit
+  // pagination or hide later-page changes.
+  async function getPaginated(path, { query = {}, headers, conditional: _ignoredConditional, maxPages: limit = maxPages, perPage = 100 } = {}) {
     validatePath(path);
     const items = [];
     let nextUrl = null;
@@ -287,15 +307,8 @@ export async function createGitHubReadClient({
     const seen = new Set();
     while (pagePath) {
       if (pages >= limit) throw new GitHubReadError('pagination_incomplete', { pages, items });
+      const response = await getJson(pagePath, { query: pageQuery, headers });
       pages += 1;
-      const response = await getJson(pagePath, {
-        query: pageQuery,
-        headers,
-        conditional: pages === 0 ? conditional : undefined,
-      });
-      if (response.notModified) {
-        return { ok: true, notModified: true, items: null, pages: 0, etag: conditional?.etag || null, lastModified: conditional?.lastModified || null, rateLimit: response.rateLimit };
-      }
       if (!Array.isArray(response.data)) throw new GitHubReadError('provider_invalid_response', { status: response.status });
       if (pages === 1) {
         firstEtag = response.headers.etag;
@@ -342,5 +355,6 @@ export async function createGitHubReadClient({
     getPaginated,
     rateLimit: () => ({ ...rateLimit }),
     requestCount: () => requests,
+    stats: () => ({ ...telemetry, rateLimit: { ...rateLimit }, absoluteRequests: requests }),
   });
 }

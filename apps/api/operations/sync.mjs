@@ -4,14 +4,15 @@
 import {
   normalizeBranch, normalizeCheckRun, normalizeCommit, normalizeIssueComment,
   normalizePull, normalizeRelease, normalizeReview, normalizeReviewComment, normalizeStatus, normalizeTag,
-  gitBlobSha, iso,
+  gitBlobSha, iso, sha256,
 } from './evidence.mjs';
 import { GitHubReadError } from './github-read.mjs';
 import { trackedBranch } from './config.mjs';
 import {
   finishSyncRun, getSyncStates, markDeletedComments, replaceChecks, setSyncState, startSyncRun,
   updatePullCommits, updatePullFiles, updateRepositoryStatus, upsertBranches, upsertComment, upsertCommit,
-  upsertDocument, upsertPull, upsertRecord, upsertRelease, upsertTag,
+  upsertDocument, upsertPull, upsertRecord, upsertRelease, upsertTag, loadSyncPages, saveSyncPage,
+  deleteSyncPagesAfter, updateRepoTelemetry,
 } from './store.mjs';
 
 function errorCode(error) {
@@ -32,11 +33,95 @@ function repoBase(repo) {
   return `/repos/${repo.owner}/${repo.name}`;
 }
 
+function statsDelta(before, after) {
+  return {
+    requests: after.requests - before.requests,
+    conditional: after.conditional - before.conditional,
+    notModified: after.notModified - before.notModified,
+    retries: after.retries - before.retries,
+    rateLimitWaits: after.rateLimitWaits - before.rateLimitWaits,
+    errors: after.errors - before.errors,
+  };
+}
+
+// Paginated collection fetch with durable per-page ETag/Last-Modified caches.
+// Every page that previously advertised a next page is conditionally revalidated
+// (304 reuses cached items), while the last page is always fetched so appended
+// pages/changes can never be hidden by an unchanged earlier page.
+async function getCollection(context, sourceKey, path, { query = {}, headers, perPage = 100, maxPages = 40 } = {}) {
+  const { client, w, p, repoId, github, mode } = context;
+  const cached = await loadSyncPages(client, w, p, repoId, sourceKey);
+  const cacheByIndex = new Map(cached.map((page) => [page.index, page]));
+  let pagePath = path;
+  let pageQuery = { ...query, per_page: Math.min(100, Math.max(1, perPage)) };
+  let pageIndex = 0;
+  let changedAny = false;
+  let lastEtag = null;
+  let lastModified = null;
+  const items = [];
+  const seen = new Set();
+  while (pagePath) {
+    if (pageIndex >= maxPages) throw new GitHubReadError('pagination_incomplete', { pages: pageIndex, items });
+    const cachedPage = cacheByIndex.get(pageIndex) || null;
+    const useConditional = mode !== 'full' && cachedPage && cachedPage.linkNext;
+    const conditional = useConditional && (cachedPage.etag || cachedPage.lastModified)
+      ? { etag: cachedPage.etag, lastModified: cachedPage.lastModified } : undefined;
+    const response = await github.getJson(pagePath, { query: pageQuery, headers, conditional });
+    let pageItems;
+    let etag;
+    let lastMod;
+    let linkNext;
+    if (response.notModified && cachedPage) {
+      pageItems = cachedPage.items;
+      etag = cachedPage.etag;
+      lastMod = cachedPage.lastModified;
+      linkNext = response.headers.link?.next || cachedPage.linkNext || null;
+    } else {
+      if (!Array.isArray(response.data)) throw new GitHubReadError('provider_invalid_response', { status: response.status });
+      pageItems = response.data;
+      etag = response.headers.etag;
+      lastMod = response.headers.lastModified;
+      linkNext = response.headers.link?.next || null;
+      const hash = sha256(pageItems);
+      const priorHash = cachedPage ? sha256(cachedPage.items) : null;
+      const same = mode !== 'full' && cachedPage && priorHash === hash && cachedPage.path === pagePath &&
+        (cachedPage.linkNext || null) === (linkNext || null);
+      if (!same) {
+        changedAny = true;
+        await saveSyncPage(client, w, p, repoId, sourceKey, { index: pageIndex, path: pagePath, query: pageQuery, etag, lastModified: lastMod, linkNext, items: pageItems });
+      }
+    }
+    if (pageIndex === 0) { lastEtag = etag || null; lastModified = lastMod || null; }
+    items.push(...pageItems);
+    if (!linkNext) break;
+    const parsed = new URL(linkNext);
+    if (parsed.origin !== 'https://api.github.com') throw new GitHubReadError('provider_redirect');
+    const key = `${parsed.pathname}?${parsed.search}`;
+    if (seen.has(key)) throw new GitHubReadError('provider_pagination_loop');
+    seen.add(key);
+    pagePath = parsed.pathname;
+    pageQuery = {};
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (!['per_page', 'page', 'state', 'sort', 'direction', 'since', 'sha', 'ref', 'filter', 'status', 'until'].includes(k)) {
+        throw new GitHubReadError('invalid_query_parameter');
+      }
+      pageQuery[k] = v;
+    }
+    pageIndex += 1;
+  }
+  await deleteSyncPagesAfter(client, w, p, repoId, sourceKey, pageIndex);
+  return { items, pages: pageIndex + 1, complete: true, notModified: !changedAny, changed: changedAny, etag: lastEtag, lastModified };
+}
+
 async function withSource(context, sourceKey, sourceType, fn) {
   const { client, w, p, repoId, states, now } = context;
   const prior = states.get(sourceKey) || null;
+  const statsBefore = context.github.stats();
   try {
     const result = await fn(prior);
+    const telemetry = statsDelta(statsBefore, context.github.stats());
+    const changed = result?.changed !== undefined ? result.changed : !result?.notModified;
+    if (changed) context.rawChanged = true;
     const updated = await setSyncState(client, w, p, repoId, {
       sourceKey, sourceType,
       status: result?.notModified ? 'not_modified' : (result?.status || 'ok'),
@@ -51,11 +136,16 @@ async function withSource(context, sourceKey, sourceType, fn) {
       rateLimitResetAt: context.github.rateLimit().resetAt ? new Date(context.github.rateLimit().resetAt).toISOString() : null,
       details: result?.details,
     });
-    context.summary[sourceKey] = { status: updated.status, itemsSeen: updated.items_seen, errorCode: updated.error_code || null };
+    context.summary[sourceKey] = {
+      status: updated.status, itemsSeen: updated.items_seen, errorCode: updated.error_code || null,
+      changed, requests: telemetry.requests, conditional: telemetry.conditional, notModified: telemetry.notModified,
+    };
     if (result?.partialReason) context.errors.push({ sourceKey, error: result.partialReason });
     return { ok: true, result };
   } catch (error) {
     const code = errorCode(error);
+    context.rawChanged = true;
+    const telemetry = statsDelta(statsBefore, context.github.stats());
     const updated = await setSyncState(client, w, p, repoId, {
       sourceKey, sourceType, status: 'error', errorCode: code, lastAttemptAt: new Date(now).toISOString(),
       lastSuccessAt: prior?.last_success_at || null, etag: prior?.etag ?? null, cursor: prior?.cursor ?? null,
@@ -63,7 +153,7 @@ async function withSource(context, sourceKey, sourceType, fn) {
       rateLimitRemaining: context.github.rateLimit().remaining,
       details: { ...(prior?.details || {}), lastErrorAt: new Date(now).toISOString() },
     });
-    context.summary[sourceKey] = { status: updated.status, errorCode: code, itemsSeen: updated.items_seen };
+    context.summary[sourceKey] = { status: updated.status, errorCode: code, itemsSeen: updated.items_seen, requests: telemetry.requests, conditional: telemetry.conditional, notModified: telemetry.notModified };
     context.errors.push({ sourceKey, error: code });
     return { ok: false, error, code };
   }
@@ -73,9 +163,10 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
   const repoId = `${repo.owner}/${repo.name}`;
   const states = await getSyncStates(client, w, p, repoId);
   const runId = await startSyncRun(client, w, p, { repoId, trigger, mode });
+  const telemetryStart = github.stats();
   const context = {
     client, w, p, repoId, repo, repoConfig, config, github, mode, now, states,
-    summary: {}, errors: [],
+    summary: {}, errors: [], rawChanged: false,
   };
   try {
     // 1. Repository metadata.
@@ -99,15 +190,15 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
     // 2. Branches.
     let branches = [];
     const branchesResult = await withSource(context, 'branches', 'branches', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/branches`, { conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
+      const response = await getCollection(context, 'branches', `${repoBase(repo)}/branches`);
       if (response.notModified) {
         branches = (await client.query('SELECT name, head_sha, protected FROM ops_branches WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows
           .map((row) => ({ name: row.name, headSha: row.head_sha, protected: row.protected }));
-        return { notModified: true, etag: prior?.etag, itemsSeen: branches.length };
+        return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: branches.length };
       }
       branches = response.items.map(normalizeBranch);
       await upsertBranches(client, w, p, repoId, branches);
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: branches.length, cursor: `pages:${response.pages}` };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: branches.length, cursor: `pages:${response.pages}` };
     });
     if (!branches.length) {
       branches = (await client.query('SELECT name, head_sha, protected FROM ops_branches WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows
@@ -118,18 +209,18 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
     // 3. Pull requests (with files and commits).
     let pulls = [];
     const pullsResult = await withSource(context, 'pulls', 'pulls', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/pulls`, { query: { state: 'all', sort: 'updated', direction: 'desc' }, conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
+      const response = await getCollection(context, 'pulls', `${repoBase(repo)}/pulls`, { query: { state: 'all', sort: 'updated', direction: 'desc' } });
       if (response.notModified) {
         pulls = (await client.query('SELECT * FROM ops_pull_requests WHERE w=$1 AND p=$2 AND repo_id=$3 ORDER BY number', [w, p, repoId])).rows
           .map(pullRowToEvidence);
-        return { notModified: true, etag: prior?.etag, itemsSeen: pulls.length };
+        return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: pulls.length };
       }
       pulls = response.items.map(normalizePull);
       for (const pull of pulls) {
-        const existing = (await client.query('SELECT files_sha, files, commits, updated_at FROM ops_pull_requests WHERE w=$1 AND p=$2 AND repo_id=$3 AND number=$4', [w, p, repoId, pull.number])).rows[0] || null;
+        const existing = (await client.query('SELECT head_sha, files_sha, files, commits, updated_at FROM ops_pull_requests WHERE w=$1 AND p=$2 AND repo_id=$3 AND number=$4', [w, p, repoId, pull.number])).rows[0] || null;
         let files = existing?.files || [];
         let filesSha = existing?.files_sha || null;
-        if (!files.length || filesSha !== pull.headSha || mode === 'full') {
+        if (!files.length || filesSha !== pull.headSha) {
           const filesResponse = await github.getPaginated(`${repoBase(repo)}/pulls/${pull.number}/files`);
           files = filesResponse.items.map((file) => ({
             path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions,
@@ -140,7 +231,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         pull.files = files;
         pull.filesSha = filesSha;
         let commits = existing?.commits || [];
-        if (!commits.length || existing?.updated_at == null || iso(existing.updated_at) !== pull.updatedAt) {
+        if (!commits.length || existing?.head_sha !== pull.headSha) {
           const commitsResponse = await github.getPaginated(`${repoBase(repo)}/pulls/${pull.number}/commits`);
           commits = commitsResponse.items.map((commit) => ({
             sha: commit.sha, message: commit.commit?.message || '', date: iso(commit.commit?.committer?.date || commit.commit?.author?.date),
@@ -150,7 +241,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         pull.commits = commits;
         await upsertPull(client, w, p, repoId, pull);
       }
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: pulls.length, cursor: pulls[0]?.updatedAt || null };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: pulls.length, cursor: pulls[0]?.updatedAt || null };
     });
     if (!pulls.length) {
       pulls = (await client.query('SELECT * FROM ops_pull_requests WHERE w=$1 AND p=$2 AND repo_id=$3 ORDER BY number', [w, p, repoId])).rows.map(pullRowToEvidence);
@@ -159,8 +250,8 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
 
     // 4. Issues.
     await withSource(context, 'issues', 'issues', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/issues`, { query: { state: 'all', sort: 'updated', direction: 'desc' }, conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
-      if (response.notModified) return { notModified: true, etag: prior?.etag, itemsSeen: prior?.items_seen ?? 0 };
+      const response = await getCollection(context, 'issues', `${repoBase(repo)}/issues`, { query: { state: 'all', sort: 'updated', direction: 'desc' } });
+      if (response.notModified) return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: prior?.items_seen ?? 0 };
       for (const issue of response.items) {
         await upsertRecord(client, w, p, {
           repoId, sourceType: 'issue', sourceId: `issue:${issue.number}`, sourceKey: `issue:${issue.number}`,
@@ -169,13 +260,13 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
           provenance: { repository: repoId, source: 'github_rest_issues' },
         });
       }
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: response.items.length, cursor: response.items[0]?.updated_at || null };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: response.items.length, cursor: response.items[0]?.updated_at || null };
     });
 
     // 5. Issue comments (used for PR discussion and issue comments).
     await withSource(context, 'issue_comments', 'issue_comments', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/issues/comments`, { query: { sort: 'updated', direction: 'desc' }, conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
-      if (response.notModified) return { notModified: true, etag: prior?.etag, itemsSeen: prior?.items_seen ?? 0 };
+      const response = await getCollection(context, 'issue_comments', `${repoBase(repo)}/issues/comments`, { query: { sort: 'updated', direction: 'desc' } });
+      if (response.notModified) return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: prior?.items_seen ?? 0 };
       const seen = [];
       for (const raw of response.items) {
         const comment = normalizeIssueComment(raw, pullNumbers);
@@ -183,13 +274,13 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         seen.push(comment.commentKey);
       }
       if (mode === 'full') await markDeletedComments(client, w, p, repoId, 'issue_comment', seen);
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: seen.length, cursor: response.items[0]?.updated_at || null };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: seen.length, cursor: response.items[0]?.updated_at || null };
     });
 
     // 6. Pull request review comments.
     await withSource(context, 'review_comments', 'review_comments', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/pulls/comments`, { query: { sort: 'updated', direction: 'desc' }, conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
-      if (response.notModified) return { notModified: true, etag: prior?.etag, itemsSeen: prior?.items_seen ?? 0 };
+      const response = await getCollection(context, 'review_comments', `${repoBase(repo)}/pulls/comments`, { query: { sort: 'updated', direction: 'desc' } });
+      if (response.notModified) return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: prior?.items_seen ?? 0 };
       const seen = [];
       for (const raw of response.items) {
         const comment = normalizeReviewComment(raw);
@@ -197,7 +288,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         seen.push(comment.commentKey);
       }
       if (mode === 'full') await markDeletedComments(client, w, p, repoId, 'review_comment', seen);
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: seen.length, cursor: response.items[0]?.updated_at || null };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: seen.length, cursor: response.items[0]?.updated_at || null };
     });
 
     // 7. Reviews per PR (incremental: open PRs, updated PRs, or full).
@@ -208,7 +299,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
       let count = 0;
       const failures = [];
       for (const pull of pulls) {
-        const needs = mode === 'full' || pull.state === 'open' || prFetched[pull.number] !== pull.updatedAt;
+        const needs = mode === 'full' || prFetched[pull.number] !== pull.updatedAt;
         if (!needs) continue;
         try {
           const response = await github.getPaginated(`${repoBase(repo)}/pulls/${pull.number}/reviews`);
@@ -225,26 +316,26 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
           failures.push({ pullNumber: pull.number, error: errorCode(error) });
         }
       }
-      return { itemsSeen: count, details: { prUpdated: nextFetched, failures }, status: failures.length ? 'partial' : 'ok', partialReason: failures.length ? 'reviews_partial' : null };
+      return { changed: count > 0, itemsSeen: count, details: { prUpdated: nextFetched, failures }, status: failures.length ? 'partial' : 'ok', partialReason: failures.length ? 'reviews_partial' : null };
     });
 
     // 8. Releases & tags.
     await withSource(context, 'releases', 'releases', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/releases`, { conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
-      if (response.notModified) return { notModified: true, etag: prior?.etag, itemsSeen: prior?.items_seen ?? 0 };
+      const response = await getCollection(context, 'releases', `${repoBase(repo)}/releases`);
+      if (response.notModified) return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: prior?.items_seen ?? 0 };
       const releases = response.items.map(normalizeRelease);
       for (const release of releases) await upsertRelease(client, w, p, repoId, release);
       const deleted = (await client.query('SELECT tag_name FROM ops_releases WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows
         .map((row) => row.tag_name).filter((tag) => !releases.some((release) => release.tagName === tag));
       for (const tag of deleted) await client.query('DELETE FROM ops_releases WHERE w=$1 AND p=$2 AND repo_id=$3 AND tag_name=$4', [w, p, repoId, tag]);
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: releases.length };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: releases.length };
     });
     await withSource(context, 'tags', 'tags', async (prior) => {
-      const response = await github.getPaginated(`${repoBase(repo)}/tags`, { conditional: { etag: prior?.etag, lastModified: prior?.last_modified } });
-      if (response.notModified) return { notModified: true, etag: prior?.etag, itemsSeen: prior?.items_seen ?? 0 };
+      const response = await getCollection(context, 'tags', `${repoBase(repo)}/tags`);
+      if (response.notModified) return { notModified: true, changed: false, etag: response.etag, lastModified: response.lastModified, itemsSeen: prior?.items_seen ?? 0 };
       const tags = response.items.map(normalizeTag).filter((tag) => tag.commitSha);
       for (const tag of tags) await upsertTag(client, w, p, repoId, tag);
-      return { etag: response.etag, lastModified: response.lastModified, itemsSeen: tags.length };
+      return { changed: true, etag: response.etag, lastModified: response.lastModified, itemsSeen: tags.length };
     });
 
     // 9. Branch head & history commit metadata for tracked/product branches.
@@ -285,14 +376,15 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         if (histories[branch.name] === branchHead && existingCommitInfo.has(branchHead) && (!isProductBranch || existingCommitInfo.get(branchHead)?.files_complete)) continue;
         try {
           if (isProductBranch) {
-            const list = await github.getPaginated(`${repoBase(repo)}/commits`, { query: { sha: branch.name, per_page: historyDepth }, maxPages: 1, perPage: historyDepth });
-            for (const raw of list.items) {
+            const listResponse = await github.getJson(`${repoBase(repo)}/commits`, { query: { sha: branch.name, per_page: historyDepth } });
+            const listItems = Array.isArray(listResponse.data) ? listResponse.data : [];
+            for (const raw of listItems) {
               const summary = normalizeCommit(raw);
               await upsertCommit(client, w, p, repoId, summary);
               count += 1;
               if (!commitCache.has(summary.sha)) commitCache.set(summary.sha, summary);
             }
-            for (const raw of list.items) {
+            for (const raw of listItems) {
               if (needDetail(raw.sha)) await fetchCommitDetail(raw.sha);
             }
           } else {
@@ -304,7 +396,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         }
       }
       return {
-        itemsSeen: count, status: failures.length ? 'partial' : 'ok', partialReason: failures.length ? 'commits_partial' : null,
+        changed: count > 0, itemsSeen: count, status: failures.length ? 'partial' : 'ok', partialReason: failures.length ? 'commits_partial' : null,
         details: { histories, failures },
       };
     });
@@ -334,6 +426,43 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         }
       }
     }
+    // Reviewable source files (packaging scripts, license policy, independent workspace manifests)
+    // at candidate/packaging-reviewed commits and active integration branch heads.
+    const reviewPaths = repoConfig.reviewDocumentPaths || [];
+    if (reviewPaths.length) {
+      const reviewRefs = [];
+      const defaultBranchHead = branchByName.get(repoConfig.defaultBranch || 'main')?.headSha;
+      if (defaultBranchHead) reviewRefs.push({ tag: repoConfig.defaultBranch || 'main', ref: repoConfig.defaultBranch || 'main', refSha: defaultBranchHead });
+      for (const pattern of repoConfig.reviewBranchPatterns || []) {
+        for (const branch of branches) {
+          if (new RegExp(pattern).test(branch.name) && !reviewRefs.some((item) => item.refSha === branch.headSha && item.ref === branch.name)) {
+            reviewRefs.push({ tag: branch.name, ref: branch.name, refSha: branch.headSha });
+          }
+        }
+      }
+      const reviewedShas = new Set();
+      const commentBodies = (await client.query('SELECT body FROM ops_comments WHERE w=$1 AND p=$2 AND repo_id=$3 AND deleted_at IS NULL', [w, p, repoId])).rows;
+      for (const row of commentBodies) {
+        const text = row.body || '';
+        for (const regex of [
+          /Packaging review for\s+`?([0-9a-f]{7,40})`?/gi,
+          /Candidate commit:\*{0,2}\s*`?([0-9a-f]{7,40})`?/gi,
+          /early gate finding on\s+`?([0-9a-f]{7,40})`?/gi,
+        ]) {
+          for (const match of text.matchAll(regex)) reviewedShas.add(match[1].toLowerCase());
+        }
+      }
+      for (const sha of [...reviewedShas].slice(0, 12)) reviewRefs.push({ tag: `commit/${sha}`, ref: sha, refSha: sha });
+      for (const path of reviewPaths) {
+        for (const targetRef of reviewRefs) {
+          if (docTargets.some((target) => target.path === path && target.refSha === targetRef.refSha)) continue;
+          docTargets.push({
+            path, ref: targetRef.ref, refSha: targetRef.refSha, required: false,
+            stateKey: `docs:${path}@${targetRef.tag}`, reviewDocument: true,
+          });
+        }
+      }
+    }
     await withSource(context, 'documents', 'documents', async () => {
       const failures = [];
       let imported = 0;
@@ -342,6 +471,17 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
       for (const target of docTargets) {
         const docState = states.get(target.stateKey);
         const priorState = docState ? { etag: docState.etag, last_modified: docState.last_modified } : null;
+        // Git object content at a fixed SHA is immutable. When the resolved
+        // ref SHA has not changed, reuse the already-imported document with no
+        // GitHub request at all (branch head changes resolve a new SHA).
+        const priorDetails = docState?.details || {};
+        if (docState && priorDetails.refSha === target.refSha &&
+            ['ok', 'not_modified'].includes(docState.status) &&
+            (priorDetails.absent === true || docState.etag || priorDetails.blobSha)) {
+          unchanged += 1;
+          if (target.required) seenRequired.push(target);
+          continue;
+        }
         try {
           const encodedPath = target.path.split('/').map((segment) => encodeURIComponent(segment)).join('/');
           const response = await github.getText(`${repoBase(repo)}/contents/${encodedPath}`, {
@@ -349,7 +489,18 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
             conditional: priorState ? { etag: priorState.etag, lastModified: priorState.last_modified } : undefined,
             allowNotFound: true,
           });
-          if (response.notFound) throw new GitHubReadError('document_not_found');
+          if (response.notFound) {
+            if (!target.required) {
+              unchanged += 1;
+              await setSyncState(client, w, p, repoId, {
+                sourceKey: target.stateKey, sourceType: 'document', status: 'ok', errorCode: null,
+                lastAttemptAt: new Date(now).toISOString(), lastSuccessAt: new Date(now).toISOString(),
+                itemsSeen: 0, details: { path: target.path, ref: target.ref, refSha: target.refSha, absent: true },
+              });
+              continue;
+            }
+            throw new GitHubReadError('document_not_found');
+          }
           if (response.notModified) {
             unchanged += 1;
             await setSyncState(client, w, p, repoId, { sourceKey: target.stateKey, sourceType: 'document', status: 'not_modified', etag: priorState.etag, lastModified: priorState.last_modified, lastAttemptAt: new Date(now).toISOString(), lastSuccessAt: new Date(now).toISOString(), itemsSeen: 1 });
@@ -377,7 +528,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
       }
       const requiredFailures = failures.filter((failure) => failure.required);
       return {
-        itemsSeen: imported + unchanged, status: failures.length ? 'partial' : 'ok',
+        changed: imported > 0, itemsSeen: imported + unchanged, status: failures.length ? 'partial' : 'ok',
         partialReason: failures.length ? (requiredFailures.length ? 'required_document_failed' : 'document_partial') : null,
         details: { imported, unchanged, failures },
       };
@@ -394,11 +545,13 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
     for (const branch of trackedBranches) referenced.add(branch.headSha);
     let referencedFetched = 0;
     let referencedSkipped = 0;
+    let referencedPending = 0;
     const refFailures = [];
-    let budget = 100;
+    const refBefore = github.stats();
+    let budget = 20;
     for (const sha of referenced) {
-      if (budget <= 0) { refFailures.push({ error: 'referenced_commit_budget_exhausted' }); break; }
       if (!needDetail(sha)) continue;
+      if (budget <= 0) { referencedPending += 1; continue; }
       budget -= 1;
       try {
         const commit = await fetchCommitDetail(sha);
@@ -407,20 +560,20 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         refFailures.push({ sha, error: errorCode(error) });
       }
     }
-    if (refFailures.length) {
-      // Do not fail the whole commits source for referenced commit budget; record detail in state.
-      const current = await setSyncState(client, w, p, repoId, {
-        sourceKey: 'referenced_commits', sourceType: 'referenced_commits', status: refFailures.some((f) => f.error !== 'referenced_commit_budget_exhausted') ? 'error' : 'ok',
-        errorCode: refFailures[0].error, lastAttemptAt: new Date(now).toISOString(), lastSuccessAt: new Date(now).toISOString(),
-        itemsSeen: referencedFetched, details: { fetched: referencedFetched, skipped: referencedSkipped, failures: refFailures.slice(0, 10) },
-      });
-      context.summary.referenced_commits = { status: current.status, itemsSeen: referencedFetched };
-    } else {
-      await setSyncState(client, w, p, repoId, {
-        sourceKey: 'referenced_commits', sourceType: 'referenced_commits', status: 'ok', lastAttemptAt: new Date(now).toISOString(),
-        lastSuccessAt: new Date(now).toISOString(), itemsSeen: referencedFetched, details: { fetched: referencedFetched, skipped: referencedSkipped },
-      });
-    }
+    const refDelta = statsDelta(refBefore, github.stats());
+    if (referencedFetched > 0) context.rawChanged = true;
+    const currentRef = await setSyncState(client, w, p, repoId, {
+      sourceKey: 'referenced_commits', sourceType: 'referenced_commits',
+      status: refFailures.length ? 'error' : 'ok', errorCode: refFailures[0]?.error || null,
+      lastAttemptAt: new Date(now).toISOString(), lastSuccessAt: new Date(now).toISOString(),
+      itemsSeen: referencedFetched,
+      details: { fetched: referencedFetched, skipped: referencedSkipped, pending: referencedPending, failures: refFailures.slice(0, 10) },
+    });
+    context.summary.referenced_commits = {
+      status: currentRef.status, itemsSeen: referencedFetched, errorCode: currentRef.error_code || null,
+      changed: referencedFetched > 0, requests: refDelta.requests, conditional: refDelta.conditional,
+      notModified: refDelta.notModified, pending: referencedPending,
+    };
 
     // 12. Checks & commit statuses for PR head revisions (avoid duplicate traffic).
     const checkState = states.get('checks');
@@ -428,16 +581,20 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
     await withSource(context, 'checks', 'checks', async (prior) => {
       const nextFetched = new Set(fetchedShas);
       let count = 0;
-      let failures = 0;
+      const failures = [];
       for (const pull of pulls) {
         const sha = pull.headSha;
         if (!sha) continue;
         if (mode !== 'full' && nextFetched.has(sha)) continue;
         try {
-          const checkResponse = await github.getPaginated(`${repoBase(repo)}/commits/${sha}/check-runs`, { query: { filter: 'all' } });
+          const checkResponse = await github.getJson(`${repoBase(repo)}/commits/${sha}/check-runs`, { query: { filter: 'all', per_page: 100 } });
+          const checkData = checkResponse.data;
+          if (!checkData || !Array.isArray(checkData.check_runs) || checkData.total_count !== checkData.check_runs.length || checkData.check_runs.length >= 100 || checkResponse.headers.link?.next) {
+            throw new GitHubReadError('checks_incomplete');
+          }
           const statusResponse = await github.getJson(`${repoBase(repo)}/commits/${sha}/status`);
           const checks = [
-            ...checkResponse.items.map(normalizeCheckRun),
+            ...checkData.check_runs.map(normalizeCheckRun),
             ...((statusResponse.data?.statuses || []).map(normalizeStatus)),
           ];
           await replaceChecks(client, w, p, repoId, sha, checks);
@@ -445,25 +602,39 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
           nextFetched.add(sha);
         } catch (error) {
           if (error instanceof GitHubReadError && error.code === 'not_found') { nextFetched.add(sha); continue; }
-          failures += 1;
+          failures.push({ pullNumber: pull.number, sha: sha.slice(0, 12), error: errorCode(error) });
         }
       }
-      return { itemsSeen: count, status: failures ? 'partial' : 'ok', partialReason: failures ? 'checks_partial' : null, details: { fetchedShas: [...nextFetched] } };
+      return { changed: count > 0, itemsSeen: count, status: failures.length ? 'partial' : 'ok', partialReason: failures.length ? 'checks_partial' : null, details: { fetchedShas: [...nextFetched], failures } };
     });
 
     const failed = context.errors.length > 0;
     const status = failed ? 'partial' : 'ok';
+    const telemetryEnd = github.stats();
+    const runDelta = statsDelta(telemetryStart, telemetryEnd);
+    const rateLimit = github.rateLimit();
+    const telemetry = {
+      runAt: new Date(now).toISOString(), mode, trigger,
+      requests: runDelta.requests, conditional: runDelta.conditional, notModified: runDelta.notModified,
+      retries: runDelta.retries, rateLimitedWaits: runDelta.rateLimitWaits,
+      rawChanged: context.rawChanged || failed,
+      rateLimit: { limit: rateLimit.limit, remaining: rateLimit.remaining, resetAt: rateLimit.resetAt ? new Date(rateLimit.resetAt).toISOString() : null },
+      cumulativeRequests: telemetryEnd.absoluteRequests,
+    };
     await updateRepositoryStatus(client, w, p, repoId, {
       syncStatus: status, lastError: failed ? context.errors.map((item) => `${item.sourceKey}:${item.error}`).join(', ').slice(0, 500) : null,
       lastSyncedAt: new Date(now).toISOString(), lastFullSyncAt: mode === 'full' ? new Date(now).toISOString() : undefined,
     });
-    await finishSyncRun(client, w, p, runId, { status, summary: { mode, sources: context.summary, errors: context.errors, requests: github.requestCount() } });
-    return { status, repoId, runId, sources: context.summary, errors: context.errors, branches, pulls, requestCount: github.requestCount() };
+    await updateRepoTelemetry(client, w, p, repoId, telemetry);
+    await finishSyncRun(client, w, p, runId, { status, summary: { mode, sources: context.summary, errors: context.errors, telemetry } });
+    return { status, repoId, runId, sources: context.summary, errors: context.errors, branches, pulls, rawChanged: telemetry.rawChanged, telemetry };
   } catch (error) {
     const code = errorCode(error);
     await updateRepositoryStatus(client, w, p, repoId, { syncStatus: 'error', lastError: code, lastSyncedAt: new Date(now).toISOString() });
-    await finishSyncRun(client, w, p, runId, { status: 'error', summary: { mode, sources: context.summary, errors: [...context.errors, { sourceKey: 'sync', error: code }], requests: github.requestCount() } });
-    return { status: 'error', repoId, runId, sources: context.summary, errors: [...context.errors, { sourceKey: 'sync', error: code }], error: code, requestCount: github.requestCount() };
+    const statsEnd = github.stats();
+    const runDelta = statsDelta(telemetryStart, statsEnd);
+    await finishSyncRun(client, w, p, runId, { status: 'error', summary: { mode, sources: context.summary, errors: [...context.errors, { sourceKey: 'sync', error: code }], telemetry: { requests: runDelta.requests, conditional: runDelta.conditional, notModified: runDelta.notModified } } });
+    return { status: 'error', repoId, runId, sources: context.summary, errors: [...context.errors, { sourceKey: 'sync', error: code }], error: code, rawChanged: true };
   }
 }
 

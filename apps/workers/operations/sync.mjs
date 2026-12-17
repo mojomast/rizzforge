@@ -8,13 +8,13 @@ import pg from 'pg';
 import { createGitHubReadClient } from '../../api/operations/github-read.mjs';
 import { validateConfig, repositoryList } from '../../api/operations/config.mjs';
 import {
-  finishSyncRun, getSyncStates, listSyncRequests, loadConfig, loadEvidence, loadFindings, markSyncRequestProcessed,
+  finishSyncRun, getSyncStates, listSyncRequests, loadConfig, loadEvidence, markSyncRequestProcessed,
   resolveProject, saveProjectConfig, setSyncState, startSyncRun, updateRepositoryStatus, withOpsScope,
 } from '../../api/operations/store.mjs';
 import { syncRepository } from '../../api/operations/sync.mjs';
 import { extractModel } from '../../api/operations/extract.mjs';
 import { reconcile } from '../../api/operations/drift.mjs';
-import { listIdentityCorrections, persistModel } from '../../api/operations/persist.mjs';
+import { listIdentityCorrections, loadFindings, persistModel } from '../../api/operations/persist.mjs';
 
 function log(event, fields = {}) {
   process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), component: 'operations-sync', event, ...fields })}\n`);
@@ -71,9 +71,13 @@ export async function runOperationsCycle({ pool, project, config, github, mode =
       });
       let reconcileResult = null;
       try {
-        await client.query('BEGIN');
-        reconcileResult = await reconcileRepository(client, project.workspaceId, project.projectId, config, repo.id, { now });
-        await client.query('COMMIT');
+        if (syncResult.status === 'ok' && syncResult.rawChanged === false && repoMode !== 'full') {
+          reconcileResult = { status: 'unchanged', skippedReconstruction: true };
+        } else {
+          await client.query('BEGIN');
+          reconcileResult = await reconcileRepository(client, project.workspaceId, project.projectId, config, repo.id, { now });
+          await client.query('COMMIT');
+        }
       } catch (error) {
         await client.query('ROLLBACK');
         reconcileResult = { status: 'error', error: error.code || 'reconcile_error' };

@@ -270,31 +270,37 @@ function countMatches(regex, text) {
 
 export function parseCounts(text) {
   const value = normalizeText(text);
+  const num = (textValue) => Number(String(textValue).replace(/,/g, ''));
   let passed = null, failed = null, ignored = null, total = null, unexecuted = null;
-  const pair = /(\d+)\s*\/\s*(\d+)`?\s+(?:Windows\s+)?(?:MSVC\s+)?(?:native\s+)?(?:tests?\s+|cases?\s+)?passed/gi;
+  const pair = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)`?\s+(?:Windows\s+)?(?:MSVC\s+)?(?:native\s+)?(?:tests?\s+|cases?\s+)?passed/gi;
   for (const match of countMatches(pair, value)) {
-    const p = Number(match[1]), t = Number(match[2]);
+    const p = num(match[1]), t = num(match[2]);
     if (total === null || t > total || (t === total && p > passed)) { passed = p; total = t; }
   }
-  for (const match of countMatches(/(\d+)\s+passed;\s*(\d+)\s+failed;\s*(\d+)\s+ignored/gi, value)) {
-    passed = Math.max(passed ?? 0, Number(match[1]));
-    failed = Number(match[2]);
-    ignored = Number(match[3]);
+  const ratioTests = /(\d[\d,]*)\s*\/\s*(\d[\d,]*)`?\s+tests?\b/gi;
+  for (const match of countMatches(ratioTests, value)) {
+    const p = num(match[1]), t = num(match[2]);
+    if (t > 0 && t <= 100000 && (total === null || t >= total)) { passed = p; total = t; }
+  }
+  for (const match of countMatches(/(\d[\d,]*)\s+passed;\s*(\d[\d,]*)\s+failed;\s*(\d[\d,]*)\s+ignored/gi, value)) {
+    passed = Math.max(passed ?? 0, num(match[1]));
+    failed = num(match[2]);
+    ignored = num(match[3]);
     total = passed + failed + ignored;
   }
-  for (const match of countMatches(/(\d+)\s+passed;\s*(\d+)\s+failed(?!;\s*\d+\s+ignored)/gi, value)) {
-    if (passed === null) { passed = Number(match[1]); failed = Number(match[2]); total = passed + failed + (ignored ?? 0); }
+  for (const match of countMatches(/(\d[\d,]*)\s+passed;\s*(\d[\d,]*)\s+failed(?!;\s*\d[\d,]*\s+ignored)/gi, value)) {
+    if (passed === null) { passed = num(match[1]); failed = num(match[2]); total = passed + failed + (ignored ?? 0); }
   }
-  for (const match of countMatches(/(\d+)\s+passed,\s*(\d+)\s+failed,\s*(\d+)\s+ignored/gi, value)) {
-    passed = Number(match[1]); failed = Number(match[2]); ignored = Number(match[3]); total = passed + failed + ignored;
+  for (const match of countMatches(/(\d[\d,]*)\s+passed,\s*(\d[\d,]*)\s+failed,\s*(\d[\d,]*)\s+ignored/gi, value)) {
+    passed = num(match[1]); failed = num(match[2]); ignored = num(match[3]); total = passed + failed + ignored;
   }
   if (passed === null) {
-    const bare = [...value.matchAll(/(?<![\/\d])(\d+)\s+passed(?![;,\s]*\d+\s+failed)/gi)].map((m) => Number(m[1]));
+    const bare = [...value.matchAll(/(?<![\/\d])(\d[\d,]*)\s+passed(?![;,\s]*\d[\d,]*\s+failed)/gi)].map((m) => num(m[1]));
     if (bare.length) passed = Math.max(...bare);
   }
   if (failed === null) {
-    const failedMatch = /\b(\d+)\s+failed\b/i.exec(value);
-    if (failedMatch && !/0 failed/i.test(failedMatch[0])) failed = Number(failedMatch[1]);
+    const failedMatch = /\b(\d[\d,]*)\s+failed\b/i.exec(value);
+    if (failedMatch && !/^0 failed$/i.test(failedMatch[0])) failed = num(failedMatch[1]);
     else if (/0 failed/i.test(value)) failed = 0;
   }
   for (const match of countMatches(/(\d+)\s+(?:Linux-only |runtime |host |GUI )?tests?\s+(?:remain\s+|are\s+)?(?:uncompiled|unexecuted|not compiled|not run|did not run)/gi, value)) {
@@ -327,7 +333,7 @@ export function extractLimitations(text) {
     if (/^https?:\/\//.test(cleaned)) return;
     if (!found.some((item) => item.toLowerCase() === cleaned.toLowerCase())) found.push(truncate(cleaned, 360));
   };
-  const limitationSection = /^(?:#{1,5}\s*)?(?:\*\*)?(?:Unexecuted|Scoped-Out|Remaining unexecuted|Remaining manual|Delegated|Not yet claimed|Not done|Not yet done|Known limits|Coverage Boundary|Remaining manual checks|Scoped-out)/i;
+  const limitationSection = /^(?:#{1,5}\s*)?(?:\*\*)?(?:Unexecuted|Scoped-Out|Remaining unexecuted|Remaining manual|Delegated|Not yet claimed|Not done|Not yet done|Known limits|Coverage Boundary|Scope Boundary|Remaining manual checks|Scoped-out)/i;
   const stops = /^(?:#{1,5}\s+|\*\*[A-Z][^*]{2,60}\*\*$)/;
   let inSection = false;
   let sectionLevel = 0;
@@ -361,9 +367,11 @@ export function extractLimitations(text) {
 export function parseVerificationText(text, context = {}) {
   const value = normalizeText(text);
   const heading = firstLine(value, 240);
-  const statusMatch = /Verification Status\s*:\s*\*{0,2}([^*\n]+)/i.exec(value);
-  const resultLine = /\*\*Result:\*\*\s*\*{0,2}([^*\n]+)/i.exec(value);
-  const statusText = statusMatch?.[1] || resultLine?.[1] || '';
+  const statusLine = value.split('\n').find((line) => /Verification Status\s*:/i.test(line));
+  const resultSourceLine = value.split('\n').find((line) => /\*\*Result:\*\*/i.test(line));
+  const statusText = statusLine
+    ? statusLine.replace(/\*/g, '').replace(/^.*?Verification Status\s*:\s*/i, '').trim()
+    : resultSourceLine ? resultSourceLine.replace(/\*/g, '').replace(/^.*?Result\s*:\s*/i, '').trim() : '';
   const counts = parseCounts(value);
   let result = 'unknown';
   const opening = value.slice(0, 700);
@@ -375,11 +383,14 @@ export function parseVerificationText(text, context = {}) {
   const explicitPass = /\b(?:PASS|passed|SUCCESS|complete|COMPLETE|all green|exited?\s*`?0`?|exit 0|ALL PASSED|Finding Resolved)\b/i.test(passScope)
     || /(?:^|\n)\s*\|[^\n]*\|\s*PASS\s*\|/.test(value);
   const mixedFailures = (counts.failed ?? 0) > 0 && (counts.passed ?? 0) > 0;
-  if (explicitFailure) result = 'failed';
-  else if (mixedFailures && !/\bPASS\b|passed with|PASS with/i.test(`${statusText}\n${opening}`)) result = 'partial';
+  const explicitStatus = statusText || '';
+  if (explicitStatus && /\bPASS\b|passed|SUCCESS/i.test(explicitStatus) && !/FAIL/i.test(explicitStatus)) result = 'passed';
+  else if (explicitStatus && /FAIL|FAILED/i.test(explicitStatus)) result = counts.passed ? 'partial' : 'failed';
+  else if (explicitFailure) result = 'failed';
+  else if (mixedFailures) result = 'partial';
   else if (explicitPass) result = 'passed';
-  else if ((counts.failed ?? 0) > 0 || /\bFAIL(?:ED)?\b/i.test(statusText)) result = 'failed';
-  else if (/\bFAIL\b|\bfailed\b/i.test(value) && /(?:\d+\s+failed|FAIL —)/i.test(value)) result = 'partial';
+  else if ((counts.failed ?? 0) > 0) result = 'failed';
+  else if (/\bFAIL\b|\bfailed\b/i.test(value) && /(?:\d[\d,]*\s+failed|FAIL\s*[—(])/i.test(value)) result = 'partial';
   else if (/blocked|not run|not_run/i.test(statusText)) result = 'blocked';
 
   // Scope / platform / toolchain hints.
@@ -406,6 +417,28 @@ export function parseVerificationText(text, context = {}) {
   if (!toolchain && /rustc\s+[0-9.]+/i.test(value)) toolchain = truncate(/rustc\s+[0-9.]+(?:\s*\([^)]*\))?/i.exec(value)[0], 160);
 
   const limitations = extractLimitations(value);
+  const preCandidate = /Pre-Candidate|pre-candidate/i.test(`${heading}\n${value}`) && /NOT release-candidate verification|not release.candidate verification/i.test(value);
+  if (preCandidate) {
+    const note = 'Pre-candidate verification evidence only — not release-candidate verification.';
+    if (!limitations.some((line) => /pre-candidate/i.test(line))) limitations.unshift(note);
+  }
+  const failureClassifications = [];
+  const addFailure = (textValue, classification) => {
+    const cleaned = truncate(cleanLine(textValue), 280);
+    if (cleaned.length < 12 || failureClassifications.some((item) => item.text === cleaned)) return;
+    failureClassifications.push({ text: cleaned, classification });
+  };
+  const valueLines = value.split('\n');
+  for (const line of valueLines) {
+    if (!/FAIL|failed|ModuleNotFoundError|infrastructure|not a product defect|environment prerequisite|candidate assembly|lockfile defect/i.test(line)) continue;
+    if (/not a product defect|infrastructure|WARP|toolchain|environment prerequisite|cloud VM environment|ModuleNotFoundError/i.test(line) && !/candidate assembly\/lockfile defect/i.test(line)) {
+      addFailure(line, 'infrastructure_environment');
+    } else if (/candidate assembly|lockfile defect|candidate defect|product defect/i.test(line)) {
+      addFailure(line, 'candidate_defect');
+    } else if (/(?:FAIL|failed)\b/i.test(line)) {
+      addFailure(line, /hardware|gpu|warp|pillow|python/i.test(line) ? 'infrastructure_environment' : 'unclassified');
+    }
+  }
   const physicalText = /physical|wasapi|hardware|real device|device switching|real-speaker/i.test(value);
   const physicalUnverified = physicalText && /(?:not run|not executed|unexecuted|cannot run|delegated|remain|no physical|no real audio hardware|not exercised|not verified|outstanding|deferred)/i.test(value);
   const physicalAudio = physicalText ? (physicalUnverified ? false : (/passed|verified|complete|green/i.test(value) ? true : null)) : null;
@@ -476,7 +509,7 @@ export function parseVerificationText(text, context = {}) {
       if (!primaryRevision) primaryRevision = item.sha;
       continue;
     }
-    if (/Commit:|Pin validated by script|ready at|resolved at|at\s+`?$|Exact Revision|verified revision|pin\s+`?$/i.test(item.before.slice(-100))) {
+    if (/Commit:|Pin validated by script|ready at|resolved at|at\s+`?$|Exact Revision|Exact Pin|Pin Verified|verified revision|pin\s+`?$/i.test(item.before.slice(-100))) {
       addLabelled('commit', item.sha);
       if (!primaryRevision) primaryRevision = item.sha;
       continue;
@@ -485,9 +518,9 @@ export function parseVerificationText(text, context = {}) {
   }
   if (!primaryRevision) primaryRevision = pluginPin || shaMatches.find((item) => !/mention/i.test(item.before))?.sha || null;
   if (!primaryRevision && shaMatches.length === 1) primaryRevision = shaMatches[0].sha;
-  if (/tree\s+`?([0-9a-f]{40})`?/i.test(value) || /\*\*Resulting Git Tree:\*\*\s*`?([0-9a-f]{40})`?/i.test(value)) {
-    const match = /\*\*Resulting Git Tree:\*\*\s*`?([0-9a-f]{40})`?/i.exec(value) || /tree\s+`?([0-9a-f]{40})`?/i.exec(value);
-    if (match) { treeSha = match[1].toLowerCase(); addLabelled('Resulting Git Tree', treeSha); }
+  if (/tree\s+`?([0-9a-f]{40})`?/i.test(value) || /(?:Resulting |Git )?Tree:?\*{0,2}\s*`?([0-9a-f]{40})`?/i.test(value)) {
+    const match = /(?:Resulting |Git )?Tree:?\*{0,2}\s*`?([0-9a-f]{40})`?/i.exec(value) || /tree\s+`?([0-9a-f]{40})`?/i.exec(value);
+    if (match) { treeSha = match[1].toLowerCase(); addLabelled('Git Tree', treeSha); }
   }
   const mergeParents = [];
   if (baselineParent) mergeParents.push(baselineParent);
@@ -530,6 +563,9 @@ export function parseVerificationText(text, context = {}) {
     scopeDefect,
     resolvesReportingDefect,
     findingResolved: /Finding Resolved/i.test(value),
+    preCandidate,
+    releaseCandidateVerification: /release[- ]candidate verification|exact[- ]candidate gate/i.test(value),
+    failureClassifications,
     searchText: truncate(value, 20000),
     excerpt: truncate(value, 2500),
   };
@@ -574,6 +610,8 @@ export function looksLikeVerificationReport(text, context = {}) {
   if (/^\s*(?:#{1,4}\s*)?(?:\*\*)?Re:/i.test(opening) && !/Verification Status\s*:|Verification (?:Report|Retest|Addendum)/i.test(opening)) return false;
   if (/Verification Status\s*:/i.test(value)) return true;
   if (/^#{1,4}\s+(?:Scoped )?Windows Verification (?:Report|Retest|Addendum)/im.test(value)) return true;
+  if (/^#{1,4}\s+(?:Focused\s+)?Windows MSVC Verification\b/im.test(value)) return true;
+  if (/^#{1,4}\s+Pre-Candidate Windows .*Verification\b/im.test(value)) return true;
   if (/^#{1,4}\s+Windows (?:Live-Bundle|`?pluginval`?|MSVC Regression|native (?:gate|verification))/im.test(value)) return true;
   if (/Validation actually run|Checks actually run/i.test(value) && /(?:passed|PASS|exit|sha256|py_compile)/i.test(value)) return true;
   if (/compile failure|could not compile|does not compile/i.test(value) && /MSVC|Windows|E0308/i.test(value) && /(?:lib test|zero tests|0 tests|Result:|\bE0308\b)/i.test(value)) return true;

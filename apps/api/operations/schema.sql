@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS ops_sync_runs (
 CREATE TABLE IF NOT EXISTS ops_sync_requests (
   w text NOT NULL,
   p text NOT NULL,
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  id bigint GENERATED ALWAYS AS IDENTITY,
   repo_id text,
   requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   requested_by text NOT NULL,
@@ -341,6 +341,49 @@ CREATE TABLE IF NOT EXISTS ops_identity_corrections (
   PRIMARY KEY (w, p, id)
 );
 
+CREATE TABLE IF NOT EXISTS ops_snapshots (
+  w text NOT NULL,
+  p text NOT NULL,
+  repo_id text NOT NULL,
+  revision text NOT NULL,
+  last_reconciled_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  summary jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, repo_id)
+);
+
+CREATE TABLE IF NOT EXISTS ops_sync_pages (
+  w text NOT NULL,
+  p text NOT NULL,
+  repo_id text NOT NULL,
+  source_key text NOT NULL,
+  page_index integer NOT NULL,
+  page_path text NOT NULL,
+  page_query jsonb NOT NULL DEFAULT '{}'::jsonb,
+  etag text,
+  last_modified text,
+  link_next text,
+  items jsonb NOT NULL DEFAULT '[]'::jsonb,
+  item_count integer NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, repo_id, source_key, page_index)
+);
+
+CREATE TABLE IF NOT EXISTS ops_view_state (
+  w text NOT NULL,
+  p text NOT NULL,
+  actor_id text NOT NULL,
+  last_seen_at timestamptz,
+  last_seen_revision text,
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, actor_id)
+);
+
+CREATE INDEX IF NOT EXISTS ops_events_timeline_idx ON ops_events (w, p, occurred_at DESC, event_key DESC);
+CREATE INDEX IF NOT EXISTS ops_findings_state_idx ON ops_findings (w, p, state, category, severity);
+CREATE INDEX IF NOT EXISTS ops_entities_type_idx ON ops_entities (w, p, entity_type);
+CREATE INDEX IF NOT EXISTS ops_finding_events_finding_idx ON ops_finding_events (w, p, finding_id, at DESC);
+
 DO $$
 DECLARE
   t text;
@@ -349,7 +392,8 @@ BEGIN
     'ops_config','ops_repositories','ops_sync_state','ops_sync_runs','ops_sync_requests',
     'ops_records','ops_documents','ops_branches','ops_commits','ops_pull_requests',
     'ops_comments','ops_releases','ops_tags','ops_checks','ops_entities','ops_events',
-    'ops_findings','ops_finding_events','ops_identity_corrections'
+    'ops_findings','ops_finding_events','ops_identity_corrections',
+    'ops_snapshots','ops_sync_pages','ops_view_state'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);

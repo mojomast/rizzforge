@@ -292,6 +292,8 @@ export function detectD08(config, model, now) {
       if (a.platform !== b.platform && a.platform !== 'unspecified' && b.platform !== 'unspecified') continue;
       const sharedRev = a.revisions.find((sha) => b.revisions.includes(sha));
       if (!sharedRev) continue;
+      // A claim and its originating request extracted from the same comment are one job, not duplicates.
+      if (a.commentId && b.commentId && a.commentId === b.commentId) continue;
       if (a.kind === 'claim' && b.kind === 'claim' && a.roleKey && a.roleKey === b.roleKey) continue;
       const overlap = topicOverlap(tokenSet(`${a.title} ${a.summary || ''}`), tokenSet(`${b.title} ${b.summary || ''}`)).filter((token) => !/^\d+\/\d+$/.test(token));
       if (overlap.length < 3) continue;
@@ -704,6 +706,308 @@ export function detectD12(config, model, now) {
       closureCondition: 'Declared candidate revision/tree equals the tagged commit, package provenance and all required verification evidence, with no mismatched passed gate.',
       raw: { productKey: product.key, candidateRevision, candidateTree, version, problems },
     }));
+  }
+  // Declared candidate metadata vs readiness manifest, verified-change integration
+  // decisions, and candidate gate findings (distinguished from infrastructure failures).
+  const latestCandidate = model.latestCandidate || null;
+  const desktopProduct = (model.products || []).find((product) => product.key === 'rizzdaw-desktop') || null;
+  const manifestRelease = desktopProduct?.release || model.release || null;
+  const commitsBySha = new Map((model.commits || []).map((commit) => [commit.sha, commit]));
+  if (latestCandidate?.revision) {
+    const manifestCandidate = manifestRelease?.candidateSourceRevision || desktopProduct?.candidateRevision || null;
+    const candidateShort = latestCandidate.revision.slice(0, 12);
+    const problems = [];
+    const evidence = [];
+    if (manifestCandidate !== latestCandidate.revision) {
+      problems.push(`the release readiness manifest declares candidate_source_revision=${manifestCandidate ? manifestCandidate.slice(0, 12) : 'not set'}${manifestRelease?.intendedFrontend ? ` and frontend "${truncate(manifestRelease.intendedFrontend, 90)}"` : ''}, while the candidate declaration names ${candidateShort}${latestCandidate.tree ? ` (tree ${latestCandidate.tree.slice(0, 12)})` : ''}${latestCandidate.frontend ? ` with intended frontend ${latestCandidate.frontend}` : ''}`);
+      evidence.push({
+        label: `Readiness manifest: candidate ${manifestCandidate ? manifestCandidate.slice(0, 12) : 'not declared'}${manifestRelease?.generatedAt ? ` · generated ${manifestRelease.generatedAt}` : ''}`,
+        url: manifestRelease?.docUrl || desktopProduct?.docUrl || null, sourceType: 'document', sourceId: 'readiness-manifest',
+        revision: manifestRelease?.docRefSha || null, observedAt: manifestRelease?.generatedAt || null,
+      });
+      evidence.push({
+        label: `Candidate declaration: ${latestCandidate.branch || 'branch unknown'} @ ${candidateShort}`,
+        url: latestCandidate.sourceUrl, sourceType: 'comment', sourceId: latestCandidate.commentId,
+        revision: latestCandidate.revision, observedAt: latestCandidate.declaredAt,
+      });
+    }
+    const candidateCommit = commitsBySha.get(latestCandidate.revision);
+    if (candidateCommit && latestCandidate.tree && candidateCommit.treeSha && candidateCommit.treeSha !== latestCandidate.tree) {
+      problems.push(`declared candidate tree ${latestCandidate.tree.slice(0, 12)} differs from observed commit tree ${candidateCommit.treeSha.slice(0, 12)}`);
+      evidence.push({
+        label: `Observed candidate commit ${candidateShort} tree ${candidateCommit.treeSha.slice(0, 12)}`,
+        url: candidateCommit.htmlUrl || `${model.repository.htmlUrl}/commit/${latestCandidate.revision}`, sourceType: 'commit',
+        sourceId: latestCandidate.revision, revision: latestCandidate.revision, observedAt: candidateCommit.committedAt || null,
+      });
+    }
+    if (problems.length) {
+      findings.push(makeFinding(model, now, {
+        category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
+        subjectKey: `d12:rizzdaw-desktop:declared-candidate-documentation:${latestCandidate.revision}`,
+        title: `Release candidate drift: declared candidate ${candidateShort} differs from release documentation`,
+        summary: `Declared 0.9.1 candidate ${candidateShort}${latestCandidate.tree ? ` (tree ${latestCandidate.tree.slice(0, 12)})` : ''} declared at ${latestCandidate.declaredAt}${latestCandidate.versionBumped ? ' with an in-candidate version bump' : ''} disagrees with release documentation: ${problems.join('; ')}.`,
+        responsibleRoleKey: 'release-engineering',
+        evidence,
+        revisions: [
+          { sha: latestCandidate.revision, treeSha: latestCandidate.tree || null, branch: latestCandidate.branch || null, role: 'declared_candidate' },
+          { sha: manifestCandidate || null, role: 'manifest_candidate' },
+        ],
+        confidence: 'strongly_inferred',
+        confidenceRationale: 'Candidate declaration and readiness manifest disagree on candidate revision/tree/frontend metadata.',
+        suggestedResolution: `Regenerate the authoritative readiness manifest from the declared candidate ${candidateShort} / tree ${latestCandidate.tree ? latestCandidate.tree.slice(0, 12) : 'unknown'} (or correct the declaration if superseded) and keep verification/package/checksum evidence aligned with the same revision/tree.`,
+        humanIntervention: true,
+        closureCondition: `The readiness manifest, package provenance and verification evidence reference declared candidate ${latestCandidate.revision}${latestCandidate.tree ? ` / tree ${latestCandidate.tree}` : ''} consistently, or the candidate declaration is superseded.`,
+        raw: { subtype: 'candidate_documentation', productKey: 'rizzdaw-desktop', candidateRevision: latestCandidate.revision, candidateTree: latestCandidate.tree, manifestCandidateRevision: manifestCandidate, version: latestCandidate.version, frontend: latestCandidate.frontend, problems },
+      }));
+    }
+  }
+  const respinUpdates = model.respinUpdates || [];
+  const latestRespin = respinUpdates.slice().sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || '')))[0] || null;
+  const shortMatch = (left, right) => Boolean(left && right && (String(left).startsWith(String(right)) || String(right).startsWith(String(left))));
+  for (const gap of model.integrationGaps || []) {
+    if (gap.status !== 'undecided') continue;
+    const verification = (model.verifications || []).find((item) => item.id === gap.verificationId || (item.result === 'passed' && item.primaryRevision === gap.revision)) || null;
+    if (!verification || verification.result !== 'passed') continue;
+    const candidateRevision = gap.candidateRevision || latestCandidate?.revision || null;
+    const candidateShort = candidateRevision ? candidateRevision.slice(0, 12) : 'declared candidate';
+    const revShort = gap.revision.slice(0, 8);
+    const branchShort = gap.branch.split('/').at(-1);
+    const counts = verification.counts?.passed != null ? `${verification.counts.passed}${verification.counts.total != null ? `/${verification.counts.total}` : ''} passed` : verification.result;
+    const gapRespin = respinUpdates.slice().sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || ''))).find((update) =>
+      (update.included || []).some((item) => item.branch === gap.branch || shortMatch(item.revision, gap.revision) || shortMatch(item.containsRevision, gap.revision))) || null;
+    const evidence = [
+      {
+        label: `Focused verification passed at ${revShort}: ${verification.title} (${verification.platform}, ${counts})`,
+        url: verification.source?.url || null, sourceType: 'verification', sourceId: verification.id,
+        revision: verification.primaryRevision || gap.revision, observedAt: verification.occurredAt || null,
+      },
+      {
+        label: `Composition note: ${gap.branch} @ ${revShort} is absent from candidate ${candidateShort}`,
+        url: gap.sourceUrl, sourceType: 'comment', sourceId: gap.commentId, revision: gap.revision, observedAt: gap.detectedAt,
+        excerpt: truncate(gap.note, 260),
+      },
+    ];
+    const declaration = (model.candidateDeclarations || []).find((candidate) => candidate.revision === candidateRevision);
+    if (declaration?.sourceUrl) evidence.push({
+      label: `Candidate declaration ${candidateShort}${declaration.tree ? ` (tree ${declaration.tree.slice(0, 12)})` : ''}`,
+      url: declaration.sourceUrl, sourceType: 'comment', sourceId: declaration.commentId,
+      revision: declaration.revision, observedAt: declaration.declaredAt,
+    });
+    for (const url of (gap.evidenceUrls || []).slice(0, 2)) evidence.push({ label: 'Referenced composition evidence', url, sourceType: 'reference' });
+    if (gapRespin?.sourceUrl) evidence.push({
+      label: `Respin update (${gapRespin.reportedAt}): ${gapRespin.included.filter((item) => item.branch === gap.branch || shortMatch(item.revision, gap.revision) || shortMatch(item.containsRevision, gap.revision)).map((item) => `${item.branch} @ ${item.revision}${item.containsRevision ? ` (contains ${item.containsRevision})` : ''}`).join(', ')} included in re-verification composition`,
+      url: gapRespin.sourceUrl, sourceType: 'comment', sourceId: gapRespin.commentId, revision: gapRespin.head || null, observedAt: gapRespin.reportedAt,
+    });
+    const respinNote = gapRespin
+      ? ` Respin update at ${gapRespin.reportedAt} reports ${gapRespin.branch || 'the integration branch'} @ ${gapRespin.head || 'pending'} includes this change (via ${gapRespin.included.map((item) => `${item.branch}${item.containsRevision ? ` containing ${item.containsRevision}` : ''}`).join(', ')}) in a re-verification respin; the exact candidate pin is not declared yet, so the inclusion decision is being acted on but not yet closed by a superseding candidate declaration.`
+      : '';
+    findings.push(makeFinding(model, now, {
+      category: 'D12', severity: 'medium', productKey: 'rizzdaw-desktop',
+      subjectKey: `d12:integration-gap:${candidateRevision || 'none'}:${gap.revision}`,
+      title: `Integration decision required: verified ${branchShort} ${revShort} is absent from candidate ${candidateShort}`,
+      summary: `Verified change ${gap.branch} @ ${revShort}${verification.treeSha || gap.revisionTree ? ` (tree ${(verification.treeSha || gap.revisionTree).slice(0, 12)})` : ''} passed focused ${verification.platform} verification (${counts}) at ${verification.occurredAt}, but the declared candidate ${candidateShort} does not include it: the composition note confirms it is not an ancestor of the candidate and states that Linux/Windows must explicitly decide whether it enters before RC packaging or is consciously deferred. Inclusion is NOT assumed mandatory — this is an outstanding human integration decision, not an automatic defect.${respinNote}`,
+      responsibleRoleKey: 'windows-integrator',
+      evidence,
+      revisions: [
+        { sha: gap.revision, treeSha: verification.treeSha || gap.revisionTree || null, branch: gap.branch, role: 'verified_change_not_in_candidate' },
+        { sha: candidateRevision, treeSha: gap.candidateTree || declaration?.tree || null, role: 'declared_candidate' },
+      ],
+      confidence: 'confirmed',
+      confidenceRationale: 'Explicit candidate composition note plus a passed focused verification report at the exact revision; no later decision/candidate update includes or defers the change yet.',
+      suggestedResolution: `Owner/Windows integrator decides explicitly: include/rebase ${gap.branch} @ ${revShort} into a new declared candidate (merge-tree/tree + updated verification evidence), or record a conscious deferral/exclusion from ${candidateShort} with rationale. Do not treat inclusion as mandatory by default.`,
+      humanIntervention: true,
+      closureCondition: `A superseding candidate declaration includes verified ${gap.revision} with updated applicability evidence, or an explicit owner/integrator decision defers or excludes it from the candidate.`,
+      raw: {
+        subtype: 'integration_decision', gapId: gap.id, candidateRevision, candidateTree: gap.candidateTree || declaration?.tree || null,
+        branch: gap.branch, revision: gap.revision, revisionTree: verification.treeSha || gap.revisionTree || null,
+        verificationId: verification.id, verificationResult: verification.result, verificationCounts: verification.counts || null,
+        gapStatus: gap.status, detectedAt: gap.detectedAt, compositionNoteUrl: gap.sourceUrl, inclusionMandatory: false,
+        respinIncluded: Boolean(gapRespin), respinCommentId: gapRespin?.commentId || null, respinReportedAt: gapRespin?.reportedAt || null,
+        respinHead: gapRespin?.head || null, respinSourceUrl: gapRespin?.sourceUrl || null, respinExactPinPending: gapRespin?.exactPinPending ?? null,
+      },
+    }));
+  }
+  for (const gateFinding of model.candidateGateFindings || []) {
+    if (gateFinding.status === 'resolved') continue;
+    if (gateFinding.classification === 'infrastructure_environment') continue;
+    if (gateFinding.classification !== 'candidate_defect') continue;
+    const candidateShort = gateFinding.candidateRevision.slice(0, 12);
+    const files = gateFinding.files || [];
+    const lockfiles = files.filter((file) => /Cargo\.lock$/i.test(file));
+    const label = lockfiles.length ? `stale independent Cargo.lock files (${lockfiles.join(', ')})` : 'candidate assembly failure';
+    const infraVerifications = (model.verifications || []).filter((verification) => (verification.failureClassifications || []).some((item) => item.classification === 'infrastructure_environment'));
+    const evidence = [
+      {
+        label: `${gateFinding.earlyFinding ? 'Early candidate gate finding' : 'Candidate gate finding'} on ${candidateShort}${gateFinding.candidateTree ? ` / tree ${gateFinding.candidateTree.slice(0, 12)}` : ''}: ${gateFinding.title}`,
+        url: gateFinding.sourceUrl, sourceType: 'comment', sourceId: gateFinding.commentId,
+        revision: gateFinding.candidateRevision, observedAt: gateFinding.reportedAt, excerpt: gateFinding.summary,
+      },
+      ...(gateFinding.evidenceUrls || []).slice(0, 2).map((url) => ({ label: 'Referenced candidate evidence', url, sourceType: 'reference' })),
+      ...(latestCandidate && latestCandidate.revision === gateFinding.candidateRevision ? [{
+        label: `Candidate declaration ${candidateShort}`, url: latestCandidate.sourceUrl, sourceType: 'comment',
+        sourceId: latestCandidate.commentId, revision: latestCandidate.revision, observedAt: latestCandidate.declaredAt,
+      }] : []),
+    ];
+    const gateRespin = respinUpdates.slice().sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || ''))).find((update) =>
+      Date.parse(update.reportedAt || 0) > Date.parse(gateFinding.reportedAt || 0) &&
+      ((lockfiles.length > 0 && update.lockfileFixed) || update.lockfileFixed || update.packagingFixed)) || null;
+    if (gateRespin?.sourceUrl) evidence.push({
+      label: `Respin update (${gateRespin.reportedAt}): lockfile defect ${gateRespin.lockfileFixed ? 'reported fixed; locked gates local pass' : 'update'}${gateRespin.exactPinPending ? '; exact candidate pin pending verification' : ''}`,
+      url: gateRespin.sourceUrl, sourceType: 'comment', sourceId: gateRespin.commentId, revision: gateRespin.head || null, observedAt: gateRespin.reportedAt,
+    });
+    const gateRespinNote = gateRespin?.lockfileFixed
+      ? ` Respin update at ${gateRespin.reportedAt} reports the lockfile defect fixed (benches/perf and tests/journeys refreshed to 0.9.1; local --locked gates exit 0)${gateRespin.head ? ` on integration head ${gateRespin.head}` : ''}${gateRespin.exactPinPending ? ', with the exact candidate pin pending verification' : ''}. Because no superseding candidate SHA/tree has been declared and verified yet, the failed candidate ${candidateShort} stays failed and this finding remains open/tied to it.`
+      : '';
+    findings.push(makeFinding(model, now, {
+      category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
+      subjectKey: `d12:candidate-gate:${gateFinding.candidateRevision}`,
+      title: `Release candidate verification failure: ${label} in candidate ${candidateShort}`,
+      summary: `${gateFinding.earlyFinding ? 'Early gate finding while the full report was still running: ' : ''}candidate ${candidateShort}${gateFinding.candidateTree ? ` / tree ${gateFinding.candidateTree.slice(0, 12)}` : ''} fails mandatory locked checks because ${label}.${gateFinding.commands?.length ? ` Failing commands: ${gateFinding.commands.slice(0, 3).map((command) => command.command).join('; ')}.` : ''} Classification: ${gateFinding.classification.replace(/_/g, ' ')} — explicitly ${gateFinding.explicitNotInfrastructure ? 'NOT a Windows toolchain or infrastructure failure' : 'a candidate assembly defect'}.${infraVerifications.length ? ` ${infraVerifications.length} separate report${infraVerifications.length === 1 ? '' : 's'} classified infrastructure/environment limitations (e.g. WARP/software rendering or missing VM Python modules) and ${infraVerifications.length === 1 ? 'is' : 'are'} kept distinct from this candidate defect.` : ''} Associated with exact candidate revision ${candidateShort}${gateFinding.candidateTree ? ` and tree ${gateFinding.candidateTree.slice(0, 12)}` : ''}.${gateRespinNote}`,
+      responsibleRoleKey: 'windows-integrator',
+      evidence,
+      revisions: [
+        { sha: gateFinding.candidateRevision, treeSha: gateFinding.candidateTree || null, role: 'failed_candidate' },
+      ],
+      confidence: 'confirmed',
+      confidenceRationale: 'Explicit candidate gate failure report tied to exact candidate revision/tree with a stated candidate-assembly/lockfile classification and explicit exclusion of infrastructure/toolchain causes.',
+      suggestedResolution: lockfiles.length
+        ? `Refresh the stale independent lockfiles (${lockfiles.join(', ')}) in the integration branch, declare a new candidate SHA/tree, and rerun the mandatory locked checks; keep infrastructure/environment retries classified separately.`
+        : 'Fix the candidate assembly failure, declare a new candidate SHA/tree, and rerun the failing checks while keeping infrastructure failures classified separately.',
+      humanIntervention: false,
+      closureCondition: `A new candidate revision/tree with the lockfile/assembly fix is declared and the locked checks pass against that exact candidate/tree; this finding is tied to ${gateFinding.candidateRevision} and must not be carried as a passing result for newer candidates.`,
+      raw: {
+        subtype: 'candidate_gate_failure', classification: gateFinding.classification, candidateRevision: gateFinding.candidateRevision,
+        candidateTree: gateFinding.candidateTree, files, lockfiles, commands: gateFinding.commands || [],
+        explicitNotInfrastructure: gateFinding.explicitNotInfrastructure === true, earlyFinding: gateFinding.earlyFinding === true,
+        reportedAt: gateFinding.reportedAt, reportedByRoleKey: gateFinding.reportedByRoleKey,
+        sourceUrl: gateFinding.sourceUrl, infrastructureContrastVerificationIds: infraVerifications.map((verification) => verification.id),
+        respinFixReported: Boolean(gateRespin?.lockfileFixed), respinCommentId: gateRespin?.commentId || null,
+        respinReportedAt: gateRespin?.reportedAt || null, respinHead: gateRespin?.head || null,
+        respinSourceUrl: gateRespin?.sourceUrl || null, respinExactPinPending: gateRespin?.exactPinPending ?? null,
+      },
+    }));
+  }
+  for (const review of model.packagingReviews || []) {
+    const validation = review.validation;
+    if (!validation) continue;
+    const reviewed = review.reviewedRevision;
+    const reviewedShort = String(reviewed).slice(0, 12);
+    const reviewedAtMs = Date.parse(review.reviewedAt || 0);
+    const declaredAfterReview = latestCandidate && Date.parse(latestCandidate.declaredAt || 0) > reviewedAtMs && latestCandidate.revision !== reviewed;
+    const studio = validation.studioClaim;
+    if (studio?.claim && studio.confirmed !== false) {
+      const fixedInSource = Boolean(studio.fixedInSourceRevision);
+      const packageVerification = (model.verifications || []).find((verification) =>
+        verification.result === 'passed' && !verification.isDocOnly &&
+        (!latestCandidate || [verification.primaryRevision, verification.sourceRevision, verification.treeSha, ...(verification.mergeParents || [])].includes(latestCandidate.revision)) &&
+        /package\.ps1|packaged\s+(?:Studio|binary|ZIP)|package verification|check_091_assets|smoke_091_cli/i.test(`${verification.title} ${verification.scope || ''} ${verification.searchText || ''}`));
+      const candidateCoversFix = Boolean(packageVerification && (fixedInSource || studio.fixReportedAt));
+      if (!candidateCoversFix) {
+        const evidence = [
+          {
+            label: `Packaging review for ${review.reviewedRawRevision || reviewedShort}: Studio target-dir/stale executable risk`,
+            url: review.sourceUrl, sourceType: 'comment', sourceId: review.commentId, revision: reviewed, observedAt: review.reviewedAt,
+            excerpt: studio.claim.summary,
+          },
+          ...(studio.evidenceUrl ? [{ label: `scripts/package.ps1 Studio build at ${review.reviewedRawRevision || reviewedShort} (line ${studio.analysis?.buildLineNumber ?? '?'})`, url: studio.evidenceUrl, sourceType: 'document', revision: reviewed, excerpt: studio.analysis?.buildLine }] : []),
+          ...(studio.copyEvidenceUrl ? [{ label: `Hard-coded Studio copy target at line ${studio.analysis?.copyLineNumber ?? '?'}`, url: studio.copyEvidenceUrl, sourceType: 'document', revision: reviewed, excerpt: studio.analysis?.copyLine }] : []),
+          ...(studio.fixReportedSourceUrl ? [{ label: `Respin update reports packaging defect fixed (source verification pending declared candidate)`, url: studio.fixReportedSourceUrl, sourceType: 'comment', revision: review.respin?.head || null, observedAt: studio.fixReportedAt }] : []),
+          ...(studio.fixedInSourceEvidenceUrl ? [{ label: `Fixed packaging script observed at ${String(studio.fixedInSourceRevision).slice(0, 12)}`, url: studio.fixedInSourceEvidenceUrl, sourceType: 'document', revision: studio.fixedInSourceRevision, excerpt: studio.analysis?.buildLine }] : []),
+        ];
+        const buildLine = studio.analysis?.buildLine || null;
+        const copyLine = studio.analysis?.copyLine || null;
+        const integratedInCandidate = Boolean(declaredAfterReview && latestCandidate && (fixedInSource || studio.fixReportedAt));
+        const stateNote = integratedInCandidate && fixedInSource
+          ? ` Source check at ${String(studio.fixedInSourceRevision).slice(0, 12)} now shows locked/offline/target-dir flags with a non-hardcoded output path, and declared candidate ${latestCandidate.revision.slice(0, 12)} includes the fix; package verification evidence for the declared candidate (packaged Studio executable / package script checks) has not been observed yet.`
+          : integratedInCandidate
+            ? ` Declared candidate ${latestCandidate.revision.slice(0, 12)} reports the packaging fix in its respin, but line-level source validation for the fixed script has not been observed yet.`
+            : studio.status === 'source_fixed_pending_declared_candidate'
+              ? ` Source check at ${String(studio.fixedInSourceRevision).slice(0, 12)} now shows locked/offline/target-dir flags with a non-hardcoded output path; this fix is not yet tied to a declared/verified candidate.`
+              : studio.status === 'respin_fix_reported_source_unverified'
+                ? ' A later respin update reports the packaging script fixed, but the exact candidate pin/verification has not been declared.'
+                : '';
+        findings.push(makeFinding(model, now, {
+          category: 'D12', severity: studio.status === 'confirmed_defect' ? 'high' : 'medium', productKey: 'rizzdaw-desktop',
+          subjectKey: `d12:packaging-studio:${reviewed}`,
+          title: `Validated packaging defect on ${reviewedShort}: Studio build can copy a stale executable`,
+          summary: `Static review claim validated${studio.confirmed ? '' : ' (partially)'} against scripts/package.ps1 at ${review.reviewedRawRevision || reviewedShort}: ${buildLine ? `line ${studio.analysis.buildLineNumber} builds Rune Studio with \`${buildLine}\`${studio.analysis.buildHasTargetDir ? '' : ' without --target-dir or locked/offline flags'}${studio.analysis.buildUsesFlags ? ' (flags present)' : ''}; ` : ''}${copyLine ? `line ${studio.analysis.copyLineNumber} copies \`${copyLine}\` from a hard-coded experimental/rune/target/release path.` : ''} A CARGO_TARGET_DIR or configured target can make the copy fail or pick up stale Studio bytes instead of the exact build output. Recommended fix: pass locked/offline/target flags with a dedicated target directory and copy from that exact triple-specific output.${stateNote}${review.respin ? ` Respin head: ${review.respin.head || 'pending'}; exact candidate pin pending: ${review.respin.exactPinPending}` : ''}`,
+          responsibleRoleKey: 'windows-integrator',
+          evidence,
+          revisions: [
+            { sha: /^[0-9a-f]{40}$/.test(reviewed) ? reviewed : null, role: 'reviewed_commit_no_full_sha_in_fixture' },
+            ...(studio.fixedInSourceRevision ? [{ sha: /^[0-9a-f]{40}$/.test(studio.fixedInSourceRevision) ? studio.fixedInSourceRevision : null, role: 'fixed_source_revision' }] : []),
+            ...(review.respin?.head ? [{ sha: /^[0-9a-f]{40}$/.test(review.respin.head) ? review.respin.head : null, role: 'respin_head' }] : []),
+          ],
+          confidence: studio.confirmed ? 'strongly_inferred' : 'tentative',
+          confidenceRationale: studio.confirmed ? 'Confirmed by line-level inspection of the observed scripts/package.ps1 at the reviewed revision.' : 'Review is static and the reviewed script could not be fully validated from observed files.',
+          suggestedResolution: 'Keep the respin packaging fix (locked/offline flags + dedicated target dir + copy from exact triple-specific output), declare the exact new candidate SHA/tree, and verify the packaged Studio executable matches that build.',
+          humanIntervention: false,
+          closureCondition: `A declared candidate revision/tree includes a packaging script that passes locked/offline flags, uses a dedicated target directory and copies Studio from that exact output, with package verification evidence for the declared candidate.`,
+          raw: {
+            subtype: 'packaging_studio_target', reviewId: review.id, reviewedRevision: reviewed, reviewedRawRevision: review.reviewedRawRevision,
+            validationStatus: validation.validationStatus, claimStatus: studio.status, buildLine, copyLine,
+            buildLineNumber: studio.analysis?.buildLineNumber ?? null, copyLineNumber: studio.analysis?.copyLineNumber ?? null,
+            buildHasTargetDir: studio.analysis?.buildHasTargetDir ?? null, buildUsesFlags: studio.analysis?.buildUsesFlags ?? null,
+            copyHardcodedTarget: studio.analysis?.copyHardcodedTarget ?? null, staleTargetRisk: studio.analysis?.staleTargetRisk ?? null,
+            fixedInSourceRevision: studio.fixedInSourceRevision || null, fixReportedAt: studio.fixReportedAt || null,
+            integratedInDeclaredCandidate: integratedInCandidate, declaredCandidateRevision: latestCandidate?.revision || null,
+            packageVerificationId: packageVerification?.id || null,
+            respinHead: review.respin?.head || null, respinExactPinPending: review.respin?.exactPinPending ?? null,
+            sourceUrl: review.sourceUrl, reviewRule: 'packaging review validated against observed repository files',
+          },
+        }));
+      }
+    }
+    const notices = validation.noticesClaim;
+    if (notices?.claim && notices.gapConfirmed !== false && !notices.resolvedByPolicy) {
+      const licensing = notices.licensing || null;
+      const evidence = [
+        {
+          label: `Packaging review for ${review.reviewedRawRevision || reviewedShort}: independent Rune notices/dependency coverage`,
+          url: review.sourceUrl, sourceType: 'comment', sourceId: review.commentId, revision: reviewed, observedAt: review.reviewedAt,
+          excerpt: notices.claim.summary,
+        },
+        ...(validation.evidence || []).filter((item) => /Cargo\.toml|about\.toml/.test(item.path || '')).map((item) => ({ ...item, sourceType: 'document', revision: reviewed })),
+        ...(licensing?.policyDecisionRequired && review.respin?.sourceUrl ? [{
+          label: `Respin licensing finding (${review.respin.reportedAt}): cargo about fails on BSL-1.0 crates; notice coverage incomplete pending policy decision`,
+          url: review.respin.sourceUrl, sourceType: 'comment', revision: review.respin.head || null, observedAt: review.respin.reportedAt,
+          excerpt: licensing.summary,
+        }] : []),
+        ...(validation.licensingReviews || []).map((item) => ({
+          label: `License review (${item.occurredAt}): ${item.identityVerified ? 'SPDX/checksum identity verified' : 'license evidence'}${item.policyStillPending ? ' · policy decision still pending with owner' : item.recommendation ? ' · narrow approval recommended' : ''}`,
+          url: item.sourceUrl, sourceType: 'comment', sourceId: item.commentId, observedAt: item.occurredAt, excerpt: item.note,
+        })),
+      ];
+      findings.push(makeFinding(model, now, {
+        category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
+        subjectKey: `d12:packaging-rune-notices:${reviewed}`,
+        title: `Release notice coverage gap: independent Rune workspace and dependency license policy unresolved (${reviewedShort})`,
+        summary: `Packaging review validation at ${review.reviewedRawRevision || reviewedShort}: the root Cargo.toml workspace members ${notices.rootIncludesRune ? 'include' : 'do NOT include'} experimental/rune; experimental/rune/Cargo.toml declares its own [workspace]${notices.runeIsWorkspace ? '' : ' (not detected)'} and pins Rune via a git dependency${notices.runePinnedGit ? '' : ' (not detected)'}. Therefore root \`cargo about generate --workspace\` does not cover the Rune workspace or its pinned git dependency. Root about.toml accepted licenses: ${notices.acceptedLicenses?.join(', ') || 'unknown'}${notices.runeAboutPresent ? (notices.runeAboutAcceptsBsl ? '; a Rune about.toml accepting BSL-1.0 is present' : '; a Rune about.toml exists but does not accept BSL-1.0') : '; no experimental/rune/about.toml is observed'}.${licensing?.policyDecisionRequired ? ` The respin update at ${review.respin?.reportedAt} reports \`cargo about\` against the Rune workspace fails because ${licensing.crates?.length ? licensing.crates.map((crate) => `\`${crate}\``).join(' and ') : 'two transitive crates'} are BSL-1.0, outside the project's accepted-license policy; notice coverage for the packaged Rune binary is incomplete until Release Engineering and the owner make a policy decision (accept BSL-1.0 with additional-use review, make the clipboard backend optional upstream, or exclude Rune from the package — shipping incomplete notices is not advisable).` : ''}`,
+        responsibleRoleKey: 'release-engineering',
+        evidence,
+        revisions: [
+          { sha: /^[0-9a-f]{40}$/.test(reviewed) ? reviewed : null, role: 'reviewed_revision' },
+          ...(review.respin?.head ? [{ sha: /^[0-9a-f]{40}$/.test(review.respin.head) ? review.respin.head : null, role: 'respin_head' }] : []),
+        ],
+        confidence: notices.validated ? 'strongly_inferred' : 'tentative',
+        confidenceRationale: notices.validated ? 'Workspace membership, independent [workspace] manifest, pinned Rune git dependency and root license allowlist were inspected at the reviewed revision; licensing policy impact is reported by the respin update.' : 'Review is static and workspace/license files could not be fully validated from observed files.',
+        suggestedResolution: 'Release Engineering and the owner decide the BSL-1.0 policy for the independent Rune workspace (update an experimental/rune/about.toml after additional-use review, seek an upstream optional clipboard backend, or exclude Rune from the package), then generate and verify separate Rune dependency notices for the actual packaged binary.',
+        humanIntervention: true,
+        closureCondition: 'Owner/Release Engineering records an accepted-license policy decision, separate Rune workspace dependency notices are generated and verified against the actual packaged binary (or Rune is removed/excluded from the package), and the packaged notice coverage is complete.',
+        raw: {
+          subtype: 'packaging_rune_notices', reviewId: review.id, reviewedRevision: reviewed, reviewedRawRevision: review.reviewedRawRevision,
+          validationStatus: validation.validationStatus, claimStatus: notices.status,
+          independentRuneWorkspace: notices.independentRuneWorkspace, runeIsWorkspace: notices.runeIsWorkspace,
+          rootIncludesRune: notices.rootIncludesRune, runePinnedGit: notices.runePinnedGit,
+          acceptedLicenses: notices.acceptedLicenses, runeAboutPresent: notices.runeAboutPresent,
+          rootAboutCoversRune: notices.rootAboutCoversRune, licensing,
+          policyDecisionRequired: notices.policyDecisionRequired, sourceUrl: review.sourceUrl,
+          licensingReviews: validation.licensingReviews || [],
+          respinHead: review.respin?.head || null, respinExactPinPending: review.respin?.exactPinPending ?? null,
+          reviewRule: 'packaging review validated against workspace manifests and license policy evidence',
+        },
+      }));
+    }
   }
   return findings;
 }

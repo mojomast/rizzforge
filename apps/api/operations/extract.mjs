@@ -16,6 +16,8 @@ import {
   normalizeText, tokenSet, topicOverlap, verificationCoversGroup,
 } from './parsing.mjs';
 import { finalizeModel } from './finalize.mjs';
+import { extractCandidateSignals } from './candidates.mjs';
+import { extractPackagingSignals } from './packaging.mjs';
 
 export function normalizeRepository(config, raw, repoId) {
   const configured = repositoryList(config).find((repo) => repo.id === repoId || repo.alias === repoId) || primaryRepository(config);
@@ -176,6 +178,8 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
   verifications.push(...commentVerificationResult.verifications);
   verifications.sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')));
 
+  const candidateSignals = extractCandidateSignals({ comments, verifications, resolver, now });
+  const packagingSignals = extractPackagingSignals({ config, repository, comments, documents, resolver, now });
   const requestClaimResult = extractRequestsAndClaims(config, repository, comments, pulls, { resolver, verifications });
   const readinessRequests = docsResult.verificationRequests || [];
   const commentRequests = requestClaimResult.requests.map((request) => ({
@@ -215,19 +219,9 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
   const handoffResult = extractHandoffsAndAcks(config, repository, comments, pulls, {
     verifications, statusReports: requestClaimResult.statusReports, claims: requestClaimResult.claims,
   });
-  // Add structured ownership/handoff entries from the ownership document.
-  for (const worker of docsResult.tempWorkers || []) {
-    const targetRole = /windows/i.test(worker.handoff || '') ? 'windows-integrator' : /release engineering/i.test(worker.handoff || '') ? 'release-engineering' : 'linux-coordinator';
-    if (worker.status === 'active') {
-      handoffResult.handoffs.push({
-        id: `handoff:doc:${worker.id}`, fromRoleKey: 'linux-coordinator', toRoleKey: targetRole,
-        title: `Temporary worker transfer → ${worker.name}`, requestText: `${worker.lastAssignment} · ${worker.handoff}`,
-        requestedAt: docsResult.fragments?.ownership?.snapshotAt || null,
-        sourceUrl: worker.sourceUrl, sourceId: worker.id, status: 'unacknowledged',
-        acknowledgement: null, claim: null, completion: null, confidence: 'strongly_inferred',
-      });
-    }
-  }
+  // Ownership-map temporary-worker rows describe current assignment/release status, not
+  // new actionable handoff requests; D07 must only reflect explicit coordination handoffs.
+
 
   const decisions = [...pullDecisions];
   for (const comment of comments) {
@@ -274,6 +268,8 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
     decisions,
     reportingDefects: commentVerificationResult.reportingDefects,
     reportingResolutions: commentVerificationResult.reportingResolutions,
+    candidateSignals,
+    packagingSignals,
     dispatch: docsResult.fragments?.dispatch || null,
     ledger: docsResult.fragments?.ledger || null,
     forgeGate: docsResult.fragments?.forgeGate || null,

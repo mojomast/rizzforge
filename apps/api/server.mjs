@@ -110,7 +110,9 @@ async function dispatch(c){
     if(ctx.op==='canvasRead'||ctx.op==='canvasCommand')authorizeCanvas(ctx,ctx.op==='canvasCommand');
     const change=ctx.op==='applyProposal'&&ctx.state.proposals?.[ctx.params.proposalId]?.changes?.[0];
     if(['propose_edge','add_requirement','graph_operation'].includes(change?.type))authorizeCanvasProposal(ctx);
-    authorizeGraphPlanApply(ctx);authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});return {status,body:value};
+    authorizeGraphPlanApply(ctx);authorizeWork(ctx);authorizeGraph(ctx);authorizeWindowHttp(ctx);authorizeDecisionHttp(ctx);});
+    if(value&&value.__operationsResponse)return value;
+    return {status,body:value};
 }
 async function serve(req,res,{origin:requestOrigin=origin}={}){
   const requestId=randomUUID();
@@ -133,6 +135,12 @@ async function serve(req,res,{origin:requestOrigin=origin}={}){
       const r=await dispatch({...ctx,client});
       if(r.status<400&&matched.route.output&&!matched.route.output(r.body))throw Error('Response violates contract');return r;
     });
+    if(reply.__operationsResponse){
+      const headers={'Cache-Control':'no-store',...reply.headers};
+      res.writeHead(reply.status,headers);
+      if(reply.status===304||reply.raw==null)res.end();else res.end(reply.raw);
+      return;
+    }
     if(reply.status>=400){
       const code=reply.body?.code||'request_denied';
       return json(res,reply.status,{type:'about:blank',title:http.STATUS_CODES[reply.status],status:reply.status,code,requestId},{...reply.headers,'Content-Type':'application/problem+json'});

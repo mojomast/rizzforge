@@ -1,6 +1,6 @@
 # Rizzforge operations — living implementation plan and status
 
-Last updated: 2026-12-17 (session in progress)
+Last updated: 2026-12-17 (prioritized performance/graph/correctness pass deployed; PR update pending)
 
 ## Goal
 
@@ -10,27 +10,29 @@ Make Rizzforge the read-only operational coordination, verification and human-de
 
 | Milestone | Status | Evidence / notes |
 | --- | --- | --- |
-| **M0 — Operational baseline** | In progress | Audited Rizzforge main `5944a7a`; Docker deployment, live measurements, backup/restore evidence pending |
-| **M1 — GitHub observation** | Implemented, live deployment pending | GET-only client + worker + provenance/cursors/partial failure; tests pass against mock + fixture; live import pending |
-| **M2 — Operational reconstruction** | Implemented in fixture, live verification pending | 6 permanent roles, temp workers, products, 98 work packages, milestones, verification requests/results, blockers, handoffs, decisions; live reconstruction pending |
-| **M3 — Drift detection** | Implemented; historical + synthetic tests passing | D01–D14, lifecycle, duplicate/out-of-order/missing/restart replay; live observation of new 0.9.1 events pending |
-| **M4 — Dashboard** | Implemented; browser/real-data verification pending | Operations view with overview, agents, timeline, verification, drift, releases, graph, decisions; screenshots pending |
-| **M5 — Sustained shadow operation** | Pending | Will observe candidate `3bfdf0a5` / save-integrity `04789fa5` / Cargo.lock verification cycles and measure detection latency, false positives, duplicate suppression, resolution accuracy |
-| **M6 — Production deployment proposal** | Pending | Deployment/upgrade docs, backup/restore, VPS resource assessment, security limits, migration/rollback |
-| **M7 — Future active coordination proposal** | Deferred | Only after successful shadow operation; none activated against RizzDAW |
+| **M0 — Operational baseline** | Complete for single-container deployment | Docker profile `rizzforge:operations-perf` running privately on tailnet proxy; resource/database/backup measurements in `docs/operations-access-and-backup.md`; scoped backup/restore verified |
+| **M1 — GitHub observation** | Live | Strict GET-only client + standalone worker; per-page conditional cache, immutable-doc reuse, bounded referenced-commit hydration; 50–61 requests/run incremental live (~70% below 190–201 pre-optimization); read-only boundary intact |
+| **M2 — Operational reconstruction** | Live + regression-covered | Six persistent roles + human owner/advisory + temporary workers, products (Desktop/Forge independent), 98 work packages, verification/packaging/candidate tools, ownership/decisions; candidate scenarios covered by tests |
+| **M3 — Drift detection** | Live + historical/synthetic/regression tests | D01–D14 with lifecycle; D07 doc-handoff false positives removed, D08 same-comment claim/request false positive fixed, attribution weights corrected; 39 operations tests passing |
+| **M4 — Dashboard** | Live, optimized and browser-verified | Lightweight overview + lazy tabs + pagination + conditional refresh; overview 193 KB JSON / 33 KB gzip, initial useful 114–214 ms, cached tab navigation 7–27 ms, zero DOM mutations on unchanged poll; graph rebuilt (Team/Product/Release/Investigation) with ELK-like hierarchical crossing-minimized layout, explicit aggregation, keyboard/accessibility and inspector; live screenshots captured (`/home/mojo/rizz-operations/screenshots/`) |
+| **M5 — Sustained shadow operation** | Active / validated scenarios | Live observation captured candidate f539c377 respin including save-guard `04789fa5`, lockfile fix, packaging fix and Rune BSL-1.0 policy decision pending; documented vs observed vs reconciled states separated; historical passes no longer presented as current candidate evidence |
+| **M6 — Production deployment proposal** | Documentation complete | `docs/operations-access-and-backup.md` covers tailnet-only laptop access, backup/restore verification, resource usage (≈256 MiB RAM, 67 MB DB, 2.1 MB dump), VPS headroom assessment and rollback |
+| **M7 — Future active coordination proposal** | Deferred | Intentionally not started; Rizzforge remains strictly read-only toward RizzDAW/GitHub |
+
 
 ## Core verification record
 
-- `node --test test/operations/*.test.mjs`: 31 tests, 31 passed (GitHub read-only client 5; final fixture reconciliation 6; lifecycle 3; historical scenarios 1–8; synthetic D05/D06/D08/D09/D11/D12/D13/D14/D04 classification 9).
-- Real RizzDAW final fixture findings: 13 active findings at captured snapshot (D01 ×1, D02 ×5, D04 ×1, D06 ×1, D09 ×2, D10 ×1, D13 ×2), with parity-reporting D03 active at 18:43 and resolved by correction/retest, D07 five unacknowledged handoffs at 18:24 resolved after acknowledgements, saw-wave D10 active at 18:35 resolved after revert.
+- `node --test test/operations/*.test.mjs`: **39 tests, 39 passed** (existing 32 + 7 candidate/packaging/interpretation/D08/aggregation scenarios).
+- `npm run check`: ran clean locally earlier in the session (227 passed/0 failed/1 skipped before the 7 new operations tests; rerun before push).
+- Live RizzDAW state at 21:26 UTC reconciliation: 595 entities, 751 timeline events, 44 findings total / 26 open / 18 resolved, visibility healthy. Current open findings are individually classified in `docs/operations-findings-accuracy.md`; corrected false positives include D08 same-comment duplicate job and removed D07 doc-derived handoffs.
+- Performance/graph/sync evidence: `docs/operations-performance.md` (before/after, 5×/10× synthetic scale, browser timings, sync request reduction, target attainment/limitations).
 
-## New live scenarios to observe (requested after fixture capture)
+## Live scenarios verified and regression-covered
 
-1. Candidate `3bfdf0a5` declared/version-bumped while regenerated readiness manifest still lists both actions outstanding.
-2. Save-integrity fix `04789fa5` passes focused Windows verification but is absent from candidate `3bfdf0a5` — flag as an outstanding integration decision, not mandatory inclusion.
-3. Windows verification finds stale independent `Cargo.lock` files in the candidate, failing mandatory locked checks — associate failure with exact candidate and distinguish from infrastructure failures.
-
-These will be added to live validation and regression coverage; existing fixture stays as captured historical baseline.
+1. Candidate `3bfdf0a5`/`f539c377` declared/version-bumped while readiness manifest still reports no candidate/outstanding gates — covered in `candidate-scenarios.test.mjs` and live dashboard document/observed/reconciled states.
+2. Save-integrity fix `04789fa5` passed focused Windows verification but was absent from candidate `3bfdf0a5` — surfaced as outstanding integration decision (not mandatory), then recorded included by respin `f539c377`; earlier focused pass remains historical, not current-candidate evidence.
+3. Stale independent `Cargo.lock` files in candidate `3bfdf0a5` failed locked checks — classified `candidate_defect` attached to exact candidate/tree and distinguished from infrastructure/environment failures; resolved as superseded on the respin with lockfile fix reported.
+4. Packaging review `c02b61eb`: Studio line 59/65 stale executable risk validated; source fix at `15b7afc7` pending declared-candidate package verification. Independent Rune workspace notices gap confirmed; BSL-1.0 policy remains a derived pending owner decision (Release Engineering inventories/recommendations are not parsed as owner approval).
 
 ## Read-only boundary
 

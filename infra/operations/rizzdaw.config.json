@@ -15,17 +15,85 @@
       "alias": "rizzdaw",
       "defaultBranch": "main",
       "documents": [
-        { "path": "AGENTS.md", "refs": ["main", "task/windows-rune-nl1"], "required": false },
-        { "path": "docs/SPEC.md", "refs": ["main"], "required": false },
-        { "path": "docs/STATUS.md", "refs": ["main"], "required": false },
-        { "path": "docs/next-level/dispatch.json", "refs": ["preview/next-level-nl1", "plan/next-level"], "required": true },
-        { "path": "docs/next-level/ledger.md", "refs": ["preview/next-level-nl1"], "required": true },
-        { "path": "docs/next-level/forge-consumers.md", "refs": ["task/forge-consumer-gate"], "required": true },
-        { "path": "docs/handoff/091-ownership.md", "refs": ["task/091-team-handoff"], "required": true },
-        { "path": "docs/handoff/091-readiness.json", "refs": ["devin/1797532361-release-engineering-091"], "required": true },
-        { "path": "docs/handoff/091-readiness.md", "refs": ["devin/1797532361-release-engineering-091"], "required": false },
-        { "path": "docs/handoff/windows-verification.md", "refs": ["docs/dedicated-windows-verification"], "required": true },
-        { "path": "docs/forge-plugin-integration.md", "refs": ["task/forge-plugin"], "required": true }
+        {
+          "path": "AGENTS.md",
+          "refs": [
+            "main",
+            "task/windows-rune-nl1"
+          ],
+          "required": false
+        },
+        {
+          "path": "docs/SPEC.md",
+          "refs": [
+            "main"
+          ],
+          "required": false
+        },
+        {
+          "path": "docs/STATUS.md",
+          "refs": [
+            "main"
+          ],
+          "required": false
+        },
+        {
+          "path": "docs/next-level/dispatch.json",
+          "refs": [
+            "preview/next-level-nl1",
+            "plan/next-level"
+          ],
+          "required": true
+        },
+        {
+          "path": "docs/next-level/ledger.md",
+          "refs": [
+            "preview/next-level-nl1"
+          ],
+          "required": true
+        },
+        {
+          "path": "docs/next-level/forge-consumers.md",
+          "refs": [
+            "task/forge-consumer-gate"
+          ],
+          "required": true
+        },
+        {
+          "path": "docs/handoff/091-ownership.md",
+          "refs": [
+            "task/091-team-handoff"
+          ],
+          "required": true
+        },
+        {
+          "path": "docs/handoff/091-readiness.json",
+          "refs": [
+            "devin/1797532361-release-engineering-091"
+          ],
+          "required": true
+        },
+        {
+          "path": "docs/handoff/091-readiness.md",
+          "refs": [
+            "devin/1797532361-release-engineering-091"
+          ],
+          "required": false
+        },
+        {
+          "path": "docs/handoff/windows-verification.md",
+          "refs": [
+            "docs/dedicated-windows-verification"
+          ],
+          "required": true
+        },
+        {
+          "path": "docs/forge-plugin-integration.md",
+          "refs": [
+            "task/forge-plugin"
+          ],
+          "required": true
+        }
       ],
       "discoverPrDocuments": true,
       "trackedBranchPatterns": [
@@ -56,6 +124,18 @@
         "documents",
         "commits",
         "checks"
+      ],
+      "reviewBranchPatterns": [
+        "^task/091-integration$",
+        "^task/windows-rune-nl1$"
+      ],
+      "reviewDocumentPaths": [
+        "scripts/package.ps1",
+        "about.toml",
+        "Cargo.toml",
+        "experimental/rune/Cargo.toml",
+        "experimental/rune/Cargo.lock",
+        "experimental/rune/about.toml"
       ]
     }
   ],
@@ -74,9 +154,12 @@
         "Temporary development worker ownership and review"
       ],
       "authority": "Shared runtime, Linux integration, worker coordination and cross-component review.",
-      "githubLogins": ["mojomast"],
+      "githubLogins": [
+        "mojomast"
+      ],
       "sharedLogin": true,
       "branchPatterns": [
+        "^task/091-",
         "^preview/next-level-",
         "^plan/",
         "^task/091-team-handoff$",
@@ -93,27 +176,132 @@
         "^docs/linux-handoff$"
       ],
       "signatureRules": [
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Linux coordinator\\b", "weight": 10, "scope": "head" },
-        { "pattern": "\\bLinux coordinator\\s*[—–-]", "weight": 10, "scope": "any" },
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Linux\\b[^\\n]{0,160}", "weight": 6, "scope": "head" },
-        { "pattern": "\\bLinux (?:integration|joint|handback|status|work plan|review|M2|preview|checked|owns|maintains|is adding|will adapt|holds|follow-up|verification|side|is concentrating)\\b", "weight": 4, "scope": "any" },
-        { "pattern": "\\bNL1 Linux\\b", "weight": 7, "scope": "any" },
-        { "pattern": "\\bNL1\\b[^\\n]{0,80}\\b(?:accepted locally|verified preview|initial Linux dispatch)\\b", "weight": 6, "scope": "any" },
-        { "pattern": "\\bLinux is adding\\b", "weight": 5, "scope": "any" },
-        { "pattern": "\\bLinux will adapt\\b", "weight": 6, "scope": "any" },
-        { "pattern": "\\bLinux will\\b", "weight": 4, "scope": "any" },
-        { "pattern": "\\bLinux published\\b", "weight": 5, "scope": "any" },
-        { "pattern": "\\bFix owner:\\s*Linux\\b", "weight": 6, "scope": "any" },
-        { "pattern": "\\bfor Plugin review\\b", "weight": 5, "scope": "any" },
-        { "pattern": "Authoritative ownership map", "weight": 9, "scope": "head" },
-        { "pattern": "^#{1,4}\\s+[^\\n]{0,60}\\bLinux\\b", "weight": 6, "scope": "head" },
-        { "pattern": "\\bLinux\\s*[-→]\\s*Windows\\b", "weight": 7, "scope": "any" },
-        { "pattern": "\\bLinux\\b[^\\n]{0,60}\\b(?:checked|checked the new pins|reviewed)\\b", "weight": 4, "scope": "any" },
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?Linux\\b", "weight": 5, "scope": "head" }
+        {
+          "pattern": "^\\s*#{1,4}\\s*0\\.9\\.1\\s*\\|\\s*Linux coordination\\b",
+          "weight": 18,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*#{1,4}\\s*Integration update\\b",
+          "weight": 14,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*Linux candidate review\\b",
+          "weight": 16,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bLinux candidate review\\b",
+          "weight": 8,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Linux coordinator\\b",
+          "weight": 10,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bLinux coordinator\\s*[—–-]",
+          "weight": 10,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Linux\\b[^\\n]{0,160}",
+          "weight": 6,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bLinux (?:integration|joint|handback|status|work plan|review|M2|preview|checked|owns|maintains|is adding|will adapt|holds|follow-up|verification|side|is concentrating)\\b",
+          "weight": 4,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bNL1 Linux\\b",
+          "weight": 7,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bNL1\\b[^\\n]{0,80}\\b(?:accepted locally|verified preview|initial Linux dispatch)\\b",
+          "weight": 6,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bLinux is adding\\b",
+          "weight": 5,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bLinux will adapt\\b",
+          "weight": 6,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bLinux will\\b",
+          "weight": 4,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bLinux published\\b",
+          "weight": 5,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bFix owner:\\s*Linux\\b",
+          "weight": 6,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bfor Plugin review\\b",
+          "weight": 5,
+          "scope": "any"
+        },
+        {
+          "pattern": "Authoritative ownership map",
+          "weight": 9,
+          "scope": "head"
+        },
+        {
+          "pattern": "^#{1,4}\\s+[^\\n]{0,60}\\bLinux\\b",
+          "weight": 6,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bLinux\\s*[-→]\\s*Windows\\b",
+          "weight": 7,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bLinux\\b[^\\n]{0,60}\\b(?:checked|checked the new pins|reviewed)\\b",
+          "weight": 4,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?Linux\\b",
+          "weight": 5,
+          "scope": "head"
+        }
       ],
       "components": [
-        { "key": "engine-dsp", "name": "Audio engine, DSP and shared runtime", "paths": ["crates/rizz-engine/", "crates/rizz-engine/src/forge_node.rs", "crates/rizz-dsp/", "crates/rizz-dsp/src/forge/", "crates/rizz-persist/", "crates/rizz-core/"] },
-        { "key": "apps", "name": "Native application integration", "paths": ["apps/"] }
+        {
+          "key": "engine-dsp",
+          "name": "Audio engine, DSP and shared runtime",
+          "paths": [
+            "crates/rizz-engine/",
+            "crates/rizz-engine/src/forge_node.rs",
+            "crates/rizz-dsp/",
+            "crates/rizz-dsp/src/forge/",
+            "crates/rizz-persist/",
+            "crates/rizz-core/"
+          ]
+        },
+        {
+          "key": "apps",
+          "name": "Native application integration",
+          "paths": [
+            "apps/"
+          ]
+        }
       ]
     },
     {
@@ -129,24 +317,100 @@
         "Final integration"
       ],
       "authority": "Rune shell, candidate selection, physical desktop checks, Windows package and publication decisions.",
-      "githubLogins": ["mojomast"],
+      "githubLogins": [
+        "mojomast"
+      ],
       "sharedLogin": true,
-      "branchPatterns": ["^task/windows-rune-nl1$", "^task/windows-rune$", "^task/windows-cloud-validation$", "^task/windows-nl1-verification$"],
+      "branchPatterns": [
+        "^task/windows-rune-nl1$",
+        "^task/windows-rune$",
+        "^task/windows-cloud-validation$",
+        "^task/windows-nl1-verification$"
+      ],
       "signatureRules": [
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Windows integrator\\b", "weight": 10, "scope": "head" },
-        { "pattern": "\\bWindows integrator\\b", "weight": 4, "scope": "any" },
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Windows(?!\\s+Verification\\b)\\s*:", "weight": 9, "scope": "head" },
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?\\*\\*Windows(?!\\s+Verification\\b)\\b[^\\n]{0,160}", "weight": 8, "scope": "head" },
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?Windows(?!\\s+Verification\\b)\\b[^\\n]{0,160}", "weight": 6, "scope": "head" },
-        { "pattern": "^#{1,4}\\s+[^\\n]{0,80}\\bWindows\\b", "weight": 5, "scope": "head" },
-        { "pattern": "\\bWindows (?:native|cloud-VM|gate|status|follow-up|VM|package|evidence|archive|Rune|compact|reports?)\\b", "weight": 2, "scope": "any" },
-        { "pattern": "\\bfrom Windows\\b", "weight": 5, "scope": "any" },
-        { "pattern": "\\bWindows\\s+initial\\b", "weight": 5, "scope": "any" },
-        { "pattern": "\\bWindows standalone\\b", "weight": 4, "scope": "any" }
+        {
+          "pattern": "^\\s*#{1,4}\\s*0\\.9\\.1 integration candidate\\s*[—-]\\s*respin pin\\b",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*#{1,4}\\s*0\\.9\\.1 integration candidate declared\\b",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Windows integrator\\b",
+          "weight": 10,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bWindows integrator\\b",
+          "weight": 4,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?(?:\\*\\*)?Windows(?!\\s+Verification\\b)\\s*:",
+          "weight": 9,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?\\*\\*Windows(?!\\s+Verification\\b)\\b[^\\n]{0,160}",
+          "weight": 8,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?Windows(?!\\s+Verification\\b)\\b[^\\n]{0,160}",
+          "weight": 6,
+          "scope": "head"
+        },
+        {
+          "pattern": "^#{1,4}\\s+[^\\n]{0,80}\\bWindows\\b",
+          "weight": 5,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bWindows (?:native|cloud-VM|gate|status|follow-up|VM|package|evidence|archive|Rune|compact|reports?)\\b",
+          "weight": 2,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bfrom Windows\\b",
+          "weight": 5,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bWindows\\s+initial\\b",
+          "weight": 5,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bWindows standalone\\b",
+          "weight": 4,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bintegration candidate declared\\b",
+          "weight": 8,
+          "scope": "any"
+        }
       ],
       "components": [
-        { "key": "rune-desktop", "name": "Rune desktop shell and studio UI", "paths": ["experimental/rune/", "crates/rizz-ui/"] },
-        { "key": "packaging", "name": "Windows packaging and publication", "paths": ["scripts/", "packaging/"] }
+        {
+          "key": "rune-desktop",
+          "name": "Rune desktop shell and studio UI",
+          "paths": [
+            "experimental/rune/",
+            "crates/rizz-ui/"
+          ]
+        },
+        {
+          "key": "packaging",
+          "name": "Windows packaging and publication",
+          "paths": [
+            "scripts/",
+            "packaging/"
+          ]
+        }
       ]
     },
     {
@@ -161,20 +425,62 @@
         "External plugin compatibility and native-versus-plugin parity"
       ],
       "authority": "plugins/forge-vst3 adapter, ABI, parameter IDs, host gestures and plugin parity. Shared DSP changes require Linux coordination and consumer evidence.",
-      "githubLogins": ["devin-ai-integration[bot]"],
+      "githubLogins": [
+        "devin-ai-integration[bot]"
+      ],
       "sharedLogin": true,
-      "branchPatterns": ["^task/forge-plugin$"],
+      "branchPatterns": [
+        "^task/forge-plugin$"
+      ],
       "signatureRules": [
-        { "pattern": "\\bForge Plugin(?: agent)?\\b", "weight": 9, "scope": "any" },
-        { "pattern": "\\bPlugin agent\\b", "weight": 8, "scope": "any" },
-        { "pattern": "^\\s*Re:\\s*(?:Linux shared DSP|Linux shared|shared clock|reporting defect|joint check|pin coordination|static concurrency|fourth joint|Windows native verification|Windows live|Windows pluginval|Linux M2|DLL automation|Empirical Host|pin coordination|clock detail|scoped Forge)", "weight": 10, "scope": "head" },
-        { "pattern": "^\\s*Adapter M2 update\\b", "weight": 9, "scope": "head" },
-        { "pattern": "\\b(?:plugin branch|plugin suite|plugin tests|plugins/forge-vst3|plugin-side|plugin owner|plugin clippy|plugin-level)\\b", "weight": 3, "scope": "any" },
-        { "pattern": "\\bVST3 adapter\\b", "weight": 1, "scope": "any" }
+        {
+          "pattern": "\\bForge Plugin(?: agent)?\\b",
+          "weight": 9,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bPlugin agent\\b",
+          "weight": 8,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*Re:\\s*(?:Linux shared DSP|Linux shared|shared clock|reporting defect|joint check|pin coordination|static concurrency|fourth joint|Windows native verification|Windows live|Windows pluginval|Linux M2|DLL automation|Empirical Host|pin coordination|clock detail|scoped Forge)",
+          "weight": 10,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*Adapter M2 update\\b",
+          "weight": 9,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\b(?:plugin branch|plugin suite|plugin tests|plugins/forge-vst3|plugin-side|plugin owner|plugin clippy|plugin-level)\\b",
+          "weight": 3,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bVST3 adapter\\b",
+          "weight": 1,
+          "scope": "any"
+        }
       ],
       "components": [
-        { "key": "forge-vst3-adapter", "name": "Forge VST3 adapter", "paths": ["plugins/forge-vst3/"] },
-        { "key": "forge-shared-runtime", "name": "Shared Forge runtime", "paths": ["crates/rizz-dsp/src/forge/", "crates/rizz-engine/src/forge_node.rs", "crates/rizz-vm/src/forge.rs"] }
+        {
+          "key": "forge-vst3-adapter",
+          "name": "Forge VST3 adapter",
+          "paths": [
+            "plugins/forge-vst3/"
+          ]
+        },
+        {
+          "key": "forge-shared-runtime",
+          "name": "Shared Forge runtime",
+          "paths": [
+            "crates/rizz-dsp/src/forge/",
+            "crates/rizz-engine/src/forge_node.rs",
+            "crates/rizz-vm/src/forge.rs"
+          ]
+        }
       ]
     },
     {
@@ -189,20 +495,82 @@
         "Independent reproduction of defects and Windows package checks"
       ],
       "authority": "Read/build/test on disposable Windows VMs; reports evidence to owners. Does not merge product code or publish releases.",
-      "githubLogins": ["devin-ai-integration[bot]"],
+      "githubLogins": [
+        "devin-ai-integration[bot]"
+      ],
       "sharedLogin": true,
       "branchPatterns": [],
       "signatureRules": [
-        { "pattern": "\\b(?:Scoped )?Windows Verification (?:Report|Retest|Addendum)\\b", "weight": 12, "scope": "any" },
-        { "pattern": "\\bWindows Verification (?:Agent )?(?:online|—|acknowledged)\\b", "weight": 12, "scope": "any" },
-        { "pattern": "^\\s*#{1,4}\\s*Windows (?:Verification|Live-Bundle|`pluginval`|Verification Retest)(?:\\b|\\s|$)", "weight": 12, "scope": "head" },
-        { "pattern": "^\\s*\\*\\*Windows Verification\\b", "weight": 12, "scope": "head" },
-        { "pattern": "\\bWindows Verification (?:Report|Retest)\\b", "weight": 10, "scope": "any" },
-        { "pattern": "\\bClaiming\\b[^\\n]{0,140}\\b(?:Windows|MSVC)\\b", "weight": 8, "scope": "any" },
-        { "pattern": "\\bWindows Live-Bundle Coverage Addendum\\b", "weight": 10, "scope": "any" },
-        { "pattern": "\\bWindows `pluginval`", "weight": 9, "scope": "any" },
-        { "pattern": "\\bScoped Windows MSVC Regression\\b", "weight": 10, "scope": "any" },
-        { "pattern": "\\bWindows Verification claim\\b", "weight": 6, "scope": "any" }
+        {
+          "pattern": "^\\s*#{1,4}\\s*(?:Focused\\s+)?Windows MSVC Verification\\b",
+          "weight": 18,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*#{1,4}\\s*Pre-Candidate Windows .*Verification\\b",
+          "weight": 18,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*Windows Verification\\b",
+          "weight": 10,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bWindows Verification (?:early gate finding|coordination note)\\b",
+          "weight": 8,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\b(?:Scoped )?Windows Verification (?:Report|Retest|Addendum)\\b",
+          "weight": 12,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bWindows Verification (?:Agent )?(?:online|—|acknowledged)\\b",
+          "weight": 12,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*#{1,4}\\s*Windows (?:Verification|Live-Bundle|`pluginval`|Verification Retest)(?:\\b|\\s|$)",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "^\\s*\\*\\*Windows Verification\\b",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bWindows Verification (?:Report|Retest)\\b",
+          "weight": 10,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bClaiming\\b[^\\n]{0,140}\\b(?:Windows|MSVC)\\b",
+          "weight": 8,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bWindows Live-Bundle Coverage Addendum\\b",
+          "weight": 10,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bWindows `pluginval`",
+          "weight": 9,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bScoped Windows MSVC Regression\\b",
+          "weight": 10,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bWindows Verification claim\\b",
+          "weight": 6,
+          "scope": "any"
+        }
       ],
       "components": []
     },
@@ -218,17 +586,47 @@
         "Release notes, blockers and separate Forge VST3 distribution requirements"
       ],
       "authority": "Readiness manifest, inventory and release-engineering automation; Windows execution is delegated to Windows Verification and publication authority stays with Windows integrator.",
-      "githubLogins": ["devin-ai-integration[bot]"],
+      "githubLogins": [
+        "devin-ai-integration[bot]"
+      ],
       "sharedLogin": true,
-      "branchPatterns": ["^devin/.*release-engineering", "^task/091-package-assets$", "^task/091-project-compat$"],
+      "branchPatterns": [
+        "^devin/.*release-engineering",
+        "^task/091-package-assets$",
+        "^task/091-project-compat$"
+      ],
       "signatureRules": [
-        { "pattern": "\\bRelease Engineering(?: Agent)?\\b", "weight": 4, "scope": "any" },
-        { "pattern": "^\\s*(?:#{1,4}\\s*)?\\*\\*Release Engineering\\b", "weight": 12, "scope": "head" },
-        { "pattern": "\\bRelease Engineering (?:update|online|agent)\\b", "weight": 8, "scope": "any" },
-        { "pattern": "\\b(?:readiness manifest|package audit automation|release readiness report)\\b", "weight": 4, "scope": "any" }
+        {
+          "pattern": "\\bRelease Engineering(?: Agent)?\\b",
+          "weight": 4,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*(?:#{1,4}\\s*)?\\*\\*Release Engineering\\b",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bRelease Engineering (?:update|online|agent)\\b",
+          "weight": 8,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\b(?:readiness manifest|package audit automation|release readiness report)\\b",
+          "weight": 4,
+          "scope": "any"
+        }
       ],
       "components": [
-        { "key": "release-tooling", "name": "Release readiness and packaging checks", "paths": ["docs/handoff/", "docs/evidence/", "docs/changes/"] }
+        {
+          "key": "release-tooling",
+          "name": "Release readiness and packaging checks",
+          "paths": [
+            "docs/handoff/",
+            "docs/evidence/",
+            "docs/changes/"
+          ]
+        }
       ]
     },
     {
@@ -243,17 +641,47 @@
         "Visual, keyboard and scaling interaction tests"
       ],
       "authority": "Reusable framework-free Forge editor contracts and tests; host adapters keep draft/Apply/Undo and VST3 gestures/embedding.",
-      "githubLogins": ["devin-ai-integration[bot]"],
+      "githubLogins": [
+        "devin-ai-integration[bot]"
+      ],
       "sharedLogin": true,
-      "branchPatterns": ["^task/forge-shared-ui$"],
+      "branchPatterns": [
+        "^task/forge-shared-ui$"
+      ],
       "signatureRules": [
-        { "pattern": "\\bShared Forge Interface(?: Agent)?\\b", "weight": 10, "scope": "any" },
-        { "pattern": "^\\s*\\*\\*(?:Shared Forge Interface|Interface implementation)\\b", "weight": 12, "scope": "head" },
-        { "pattern": "\\bInterface implementation update\\b", "weight": 10, "scope": "any" },
-        { "pattern": "\\b(?:shared editor|editor boundary|first shared editor slice|descriptor-driven scalar)\\b", "weight": 4, "scope": "any" }
+        {
+          "pattern": "\\bShared Forge Interface(?: Agent)?\\b",
+          "weight": 10,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*\\*\\*(?:Shared Forge Interface|Interface implementation)\\b",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bInterface implementation update\\b",
+          "weight": 10,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\b(?:shared editor|editor boundary|first shared editor slice|descriptor-driven scalar)\\b",
+          "weight": 4,
+          "scope": "any"
+        }
       ],
       "components": [
-        { "key": "forge-shared-editor", "name": "Shared Forge editor controls", "paths": ["crates/rizz-vm/src/forge/control.rs", "crates/rizz-vm/src/forge.rs", "crates/rizz-vm/src/forge/tests.rs", "crates/rizz-ui/src/views/forge/", "crates/rizz-ui/examples/forge_editor.rs"] }
+        {
+          "key": "forge-shared-editor",
+          "name": "Shared Forge editor controls",
+          "paths": [
+            "crates/rizz-vm/src/forge/control.rs",
+            "crates/rizz-vm/src/forge.rs",
+            "crates/rizz-vm/src/forge/tests.rs",
+            "crates/rizz-ui/src/views/forge/",
+            "crates/rizz-ui/examples/forge_editor.rs"
+          ]
+        }
       ]
     },
     {
@@ -266,15 +694,37 @@
         "Release authorization and human review"
       ],
       "authority": "Human decision authority.",
-      "githubLogins": ["mojomast"],
+      "githubLogins": [
+        "mojomast"
+      ],
       "sharedLogin": true,
       "branchPatterns": [],
       "signatureRules": [
-        { "pattern": "^\\s*#{1,4}\\s*Owner decisions\\b", "weight": 12, "scope": "head" },
-        { "pattern": "\\bOwner (?:decisions?|priority change|approved|directed|gated|decision and procedure)\\b", "weight": 9, "scope": "any" },
-        { "pattern": "\\bowner (?:decision|priority change|approved|directed|gated)\\b", "weight": 5, "scope": "any" },
-        { "pattern": "\\b[OA]wner-gated\\b", "weight": 5, "scope": "any" },
-        { "pattern": "^\\s*\\*\\*0\\.9\\.1 preparation — owner priority change", "weight": 12, "scope": "head" }
+        {
+          "pattern": "^\\s*#{1,4}\\s*Owner decisions\\b",
+          "weight": 12,
+          "scope": "head"
+        },
+        {
+          "pattern": "\\bOwner (?:decisions?|priority change|approved|directed|gated|decision and procedure)\\b",
+          "weight": 3,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\bowner (?:decision|priority change|approved|directed|gated)\\b",
+          "weight": 2,
+          "scope": "any"
+        },
+        {
+          "pattern": "\\b[OA]wner-gated\\b",
+          "weight": 2,
+          "scope": "any"
+        },
+        {
+          "pattern": "^\\s*\\*\\*0\\.9\\.1 preparation — owner priority change",
+          "weight": 12,
+          "scope": "head"
+        }
       ],
       "components": []
     },
@@ -300,7 +750,10 @@
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
-      "responsibilities": ["Prepared Play/Seek preservation through save completion", "Audio reliability fixes"],
+      "responsibilities": [
+        "Prepared Play/Seek preservation through save completion",
+        "Audio reliability fixes"
+      ],
       "authority": "Temporary implementation worker; released to Linux coordinator review.",
       "githubLogins": [],
       "sharedLogin": false,
@@ -314,7 +767,9 @@
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
-      "responsibilities": ["Package checkers and package change request"],
+      "responsibilities": [
+        "Package checkers and package change request"
+      ],
       "authority": "Temporary implementation worker; published task/091-package-assets and transferred to Release Engineering.",
       "githubLogins": [],
       "sharedLogin": false,
@@ -328,7 +783,9 @@
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
-      "responsibilities": ["Rune Forge pedal, Matrix selectors, Sound focus and labels"],
+      "responsibilities": [
+        "Rune Forge pedal, Matrix selectors, Sound focus and labels"
+      ],
       "authority": "Temporary implementation worker; released to Windows integrator at e6274e3e.",
       "githubLogins": [],
       "sharedLogin": false,
@@ -342,7 +799,9 @@
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
-      "responsibilities": ["Concurrent Project/Collect save conflict and recovery origin"],
+      "responsibilities": [
+        "Concurrent Project/Collect save conflict and recovery origin"
+      ],
       "authority": "Temporary implementation worker; released to Linux coordinator review.",
       "githubLogins": [],
       "sharedLogin": false,
@@ -387,7 +846,10 @@
         "crates/rizz-ui/src/views/forge/",
         "crates/rizz-ui/examples/forge_editor.rs"
       ],
-      "platforms": ["windows", "linux"]
+      "platforms": [
+        "windows",
+        "linux"
+      ]
     },
     {
       "key": "forge-vst3",
@@ -412,7 +874,10 @@
         "crates/rizz-ui/examples/forge_editor.rs"
       ],
       "excludeProductionPaths": [],
-      "platforms": ["windows", "linux"]
+      "platforms": [
+        "windows",
+        "linux"
+      ]
     }
   ],
   "sharedSurfaces": [
@@ -420,7 +885,10 @@
       "key": "forge-shared",
       "name": "Shared Forge runtime and editor contract",
       "product": "forge-vst3",
-      "relatedProducts": ["rizzdaw-desktop", "forge-vst3"],
+      "relatedProducts": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
       "paths": [
         "crates/rizz-dsp/src/forge/",
         "crates/rizz-dsp/src/motion/lfo.rs",
@@ -430,7 +898,10 @@
         "crates/rizz-ui/src/views/forge/",
         "crates/rizz-ui/examples/forge_editor.rs"
       ],
-      "consumers": ["Native RizzDAW", "Forge VST3"],
+      "consumers": [
+        "Native RizzDAW",
+        "Forge VST3"
+      ],
       "gateDocument": "docs/next-level/forge-consumers.md",
       "gateCommands": [
         "cargo test --locked -p rizz-vm --no-default-features --lib forge",
@@ -446,11 +917,54 @@
     "ownershipDocument": "docs/handoff/091-ownership.md"
   },
   "topics": [
-    { "key": "transport-recovery", "terms": ["transport", "recovery"] },
-    { "key": "rune-focus-budget", "terms": ["focus", "budget", "tree_check", "capture"] },
-    { "key": "forge-msvc", "terms": ["forge", "msvc", "compile"] },
-    { "key": "forge-parity", "terms": ["forge", "parity", "report"] },
-    { "key": "save-collect", "terms": ["save", "collect", "playback"] },
-    { "key": "release-readiness", "terms": ["release", "readiness", "package", "zip"] }
+    {
+      "key": "transport-recovery",
+      "terms": [
+        "transport",
+        "recovery"
+      ]
+    },
+    {
+      "key": "rune-focus-budget",
+      "terms": [
+        "focus",
+        "budget",
+        "tree_check",
+        "capture"
+      ]
+    },
+    {
+      "key": "forge-msvc",
+      "terms": [
+        "forge",
+        "msvc",
+        "compile"
+      ]
+    },
+    {
+      "key": "forge-parity",
+      "terms": [
+        "forge",
+        "parity",
+        "report"
+      ]
+    },
+    {
+      "key": "save-collect",
+      "terms": [
+        "save",
+        "collect",
+        "playback"
+      ]
+    },
+    {
+      "key": "release-readiness",
+      "terms": [
+        "release",
+        "readiness",
+        "package",
+        "zip"
+      ]
+    }
   ]
 }

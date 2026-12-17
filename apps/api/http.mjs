@@ -3,19 +3,39 @@ import {routes} from '../../packages/contracts/index.mjs';
 import {fail} from './store.mjs';
 function resolveOperationsRoute(req,url){
   const project='([A-Za-z0-9][A-Za-z0-9_-]{0,95})';
+  const base=`/internal/projects/${project}/operations`;
   const patterns=[
-    [new RegExp(`^/internal/projects/${project}/operations/dashboard$`),'GET','operationsDashboard',()=>({})],
-    [new RegExp(`^/internal/projects/${project}/operations/sync$`),'POST','operationsSyncRequest',()=>({})],
-    [new RegExp(`^/internal/projects/${project}/operations/identities/correct$`),'POST','operationsIdentityCorrect',()=>({})],
-    [new RegExp(`^/internal/projects/${project}/operations/identities/([A-Za-z0-9_-]{1,120})/revoke$`),'POST','operationsIdentityRevoke',m=>({correctionId:m[2]})],
-    [new RegExp(`^/internal/projects/${project}/operations/findings/([A-Za-z0-9_-]{1,80})/(acknowledge|dismiss|reopen|resolve)$`),'POST','operationsFindingAction',m=>({findingId:m[2],action:m[3]})],
-    [new RegExp(`^/internal/projects/${project}/operations/findings/([A-Za-z0-9_-]{1,80})$`),'GET','operationsFinding',m=>({findingId:m[2]})],
-    [new RegExp(`^/internal/projects/${project}/operations/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]})],
+    [new RegExp(`^${base}/snapshot$`),'GET','operationsSnapshot',()=>({}),true],
+    [new RegExp(`^${base}/overview$`),'GET','operationsOverview',()=>({}),true],
+    [new RegExp(`^${base}/agents$`),'GET','operationsAgents',()=>({}),true],
+    [new RegExp(`^${base}/timeline$`),'GET','operationsTimeline',()=>({}),true],
+    [new RegExp(`^${base}/findings$`),'GET','operationsFindings',()=>({}),true],
+    [new RegExp(`^${base}/verifications$`),'GET','operationsVerifications',()=>({}),true],
+    [new RegExp(`^${base}/releases$`),'GET','operationsReleases',()=>({}),true],
+    [new RegExp(`^${base}/graph$`),'GET','operationsGraph',()=>({}),true],
+    [new RegExp(`^${base}/decisions$`),'GET','operationsDecisions',()=>({}),true],
+    [new RegExp(`^${base}/visit$`),'POST','operationsVisit',()=>({}),false],
+    [new RegExp(`^${base}/dashboard$`),'GET','operationsDashboard',()=>({}),false],
+    [new RegExp(`^${base}/sync$`),'POST','operationsSyncRequest',()=>({}),false],
+    [new RegExp(`^${base}/identities/correct$`),'POST','operationsIdentityCorrect',()=>({}),false],
+    [new RegExp(`^${base}/identities/([A-Za-z0-9_-]{1,120})/revoke$`),'POST','operationsIdentityRevoke',m=>({correctionId:m[2]}),false],
+    [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})/(acknowledge|dismiss|reopen|resolve)$`),'POST','operationsFindingAction',m=>({findingId:m[2],action:m[3]}),false],
+    [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})$`),'GET','operationsFinding',m=>({findingId:m[2]}),true],
+    [new RegExp(`^${base}/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]}),false],
   ];
-  for(const [regex,method,op,paramFn] of patterns){
+  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand']);
+  for(const [regex,method,op,paramFn,allowQuery] of patterns){
     const match=regex.exec(url.pathname);if(!match)continue;
     if(req.method!==method)fail(405,'method_not_allowed');
-    if(url.search)fail(400,'invalid_query');
+    if(url.search){
+      if(!allowQuery)fail(400,'invalid_query');
+      if(url.searchParams.size>10)fail(400,'invalid_query');
+      const seen=new Set();
+      for(const [key,value] of url.searchParams.entries()){
+        if(!allowedQuery.has(key)||seen.has(key)||value.length>240)fail(400,'invalid_parameter');
+        seen.add(key);
+      }
+    }
     return {params:{projectId:match[1],...paramFn(match)},op,route:{scope:'workspace:read',status:method==='POST'?201:200}};
   }
   return undefined;
@@ -117,7 +137,7 @@ export function rejectWorkflowInput(issue) {
 export function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));}
 export async function staticPage(req,res,path){
   if(req.method!=='GET')return false;
-  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/operations.js':'operations.js','/operations.css':'operations.css','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js','/review.html':'review.html','/review.js':'review.js'})[path];
+  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/operations.js':'operations.js','/operations-graph.js':'operations-graph.js','/operations-views.js':'operations-views.js','/operations.css':'operations.css','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js','/review.html':'review.html','/review.js':'review.js'})[path];
   if(typeof name!=='string')return false;
   const file=await readFile(new URL(`../web/${name}`,import.meta.url));
   res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css'})[name.split('.').at(-1)]+'; charset=utf-8'});res.end(file);return true;

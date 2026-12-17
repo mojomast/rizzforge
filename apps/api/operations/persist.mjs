@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from './evidence.mjs';
 import { transitionFinding } from './drift.mjs';
+import { getSnapshot } from './store.mjs';
 
 export async function loadFindings(client, w, p) {
   const { rows } = await client.query('SELECT * FROM ops_findings WHERE w=$1 AND p=$2 ORDER BY last_reconciled_at DESC, id', [w, p]);
@@ -161,6 +162,29 @@ function entityList(repoId, model) {
   }
   for (const item of model.reportingDefects || []) push('reporting_defect', item.id, item, { confidence: 'strongly_inferred', sourceUrls: [item.sourceUrl].filter(Boolean) });
   for (const item of model.reportingResolutions || []) push('reporting_resolution', item.id, item, { confidence: 'strongly_inferred', sourceUrls: [item.sourceUrl].filter(Boolean) });
+  for (const item of model.candidateDeclarations || []) {
+    const data = { ...item };
+    delete data.rawText;
+    push('candidate_declaration', item.id, data, { confidence: item.confidence, sourceUrls: [item.sourceUrl].filter(Boolean), repo: '' });
+  }
+  for (const item of model.candidateGateFindings || []) {
+    const data = { ...item };
+    delete data.rawText;
+    push('candidate_gate_finding', item.id, data, { confidence: 'confirmed', sourceUrls: [item.sourceUrl, ...(item.evidenceUrls || [])].filter(Boolean), repo: '' });
+  }
+  for (const item of model.integrationGaps || []) {
+    const data = { ...item };
+    push('integration_gap', item.id, data, { confidence: 'confirmed', sourceUrls: [item.sourceUrl, ...(item.evidenceUrls || [])].filter(Boolean), repo: '' });
+  }
+  for (const item of model.packagingReviews || []) {
+    const data = { ...item };
+    push('packaging_review', item.id, data, { confidence: 'strongly_inferred', sourceUrls: [item.sourceUrl, ...(item.validation?.evidence || []).map((ev) => ev.url)].filter(Boolean), repo: '' });
+  }
+  for (const item of model.respinUpdates || []) {
+    const data = { ...item };
+    delete data.rawText;
+    push('respin_update', item.id, data, { confidence: 'strongly_inferred', sourceUrls: [item.sourceUrl].filter(Boolean), repo: '' });
+  }
   push('gate_meta', `gates:${repoId}`, { ...(model.gates || {}), parseErrors: model.parseErrors || [], generatedAt: model.generatedAt }, { confidence: 'strongly_inferred', repo: '' });
   push('snapshot_meta', `snapshot:${repoId}`, {
     generatedAt: model.generatedAt, repository: model.repository,
@@ -169,6 +193,9 @@ function entityList(repoId, model) {
       verificationRequests: (model.verificationRequests || []).length, releaseBlockers: (model.releaseBlockers || []).length,
       workItems: (model.workItems || []).length, decisions: (model.decisions || []).length,
       handoffs: (model.handoffs || []).length, timelineEvents: (model.timelineEvents || []).length,
+      candidateDeclarations: (model.candidateDeclarations || []).length, candidateGateFindings: (model.candidateGateFindings || []).length,
+      integrationGaps: (model.integrationGaps || []).length, packagingReviews: (model.packagingReviews || []).length,
+      respinUpdates: (model.respinUpdates || []).length,
     },
   }, { confidence: 'strongly_inferred', repo: '' });
   return list;
@@ -176,6 +203,23 @@ function entityList(repoId, model) {
 
 export async function persistModel(client, w, p, repoId, model, findings, findingEvents) {
   const entities = entityList(repoId, model);
+  const revision = sha256({
+    entities: entities.map((entity) => [entity.type, entity.id, entity.data]),
+    findings: findings.map((finding) => [finding.id, finding.category, finding.state, finding.evidenceHash, finding.title, finding.summary, finding.evidence]),
+  });
+  const existingSnapshot = await getSnapshot(client, w, p, repoId);
+  const summary = {
+    generatedAt: model.generatedAt, entities: entities.length, events: (model.timelineEvents || []).length,
+    findings: findings.length, openFindings: findings.filter((finding) => finding.state !== 'resolved').length,
+    revision,
+  };
+  if (existingSnapshot?.revision === revision && findingEvents.length === 0) {
+    await client.query(`INSERT INTO ops_snapshots (w,p,repo_id,revision,last_reconciled_at,summary,updated_at)
+      VALUES ($1,$2,$3,$4,clock_timestamp(),$5,clock_timestamp())
+      ON CONFLICT (w,p,repo_id) DO UPDATE SET last_reconciled_at=clock_timestamp(), updated_at=clock_timestamp()`,
+    [w, p, repoId, revision, JSON.stringify(summary)]);
+    return { entities: entities.length, events: (model.timelineEvents || []).length, findings: findings.length, findingEvents: 0, revision, unchanged: true };
+  }
   const types = [...new Set(entities.map((entity) => entity.type))];
   await client.query('DELETE FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[]) AND (repo_id=$4 OR repo_id=\'\')', [w, p, types, repoId]);
   for (const entity of entities) {
@@ -197,12 +241,27 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
       event.actorLogin, event.actorId, event.roleKey, event.sourceType, event.sourceId, event.sourceUrl,
       event.revision, event.title, event.summary, JSON.stringify(event.payload || {}), event.contentHash]);
   }
+  const eventKeys = (model.timelineEvents || []).map((event) => event.eventKey);
+  if (eventKeys.length) {
+    await client.query('DELETE FROM ops_events WHERE w=$1 AND p=$2 AND repo_id=$3 AND NOT (event_key = ANY($4::text[]))', [w, p, repoId, eventKeys]);
+  } else {
+    await client.query('DELETE FROM ops_events WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId]);
+  }
   await persistFindings(client, w, p, findings, findingEvents);
-  return { entities: entities.length, events: (model.timelineEvents || []).length, findings: findings.length, findingEvents: findingEvents.length };
+  await client.query(`INSERT INTO ops_snapshots (w,p,repo_id,revision,last_reconciled_at,summary,updated_at)
+    VALUES ($1,$2,$3,$4,clock_timestamp(),$5,clock_timestamp())
+    ON CONFLICT (w,p,repo_id) DO UPDATE SET revision=EXCLUDED.revision, last_reconciled_at=clock_timestamp(),
+      summary=EXCLUDED.summary, updated_at=clock_timestamp()`,
+  [w, p, repoId, revision, JSON.stringify(summary)]);
+  return { entities: entities.length, events: (model.timelineEvents || []).length, findings: findings.length, findingEvents: findingEvents.length, revision, unchanged: false };
 }
 
-export async function loadEntities(client, w, p) {
-  const { rows } = await client.query('SELECT entity_type, entity_id, repo_id, data, confidence, source_urls, updated_at FROM ops_entities WHERE w=$1 AND p=$2 ORDER BY entity_type, entity_id', [w, p]);
+export async function loadEntities(client, w, p, { types = null } = {}) {
+  const params = [w, p];
+  let sql = 'SELECT entity_type, entity_id, repo_id, data, confidence, source_urls, updated_at FROM ops_entities WHERE w=$1 AND p=$2';
+  if (Array.isArray(types) && types.length) { params.push(types); sql += ' AND entity_type = ANY($3::text[])'; }
+  sql += ' ORDER BY entity_type, entity_id';
+  const { rows } = await client.query(sql, params);
   const byType = {};
   for (const row of rows) {
     if (!byType[row.entity_type]) byType[row.entity_type] = [];

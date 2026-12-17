@@ -228,7 +228,12 @@ function buildEvents(config, repository, { comments, pulls, commits, documents, 
   }
   for (const tag of tags) {
     if (!tag.name || !tag.commitSha) continue;
-    add(`tag:${tag.name}`, 'tag', tag.observedAt || null, {
+    // A Git tag has no intrinsic commit/tag timestamp in this import; never use
+    // the observation time as a chronological event (old tags would dominate
+    // recent activity). Only emit dated tag events when the source supplies one.
+    const tagDate = tag.sourceTimestamp || tag.publishedAt || tag.committedAt || tag.date || null;
+    if (!tagDate) continue;
+    add(`tag:${tag.name}`, 'tag', tagDate, {
       sourceType: 'tag', sourceId: tag.name, sourceUrl: `${repository.htmlUrl}/releases/tag/${encodeURIComponent(tag.name)}`,
       revision: tag.commitSha, title: `Tag ${tag.name}`, summary: `Tag points at ${tag.commitSha.slice(0, 12)}`, payload: { commitSha: tag.commitSha },
     });
@@ -241,7 +246,7 @@ export function finalizeModel(config, input) {
     repository, branches, commits, pulls, comments, documents, releases, tags, checks, documentsResult,
     verifications, verificationRequests, releaseBlockers, release, ownership, ownershipDoc, ownershipDeclarations,
     tempWorkersDoc, handoffs, acknowledgements, statusReports, claims, decisions, reportingDefects, reportingResolutions,
-    dispatch, ledger, forgeGate, documentEntities, ambiguousRecords, corrections, resolver, now,
+    dispatch, ledger, forgeGate, documentEntities, ambiguousRecords, corrections, resolver, now, candidateSignals, packagingSignals,
   } = input;
   const nowIso = new Date(now).toISOString();
   const products = productMap(config);
@@ -275,6 +280,12 @@ export function finalizeModel(config, input) {
   });
   for (const product of documentsResult.products || []) {
     if (!productEntities.some((item) => item.key === product.key)) productEntities.push(product);
+  }
+  const latestCandidate = candidateSignals?.latestCandidate || null;
+  const desktopProduct = productEntities.find((product) => product.key === 'rizzdaw-desktop');
+  if (desktopProduct) {
+    desktopProduct.declaredCandidate = latestCandidate;
+    desktopProduct.candidateDeclarations = candidateSignals?.candidates || [];
   }
 
   // Ownership entities include configured components + doc declarations.
@@ -598,7 +609,15 @@ export function finalizeModel(config, input) {
       noRcSelected: ownershipDoc?.noRcSelected === true,
       acknowledgedSixRoles: ownershipDoc?.acknowledged === true,
       baselineRows: ownershipDoc?.baselineRows || [],
+      declaredCandidate: latestCandidate,
+      candidateDeclarations: candidateSignals?.candidates || [],
     } : null,
+    candidateDeclarations: candidateSignals?.candidates || [],
+    latestCandidate,
+    candidateGateFindings: candidateSignals?.gateFindings || [],
+    integrationGaps: candidateSignals?.integrationGaps || [],
+    packagingReviews: packagingSignals?.packagingReviews || [],
+    respinUpdates: packagingSignals?.respinUpdates || [],
     pins: documentsResult.pins || [],
     documents: documentEntities,
     reportingDefects, reportingResolutions,
