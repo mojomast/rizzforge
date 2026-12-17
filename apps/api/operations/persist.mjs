@@ -96,7 +96,7 @@ export async function applyFindingAction(client, w, p, { findingId, action, reas
   });
   await appendChangeLog(client, w, p, [{
     kind: 'finding', subjectType: 'finding', subjectId: findingId,
-    roleKeys: [next.responsibleRoleKey, next.humanIntervention ? 'human-owner' : null].filter(Boolean),
+    roleKeys: next.humanIntervention ? [] : [next.responsibleRoleKey].filter(Boolean),
     at: new Date(now).toISOString(),
     payload: { eventKind, note: reason || null, title: next.title, category: next.category, severity: next.severity, state: next.state, actorId: actorId || null, lifecycleAction: action },
   }], null);
@@ -219,6 +219,7 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
   const revision = sha256({
     entities: entities.map((entity) => [entity.type, entity.id, entity.data]),
     findings: findings.map((finding) => [finding.id, finding.category, finding.state, finding.evidenceHash, finding.title, finding.summary, finding.evidence]),
+    events: (model.timelineEvents || []).map((event) => [event.eventKey, event.occurredAt, event.roleKey, event.revision, event.contentHash]),
   });
   const existingSnapshot = await getSnapshot(client, w, p, repoId);
   const summary = {
@@ -235,8 +236,9 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
   }
   const types = [...new Set(entities.map((entity) => entity.type))];
   const trackedEntityTypes = ['candidate_declaration', 'candidate_sequence', 'release_artifact', 'product_defect', 'version_discrepancy', 'forge_verification_combination', 'integration_gap', 'respin_update', 'packaging_review'];
-  const existingTracked = new Map((await client.query('SELECT entity_type, entity_id FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[])', [w, p, trackedEntityTypes])).rows.map((row) => [`${row.entity_type}|${row.entity_id}`, row.entity_id]));
-  const existingEventKeys = new Set((await client.query('SELECT event_key FROM ops_events WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows.map((row) => row.event_key));
+  const existingTracked = new Map((await client.query('SELECT entity_type, entity_id, data FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[])', [w, p, trackedEntityTypes])).rows.map((row) => [`${row.entity_type}|${row.entity_id}`, sha256(row.data)]));
+  const existingEvents = new Map((await client.query('SELECT event_key, content_hash FROM ops_events WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows.map((row) => [row.event_key, row.content_hash]));
+  const existingEventKeys = new Set(existingEvents.keys());
   await client.query('DELETE FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[]) AND (repo_id=$4 OR repo_id=\'\')', [w, p, types, repoId]);
   for (const entity of entities) {
     await client.query(`INSERT INTO ops_entities (w,p,repo_id,entity_type,entity_id,data,confidence,source_urls,updated_at)
@@ -272,12 +274,25 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
   // Durable change log for resumable agent cursors. Only real changes are
   // appended; unchanged reconciliations return before this point.
   const changeEntries = [];
+  const roles = model.roles || [];
+  const humanRoles = roles.filter((role) => role.kind === 'human').map((role) => role.key);
+  const withHuman = (keys) => [...new Set([...(keys || []).filter(Boolean), ...humanRoles])];
+  const primaryProduct = (model.products || []).find((product) => product.independent !== true) || (model.products || [])[0] || null;
+  const rolesForProduct = (productKey) => {
+    const matching = roles.filter((role) => Array.isArray(role.productKeys) ? role.productKeys.includes(productKey) : false).map((role) => role.key);
+    if (matching.length) return matching;
+    return roles.filter((role) => role.kind === 'persistent' || role.kind === 'human').map((role) => role.key);
+  };
   const findingById = new Map(findings.map((finding) => [finding.id, finding]));
   for (const event of findingEvents) {
     const finding = findingById.get(event.findingId) || null;
+    const roleKeys = withHuman([
+      finding?.responsibleRoleKey,
+      ...(finding?.productKey ? rolesForProduct(finding.productKey) : []),
+    ]);
     changeEntries.push({
       kind: 'finding', subjectType: 'finding', subjectId: event.findingId,
-      roleKeys: [finding?.responsibleRoleKey, finding?.humanIntervention ? 'human-owner' : null].filter(Boolean),
+      roleKeys,
       at: event.at, payload: {
         eventKind: event.kind, note: event.note || null, title: finding?.title || null,
         category: finding?.category || null, severity: finding?.severity || null, state: finding?.state || null,
@@ -286,16 +301,23 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
     });
   }
   for (const event of model.timelineEvents || []) {
-    if (existingEventKeys.has(event.eventKey)) continue;
+    const isNew = !existingEventKeys.has(event.eventKey);
+    const changed = !isNew && existingEvents.get(event.eventKey) !== event.contentHash;
+    if (!isNew && !changed) continue;
+    const roleKeys = event.roleKey ? withHuman([event.roleKey]) : [];
     changeEntries.push({
       kind: 'timeline', subjectType: event.sourceType || 'event', subjectId: event.sourceId || event.eventKey,
-      roleKeys: [event.roleKey].filter(Boolean), at: event.occurredAt,
+      roleKeys, at: event.occurredAt,
       payload: { eventKey: event.eventKey, eventKind: event.kind, title: event.title, summary: event.summary, sourceUrl: event.sourceUrl, revision: event.revision },
     });
   }
   for (const entity of entities) {
-    if (!trackedEntityTypes.includes(entity.type) || existingTracked.has(`${entity.type}|${entity.id}`)) continue;
-    const roleKeys = /candidate|artifact|defect|packaging|respin|version|integration_gap/.test(entity.type) ? ['windows-integrator', 'release-engineering', 'human-owner'] : ['linux-coordinator'];
+    if (!trackedEntityTypes.includes(entity.type)) continue;
+    const hash = sha256(entity.data);
+    const existingHash = existingTracked.get(`${entity.type}|${entity.id}`);
+    if (existingHash !== undefined && existingHash === hash) continue;
+    const productKey = entity.data?.productKey || (entity.type === 'forge_verification_combination' ? entity.data?.productKey : null) || primaryProduct?.key || null;
+    const roleKeys = withHuman(productKey ? rolesForProduct(productKey) : []);
     changeEntries.push({
       kind: 'entity', subjectType: entity.type, subjectId: entity.id, roleKeys, at: model.generatedAt,
       payload: { entityType: entity.type, entityId: entity.id, data: entity.data },

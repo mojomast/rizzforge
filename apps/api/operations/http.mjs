@@ -221,7 +221,7 @@ async function respondText(ctx, { key, cache = true, builder, instrument }) {
 
 function requestRole(ctx, config, requested, { strictAgent = true, required = false, boundRole = null } = {}) {
   const { actor } = ctx;
-  const normalized = requested ? normalizeRole(requested) : null;
+  const normalized = requested ? normalizeRole(requested, config) : null;
   if (requested && !normalized) fail(422, 'invalid_role');
   if (actor?.actorType === 'agent') {
     if (!boundRole) { if (strictAgent) fail(403, 'role_binding_required'); return normalized; }
@@ -328,7 +328,7 @@ export async function operationsHttp(ctx) {
       }
       if (op === 'operationsAgentBindingAssign') {
         const deviceId = textField(body, 'deviceId', { max: 120 });
-        const logicalRoleKey = normalizeRole(textField(body, 'logicalRoleKey', { max: 60 }));
+        const logicalRoleKey = normalizeRole(textField(body, 'logicalRoleKey', { max: 60 }), config);
         if (!logicalRoleKey || !(config.roles || []).some((role) => role.key === logicalRoleKey)) fail(422, 'invalid_logical_role');
         const device = await getAgentDevice(client, w, p, deviceId);
         if (!device) fail(404, 'agent_device_not_found');
@@ -344,7 +344,7 @@ export async function operationsHttp(ctx) {
         return removed;
       }
       if (op === 'operationsBriefing') {
-        const role = normalizeRole(params.role);
+        const role = normalizeRole(params.role, config);
         if (!role) fail(404, 'unknown_role');
         if (!roleAllowed(actor, config, role, boundRole)) fail(403, actor?.actorType === 'agent' && !boundRole ? 'role_binding_required' : 'role_forbidden');
         const key = `agent:briefing:${role}:${query.since || ''}:${query.maxTokens || ''}:${query.maxChars || ''}`;
@@ -355,12 +355,12 @@ export async function operationsHttp(ctx) {
         });
       }
       if (op === 'operationsChanges') {
-        const role = requestRole(ctx, config, query.role || null, { strictAgent: false, boundRole });
-        const key = `agent:changes:${role || 'all'}:${query.since || ''}:${query.limit || ''}`;
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: true, boundRole });
+        const key = `agent:changes:${role || 'all'}:${query.since || ''}:${query.limit || ''}:${query.tail || ''}`;
         return await respondAgent(ctx, {
           key, markdown, instrument,
-          dataBuilder: async () => { const c = await buildCtx(); return await changesResponse(c, { since: query.since || null, role, limit: query.limit || 80 }); },
-          markdownBuilder: async () => { const c = await buildCtx(); const data = await changesResponse(c, { since: query.since || null, role, limit: query.limit || 80 }); return markdownForEndpoint('operationsChanges', data); },
+          dataBuilder: async () => { const c = await buildCtx(); return await changesResponse(c, { since: query.since || null, role, limit: query.limit || 80, tail: query.tail === '1' || query.tail === 'true' }); },
+          markdownBuilder: async () => { const c = await buildCtx(); const data = await changesResponse(c, { since: query.since || null, role, limit: query.limit || 80, tail: query.tail === '1' || query.tail === 'true' }); return markdownForEndpoint('operationsChanges', data); },
         });
       }
       if (op === 'operationsReadyWork') {
@@ -376,7 +376,7 @@ export async function operationsHttp(ctx) {
           markdownBuilder: async () => markdownForEndpoint('operationsHandoffs', handoffsResponse(await buildCtx(), { role })) });
       }
       if (op === 'operationsConflicts') {
-        const role = requestRole(ctx, config, query.role || null, { strictAgent: false, boundRole });
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: true, boundRole });
         return await respondAgent(ctx, { key: `agent:conflicts:${role || 'all'}`, markdown, instrument,
           dataBuilder: async () => conflictsResponse(await buildCtx(), { role }),
           markdownBuilder: async () => markdownForEndpoint('operationsConflicts', conflictsResponse(await buildCtx(), { role })) });
@@ -393,16 +393,19 @@ export async function operationsHttp(ctx) {
           dataBuilder: async () => ownerDecisionsResponse(await buildCtx(), { role }),
           markdownBuilder: async () => markdownForEndpoint('operationsOwnerDecisions', ownerDecisionsResponse(await buildCtx(), { role })) });
       }
+      if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
       if (op === 'operationsReleaseReadiness') {
         return await respondAgent(ctx, { key: 'agent:release-readiness', markdown, instrument,
           dataBuilder: async () => releaseReadinessResponse(await buildCtx()),
           markdownBuilder: async () => markdownForEndpoint('operationsReleaseReadiness', releaseReadinessResponse(await buildCtx())) });
       }
+      if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
       if (op === 'operationsCoordinationHealth') {
         return await respondAgent(ctx, { key: 'agent:coordination-health', markdown, instrument,
           dataBuilder: async () => coordinationHealthResponse(await buildCtx()),
           markdownBuilder: async () => markdownForEndpoint('operationsCoordinationHealth', coordinationHealthResponse(await buildCtx())) });
       }
+      if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
       if (op === 'operationsEvidence') {
         const key = `agent:evidence:${params.evidenceId}`;
         return await respondAgent(ctx, { key, markdown, instrument,

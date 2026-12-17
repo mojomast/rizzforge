@@ -1,7 +1,7 @@
 // Deterministic reconciliation rules D01-D04 (coordination, verification evidence,
 // release gates and unverified production changes).
 
-import { classifyPaths, repositoryList, trackedBranch } from './config.mjs';
+import { classifyPaths, independentProducts, primaryProductKey, repositoryList, roleProductKeys, trackedBranch } from './config.mjs';
 import { sha256, truncate } from './evidence.mjs';
 import { requestMatchScore } from './extract.mjs';
 import { branchNameFromText, tokenSet, topicOverlap, verificationCoversGroup } from './parsing.mjs';
@@ -165,7 +165,7 @@ export function detectD02(config, model, now) {
     const matches = [];
     for (const verification of model.verifications || []) {
       if (verification.result !== 'passed' || verification.isDocOnly) continue;
-      const match = requestMatchScore(requestLike, verification);
+      const match = requestMatchScore(requestLike, verification, config);
       if (match) matches.push({ verification, match });
     }
     matches.sort((a, b) => b.match.score - a.match.score || String(b.verification.occurredAt || '').localeCompare(String(a.verification.occurredAt || '')));
@@ -216,8 +216,11 @@ export function detectD02(config, model, now) {
     } else {
       summaryParts.push('Candidate for closure: the evidence appears to cover the documented scope, but the release gate remains open until the owner/role confirms the status update and any manual checks.');
     }
-    if (gates.some((gate) => /forge/i.test(`${gate.id} ${gate.title}`) || gate.productKey === 'forge-vst3')) {
-      summaryParts.push('Forge VST3 is tracked as an independent product; evidence here does not by itself satisfy RizzDAW Desktop 0.9.1 release gates.');
+    const independentKeys = new Set(independentProducts(config).map((product) => product.key));
+    const independentGate = gates.some((gate) => independentKeys.has(gate.productKey) || gate.productKey === verification.productKey && independentKeys.has(verification.productKey));
+    if (independentGate) {
+      const product = (config.products || []).find((item) => independentKeys.has(item.key));
+      summaryParts.push(`${product?.name || 'This product'} is tracked as an independent product; evidence here does not by itself satisfy ${config.products?.find((item) => item.independent !== true)?.name || 'primary product'} release gates.`);
     }
     if (gates.some((gate) => /still needs|not yet|remains?|in progress/i.test(`${gate.title} ${gate.impact || ''}`)) && verification.primaryRevision) {
       summaryParts.push(`Evidence is tied to revision ${verification.primaryRevision.slice(0, 12)}${verification.treeSha ? ` (tree ${verification.treeSha.slice(0, 12)})` : ''}; any newer production changes need fresh applicable evidence.`);
@@ -250,12 +253,14 @@ export function detectD02(config, model, now) {
   }
   // Stale candidate/version readiness actions contradicted by a later candidate declaration.
   const latestCandidate = model.latestCandidate || null;
-  const desktopRelease = model.release || (model.products || []).find((product) => product.key === 'rizzdaw-desktop')?.release || null;
-  const desktopProduct = (model.products || []).find((product) => product.key === 'rizzdaw-desktop') || null;
+  const primaryKey = primaryProductKey(config);
+  const desktopRelease = model.release || (model.products || []).find((product) => product.key === primaryKey)?.release || null;
+  const desktopProduct = (model.products || []).find((product) => product.key === primaryKey) || null;
   const manifestCandidate = desktopRelease?.candidateSourceRevision || desktopProduct?.candidateRevision || null;
+  const manifestRoleKey = (config.roles || []).find((role) => role.manifestReconciliation === true || role.requestTriage === true)?.key || (config.roles || []).find((role) => role.canActOnRelease === true)?.key || null;
   if (latestCandidate && latestCandidate.revision) {
     const openDesktopGates = (model.releaseBlockers || []).filter((gate) =>
-      (gate.productKey || 'rizzdaw-desktop') === 'rizzdaw-desktop' && gate.gateType === 'release_blocker' &&
+      (gate.productKey || primaryKey) === primaryKey && gate.gateType === 'release_blocker' &&
       !['passed', 'closed', 'done', 'resolved', 'explicitly_deferred'].includes(gate.status));
     const candidateGates = openDesktopGates.filter((gate) => /candidate[-_ ]not[-_ ]selected|no .*candidate.*selected/i.test(`${gate.id} ${gate.title}`));
     const versionGates = openDesktopGates.filter((gate) => /version[-_ ]not[-_ ]bumped|version.*not.*bumped/i.test(`${gate.id} ${gate.title}`));
@@ -288,13 +293,13 @@ export function detectD02(config, model, now) {
         `Candidate for closure of these${uniqueCovered.length === 1 ? '' : ' bookkeeping'} gate${uniqueCovered.length === 1 ? '' : 's'} (${[coveredCandidate ? 'candidate selected' : null, coveredVersion ? 'version bumped' : null].filter(Boolean).join(', ')}) — NOT a release-ready verdict: candidate gate verification, packaging and manual/hardware evidence still remain separate.`,
       ];
       findings.push(makeFinding(model, now, {
-        category: 'D02', severity: 'high', productKey: 'rizzdaw-desktop',
-        subjectKey: `d02:rizzdaw-desktop:candidate-declaration:${latestCandidate.revision}`,
+        category: 'D02', severity: 'high', productKey: primaryKey,
+        subjectKey: `d02:${primaryKey}:candidate-declaration:${latestCandidate.revision}`,
         title: uniqueCovered.length > 1
           ? `Stale release blockers: candidate ${candidateShort} declared and version bumped, but readiness manifest still lists both outstanding`
           : `Stale release blocker: readiness manifest still lists ${uniqueCovered[0].id} despite declared candidate ${candidateShort}`,
         summary: summaryParts.join(' '),
-        responsibleRoleKey: 'release-engineering',
+        responsibleRoleKey: manifestRoleKey,
         evidence,
         revisions: [
           { sha: latestCandidate.revision, treeSha: latestCandidate.tree || null, branch: latestCandidate.branch || null, role: 'declared_candidate' },
@@ -318,18 +323,17 @@ export function detectD02(config, model, now) {
   return findings;
 }
 
-function scopeDefectResolved(model, defect) {
+function scopeDefectResolved(config, model, defect) {
   const resolutions = (model.reportingResolutions || []).filter((resolution) =>
     !resolution.occurredAt || !defect.detectedAt || Date.parse(resolution.occurredAt) >= Date.parse(defect.detectedAt));
   if (!resolutions.length) return null;
   const defectTokens = tokenSet(`${defect.title} ${defect.summary} ${defect.rawText}`);
   const sorted = resolutions.slice().sort((a, b) => String(a.occurredAt).localeCompare(String(b.occurredAt)));
+  const scopePatterns = (config?.conventions?.verification?.reportingDefect?.scopePatterns || ['parity-report', 'reporting defect']).map((pattern) => { try { return new RegExp(pattern, 'i'); } catch { return null; } }).filter(Boolean);
   for (const resolution of sorted) {
     const text = `${resolution.summary} ${resolution.rawText || ''}`;
     const overlap = topicOverlap(defectTokens, tokenSet(text));
-    if (overlap.length >= 2 || /(?:parity-report|reporting defect|Linux-only|actual_dynamic_shared_object|rizzdaw_native_vst3_host|compiled_coverage_present)/i.test(text)) {
-      return resolution;
-    }
+    if (overlap.length >= 2 || scopePatterns.some((pattern) => pattern.test(text))) return resolution;
   }
   return null;
 }
@@ -338,12 +342,12 @@ export function detectD03(config, model, now) {
   const findings = [];
   const activeDefects = [];
   for (const defect of model.reportingDefects || []) {
-    if (scopeDefectResolved(model, defect)) continue;
+    if (scopeDefectResolved(config, model, defect)) continue;
     activeDefects.push(defect);
   }
   const grouped = new Map();
   for (const defect of activeDefects) {
-    const key = defect.productKey || 'forge-vst3';
+    const key = defect.productKey || independentProducts(config)[0]?.key || primaryProductKey(config);
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(defect);
   }
@@ -354,7 +358,7 @@ export function detectD03(config, model, now) {
       subjectKey: 'd03:parity-report-os-coverage',
       title: 'Verification scope mismatch: Windows parity report claimed Linux-only tests were covered',
       summary: `Windows verification at revision ${String(first.revision || '').slice(0, 12)}${first.treeSha ? ` (tree ${first.treeSha.slice(0, 12)})` : ''} reported a Test-Reporting Finding: the generated forge-parity-report.json still marked Linux-only bundle/DLL tests as covered by the enclosing cargo test command even though those tests were not compiled or executed on Windows. ${defects.length > 1 ? `${defects.length} reports show the same scope mismatch.` : ''} A later correction/retest has not been observed in the supplied evidence.`,
-      responsibleRoleKey: first.roleKey || 'forge-plugin',
+      responsibleRoleKey: first.roleKey || (config.roles || []).find((role) => roleProductKeys(config, role.key).includes(productKey))?.key || null,
       evidence: defects.map((defect) => ({
         label: `Scope defect observed in verification at ${String(defect.revision || '').slice(0, 12)}`,
         url: defect.sourceUrl, sourceType: 'verification', sourceId: defect.detectedByComment,
@@ -390,7 +394,7 @@ export function detectD03(config, model, now) {
       if (!citationMismatches.has(key)) citationMismatches.set(key, { item, verification, kind, itemRevisions, requiresWindows });
     }
   };
-  function productKeyFor(item) { return item.productKey || item.verification?.productKey || 'rizzdaw-desktop'; }
+  function productKeyFor(item) { return item.productKey || item.verification?.productKey || primaryProductKey(config); }
   for (const item of model.releaseBlockers || []) checkItem(item, 'gate');
   for (const item of model.verificationRequests || []) if (!item.isClaim) checkItem(item, 'request');
   for (const [key, mismatch] of citationMismatches.entries()) {
@@ -464,9 +468,6 @@ export function detectD04(config, model, now) {
     const branches = (model.branches || []).filter((branch) => (product.branchPatterns || []).some((pattern) => new RegExp(pattern).test(branch.name)) && branch.name !== (config.repositories[0]?.defaultBranch || 'main'));
     for (const branch of branches) {
       const headCommit = commitsBySha.get(branch.headSha) || null;
-      if (!product.independent && branch.name.startsWith('task/091-') && headCommit?.committedAt && Date.parse(headCommit.committedAt) < activeCutoff) {
-        // Old completed task branches with unchanged heads still count only if they have applicable verification.
-      }
       const applicable = (model.verifications || []).filter((verification) => {
         if (verification.productKey !== product.key || verification.result !== 'passed' || verification.isDocOnly) return false;
         if ((verification.branch || verification.primaryBranch) === branch.name) return true;
@@ -552,6 +553,25 @@ export function detectD04(config, model, now) {
       const headTree = headCommit?.treeSha || null;
       const roleMatch = config.roles.find((role) => (role.branchPatterns || []).some((pattern) => new RegExp(pattern).test(branch.name)));
       const pull = (model.pulls || []).find((item) => item.headRef === branch.name && item.state === 'open');
+      const activeCandidate = model.latestCandidate && model.latestCandidate.revision ? model.latestCandidate : ((model.candidateSequence || []).find((item) => item.status === 'declared_active') || null);
+      const candidateBranch = activeCandidate?.branch || null;
+      const includedBranches = new Set((activeCandidate?.includedRevisions || []).map((item) => item.branch).filter(Boolean));
+      // Follow explicit supersession lineage so a respin inherits composition inputs from the candidate it supersedes unless a later declaration explicitly replaces them.
+      let cursorCandidate = activeCandidate;
+      const seenCandidates = new Set();
+      while (cursorCandidate?.revision && !seenCandidates.has(cursorCandidate.revision)) {
+        seenCandidates.add(cursorCandidate.revision);
+        const declaration = (model.candidateDeclarations || []).find((item) => item.revision === cursorCandidate.revision);
+        for (const inc of declaration?.includedRevisions || []) if (inc.branch) includedBranches.add(inc.branch);
+        const supersededRevision = declaration?.supersedes?.[0] || null;
+        cursorCandidate = supersededRevision ? ((model.candidateDeclarations || []).find((item) => item.revision === supersededRevision) || (model.candidateSequence || []).find((item) => item.revision === supersededRevision)) : null;
+      }
+      const branchDisposition = product.independent
+        ? 'independent_product_actionable'
+        : branch.name === candidateBranch || includedBranches.has(branch.name)
+          ? 'candidate_scope'
+          : pull ? 'open_pr_tracked' : 'branch_disposition_unknown';
+      const branchDispositionAmbiguous = ['branch_disposition_unknown', 'open_pr_tracked'].includes(branchDisposition);
       const excluded = baselines.flatMap((baseline) => baseline.excludedNonProduction || []);
       const prodPaths = [...new Set(unverified.flatMap((commit) => commit.productionPaths || []))];
       const counts = unverified.map((commit) => `${commit.sha.slice(0, 8)} "${commit.message}" (${commit.productionPaths.slice(0, 2).join(', ') || 'paths unknown'})`).join('; ');
@@ -592,6 +612,7 @@ export function detectD04(config, model, now) {
         raw: {
           branch: branch.name, headSha: branch.headSha, headTree, platforms: unverifiedPlatforms, baselines,
           unverifiedCommits: unverified, excludedNonProduction: excluded, productKey: product.key,
+          branchDisposition, branchDispositionAmbiguous, candidateBranch, branchIncludedInActiveCandidate: includedBranches.has(branch.name),
         },
       }));
     }

@@ -3,6 +3,7 @@
 // be expanded via the API without truncation.
 
 import { isOpenGate } from './dashboard-interpret.mjs';
+import { incidentMeta } from './dashboard-model.mjs';
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
@@ -85,7 +86,7 @@ export function buildTeamGraph({ entities, roles = [], config, incidents = [] })
       summary: isRole ? (worker.activityNote || worker.authority || '') : (`${worker.lastAssignment || 'Temporary assignment'}${worker.handoff ? ` · Handoff: ${worker.handoff}` : ''}`),
       evidence: worker.sourceUrl ? [{ label: 'Ownership map', url: worker.sourceUrl }] : [],
       meta: {
-        ownerRoleKey: worker.ownerRoleKey || 'linux-coordinator', handoff: worker.handoff || null,
+        ownerRoleKey: worker.ownerRoleKey || config?.roles?.find((role) => role.dispatchAuthority)?.key || null, handoff: worker.handoff || null,
         lastAssignment: worker.lastAssignment || null, assignments: worker.assignments?.length || 0,
         sourceUrl: worker.sourceUrl || null,
       },
@@ -106,27 +107,27 @@ export function buildTeamGraph({ entities, roles = [], config, incidents = [] })
     });
     c.addEdge(`role:${boundary.roleKey}`, id, 'owns', 'accountable writer', 'configured');
   }
-  // Configured authority / coordination relationships.
-  if (roleByKey.has('human-owner')) {
-    if (roleByKey.has('linux-coordinator')) c.addEdge('role:human-owner', 'role:linux-coordinator', 'governs', 'owner priority & coordination authority', 'configured');
-    if (roleByKey.has('windows-integrator')) c.addEdge('role:human-owner', 'role:windows-integrator', 'governs', 'release & publication authority', 'configured');
+  // Authority / coordination relationships derived from configured role capabilities.
+  const dispatcher = roles.find((role) => role.dispatchAuthority === true) || roles.find((role) => /coordinator/i.test(`${role.key} ${role.name}`)) || null;
+  if (owner) {
+    for (const role of persistent) c.addEdge(`role:${owner.key}`, `role:${role.key}`, 'governs', 'owner governance & authority', 'configured');
   }
-  if (roleByKey.has('linux-coordinator')) {
+  if (dispatcher) {
     for (const worker of workerList) {
       const workerId = worker.key ? `role:${worker.key}` : `worker:${worker.id}`;
-      c.addEdge('role:linux-coordinator', workerId, 'dispatches', 'temporary worker ownership / review', 'configured');
+      c.addEdge(`role:${dispatcher.key}`, workerId, 'dispatches', 'temporary worker ownership / review', 'configured');
     }
-    if (roleByKey.has('windows-verification')) c.addEdge('role:linux-coordinator', 'role:windows-verification', 'requests_verification', 'verification queue', 'configured');
-    if (roleByKey.has('forge-shared-interface')) c.addEdge('role:linux-coordinator', 'role:forge-shared-interface', 'coordinates', 'shared runtime review', 'inferred');
+    for (const role of persistent) {
+      if (role.key === dispatcher.key) continue;
+      if (role.canVerify === true) c.addEdge(`role:${dispatcher.key}`, `role:${role.key}`, 'requests_verification', 'verification queue', 'configured');
+      if (/shared|interface/i.test(`${role.key} ${role.name} ${role.responsibilities?.join(' ') || ''}`)) c.addEdge(`role:${dispatcher.key}`, `role:${role.key}`, 'coordinates', 'shared interface review', 'inferred');
+    }
   }
-  if (roleByKey.has('windows-integrator') && roleByKey.has('windows-verification')) {
-    c.addEdge('role:windows-integrator', 'role:windows-verification', 'delegates', 'routine MSVC queue; physical checks retained', 'configured');
-  }
-  if (roleByKey.has('release-engineering') && roleByKey.has('windows-verification')) {
-    c.addEdge('role:release-engineering', 'role:windows-verification', 'delegates', 'Windows execution for readiness checks', 'configured');
-  }
-  if (roleByKey.has('forge-plugin') && roleByKey.has('forge-shared-interface')) {
-    c.addEdge('role:forge-plugin', 'role:forge-shared-interface', 'consumes_contract', 'Forge VST3 consumer', 'configured');
+  for (const role of persistent) {
+    for (const target of persistent) {
+      if (role.key === target.key) continue;
+      if (role.canActOnRelease === true && target.canVerify === true) c.addEdge(`role:${role.key}`, `role:${target.key}`, 'delegates', 'delegated verification queue', 'configured');
+    }
   }
   // Explicit observed handoffs (coordinator/extraction records only; not ownership table rows).
   for (const handoff of entities.handoff || []) {
@@ -160,7 +161,7 @@ export function buildProductGraph({ entities, candidate, verification, productSt
     const state = productStates.find((item) => item.key === product.key);
     c.addNode({
       id: `product:${product.key}`, type: 'product', group: 'Products', label: product.name,
-      sublabel: product.independent ? `independent product · v${product.version || '?'}` : `v${product.version || '?'} · 0.9.1`,
+      sublabel: product.independent ? `independent product · v${product.version || '?'}` : `primary product · v${product.version || '?'}`,
       productKey: product.key, status: state?.reconciled?.headline ? (state.reconciled.releaseReady ? 'release-ready' : 'not release-ready') : product.readinessStatus || 'unknown',
       provenance: 'configured', layer: 0,
       summary: state?.reconciled?.headline || product.summary || '',
@@ -203,23 +204,23 @@ export function buildProductGraph({ entities, candidate, verification, productSt
   for (const product of products) {
     for (const platform of product.platforms || []) {
       if (!platforms.has(platform)) {
-        const label = platform === 'windows' ? 'Windows x64 (MSVC)' : platform === 'linux' ? 'Linux x86-64' : platform;
+        const label = platform;
         platforms.set(platform, {
           id: `platform:${platform}`, type: 'platform', group: 'Platforms', label,
-          sublabel: platform === 'windows' ? 'intended packaged target' : platform === 'linux' ? 'tested from source / preview' : platform,
+          sublabel: 'supported platform',
           status: 'platform', provenance: 'configured', layer: 1,
           summary: `Observed platform dependency for tracked products (${platform}).`, evidence: [], meta: { platform },
         });
       }
-      c.addEdge(`product:${product.key}`, `platform:${platform}`, 'runs_on', platform === 'windows' ? 'packaged target (verification pending)' : 'source/preview platform', 'configured');
+      c.addEdge(`product:${product.key}`, `platform:${platform}`, 'runs_on', 'supported platform', 'configured');
     }
   }
   for (const node of platforms.values()) c.addNode(node);
   // Independent product boundary is explicit, not an inferred dependency edge.
-  const forge = candidate.forgeProduct;
-  const desktop = candidate.desktopProduct;
-  if (forge && desktop) {
-    c.addEdge('product:forge-vst3', 'product:rizzdaw-desktop', 'independent_track', 'shares Forge technology; separate release track', 'configured');
+  const independentProduct = candidate.forgeProduct;
+  const primaryProduct = candidate.desktopProduct;
+  if (independentProduct && primaryProduct) {
+    c.addEdge(`product:${independentProduct.key}`, `product:${primaryProduct.key}`, 'independent_track', 'independent product; separate release track', 'configured');
   }
   const openSharedDrift = (findings || []).filter((finding) => finding.state !== 'resolved' && finding.category === 'D10');
   for (const finding of openSharedDrift) {
@@ -334,7 +335,9 @@ export function buildReleaseGraph({ entities, candidate, verification, productSt
   }
 
   // Outstanding gates (all open gates, explicit aggregation threshold 40).
-  const gates = (entities.release_blocker || []).filter((gate) => gate.productKey === 'rizzdaw-desktop' && isOpenGate(gate))
+  const primaryProductKey = candidate.desktopProduct?.key || (candidate.products || []).find((product) => product.independent !== true)?.key || null;
+  const independentKeys = new Set((candidate.products || []).filter((product) => product.independent === true).map((product) => product.key));
+  const gates = (entities.release_blocker || []).filter((gate) => (!primaryProductKey || gate.productKey === primaryProductKey) && isOpenGate(gate))
     .sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9) || String(a.title || '').localeCompare(String(b.title || '')));
   totals.outstandingGates = gates.length;
   addGroup(gates, {
@@ -355,9 +358,9 @@ export function buildReleaseGraph({ entities, candidate, verification, productSt
   });
 
   // Verification requirements for the candidate + pending relevant requests.
-  const verReq = verification.requests.filter((request) => request.productKey !== 'forge-vst3' && (
+  const verReq = verification.requests.filter((request) => !independentKeys.has(request.productKey) && (
     request.coversCurrentCandidate || (request.primaryRevision && candidateRevision && request.primaryRevision === candidateRevision) ||
-    (!request.matchedVerificationId && ['pending', 'claimed', 'requested', 'in_progress', 'unacknowledged'].includes(String(request.status || '').toLowerCase()) && /candidate|respin|091|f539|3bfd/i.test(`${request.title} ${request.summary || ''}`))
+    (!request.matchedVerificationId && ['pending', 'claimed', 'requested', 'in_progress', 'unacknowledged'].includes(String(request.status || '').toLowerCase()) && /candidate|respin|release|gate/i.test(`${request.title} ${request.summary || ''}`))
   ));
   const uniqueReq = [];
   const seenReq = new Set();
@@ -396,7 +399,7 @@ export function buildReleaseGraph({ entities, candidate, verification, productSt
     edgeFn: (aggId) => c.addEdge(aggId, candidateId, 'requires_verification', 'additional verification requirements', 'observed'),
   });
   // Add latest current or historical verification evidence explicitly even when no request matched.
-  const currentV = verification.matrix.filter((row) => row.coversCurrentCandidate && row.productKey !== 'forge-vst3');
+  const currentV = verification.matrix.filter((row) => row.coversCurrentCandidate && !independentKeys.has(row.productKey));
   const historicalV = verification.currentCandidateVerification.historicalPasses?.[0] || null;
   totals.currentCandidateVerifications = currentV.length;
   for (const row of currentV) {
@@ -424,7 +427,7 @@ export function buildReleaseGraph({ entities, candidate, verification, productSt
   }
 
   // Open candidate/release-affecting findings.
-  const blockerFindings = (findings || []).filter((finding) => finding.state !== 'resolved' && finding.productKey === 'rizzdaw-desktop' &&
+  const blockerFindings = (findings || []).filter((finding) => finding.state !== 'resolved' && (!primaryProductKey || finding.productKey === primaryProductKey) &&
     (['critical', 'high'].includes(finding.severity) || ['D02', 'D12'].includes(finding.category)));
   totals.releaseBlockers = blockerFindings.length;
   addGroup(blockerFindings, {
@@ -444,7 +447,7 @@ export function buildReleaseGraph({ entities, candidate, verification, productSt
     edgeFn: (aggId) => c.addEdge(aggId, candidateId, 'blocks_release', 'additional drift findings', 'observed'),
   });
   // Packaging review node preserves the reviewed revision vs selected candidate distinction.
-  const packaging = desktop?.reconciled?.packaging || productStates.find((item) => item.key === 'rizzdaw-desktop')?.reconciled?.packaging || null;
+  const packaging = desktop?.reconciled?.packaging || productStates.find((item) => !primaryProductKey || item.key === primaryProductKey)?.reconciled?.packaging || null;
   if (packaging) {
     const id = 'packaging:review';
     c.addNode({
@@ -475,16 +478,7 @@ export function buildInvestigationGraph({ findings, entities, verification, cand
   }
   const aggregated = [];
   const totals = { evidence: 0, relatedFindings: 0, revisions: 0 };
-  const { incidentMeta } = { incidentMeta: null }; // incident key computed locally
-  const keyOf = (finding) => {
-    const cat = finding.category || 'D??';
-    if (cat === 'D04') return `unverified-changes:${finding.productKey || 'general'}`;
-    if (cat === 'D07') return 'handoffs';
-    if (cat === 'D12' && String(finding.raw?.subtype || '').startsWith('packaging_')) return 'packaging-091';
-    if (cat === 'D12') return 'candidate-readiness';
-    if (cat === 'D02' && finding.productKey === 'forge-vst3') return 'forge-readiness';
-    return `${cat}:${finding.productKey || finding.subjectKey || 'general'}`;
-  };
+  const keyOf = (finding) => incidentMeta(finding).key;
   const incidentKey = keyOf(selected);
   const related = (findings || []).filter((finding) => finding.id !== selected.id && finding.state !== 'resolved' && keyOf(finding) === incidentKey);
   totals.relatedFindings = related.length;

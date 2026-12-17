@@ -2,7 +2,7 @@
 // verification, documentation drift, shared interfaces, decisions, release
 // candidate, stalled work and visibility failures).
 
-import { classifyPaths, productsForBranch, repositoryList, trackedBranch } from './config.mjs';
+import { classifyPaths, independentProducts, primaryProductKey, productsForBranch, repositoryList, roleProductKeys, trackedBranch } from './config.mjs';
 import { sha256, truncate } from './evidence.mjs';
 import { findPathBetween, makeFinding } from './drift-coordination.mjs';
 import { branchNameFromText, extractFullShas, firstLine, inferProductKey, normalizeText, tokenSet, topicOverlap } from './parsing.mjs';
@@ -27,15 +27,16 @@ function overlapPaths(listA, listB) {
 
 function roleNameMentioned(text, role) {
   const lower = text.toLowerCase();
-  const tokens = [role.name.toLowerCase(), role.key.toLowerCase().replace(/-/g, ' ')];
-  if (role.key === 'forge-shared-interface') tokens.push('shared forge interface', 'interface agent');
-  if (role.key === 'forge-plugin') tokens.push('forge plugin', 'plugin agent');
-  if (role.key === 'windows-verification') tokens.push('windows verification');
-  if (role.key === 'release-engineering') tokens.push('release engineering');
-  if (role.key === 'linux-coordinator') tokens.push('linux coordinator');
-  if (role.key === 'windows-integrator') tokens.push('windows integrator');
-  return tokens.some((token) => lower.includes(token));
+  const tokens = [role.name.toLowerCase(), String(role.name || '').replace(/\bagent\b/gi, '').trim().toLowerCase(), role.key.toLowerCase().replace(/-/g, ' '), ...(role.aliases || []).map((alias) => String(alias).toLowerCase())]
+    .filter((token) => token.length >= 4);
+  return [...new Set(tokens)].some((token) => lower.includes(token));
 }
+
+function primaryKey(config) { return primaryProductKey(config); }
+function humanRoleKey(config) { return (config.roles || []).find((role) => role.kind === 'human')?.key || null; }
+function assemblyRoleKey(config) { return (config.roles || []).find((role) => role.releaseAssemblyAuthority === true)?.key || (config.roles || []).find((role) => /integrator/i.test(`${role.key} ${role.name}`))?.key || (config.roles || []).find((role) => role.canActOnRelease === true)?.key || null; }
+function releaseRoleKey(config) { return (config.roles || []).find((role) => role.manifestReconciliation === true || role.requestTriage === true)?.key || (config.roles || []).find((role) => role.canActOnRelease === true)?.key || null; }
+function productForBranch(config, branch) { return productsForBranch(config, branch)[0]?.key || primaryKey(config); }
 
 function hasArrangement(model, roleA, roleB) {
   const texts = model._coordinationTexts || [];
@@ -159,7 +160,7 @@ function productForPaths(config, paths) {
   for (const surface of config.sharedSurfaces || []) {
     if (paths.some((path) => (surface.paths || []).some((prefix) => pathMatchesPrefix(path, prefix)))) return surface.product;
   }
-  return 'rizzdaw-desktop';
+  return primaryKey(config);
 }
 
 export function detectD06(config, model, now) {
@@ -167,7 +168,7 @@ export function detectD06(config, model, now) {
   for (const pull of model.pulls || []) {
     if (pull.state !== 'open' || pull.merged) continue;
     if (pull.ownerRoleKey && !['unknown', 'conflicting'].includes(pull.attribution?.confidence)) continue;
-    const productKey = inferProductKey(config, `${pull.title} ${pull.headRef || ''}`, { branch: pull.headRef, fallback: 'rizzdaw-desktop' });
+    const productKey = inferProductKey(config, `${pull.title} ${pull.headRef || ''}`, { branch: pull.headRef, fallback: primaryKey(config) });
     findings.push(makeFinding(model, now, {
       category: 'D06', severity: 'low', productKey,
       subjectKey: `d06:pull:${pull.number}`,
@@ -202,7 +203,7 @@ export function detectD06(config, model, now) {
     if (classification && !classification.production.length) continue;
     if (head?.committedAt && Date.parse(head.committedAt) < cutoff) continue;
     findings.push(makeFinding(model, now, {
-      category: 'D06', severity: 'low', productKey: inferProductKey(config, branch.name, { branch: branch.name, fallback: 'rizzdaw-desktop' }),
+      category: 'D06', severity: 'low', productKey: inferProductKey(config, branch.name, { branch: branch.name, fallback: primaryKey(config) }),
       subjectKey: `d06:branch:${branch.name}`,
       title: `Orphaned work: active branch ${branch.name} has no acknowledged owner`,
       summary: `Tracked active branch ${branch.name} at ${branch.headSha.slice(0, 12)} has production-affecting changes but matches no role branch convention and has no open PR owner.`,
@@ -230,7 +231,7 @@ export function detectD07(config, model, now) {
     if (handoff.requestedAt && Date.parse(handoff.requestedAt) > now) continue;
     const role = config.roles.find((item) => item.key === handoff.toRoleKey);
     findings.push(makeFinding(model, now, {
-      category: 'D07', severity: 'medium', productKey: 'rizzdaw-desktop',
+      category: 'D07', severity: 'medium', productKey: primaryKey(config),
       subjectKey: `d07:${handoff.id}`,
       title: `Unacknowledged handoff: ${role?.name || handoff.toRoleKey} — ${handoff.title}`,
       summary: `A handoff from ${config.roles.find((item) => item.key === handoff.fromRoleKey)?.name || handoff.fromRoleKey || 'coordination'} to ${role?.name || handoff.toRoleKey} was observed at ${handoff.requestedAt || 'an unknown time'} without a matching acknowledgement, claim or completed result in the supplied evidence.`,
@@ -416,11 +417,11 @@ export function detectD09(config, model, now) {
       },
     ]);
     findings.push(makeFinding(model, now, {
-      category: 'D09', severity: 'medium', productKey: items.some((item) => item.pin.branch.includes('forge')) ? 'forge-vst3' : 'rizzdaw-desktop',
+      category: 'D09', severity: 'medium', productKey: productForBranch(config, items.find((item) => item.pin.branch)?.pin.branch || ''),
       subjectKey: `d09:${key}`,
       title: `Stale development documentation: ${first.docPath} pins active branches behind observed heads`,
       summary: `${first.docPath} (${first.docRef}) still presents current/active branch pins that differ from the observed branch heads: ${lines.join(' | ')}. Historical baselines and published controls are excluded from this check; only active pins are compared.`,
-      responsibleRoleKey: items.some((item) => /forge/i.test(item.pin.branch)) ? 'forge-plugin' : (first.docPath.includes('readiness') ? 'release-engineering' : 'linux-coordinator'),
+      responsibleRoleKey: (config.roles || []).find((role) => roleProductKeys(config, role.key).includes(productForBranch(config, items.find((item) => item.pin.branch)?.pin.branch || '')))?.key || (first.docPath?.includes('readiness') ? releaseRoleKey(config) : (config.roles || []).find((role) => role.dispatchAuthority)?.key || null),
       evidence,
       revisions: items.flatMap(({ pin, branch, headCommit }) => [
         { sha: pin.revision, branch: pin.branch, role: 'doc_pinned' },
@@ -545,7 +546,7 @@ export function detectD10(config, model, now) {
       findings.push(makeFinding(model, now, {
         category: 'D10', severity: 'high', productKey: candidate.productKey || surface.product,
         subjectKey: `d10:${surface.key}:branch:${candidate.branch.name}`,
-        title: `Shared Forge interface drift: ${candidate.branch.name} changes ${surface.name} without consumer compatibility evidence`,
+        title: `Shared interface drift: ${candidate.branch.name} changes ${surface.name} without consumer compatibility evidence`,
         summary: `Branch ${candidate.branch.name} at ${headSha.slice(0, 12)}${headTree ? ` (tree ${headTree.slice(0, 12)})` : ''} has ${net.length} net shared-interface commit${net.length === 1 ? '' : 's'} touching ${surface.name} (${netPaths.slice(0, 5).join(', ')}): ${net.slice(0, 4).map((item) => `${item.commit.sha.slice(0, 8)} "${firstLine(item.commit.message, 80)}"`).join('; ')}. The consumer gate requires compatibility evidence for both ${surface.consumers.join(' and ')} at this pin (${(surface.gateCommands || []).join('; ') || 'consumer gate commands'}). No matching consumer-gate evidence for this head was observed${latestCommit?.committedAt ? ` (latest shared change ${latestCommit.committedAt})` : ''}. Revert-cancelled commits are excluded from net drift.`,
         responsibleRoleKey: roleKey,
         evidence: [
@@ -559,7 +560,7 @@ export function detectD10(config, model, now) {
             sourceId: `pull:${pull.number}`, revision: pull.headSha, observedAt: pull.updatedAt,
           }] : []),
           ...(surface.gateDocument ? [{
-            label: `Forge consumer gate: ${surface.gateDocument}`, url: `${model.repository.htmlUrl}/blob/${encodeURIComponent(candidate.branch.name)}/${surface.gateDocument}`,
+            label: `Consumer gate: ${surface.gateDocument}`, url: `${model.repository.htmlUrl}/blob/${encodeURIComponent(candidate.branch.name)}/${surface.gateDocument}`,
             sourceType: 'document', sourceId: surface.gateDocument, revision: null, observedAt: null,
           }] : []),
         ],
@@ -569,7 +570,7 @@ export function detectD10(config, model, now) {
         ],
         confidence: 'strongly_inferred',
         confidenceRationale: 'Net shared-surface commits were reconstructed from observed commit metadata with revert pairs excluded; no consumer-gate receipt or joint-check result covers the head.',
-        suggestedResolution: `Run the shared Forge consumer gate on the exact combined head/tree (${(surface.gateCommands || []).join('; ')}), include both ${surface.consumers.join(' and ')}, publish the receipt/evidence, or revert/defer the shared-interface change.`,
+        suggestedResolution: `Run the shared consumer gate on the exact combined head/tree (${(surface.gateCommands || []).join('; ')}), include both ${surface.consumers.join(' and ')}, publish the receipt/evidence, or revert/defer the shared-interface change.`,
         humanIntervention: false,
         closureCondition: `Consumer compatibility evidence covering ${headSha} and tree ${headTree || 'unknown'} passes for both consumers (${surface.consumers.join(', ')}), or the shared-interface changes are reverted.`,
         raw: {
@@ -615,18 +616,18 @@ export function detectD11(config, model, now) {
     if (!conflict) continue;
     const decisions = [...new Map(entries.map((entry) => [entry.decision.id, entry.decision])).values()];
     findings.push(makeFinding(model, now, {
-      category: 'D11', severity: 'high', productKey: 'rizzdaw-desktop',
+      category: 'D11', severity: 'high', productKey: primaryKey(config),
       subjectKey: `d11:${topic}:${decisions.map((decision) => decision.id).sort().join('+')}`,
       title: `Conflicting decisions: ${topic.replace(/-/g, ' ')}`,
       summary: `Authoritative/apparently authoritative instructions disagree on ${topic.replace(/-/g, ' ')} (values: ${values.join(' vs ')}). Neither later record marks the other as superseded. Both are preserved for human review; the system does not select one. Decisions: ${decisions.map((decision) => `${decision.title} [${decision.roleKey || 'unknown'} · ${decision.decidedAt || 'unknown time'}]`).join('; ')}.`,
-      responsibleRoleKey: 'human-owner',
+      responsibleRoleKey: humanRoleKey(config),
       evidence: decisions.map((decision) => ({
         label: `Decision: ${truncate(decision.title, 150)}`, url: decision.sourceUrl, sourceType: 'decision',
         sourceId: decision.sourceId || decision.id, observedAt: decision.decidedAt || decision.requestedAt || null,
         excerpt: truncate(decision.text, 260),
       })),
       revisions: [],
-      confidence: decisions.every((decision) => decision.roleKey === 'human-owner' && decision.kind === 'owner_directive') ? 'strongly_inferred' : 'tentative',
+      confidence: decisions.every((decision) => decision.roleKey === humanRoleKey(config) && decision.kind === 'owner_directive') ? 'strongly_inferred' : 'tentative',
       confidenceRationale: 'Conflicting same-topic instructions extracted deterministically; no explicit supersession marker links them.',
       suggestedResolution: 'Human owner reviews both instructions, records which one supersedes the other (or reconciles the requirements), and updates the authoritative source.',
       humanIntervention: true,
@@ -640,7 +641,7 @@ export function detectD11(config, model, now) {
 export function detectD12(config, model, now) {
   const findings = [];
   for (const product of model.products || []) {
-    const release = product.release || (product.key === 'rizzdaw-desktop' ? model.release : null);
+    const release = product.release || (product.independent !== true ? model.release : null);
     if (!release && !product.candidateRevision) continue;
     const candidateRevision = release?.candidateSourceRevision || product.candidateRevision || null;
     const candidateTree = release?.candidateTree || product.candidateTree || null;
@@ -690,7 +691,7 @@ export function detectD12(config, model, now) {
       subjectKey: `d12:${product.key}:${candidateRevision}`,
       title: `Release candidate drift: ${product.name} declared candidate differs from release evidence`,
       summary: `Declared release candidate for ${product.name} ${version || ''} is revision ${candidateRevision.slice(0, 12)}${candidateTree ? ` (tree ${candidateTree.slice(0, 12)})` : ''}, but observed release inputs disagree: ${problems.join('; ')}.`,
-      responsibleRoleKey: 'windows-integrator',
+      responsibleRoleKey: assemblyRoleKey(config),
       evidence: evidence.length ? evidence : [{
         label: `Declared candidate ${candidateRevision.slice(0, 12)}`, url: release?.docUrl || product.docUrl || null,
         sourceType: 'document', sourceId: 'release-candidate', revision: candidateRevision, observedAt: release?.generatedAt || null,
@@ -710,7 +711,7 @@ export function detectD12(config, model, now) {
   // Declared candidate metadata vs readiness manifest, verified-change integration
   // decisions, and candidate gate findings (distinguished from infrastructure failures).
   const latestCandidate = model.latestCandidate || null;
-  const desktopProduct = (model.products || []).find((product) => product.key === 'rizzdaw-desktop') || null;
+  const desktopProduct = (model.products || []).find((product) => product.key === primaryKey(config)) || null;
   const manifestRelease = desktopProduct?.release || model.release || null;
   const commitsBySha = new Map((model.commits || []).map((commit) => [commit.sha, commit]));
   if (latestCandidate?.revision) {
@@ -742,11 +743,11 @@ export function detectD12(config, model, now) {
     }
     if (problems.length) {
       findings.push(makeFinding(model, now, {
-        category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
-        subjectKey: `d12:rizzdaw-desktop:declared-candidate-documentation:${latestCandidate.revision}`,
+        category: 'D12', severity: 'high', productKey: primaryKey(config),
+        subjectKey: `d12:${primaryKey(config)}:declared-candidate-documentation:${latestCandidate.revision}`,
         title: `Release candidate drift: declared candidate ${candidateShort} differs from release documentation`,
-        summary: `Declared 0.9.1 candidate ${candidateShort}${latestCandidate.tree ? ` (tree ${latestCandidate.tree.slice(0, 12)})` : ''} declared at ${latestCandidate.declaredAt}${latestCandidate.versionBumped ? ' with an in-candidate version bump' : ''} disagrees with release documentation: ${problems.join('; ')}.`,
-        responsibleRoleKey: 'release-engineering',
+        summary: `Declared candidate ${candidateShort}${latestCandidate.tree ? ` (tree ${latestCandidate.tree.slice(0, 12)})` : ''} declared at ${latestCandidate.declaredAt}${latestCandidate.versionBumped ? ' with an in-candidate version bump' : ''} disagrees with release documentation: ${problems.join('; ')}.`,
+        responsibleRoleKey: releaseRoleKey(config),
         evidence,
         revisions: [
           { sha: latestCandidate.revision, treeSha: latestCandidate.tree || null, branch: latestCandidate.branch || null, role: 'declared_candidate' },
@@ -757,7 +758,7 @@ export function detectD12(config, model, now) {
         suggestedResolution: `Regenerate the authoritative readiness manifest from the declared candidate ${candidateShort} / tree ${latestCandidate.tree ? latestCandidate.tree.slice(0, 12) : 'unknown'} (or correct the declaration if superseded) and keep verification/package/checksum evidence aligned with the same revision/tree.`,
         humanIntervention: true,
         closureCondition: `The readiness manifest, package provenance and verification evidence reference declared candidate ${latestCandidate.revision}${latestCandidate.tree ? ` / tree ${latestCandidate.tree}` : ''} consistently, or the candidate declaration is superseded.`,
-        raw: { subtype: 'candidate_documentation', productKey: 'rizzdaw-desktop', candidateRevision: latestCandidate.revision, candidateTree: latestCandidate.tree, manifestCandidateRevision: manifestCandidate, version: latestCandidate.version, frontend: latestCandidate.frontend, problems },
+        raw: { subtype: 'candidate_documentation', productKey: primaryKey(config), candidateRevision: latestCandidate.revision, candidateTree: latestCandidate.tree, manifestCandidateRevision: manifestCandidate, version: latestCandidate.version, frontend: latestCandidate.frontend, problems },
       }));
     }
   }
@@ -802,11 +803,11 @@ export function detectD12(config, model, now) {
       ? ` Respin update at ${gapRespin.reportedAt} reports ${gapRespin.branch || 'the integration branch'} @ ${gapRespin.head || 'pending'} includes this change (via ${gapRespin.included.map((item) => `${item.branch}${item.containsRevision ? ` containing ${item.containsRevision}` : ''}`).join(', ')}) in a re-verification respin; the exact candidate pin is not declared yet, so the inclusion decision is being acted on but not yet closed by a superseding candidate declaration.`
       : '';
     findings.push(makeFinding(model, now, {
-      category: 'D12', severity: 'medium', productKey: 'rizzdaw-desktop',
+      category: 'D12', severity: 'medium', productKey: primaryKey(config),
       subjectKey: `d12:integration-gap:${candidateRevision || 'none'}:${gap.revision}`,
       title: `Integration decision required: verified ${branchShort} ${revShort} is absent from candidate ${candidateShort}`,
       summary: `Verified change ${gap.branch} @ ${revShort}${verification.treeSha || gap.revisionTree ? ` (tree ${(verification.treeSha || gap.revisionTree).slice(0, 12)})` : ''} passed focused ${verification.platform} verification (${counts}) at ${verification.occurredAt}, but the declared candidate ${candidateShort} does not include it: the composition note confirms it is not an ancestor of the candidate and states that Linux/Windows must explicitly decide whether it enters before RC packaging or is consciously deferred. Inclusion is NOT assumed mandatory — this is an outstanding human integration decision, not an automatic defect.${respinNote}`,
-      responsibleRoleKey: 'windows-integrator',
+      responsibleRoleKey: assemblyRoleKey(config),
       evidence,
       revisions: [
         { sha: gap.revision, treeSha: verification.treeSha || gap.revisionTree || null, branch: gap.branch, role: 'verified_change_not_in_candidate' },
@@ -856,14 +857,14 @@ export function detectD12(config, model, now) {
       url: gateRespin.sourceUrl, sourceType: 'comment', sourceId: gateRespin.commentId, revision: gateRespin.head || null, observedAt: gateRespin.reportedAt,
     });
     const gateRespinNote = gateRespin?.lockfileFixed
-      ? ` Respin update at ${gateRespin.reportedAt} reports the lockfile defect fixed (benches/perf and tests/journeys refreshed to 0.9.1; local --locked gates exit 0)${gateRespin.head ? ` on integration head ${gateRespin.head}` : ''}${gateRespin.exactPinPending ? ', with the exact candidate pin pending verification' : ''}. Because no superseding candidate SHA/tree has been declared and verified yet, the failed candidate ${candidateShort} stays failed and this finding remains open/tied to it.`
+      ? ` Respin update at ${gateRespin.reportedAt} reports the lockfile defect fixed and locked checks passing${gateRespin.head ? ` on integration head ${gateRespin.head}` : ''}${gateRespin.exactPinPending ? ', with the exact candidate pin pending verification' : ''}. Because no superseding candidate SHA/tree has been declared and verified yet, the failed candidate ${candidateShort} stays failed and this finding remains open/tied to it.`
       : '';
     findings.push(makeFinding(model, now, {
-      category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
+      category: 'D12', severity: 'high', productKey: primaryKey(config),
       subjectKey: `d12:candidate-gate:${gateFinding.candidateRevision}`,
       title: `Release candidate verification failure: ${label} in candidate ${candidateShort}`,
       summary: `${gateFinding.earlyFinding ? 'Early gate finding while the full report was still running: ' : ''}candidate ${candidateShort}${gateFinding.candidateTree ? ` / tree ${gateFinding.candidateTree.slice(0, 12)}` : ''} fails mandatory locked checks because ${label}.${gateFinding.commands?.length ? ` Failing commands: ${gateFinding.commands.slice(0, 3).map((command) => command.command).join('; ')}.` : ''} Classification: ${gateFinding.classification.replace(/_/g, ' ')} — explicitly ${gateFinding.explicitNotInfrastructure ? 'NOT a Windows toolchain or infrastructure failure' : 'a candidate assembly defect'}.${infraVerifications.length ? ` ${infraVerifications.length} separate report${infraVerifications.length === 1 ? '' : 's'} classified infrastructure/environment limitations (e.g. WARP/software rendering or missing VM Python modules) and ${infraVerifications.length === 1 ? 'is' : 'are'} kept distinct from this candidate defect.` : ''} Associated with exact candidate revision ${candidateShort}${gateFinding.candidateTree ? ` and tree ${gateFinding.candidateTree.slice(0, 12)}` : ''}.${gateRespinNote}`,
-      responsibleRoleKey: 'windows-integrator',
+      responsibleRoleKey: assemblyRoleKey(config),
       evidence,
       revisions: [
         { sha: gateFinding.candidateRevision, treeSha: gateFinding.candidateTree || null, role: 'failed_candidate' },
@@ -927,11 +928,11 @@ export function detectD12(config, model, now) {
                 ? ' A later respin update reports the packaging script fixed, but the exact candidate pin/verification has not been declared.'
                 : '';
         findings.push(makeFinding(model, now, {
-          category: 'D12', severity: studio.status === 'confirmed_defect' ? 'high' : 'medium', productKey: 'rizzdaw-desktop',
+          category: 'D12', severity: studio.status === 'confirmed_defect' ? 'high' : 'medium', productKey: primaryKey(config),
           subjectKey: `d12:packaging-studio:${reviewed}`,
-          title: `Validated packaging defect on ${reviewedShort}: Studio build can copy a stale executable`,
-          summary: `Static review claim validated${studio.confirmed ? '' : ' (partially)'} against scripts/package.ps1 at ${review.reviewedRawRevision || reviewedShort}: ${buildLine ? `line ${studio.analysis.buildLineNumber} builds Rune Studio with \`${buildLine}\`${studio.analysis.buildHasTargetDir ? '' : ' without --target-dir or locked/offline flags'}${studio.analysis.buildUsesFlags ? ' (flags present)' : ''}; ` : ''}${copyLine ? `line ${studio.analysis.copyLineNumber} copies \`${copyLine}\` from a hard-coded experimental/rune/target/release path.` : ''} A CARGO_TARGET_DIR or configured target can make the copy fail or pick up stale Studio bytes instead of the exact build output. Recommended fix: pass locked/offline/target flags with a dedicated target directory and copy from that exact triple-specific output.${stateNote}${review.respin ? ` Respin head: ${review.respin.head || 'pending'}; exact candidate pin pending: ${review.respin.exactPinPending}` : ''}`,
-          responsibleRoleKey: 'windows-integrator',
+          title: `Validated packaging defect on ${reviewedShort}: ${studio.analysis?.binaryName || 'product binary'} build can copy a stale executable`,
+          summary: `Static review claim validated${studio.confirmed ? '' : ' (partially)'} against ${studio.analysis?.manifestPath ? 'the observed packaging script for ' + studio.analysis.manifestPath : 'the observed packaging script'} at ${review.reviewedRawRevision || reviewedShort}: ${buildLine ? `line ${studio.analysis.buildLineNumber} builds the packaged binary with \`${buildLine}\`${studio.analysis.buildHasTargetDir ? '' : ' without --target-dir or locked/offline flags'}${studio.analysis.buildUsesFlags ? ' (flags present)' : ''}; ` : ''}${copyLine ? `line ${studio.analysis.copyLineNumber} copies \`${copyLine}\` from a hard-coded target path.` : ''} A configured target directory can make the copy fail or pick up stale bytes instead of the exact build output. Recommended fix: pass locked/offline/target flags with a dedicated target directory and copy from that exact build output.${stateNote}${review.respin ? ` Respin head: ${review.respin.head || 'pending'}; exact candidate pin pending: ${review.respin.exactPinPending}` : ''}`,
+          responsibleRoleKey: assemblyRoleKey(config),
           evidence,
           revisions: [
             { sha: /^[0-9a-f]{40}$/.test(reviewed) ? reviewed : null, role: 'reviewed_commit_no_full_sha_in_fixture' },
@@ -963,13 +964,13 @@ export function detectD12(config, model, now) {
       const licensing = notices.licensing || null;
       const evidence = [
         {
-          label: `Packaging review for ${review.reviewedRawRevision || reviewedShort}: independent Rune notices/dependency coverage`,
+          label: `Packaging review for ${review.reviewedRawRevision || reviewedShort}: independent workspace notices/dependency coverage`,
           url: review.sourceUrl, sourceType: 'comment', sourceId: review.commentId, revision: reviewed, observedAt: review.reviewedAt,
           excerpt: notices.claim.summary,
         },
         ...(validation.evidence || []).filter((item) => /Cargo\.toml|about\.toml/.test(item.path || '')).map((item) => ({ ...item, sourceType: 'document', revision: reviewed })),
         ...(licensing?.policyDecisionRequired && review.respin?.sourceUrl ? [{
-          label: `Respin licensing finding (${review.respin.reportedAt}): cargo about fails on BSL-1.0 crates; notice coverage incomplete pending policy decision`,
+          label: `Respin licensing finding (${review.respin.reportedAt}): notice coverage incomplete pending policy decision for ${(licensing?.crates || []).join(', ') || 'affected dependencies'} (${(licensing?.licenses || []).join('/') || 'restricted license'})`,
           url: review.respin.sourceUrl, sourceType: 'comment', revision: review.respin.head || null, observedAt: review.respin.reportedAt,
           excerpt: licensing.summary,
         }] : []),
@@ -979,21 +980,35 @@ export function detectD12(config, model, now) {
         })),
       ];
       findings.push(makeFinding(model, now, {
-        category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
-        subjectKey: `d12:packaging-rune-notices:${reviewed}`,
-        title: `Release notice coverage gap: independent Rune workspace and dependency license policy unresolved (${reviewedShort})`,
-        summary: `Packaging review validation at ${review.reviewedRawRevision || reviewedShort}: the root Cargo.toml workspace members ${notices.rootIncludesRune ? 'include' : 'do NOT include'} experimental/rune; experimental/rune/Cargo.toml declares its own [workspace]${notices.runeIsWorkspace ? '' : ' (not detected)'} and pins Rune via a git dependency${notices.runePinnedGit ? '' : ' (not detected)'}. Therefore root \`cargo about generate --workspace\` does not cover the Rune workspace or its pinned git dependency. Root about.toml accepted licenses: ${notices.acceptedLicenses?.join(', ') || 'unknown'}${notices.runeAboutPresent ? (notices.runeAboutAcceptsBsl ? '; a Rune about.toml accepting BSL-1.0 is present' : '; a Rune about.toml exists but does not accept BSL-1.0') : '; no experimental/rune/about.toml is observed'}.${licensing?.policyDecisionRequired ? ` The respin update at ${review.respin?.reportedAt} reports \`cargo about\` against the Rune workspace fails because ${licensing.crates?.length ? licensing.crates.map((crate) => `\`${crate}\``).join(' and ') : 'two transitive crates'} are BSL-1.0, outside the project's accepted-license policy.` : ''}${notices.recordedOwnerApproval ? ` A recorded owner approval exists in comment ${notices.recordedOwnerApproval.commentId} by @${notices.recordedOwnerApproval.authorLogin || 'unknown'} via shared GitHub account (${notices.recordedOwnerApproval.provenance}${notices.recordedOwnerApproval.roleKey ? `; attribution ${notices.recordedOwnerApproval.roleKey}/${notices.recordedOwnerApproval.attributionConfidence || 'unknown'}` : ''}); RizzForge has not independently authenticated that the human owner authored it. Release Engineering recognition: ${notices.releaseEngineeringRecognition?.commentId ? `comment ${notices.releaseEngineeringRecognition.commentId}` : 'not observed'}. Remaining implementation stages: configuration=${notices.configurationImplemented?.status || 'not_observed'}, Rune notices=${notices.noticesGenerated?.status || 'not_observed'}, packaged notice verification=${notices.packagedNoticesVerified?.status || 'not_observed'}.` : (notices.ownerDecisionPending ? ' Owner policy decision is still pending; no recorded owner approval is observed.' : '')}`,
-        responsibleRoleKey: 'release-engineering',
+        category: 'D12', severity: 'high', productKey: primaryKey(config),
+        subjectKey: `d12:packaging-dependency-notices:${reviewed}`,
+        title: `Release notice coverage gap: independent workspace dependency policy unresolved (${reviewedShort})`,
+        summary: (() => {
+          const workspacePath = notices.workspaceAbout?.workspacePath || 'the independent workspace';
+          const licenses = licensing?.licenses?.length ? licensing.licenses : (notices.recordedOwnerApproval?.licenses || []);
+          const crates = licensing?.crates?.length ? licensing.crates.map((crate) => `\`${crate}\``).join(' and ') : 'affected transitive dependencies';
+          const rootFiles = (validation.evidence || []).filter((item) => /workspace|accepted licenses/i.test(item.label || '')).map((item) => item.label).slice(0, 2).join('; ');
+          return `Packaging review validation at ${review.reviewedRawRevision || reviewedShort}: root workspace membership does not provide notice coverage for the independent workspace ${workspacePath}${notices.rootIncludesRune ? '' : ' (not included in root members)'}; the workspace manifest declares its own workspace profile (${notices.runeIsWorkspace ? 'detected' : 'not detected'}) and pins its dependency graph (${notices.runePinnedGit ? 'git dependency detected' : 'not detected'}). Root accepted licenses: ${notices.acceptedLicenses?.join(', ') || 'unknown'}; workspace license policy present: ${notices.runeAboutPresent ? (notices.runeAboutAcceptsBsl ? 'yes, accepts attention license' : 'yes, does not accept attention license') : 'not observed'}${rootFiles ? `. Evidence: ${rootFiles}` : ''}.${licensing?.policyDecisionRequired ? ` The respin update reports notice generation fails for ${crates}${licenses.length ? ` under ${licenses.join(' / ')}` : ''}, outside the project's accepted-license policy.` : ''}${notices.recordedOwnerApproval ? ` A recorded owner approval exists in comment ${notices.recordedOwnerApproval.commentId} by @${notices.recordedOwnerApproval.authorLogin || 'unknown'} via shared GitHub account (${notices.recordedOwnerApproval.provenance}${notices.recordedOwnerApproval.roleKey ? `; attribution ${notices.recordedOwnerApproval.roleKey}/${notices.recordedOwnerApproval.attributionConfidence || 'unknown'}` : ''}); RizzForge has not independently authenticated that the human owner authored it. Approval recognition: ${notices.releaseEngineeringRecognition?.commentId ? `comment ${notices.releaseEngineeringRecognition.commentId}` : 'not observed'}. Remaining implementation stages: configuration=${notices.configurationImplemented?.status || 'not_observed'}, notices=${notices.noticesGenerated?.status || 'not_observed'}, packaged notice verification=${notices.packagedNoticesVerified?.status || 'not_observed'}.` : (notices.ownerDecisionPending ? ' Owner policy decision is still pending; no recorded owner approval is observed.' : '')}`;
+        })(),
+        responsibleRoleKey: releaseRoleKey(config),
         evidence,
         revisions: [
           { sha: /^[0-9a-f]{40}$/.test(reviewed) ? reviewed : null, role: 'reviewed_revision' },
           ...(review.respin?.head ? [{ sha: /^[0-9a-f]{40}$/.test(review.respin.head) ? review.respin.head : null, role: 'respin_head' }] : []),
         ],
         confidence: notices.validated ? 'strongly_inferred' : 'tentative',
-        confidenceRationale: notices.validated ? 'Workspace membership, independent [workspace] manifest, pinned Rune git dependency and root license allowlist were inspected at the reviewed revision; licensing policy impact is reported by the respin update.' : 'Review is static and workspace/license files could not be fully validated from observed files.',
-        suggestedResolution: notices.recordedOwnerApproval ? 'Implement the recorded BSL-1.0 owner approval: update the Rune license policy configuration (experimental/rune/about.toml), generate Rune notices with both crate notices and full BSL-1.0 terms, integrate them into the package, and verify them in the extracted package. Preserve the recorded-approval provenance caveat until authenticated by governance if required.' : 'Release Engineering and the owner decide the BSL-1.0 policy for the independent Rune workspace (update an experimental/rune/about.toml after additional-use review, seek an upstream optional clipboard backend, or exclude Rune from the package), then generate and verify separate Rune dependency notices for the actual packaged binary.',
+        confidenceRationale: notices.validated ? 'Workspace membership, independent manifest, pinned dependency graph and root license allowlist were inspected at the reviewed revision; licensing policy impact is reported by the respin update.' : 'Review is static and workspace/license files could not be fully validated from observed files.',
+        suggestedResolution: (() => {
+          const workspacePath = notices.workspaceAbout?.workspacePath || 'the independent workspace';
+          const aboutPath = notices.workspaceAbout?.path || `${workspacePath}/about.toml`;
+          const licenses = (notices.recordedOwnerApproval?.licenses || licensing?.licenses || []).join('/') || 'the required license';
+          const crates = (licensing?.crates || []).join(', ') || 'affected dependencies';
+          return notices.recordedOwnerApproval
+            ? `Implement the recorded ${licenses} owner approval: update ${aboutPath} as required, generate dependency notices covering ${crates} and full license terms, integrate them into the package, and verify them in the extracted package. Preserve the recorded-approval provenance caveat until authenticated by governance if required.`
+            : `The owner and the release role must decide the license policy for ${crates} in the independent workspace ${workspacePath} (update ${aboutPath} after review, choose an upstream optional dependency path, or exclude the workspace from the package), then generate and verify dependency notices for the actual packaged binary.`;
+        })(),
         humanIntervention: notices.ownerDecisionPending === true,
-        closureCondition: 'BSL-1.0 policy is approved (recorded or authenticated per governance), separate Rune workspace dependency notices are generated and verified against the actual packaged binary (or Rune is removed/excluded from the package), and the packaged notice coverage is complete.',
+        closureCondition: 'The license policy is approved (recorded or authenticated per governance), separate workspace dependency notices are generated and verified against the actual packaged binary (or the workspace is removed/excluded from the package), and packaged notice coverage is complete.',
         raw: {
           subtype: 'packaging_rune_notices', reviewId: review.id, reviewedRevision: reviewed, reviewedRawRevision: review.reviewedRawRevision,
           validationStatus: validation.validationStatus, claimStatus: notices.status,
@@ -1025,11 +1040,11 @@ export function detectD12(config, model, now) {
       ...(artifact ? [{ label: `Private artifact ${artifact.name || 'package'} SHA-256 ${artifact.sha256}`, url: artifact.sourceUrl || null, sourceType: 'comment', sourceId: (artifact.id || '').split(':').at(-1), revision: artifact.revision, observedAt: artifact.reportedAt }] : []),
     ];
     findings.push(makeFinding(model, now, {
-      category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
+      category: 'D12', severity: 'high', productKey: primaryKey(config),
       subjectKey: `d12:product-defect:${revision || 'unknown'}:${defect.kind || 'defect'}`,
       title: `Confirmed product defect blocks candidate ${revision ? revision.slice(0, 12) : ''}: ${defect.title}`,
       summary: `A confirmed product defect was reported for ${revision ? `candidate ${revision.slice(0, 12)}` : 'the current candidate'}: ${defect.summary || defect.title}. ${artifact ? `A private artifact (${artifact.name}, SHA-256 ${artifact.sha256}) was packaged from source pin ${artifact.revision?.slice(0, 12) || 'unknown'}; its package manifest internal consistency was ${artifact.packageChecks?.manifestInternalConsistency ? `checked (${artifact.packageChecks.manifestEntries ?? 'all'} entries hash-match)` : 'not confirmed'}.` : ''} Full verification is ${defect.fullVerificationComplete ? 'reported complete' : 'incomplete/held pending respin'}; a replacement candidate is required and public release remains blocked. A private packaged artifact is not public-release or full-verification evidence.`,
-      responsibleRoleKey: defect.responsibleRoleKey || 'windows-integrator',
+      responsibleRoleKey: defect.responsibleRoleKey || assemblyRoleKey(config),
       evidence,
       revisions: [{ sha: revision, treeSha: defect.tree || null, role: 'defective_candidate' }, ...(artifact ? [{ sha: artifact.revision, treeSha: artifact.tree || null, role: 'private_artifact_source' }] : [])],
       confidence: 'confirmed',
@@ -1048,16 +1063,16 @@ export function detectD12(config, model, now) {
   for (const discrepancy of model.versionDiscrepancies || []) {
     if (discrepancy.resolved === true) continue;
     findings.push(makeFinding(model, now, {
-      category: 'D12', severity: 'medium', productKey: 'rizzdaw-desktop',
-      subjectKey: `d12:rune-version:${discrepancy.revision || 'current'}`,
-      title: `Independent Rune package version ${discrepancy.packageVersion} differs from root workspace ${discrepancy.workspaceVersion}`,
+      category: 'D12', severity: 'medium', productKey: primaryKey(config),
+      subjectKey: `d12:independent-version:${discrepancy.packageName || 'package'}:${discrepancy.revision || 'current'}`,
+      title: `Independent package ${discrepancy.packageName || 'package'} version ${discrepancy.packageVersion} differs from root workspace ${discrepancy.workspaceVersion}`,
       summary: `The independent ${discrepancy.component} package (${discrepancy.packageName}) still reports version ${discrepancy.packageVersion} while the root workspace reports ${discrepancy.workspaceVersion}. This is an independent package-version discrepancy, separate from the root workspace version bump; it requires a Windows integrator/source-assembly decision and does not by itself change the candidate's root version status.`,
-      responsibleRoleKey: 'windows-integrator',
+      responsibleRoleKey: assemblyRoleKey(config),
       evidence: [{ label: 'Version discrepancy report', url: discrepancy.sourceUrl || null, sourceType: 'comment', sourceId: (discrepancy.id || '').split(':').at(-1), revision: discrepancy.revision, observedAt: discrepancy.reportedAt }],
       revisions: [{ sha: discrepancy.revision || null, role: 'candidate_with_independent_package_version' }],
       confidence: 'confirmed',
-      confidenceRationale: 'Explicit observed version-check statement for the independent Rune package alongside the root workspace version.',
-      suggestedResolution: `Decide and record the intended ${discrepancy.packageName} package version policy, update the independent Rune package metadata in the next candidate if required, and keep this separate from root workspace version checks.`,
+      confidenceRationale: 'Explicit observed version-check statement for the independent package alongside the workspace version.',
+      suggestedResolution: `Decide and record the intended ${discrepancy.packageName} package version policy, update the independent package metadata in the next candidate if required, and keep this separate from workspace version checks.`,
       humanIntervention: false,
       closureCondition: `${discrepancy.packageName} reports a version consistent with the chosen release policy, or the integrator explicitly records why ${discrepancy.packageVersion} is expected.`,
       raw: { subtype: 'independent_package_version_discrepancy', component: discrepancy.component, packageName: discrepancy.packageName, packageVersion: discrepancy.packageVersion, workspaceVersion: discrepancy.workspaceVersion, candidateRevision: discrepancy.revision, sourceUrl: discrepancy.sourceUrl },
@@ -1089,7 +1104,7 @@ export function detectD13(config, model, now) {
     if (explanationPattern.test(text)) continue;
     const hours = Math.round(ageMs / 3600_000);
     findings.push(makeFinding(model, now, {
-      category: 'D13', severity: 'low', productKey: inferProductKey(config, `${pull.title} ${pull.headRef || ''}`, { branch: pull.headRef, fallback: 'rizzdaw-desktop' }),
+      category: 'D13', severity: 'low', productKey: inferProductKey(config, `${pull.title} ${pull.headRef || ''}`, { branch: pull.headRef, fallback: primaryKey(config) }),
       subjectKey: `d13:pull:${pull.number}`,
       title: `Investigation candidate: PR #${pull.number} inactive for ${hours}h`,
       summary: `Open pull request #${pull.number} ('${pull.title}') has had no observed GitHub activity for about ${hours} hours (threshold ${thresholdHours}h) and no recorded explanation (blocked/waiting/parked/owner decision/scheduled) was found in its body or comments. This is an investigation candidate only: absence of GitHub activity does not prove an agent stopped working, and no failed/expired execution is known.`,
@@ -1233,11 +1248,11 @@ export function detectD14(config, model, now, sourceEvaluation) {
     const ageSeconds = problem.ageSeconds || null;
     const summary = `Synchronization source '${problem.name}' is ${problem.problem.replace(/_/g, ' ')}${problem.detail ? `: ${problem.detail}` : ''}. Last successful sync: ${problem.lastSuccessAt || 'never observed'}. Rizzforge cannot claim the project is healthy or settled while evidence collection for this source is incomplete.`;
     findings.push(makeFinding(model, now, {
-      category: 'D14', severity: problem.required ? 'high' : 'medium', productKey: 'rizzdaw-desktop',
+      category: 'D14', severity: problem.required ? 'high' : 'medium', productKey: null,
       subjectKey: `d14:${problem.name}`,
       title: `Coordination visibility failure: ${problem.name} is ${problem.problem.replace(/_/g, ' ')}`,
       summary,
-      responsibleRoleKey: 'human-owner',
+      responsibleRoleKey: humanRoleKey(config),
       evidence: [{
         label: `Source ${problem.name} (${problem.problem})`, url: model.repository.htmlUrl, sourceType: 'sync_source',
         sourceId: problem.name, observedAt: problem.source?.lastAttemptAt || null,

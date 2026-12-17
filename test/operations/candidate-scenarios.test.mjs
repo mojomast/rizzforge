@@ -254,7 +254,7 @@ test('operational interpretation: no doc-derived D07 handoffs, no undated tag ev
   assert.equal(comments.find((comment) => comment.commentKey === 'issue_comment:7819802003')?.roleKey, 'windows-integrator');
   assert.equal(comments.find((comment) => comment.commentKey === 'issue_comment:7819877611')?.roleKey, 'linux-coordinator');
   const incidents = at.incidents;
-  const packagingIncident = incidents.find((incident) => incident.key === 'packaging-091');
+  const packagingIncident = incidents.find((incident) => incident.kind === 'packaging');
   assert.ok(packagingIncident);
   assert.equal(packagingIncident.ruleCounts.D12, 2);
   assert.equal(packagingIncident.findings.every((finding) => finding.category === 'D12'), true);
@@ -457,7 +457,7 @@ test('scenario A: candidate succession distinguishes formal declarations from in
 
 test('scenario B/C/D/E: private RC defect, package version discrepancy, revision states and Forge independent evidence', () => {
   const comments = [...artifactComments, ...candidateComments];
-  const artifactSignals = extractArtifactSignals({ comments, resolver: liveResolver, now: Date.parse('2026-12-17T21:40:00Z') });
+  const artifactSignals = extractArtifactSignals({ comments, resolver: liveResolver, now: Date.parse('2026-12-17T21:40:00Z'), config });
   assert.equal(artifactSignals.releaseArtifacts.length, 1);
   const artifact = artifactSignals.releaseArtifacts[0];
   assert.equal(artifact.name, 'rizzdaw-0.9.1-rc2-windows-x64.zip');
@@ -542,7 +542,7 @@ test('scenario B/C/D/E: private RC defect, package version discrepancy, revision
   assert.ok(readiness.rizzdawDesktop.blockers.some((item) => item.code === 'independent_package_version_discrepancy'));
   assert.equal(readiness.rizzdawDesktop.artifacts[0].sha256, '2a4a463957286ab05e615bd9efdbd245329863fa84ba4585e9c1577717e67de0');
   assert.equal(readiness.forgeVst3.independentProduct, true);
-  assert.equal(readiness.forgeVst3.desktopReleaseDependency, false);
+  assert.equal(readiness.forgeVst3.primaryReleaseDependency, false);
   assert.equal(readiness.forgeVst3.releaseReady, false);
   assert.equal(readiness.forgeVst3.combinations.length, 2);
 });
@@ -665,7 +665,7 @@ rc3 supersedes rc2 (creation-version stamping + CLI parsing). QA full authoritat
   const seq = candidateSignals.candidateSequence;
   assert.equal(seq.find((x) => x.revision.startsWith('8e4e63ce')).status, 'superseded');
   assert.equal(seq.find((x) => x.revision.startsWith('ade89114')).status, 'declared_active');
-  const arts = extractArtifactSignals({ comments, resolver: resolverWithAde, now: Date.parse('2026-12-17T21:50:00Z') });
+  const arts = extractArtifactSignals({ comments, resolver: resolverWithAde, now: Date.parse('2026-12-17T21:50:00Z'), config });
   assert.equal(arts.releaseArtifacts.length, 2);
   const rc3 = arts.releaseArtifacts.find((a) => a.name.includes('rc3'));
   assert.equal(rc3.sha256, 'a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3');

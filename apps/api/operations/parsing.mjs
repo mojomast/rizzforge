@@ -2,7 +2,7 @@
 // a model and never execute text found in imported records. All external content
 // is treated as untrusted data.
 
-import { ownerRoleKey, productsForBranch } from './config.mjs';
+import { ownerRoleKey, primaryProductKey, productForText, productsForBranch, roleByKey } from './config.mjs';
 import { truncate } from './evidence.mjs';
 
 export const STOPWORDS = new Set([
@@ -119,6 +119,29 @@ export function branchNameFromText(text) {
     if (!found.includes(value)) found.push(value);
   }
   return found;
+}
+
+function patternsFrom(config, path, fallback = []) {
+  const value = path.reduce((current, key) => current && typeof current === 'object' ? current[key] : undefined, config);
+  const list = Array.isArray(value) ? value : fallback;
+  return list.map((pattern) => { try { return new RegExp(pattern, 'i'); } catch { return null; } }).filter(Boolean);
+}
+
+function roleLabels(role) {
+  const labels = [role.key, role.key.replace(/-/g, ' '), role.name, ...(role.aliases || [])].filter(Boolean).map((label) => String(label).toLowerCase());
+  for (const match of String(role.name || '').matchAll(/\(([^)]+)\)/g)) labels.push(match[1].toLowerCase());
+  const stripped = String(role.name || '').toLowerCase().replace(/\bagent\b/g, '').replace(/\s+/g, ' ').trim();
+  if (stripped) labels.push(stripped);
+  return [...new Set(labels.filter((label) => label.length >= 4))];
+}
+
+function mentionedRoleKeys(config, text) {
+  if (!config?.roles) return [];
+  const lower = String(text || '').toLowerCase();
+  return config.roles.map((role) => ({
+    key: role.key,
+    score: roleLabels(role).reduce((sum, label) => sum + (lower.includes(label) ? Math.max(1, label.length) : 0), 0),
+  })).filter((item) => item.score > 0).sort((a, b) => b.score - a.score).map((item) => item.key);
 }
 
 const roleRuleCache = new WeakMap();
@@ -366,6 +389,8 @@ export function extractLimitations(text) {
 
 export function parseVerificationText(text, context = {}) {
   const value = normalizeText(text);
+  const config = context.config || null;
+  const verificationConfig = config?.conventions?.verification || {};
   const heading = firstLine(value, 240);
   const statusLine = value.split('\n').find((line) => /Verification Status\s*:/i.test(line));
   const resultSourceLine = value.split('\n').find((line) => /\*\*Result:\*\*/i.test(line));
@@ -403,14 +428,16 @@ export function parseVerificationText(text, context = {}) {
   const windowsSignals = /windows server|windows 11|msvc|x86_64-pc-windows|cl\.exe|win64|windows x64/i.test(value);
   const linuxSignals = /x86_64-unknown-linux|ubuntu|linux\/x86_64|linux x86_64|FORGE_PLUGINVAL=\/|\/tmp\/pluginval|\(linux/i.test(value);
   let platform = context.platform || null;
+  const roleInfo = roleByKey(config, context.roleKey);
+  const roleImpliesWindows = Boolean(roleInfo && /windows/i.test(`${roleInfo.name || ''} ${roleInfo.environment || ''} ${(roleInfo.platforms || []).join(' ')}`));
   if (!platform) {
-    if (headingSaysWindows || context.roleKey === 'windows-verification') platform = 'windows';
+    if (headingSaysWindows || roleImpliesWindows) platform = 'windows';
     else if (windowsSignals && !linuxSignals) platform = 'windows';
     else if (linuxSignals && !/windows verification report/i.test(heading)) platform = 'linux';
     else platform = 'unspecified';
   }
   let toolchain = null;
-  if (context.roleKey === 'windows-verification' || platform === 'windows') {
+  if (roleImpliesWindows || platform === 'windows') {
     const msvc = /MSVC\s*([0-9.]+)?|cl\.exe\s*[0-9.]+|x86_64-pc-windows-msvc|Microsoft Windows Server [^\n,|]+/i.exec(value);
     if (msvc) toolchain = truncate(msvc[0], 160);
   }
@@ -443,19 +470,22 @@ export function parseVerificationText(text, context = {}) {
   const physicalUnverified = physicalText && /(?:not run|not executed|unexecuted|cannot run|delegated|remain|no physical|no real audio hardware|not exercised|not verified|outstanding|deferred)/i.test(value);
   const physicalAudio = physicalText ? (physicalUnverified ? false : (/passed|verified|complete|green/i.test(value) ? true : null)) : null;
 
-  const resolvesReportingDefect = /(?:Finding Resolved|reporting defect[^\n]{0,160}corrected|no longer emit unconditional compiled coverage|now report Linux compiled coverage only|no longer emit\b[^\n]{0,120}compiled_coverage_present)/i.test(value) &&
-    /(?:parity|actual_dynamic_shared_object|rizzdaw_native_vst3_host|reporting defect|compiled_coverage_present)/i.test(value);
-  const scopeDefect = !resolvesReportingDefect &&
-    /(?:Test-Reporting Finding|Test Coverage \/ Parity Report Defect|reporting defect|Finding logged|overstates Cargo coverage|still claims[^\n]{0,120}covered)/i.test(value) &&
-    /(?:linux-only|cfg\(target_os\s*=\s*"linux"\)|Linux gated|actual_dynamic_shared_object|rizzdaw_native_vst3_host|parity-report|compiled_coverage_present)/i.test(value);
+  const resolvedPatterns = patternsFrom(config, ['conventions', 'verification', 'reportingDefect', 'resolvedPatterns'], [/Finding Resolved/i, /reporting defect[^\n]{0,160}corrected/i, /no longer emit/i]);
+  const resolvedContextPatterns = patternsFrom(config, ['conventions', 'verification', 'reportingDefect', 'resolvedContextPatterns'], [/parity/i, /reporting defect/i, /coverage/i]);
+  const defectPatterns = patternsFrom(config, ['conventions', 'verification', 'reportingDefect', 'defectPatterns'], [/test[- ]reporting finding/i, /coverage[^\n]{0,40}defect/i, /reporting defect/i, /overstates[^\n]{0,40}coverage/i]);
+  const scopePatterns = patternsFrom(config, ['conventions', 'verification', 'reportingDefect', 'scopePatterns'], [/linux-only/i, /cfg\(target_os\s*=\s*"linux"\)/i, /linux[^\n]{0,20}gated/i, /parity-report/i, /coverage[^\n]{0,40}(?:mismatch|overstat)/i]);
+  const resolvesReportingDefect = resolvedPatterns.some((pattern) => pattern.test(value)) && resolvedContextPatterns.some((pattern) => pattern.test(value));
+  const scopeDefect = !resolvesReportingDefect && defectPatterns.some((pattern) => pattern.test(value)) && scopePatterns.some((pattern) => pattern.test(value));
 
   // Commands and outcomes.
+  const commandPatterns = patternsFrom(config, ['conventions', 'verification', 'commandPatterns'], [/\b(?:cargo|python3?|powershell|bash|sh|node|npm|pnpm|yarn|dotnet|go|make|cmake|ctest|pytest|pluginval|git)\b/i, /scripts\/|\.[a-z0-9]+\s+--/i]);
+  const looksLikeCommand = (line) => commandPatterns.some((pattern) => pattern.test(line));
   const commands = [];
   for (const line of value.split('\n')) {
     if (!/^\s*\|/.test(line)) continue;
     const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
     if (cells.length < 3 || /^[-: ]+$/.test(cells[0])) continue;
-    if (!/cargo|python3|powershell|bash |pluginval|rizzdaw-cli|git diff|scripts\/check/i.test(line)) continue;
+    if (!looksLikeCommand(line)) continue;
     const command = truncate(stripMarkdown(cells.find((cell) => /`/.test(cell)) || cells[1] || cells[0]), 260);
     const exit = cells.find((cell) => /^\s*`?\d+`?\s*$/.test(cell))?.replace(/`/g, '').trim() ?? null;
     const outcome = truncate(stripMarkdown(cells.slice(-1)[0] || ''), 240);
@@ -463,7 +493,7 @@ export function parseVerificationText(text, context = {}) {
   }
   for (const match of value.matchAll(/```(?:powershell|sh|bash)?\n([\s\S]*?)```/g)) {
     for (const line of match[1].split('\n')) {
-      if (/cargo test|python3 -B|scripts\/check\.ps1|pluginval\.exe|FORGE_PLUGINVAL/.test(line)) {
+      if (looksLikeCommand(line) && /\s/.test(line.trim())) {
         const command = truncate(line.trim(), 240);
         if (command && !commands.some((item) => item.command === command)) commands.push({ command, exit: null, outcome: null });
       }
@@ -502,10 +532,11 @@ export function parseVerificationText(text, context = {}) {
     }
     if (/Disposable merge commit|merge commit/i.test(item.before.slice(-80))) { integrationCommit = item.sha; addLabelled('Disposable merge commit', item.sha); continue; }
     if (/Baseline parent|Parent 1|first parent/i.test(item.before.slice(-80))) { baselineParent = item.sha; addLabelled('Baseline parent', item.sha); continue; }
-    if (/Plugin pin|Parent 2|second parent|task\/forge-plugin[^`\n]{0,60}(?:@|at)?\s*$/i.test(item.before.slice(-120))) { pluginPin = item.sha; addLabelled('Plugin pin', item.sha); continue; }
-    if (/task\/(?:091-)?[a-z0-9-]+[^`\n]{0,30}(?:@|at)?\s*`?$/i.test(item.before.slice(-120))) {
-      const branch = branchNameFromText(item.before.slice(-120)).at(-1) || null;
-      addLabelled(branch ? `branch ${branch}` : 'commit', item.sha);
+    if (/(?:Plugin pin|Parent 2|second parent)/i.test(item.before.slice(-140))) { pluginPin = item.sha; addLabelled('Plugin pin', item.sha); continue; }
+    const tail = item.before.slice(-160);
+    const branchAtEnd = branchNameFromText(tail).filter((branch) => new RegExp(branch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*`?\\s*(?:@|at)?\\s*`?$', 'i').test(tail)).at(-1) || null;
+    if (branchAtEnd) {
+      addLabelled(`branch ${branchAtEnd}`, item.sha);
       if (!primaryRevision) primaryRevision = item.sha;
       continue;
     }
@@ -601,6 +632,8 @@ export function splitVerificationChunks(text) {
 
 export function looksLikeVerificationReport(text, context = {}) {
   const value = normalizeText(text);
+  const configuredDetectors = patternsFrom(context.config, ['conventions', 'verification', 'reportDetectors']);
+  if (configuredDetectors.some((pattern) => pattern.test(value))) return true;
   if (!value || value.length < 60) return false;
   if (/I'll fix CI failures|Devin Review analyzed|devin-pr-monitoring-controls|Stop Devin from responding/i.test(value)) return false;
   if (/^I read PR #7|acknowledged\.?\s*$/i.test(value.slice(0, 200))) return false;
@@ -614,24 +647,20 @@ export function looksLikeVerificationReport(text, context = {}) {
   if (/^#{1,4}\s+Pre-Candidate Windows .*Verification\b/im.test(value)) return true;
   if (/^#{1,4}\s+Windows (?:Live-Bundle|`?pluginval`?|MSVC Regression|native (?:gate|verification))/im.test(value)) return true;
   if (/Validation actually run|Checks actually run/i.test(value) && /(?:passed|PASS|exit|sha256|py_compile)/i.test(value)) return true;
-  if (/compile failure|could not compile|does not compile/i.test(value) && /MSVC|Windows|E0308/i.test(value) && /(?:lib test|zero tests|0 tests|Result:|\bE0308\b)/i.test(value)) return true;
-  if (/focus budget resolved at|full capture pipeline green|tree_check and the full capture pipeline green/i.test(value)) return true;
-  if (/Windows cloud-VM verification|Windows native gate report/i.test(value) && /(?:passed|exit|PASS|COMPLETE)/i.test(value)) return true;
+  if (/compile failure|could not compile|does not compile/i.test(value) && /(?:MSVC|Windows|[A-Z][0-9]{4})/i.test(value) && /(?:lib test|zero tests|0 tests|Result:|\b[A-Z][0-9]{4}\b)/i.test(value)) return true;
   if (context.forcePlatform === 'linux' && /Validation actually run|Checks actually run|Passed|passed; 0 failed|exit 0/i.test(value) && /cargo|python3|py_compile/i.test(value)) return true;
   return false;
 }
 
 export function inferProductKey(config, text, { branch, fallback } = {}) {
+  if (!config?.products?.length) return fallback ?? null;
+  const fromText = productForText(config, text, { fallback: null });
+  if (fromText) return fromText;
   if (branch) {
     const matches = productsForBranch(config, branch);
     if (matches.length === 1) return matches[0].key;
   }
-  const value = String(text ?? '');
-  const forge = (value.match(/\b(?:Forge VST3|forge-vst3|forge_vst3|Forge plugin|Forge adapter|plugins\/forge-vst3|pluginval|osc1\.pos|Forge\.vst3|forge_vst3\.dll|ForgeNode|ForgeNode::render_live)\b/gi) || []).length;
-  const desktop = (value.match(/\b(?:RizzDAW|Rune|desktop|transport|playback|Save As|Collect|tree_check|capture\.py|Arrangement|Arrange|mixer|0\.9\.1 readiness|0\.9\.1 frontend)\b/gi) || []).length;
-  if (forge > desktop && forge > 0) return 'forge-vst3';
-  if (desktop > 0) return 'rizzdaw-desktop';
-  return fallback || 'rizzdaw-desktop';
+  return fallback !== undefined ? fallback : primaryProductKey(config);
 }
 
 export function extractRequestsFromText(text, { roleKey, createdAt, sourceUrl, sourceId, resolver, productKey, pullNumber, prHeadRef, config }) {
@@ -651,9 +680,11 @@ export function extractRequestsFromText(text, { roleKey, createdAt, sourceUrl, s
   if (!revisions.length && !branches.length) return [];
   const primaryRevision = revisions[0] || null;
   const primaryBranch = branches.find((branch) => value.includes(branch)) || prHeadRef || null;
-  const targetRoles = [];
-  if (/\bWindows Verification\b|MSVC (?:rerun|request|run)|cloud Windows VM|Windows cloud VM/i.test(value)) targetRoles.push('windows-verification');
-  if (/\bWindows integrator\b|physical (?:device|audio|WASAPI)|interactive desktop|selected candidate\b/i.test(value)) targetRoles.push('windows-integrator');
+  const targetRoles = mentionedRoleKeys(config, value);
+  if (/\bphysical (?:device|audio|WASAPI)\b|interactive desktop|selected candidate\b/i.test(value)) {
+    const integrator = (config?.roles || []).find((role) => /integrator/i.test(`${role.key} ${role.name}`));
+    if (integrator && !targetRoles.includes(integrator.key)) targetRoles.push(integrator.key);
+  }
   const product = inferProductKey(config ?? { products: [] }, value, { branch: primaryBranch, fallback: productKey }); // config is provided by caller when available
   return [{
     id: `request:comment:${sourceId}`,
@@ -668,7 +699,7 @@ export function extractRequestsFromText(text, { roleKey, createdAt, sourceUrl, s
     primaryRevision,
     primaryBranch,
     revisions,
-    commands: [...value.matchAll(/`([^`]{8,240}(?:cargo test|check\.ps1|python3)[^`]{0,240})`/g)].map((m) => m[1]).slice(0, 6),
+    commands: [...value.matchAll(/`([^`]{8,240})`/g)].map((m) => m[1]).filter((command) => /\s--|\b(?:cargo|python3?|node|npm|powershell|bash|sh|git|make|cmake|go|dotnet|scripts\/)\b/i.test(command)).slice(0, 6),
     requestedAt: createdAt,
     isCommentRequest: true,
     searchText: truncate(value, 12000),
@@ -681,7 +712,7 @@ export function extractClaimFromText(text, { roleKey, createdAt, sourceUrl, sour
   const value = normalizeText(text);
   const opening = value.slice(0, 420);
   const claimHeading = /\bClaiming\b/i.test(opening) || /^\s*(?:#{1,4}\s*)?(?:\*\*)?Claimed\b/i.test(opening);
-  const claim = claimHeading && /\b(?:verification|MSVC|regression|run|review|report|check|Windows|retest|Forge|transport)\b/i.test(opening);
+  const claim = claimHeading && /\b(?:verification|MSVC|regression|run|review|report|check|Windows|retest)\b/i.test(opening);
   if (!claim) return null;
   if (/Verification Status\s*:/i.test(value) || /^\s*(?:#{1,4}\s*)?(?:\*\*)?Windows Verification (?:Report|Retest|Addendum)/i.test(value)) return null;
   const shas = extractFullShas(value);
@@ -696,24 +727,20 @@ export function extractClaimFromText(text, { roleKey, createdAt, sourceUrl, sour
     const match = /\b([0-9a-f]{40})\b/.exec(after);
     if (match && !branchPins.some((pin) => pin.branch === branch)) branchPins.push({ branch, sha: match[1].toLowerCase() });
   }
-  const forgePin = branchPins.find((pin) => /forge/i.test(pin.branch));
-  let product = 'rizzdaw-desktop';
-  if (forgePin) product = 'forge-vst3';
-  else if (branchPins.some((pin) => /091-|windows-rune|rune-forge/.test(pin.branch))) product = 'rizzdaw-desktop';
-  else product = inferProductKey(config ?? { products: [] }, value, { fallback: productKey });
+  const pinsWithProducts = branchPins.map((pin) => ({ ...pin, productKeys: productsForBranch(config || { products: [] }, pin.branch).map((product) => product.key) }));
+  let product = inferProductKey(config ?? { products: [] }, value, { fallback: productKey });
+  if (!product) {
+    const firstWithProduct = pinsWithProducts.find((pin) => pin.productKeys.length);
+    if (firstWithProduct) product = firstWithProduct.productKeys[0];
+  }
+  const productPins = pinsWithProducts.filter((pin) => pin.productKeys.includes(product));
   let primaryBranch = branches[0] || prHeadRef || null;
   let primaryRevision = revisions[0] || null;
-  if (product === 'forge-vst3' && forgePin) {
-    primaryBranch = forgePin.branch; primaryRevision = forgePin.sha;
-  } else {
-    const preferred = branchPins.find((pin) => /091-|save|transport/.test(pin.branch)) || branchPins.find((pin) => /windows-rune/.test(pin.branch)) || branchPins[0];
-    if (preferred) { primaryBranch = preferred.branch; primaryRevision = preferred.sha; }
-  }
+  const preferred = productPins[0] || pinsWithProducts[0] || null;
+  if (preferred) { primaryBranch = preferred.branch; primaryRevision = preferred.sha; }
   let targetRevisions = revisions;
   if (branchPins.length) {
-    targetRevisions = [...new Set(branchPins
-      .filter((pin) => !(product === 'forge-vst3' && /windows-rune/.test(pin.branch)))
-      .map((pin) => pin.sha))];
+    targetRevisions = [...new Set((productPins.length ? productPins : pinsWithProducts).map((pin) => pin.sha))];
     if (primaryRevision && !targetRevisions.includes(primaryRevision)) targetRevisions.unshift(primaryRevision);
   }
   return {
@@ -739,7 +766,7 @@ export function parseStatusReport(text, context = {}) {
   let accepted = null, total = null;
   for (const match of value.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)) {
     const a = Number(match[1]), t = Number(match[2]);
-    if (t <= 200 && /accepted|locally|NL1|campaign|cards?|stages?/i.test(value.slice(Math.max(0, match.index - 80), match.index + match[0].length + 80))) {
+    if (t <= 5000 && /accepted|locally|campaign|cards?|stages?|complete|passed/i.test(value.slice(Math.max(0, match.index - 80), match.index + match[0].length + 80))) {
       accepted = a; total = t;
       if (/accepted|locally/i.test(value.slice(Math.max(0, match.index - 40), match.index + match[0].length + 40))) break;
     }
@@ -755,67 +782,60 @@ export function parseStatusReport(text, context = {}) {
     title: heading,
     accepted,
     total,
-    isProgress: accepted !== null && /(?:NL1|accepted|locally|campaign)/i.test(value),
+    isProgress: accepted !== null && /(?:accepted|locally|campaign|cards?|stages?|complete|passed)/i.test(value),
     isPublication: published,
     previewRevision: previewMatch ? (context.resolver?.resolve(previewMatch[1]) || previewMatch[1]) : (revisions.find((sha) => /preview|published/i.test(value.slice(Math.max(0, value.indexOf(sha) - 80), value.indexOf(sha)))) || null),
     summary: truncate(stripMarkdown(value.split('\n').slice(0, 8).join(' ')), 500),
   };
 }
 
-export function coverageGroups(text) {
+const FALLBACK_COVERAGE_GROUPS = [
+  { key: 'physical', requirementPatterns: ['\\b(?:physical|hardware|real device|device[- ]rate|reconnect)\\b'], satisfiedPatterns: ['(?:physical|hardware)[^\\n.]{0,120}(?:passed|verified|complete|green)'] },
+  { key: 'interactive', requirementPatterns: ['\\b(?:interactive|desktop walkthrough|manual|gui)\\b'], satisfiedPatterns: ['interactive[^\\n.]{0,120}(?:pass|verified|complete)'], negativePatterns: ['not run|pending|delegated|remain'] },
+  { key: 'package', requirementPatterns: ['\\b(?:package|packaging|extracted|clean[- ]install|checksum)\\b'], satisfiedPatterns: ['(?:extracted package|package zip|fresh extraction)[^\\n.]{0,120}(?:pass|exit 0|succeeded)'], negativePatterns: ['pending|missing|not run'] },
+  { key: 'full_gate', requirementPatterns: ['\\b(?:full (?:repository )?gate|repository gate)\\b'], satisfiedPatterns: ['(?:full gate|repository gate)[^\\n.]{0,140}(?:pass|exit\\s*`?0`?|green)'], negativePatterns: ['not run|pending'] },
+  { key: 'fault_injection', requirementPatterns: ['\\b(?:fault[- ]injection)\\b'], satisfiedPatterns: ['fault[- ]injection[^\\n.]{0,120}(?:pass|exit\\s*`?0`?)'], negativePatterns: ['not run|pending'] },
+  { key: 'licensing', requirementPatterns: ['\\b(?:licen[cs]e|third-party notices?|dependency inventory)\\b'], satisfiedPatterns: ['(?:license (?:inventory|audit|compliance)|licenses? (?:ok|inventoried|verified)|notices? (?:inventoried|collected|verified))'], negativePatterns: ['pending|missing|not yet|in progress'] },
+];
+
+function configuredCoverageGroupDefs(config) {
+  const defs = config?.conventions?.verification?.coverageGroups;
+  return Array.isArray(defs) && defs.length ? defs : FALLBACK_COVERAGE_GROUPS;
+}
+
+export function coverageGroups(text, config = null) {
   const value = String(text ?? '').toLowerCase();
   const groups = [];
-  const add = (key, regex) => { if (regex.test(value)) groups.push(key); };
-  add('physical', /\b(?:physical|hardware|wasapi|real device|device[- ]rate|sample[- ]rate switching|reconnect|real[- ]speaker)\b/);
-  add('interactive', /\b(?:interactive|desktop walkthrough|desktop check|manual|gui editor windows?)\b/);
-  add('package', /\b(?:zip|packag(?:e|ing)|extracted|clean[- ]install|sha256sums)\b/);
-  add('compat', /\b(?:compat(?:ibility)?|cross[- ]version|0\.9\.0 cli)\b/);
-  add('gpu', /\b(?:gpu|snapshot differences?|seven windows gpu)\b/);
-  add('notes_traversal', /\b(?:notes traversal|forward\/reverse notes)\b/);
-  add('focus_budget', /\b(?:focus[- ]budget|24[- ]stop|25\s*>\s*24|focusable stops|tree_check)\b/);
-  add('fault_injection', /\b(?:fault[- ]injection)\b/);
-  add('full_gate', /\b(?:full native windows (?:repository )?gate|scripts\/check\.ps1|repository gate)\b/);
-  add('pluginval', /\b(?:pluginval)\b/);
-  add('bundle', /\b(?:bundle|scan\/notes\/automation\/state|actual.*bundle|windows plugin|dll)\b/);
-  add('release_notes', /\b(?:release notes)\b/);
-  add('upgrade_rollback', /\b(?:upgrade|rollback)\b/);
-  add('launch', /\b(?:desktop launches?|extracted package)\b/);
-  add('licensing', /\b(?:licen[cs]e|third-party notices?|trademark|distribution requirements?|dependency inventory)\b/);
-  add('transport_17', /\b17\s*\/\s*17\b/);
+  for (const def of configuredCoverageGroupDefs(config)) {
+    const patterns = Array.isArray(def.requirementPatterns) ? def.requirementPatterns : [];
+    if (patterns.some((pattern) => { try { return new RegExp(pattern, 'i').test(value); } catch { return false; } })) groups.push(def.key);
+  }
   return [...new Set(groups)];
 }
 
-export function verificationCoversGroup(group, verification) {
-  const haystack = `${verification.searchText || ''}\n${(verification.limitations || []).join('\n')}`.toLowerCase();
-  if (group === 'physical') {
+export function verificationCoversGroup(group, verification, config = null) {
+  const defs = configuredCoverageGroupDefs(config);
+  const def = defs.find((item) => item.key === group);
+  if (!def) return false;
+  const haystack = `${verification.searchText || ''}\n${(verification.limitations || []).join('\n')}`;
+  if (group === 'physical' || def.physicalCheck === true) {
     if (verification.physicalAudio === false) return false;
     if (verification.physicalAudio === true) return true;
-    if (/(?:physical|hardware|wasapi|device switching)[^\n.]{0,120}(?:passed|verified|complete|green)/i.test(haystack)) return true;
-    return false;
   }
-  if (group === 'notes_traversal') return /notes traversal|forward\/reverse notes|notes[^\n.]{0,80}traversal/i.test(haystack) && !/not run|unverified|remain/i.test(haystack);
-  if (group === 'gpu') return /(?:gpu|snapshot)[^\n.]{0,80}(?:passed|verified|resolved|accepted)/i.test(haystack) && !/seven windows gpu snapshot differences remain unchanged/i.test(haystack);
-  if (group === 'package') return /(?:extracted package|package zip|fresh extraction|check_091_assets|smoke_091_cli)[^\n.]{0,120}(?:pass|exit 0|succeeded)/i.test(haystack) && !/pending|missing|not run/i.test(haystack);
-  if (group === 'pluginval') return /pluginval[^\n.]{0,140}(?:pass|success|exit\s*`?0`?)/i.test(haystack) && !/not installed|not run|pluginval[^\n.]{0,40}skipped/i.test(haystack);
-  if (group === 'fault_injection') return /fault[- ]injection[^\n.]{0,120}(?:pass|exit\s*`?0`?)/i.test(haystack) && !/not run|pending/i.test(haystack);
-  if (group === 'full_gate') return /(?:check\.ps1|full native windows|repository gate)[^\n.]{0,140}(?:pass|exit\s*`?0`?|green)/i.test(haystack) && !/not run|pending/i.test(haystack);
-  if (group === 'interactive') return /interactive[^\n.]{0,120}(?:pass|verified|complete)/i.test(haystack) && !/not run|pending|delegated|remain/i.test(haystack);
-  if (group === 'focus_budget') return /focus budget resolved|focusable stops|23 focusable|23 focus stops|25\s*>\s*24[^\n.]{0,40}(?:resolved|fixed|eliminated)|focus[- ]budget[^\n.]{0,40}(?:resolved|fixed)/i.test(haystack);
-  if (group === 'bundle') return /(?:live windows dll|actual staged windows|windows bundle|scan-plugins)[^\n.]{0,180}(?:pass|exit\s*`?0`?|ok)/i.test(haystack) && !/not repeated|not run/i.test(haystack);
-  if (group === 'transport_17') return (verification.counts?.passed === 17 && verification.counts?.total === 17) || /17\/17[^\n.]{0,60}(?:pass|msvc)/i.test(haystack);
-  if (group === 'licensing') return /(?:third-party notices|license (?:inventory|audit|compliance|metadata)|licenses? (?:ok|inventoried|verified)|dependency licenses?[^\n.]{0,80}(?:inventor|verif|ok)|notices? (?:inventoried|collected|verified))/i.test(haystack) && !/pending|missing|not yet|in progress/i.test(haystack);
-  if (group === 'compat') return /check_091_compat[^\n.]{0,120}(?:pass|exit 0)/i.test(haystack);
-  if (group === 'launch') return /desktop launch[^\n.]{0,120}(?:pass|verified)/i.test(haystack);
-  if (group === 'upgrade_rollback') return /(?:upgrade|rollback)[^\n.]{0,120}(?:documented|tested|pass)/i.test(haystack);
-  if (group === 'release_notes') return /release notes[^\n.]{0,120}(?:generated|complete|verified)/i.test(haystack);
-  return false;
+  if (Array.isArray(def.countAllPassed)) {
+    if (def.countAllPassed.some((pair) => verification.counts?.passed === pair[0] && verification.counts?.total === pair[1])) return true;
+  }
+  const regexes = (list) => (Array.isArray(list) ? list : []).map((pattern) => { try { return new RegExp(pattern, 'i'); } catch { return null; } }).filter(Boolean);
+  const negatives = regexes(def.negativePatterns);
+  if (negatives.some((pattern) => pattern.test(haystack))) return false;
+  const satisfied = regexes(def.satisfiedPatterns);
+  return satisfied.some((pattern) => pattern.test(haystack));
 }
 
 export function inferTargetRole(config, text) {
   const value = String(text ?? '');
-  if (/Windows Verification|MSVC|Windows cloud|cloud Windows VM/i.test(value)) return 'windows-verification';
-  if (/Windows integrator|physical|interactive desktop|desktop check/i.test(value)) return 'windows-integrator';
-  if (/Release Engineering|package|manifest|compatibility/i.test(value)) return 'release-engineering';
+  const mentioned = mentionedRoleKeys(config, value);
+  if (mentioned.length) return mentioned[0];
   const match = matchRoleBySignature(config, value);
   return match.roleKey || null;
 }

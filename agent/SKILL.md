@@ -38,13 +38,14 @@ Configure `~/.config/rizzforge/config.json` (mode 0600) or environment variables
 }
 ```
 
-`url` must be loopback, a private Tailscale address/`.ts.net`, or HTTPS; plain HTTP to unknown hosts is refused. All RizzDAW agents are on the tailnet, so the intended shared origin is the private tailnet URL (e.g. `http://mail.tailec998.ts.net:18084`). If you cannot reach the private endpoint, ask the owner for a read-only briefing export (`brief --role <role> --json`) rather than weakening auth or exposing the dashboard publicly. Run `node agent/rizzforge.mjs doctor` to verify identity, scopes (`workspace:read` only), project, role binding and freshness without printing credentials.
+`url` must be loopback, a private Tailscale address/`.ts.net`, or HTTPS; plain HTTP to unknown hosts is refused. All RizzDAW agents are on the tailnet, so the intended shared origin is the private tailnet URL (e.g. `http://mail.tailec998.ts.net:18084`). If you cannot reach the private endpoint, ask the owner for a read-only briefing export (`brief --role <role> --json`) rather than weakening auth or exposing the dashboard publicly. Run `node agent/rizzforge.mjs diagnose --fingerprint <64-hex>` first for a one-command connectivity + fingerprint + auth/binding/freshness/briefing diagnostic, and `node agent/rizzforge.mjs doctor` for post-enrollment checks. Both never print credentials.
 
 Agent credentials are bound to one logical role by explicit owner/director assignment stored per device credential (`ops_agent_role_bindings`). Requesting another role returns `403 role_forbidden`; unbound agents receive `403 role_binding_required`. Never use an owner session.
 
 ## Commands
 
 ```sh
+rizzforge diagnose --fingerprint <64-hex>   # One-command connection diagnostic
 rizzforge status
 rizzforge brief --role linux-coordinator          # Markdown; updates durable local cursor
 rizzforge brief --role linux-coordinator --json   # Structured JSON
@@ -78,4 +79,4 @@ Use `node /path/to/agent/rizzforge.mjs ...` or install the script as `rizzforge`
 
 ## Onboarding prompts
 
-Role-specific prompts are in `agent/onboarding/`. The owner can give the Linux coordinator `agent/onboarding/linux-coordinator.md` for the shadow pilot.
+Role-specific prompts are in `agent/onboarding/`. The owner can give the Linux coordinator `agent/onboarding/linux-coordinator-short.md` (short copy-paste) or `agent/onboarding/linux-coordinator.md` (full).

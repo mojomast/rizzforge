@@ -18,3 +18,5 @@ Portable read-only integration for Devin Cloud, OpenCode, Codex, Claude Code, He
 6. Run `node agent/rizzforge.mjs brief --role <role>`.
 
 Connectivity options and limitations are documented in `docs/operations-access-and-backup.md` and `docs/operations-agent-api.md`.
+
+One-command connection diagnostic: `node agent/rizzforge.mjs diagnose --url <origin> --fingerprint <64-hex>`; see `docs/operations-linux-pilot.md` for owner onboarding, troubleshooting, revocation/rollback and ten-cycle shadow protocol.

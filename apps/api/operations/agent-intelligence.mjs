@@ -5,14 +5,17 @@ import { loadCore } from './dashboard.mjs';
 import { buildVerificationData, groupIncidents, isFullCandidateVerification } from './dashboard-model.mjs';
 import { buildProductStates, buildOwnerDecisions } from './dashboard-interpret.mjs';
 import { readChangeLog, decodeChangeCursor, encodeChangeCursor } from './store.mjs';
+import { configuredRoleBudgets, primaryProductKey, roleByKey, roleIsCoordinator, roleProductKeys } from './config.mjs';
 
-const ROLES = ['linux-coordinator', 'windows-integrator', 'windows-verification', 'forge-plugin', 'forge-shared-interface', 'release-engineering', 'human-owner', 'advisory'];
-const CRITICAL_CATEGORIES = new Set(['D03', 'D05', 'D08', 'D10', 'D11', 'D12']);
-const DEFAULT_BUDGETS = { 'linux-coordinator': 2500, 'human-owner': 2500, 'windows-integrator': 1800, default: 1000 };
+function configuredRoles(config) {
+  return Array.isArray(config?.roles) ? config.roles : [];
+}
 
-export function normalizeRole(value) {
+export function normalizeRole(value, config = null) {
   const key = String(value || '').trim().toLowerCase();
-  return ROLES.includes(key) ? key : null;
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return null;
+  if (config && Array.isArray(config.roles)) return config.roles.some((role) => role.key === key) ? key : null;
+  return key;
 }
 
 // Logical operations roles are explicitly assigned by a human owner/director
@@ -25,8 +28,8 @@ export function roleBindingForActor() {
 export function roleFromBinding(binding, config) {
   if (!binding || !binding.active) return null;
   const key = String(binding.logicalRoleKey || '');
-  if (!ROLES.includes(key)) return null;
-  if (!(config.roles || []).some((role) => role.key === key)) return null;
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) return null;
+  if (!(config?.roles || []).some((role) => role.key === key)) return null;
   return key;
 }
 
@@ -34,6 +37,88 @@ export function roleAllowed(actor, config, requestedRole, boundRole = null) {
   if (!requestedRole) return true;
   if (!actor || actor.actorType === 'human') return true;
   return boundRole === requestedRole;
+}
+
+function roleConfigFor(ctx, role) {
+  if (!role) return null;
+  return (ctx.config?.roles || []).find((item) => item.key === role) || ctx.roleByKey?.get?.(role) || null;
+}
+
+function primaryProductEntity(ctx) {
+  const products = ctx.entities?.product || ctx.productStates || [];
+  return products.find((product) => product.independent !== true) || products[0] || null;
+}
+
+function primaryKeyOf(ctx) {
+  return primaryProductEntity(ctx)?.key || primaryProductKey(ctx.config, primaryProductEntity(ctx) ? [primaryProductEntity(ctx)] : null);
+}
+
+function primaryPlatformOf(ctx) {
+  const product = primaryProductEntity(ctx);
+  return product?.primaryPlatform || product?.platforms?.[0] || null;
+}
+
+function roleProductList(ctx, role) {
+  const configured = roleProductKeys(ctx.config, role);
+  if (configured.length) return configured;
+  const roleEntity = ctx.roleByKey?.get?.(role) || roleConfigFor(ctx, role);
+  if (Array.isArray(roleEntity?.productKeys) && roleEntity.productKeys.length) return roleEntity.productKeys;
+  if (roleEntity?.workVisibility?.products) return roleEntity.workVisibility.products;
+  return [];
+}
+
+function isHumanRole(ctx, role) {
+  const info = roleConfigFor(ctx, role);
+  return info?.kind === 'human' || /(?:^|-)owner$/.test(String(role || ''));
+}
+
+function dispatchRole(ctx) {
+  const roles = ctx.config?.roles || [];
+  return roles.find((role) => role.dispatchAuthority === true) || roles.find((role) => roleIsCoordinator(ctx.config, role.key)) || null;
+}
+
+function seesAllWork(ctx, role) {
+  if (!role) return true;
+  const cfg = roleConfigFor(ctx, role);
+  if (cfg?.seesAllWork !== undefined) return cfg.seesAllWork === true;
+  if (cfg?.workVisibility?.all !== undefined) return cfg.workVisibility.all === true;
+  const dispatcher = dispatchRole(ctx);
+  if (dispatcher) return dispatcher.key === role;
+  return /coordinator/i.test(String(role));
+}
+
+function licenseFacts(ctx) {
+  const primary = primaryProductEntity(ctx);
+  const notices = (ctx.productStates || []).find((product) => product.key === primary?.key)?.reconciled?.packaging?.notices
+    || (ctx.productStates || []).find((product) => product.reconciled?.packaging?.notices)?.reconciled?.packaging?.notices || null;
+  const licensing = notices?.licensing || notices?.licensingStages?.licensing || null;
+  const licenses = [...new Set(licensing?.licenses || [])];
+  const crates = [...new Set(licensing?.crates || [])];
+  const label = licenses.length ? licenses.join(' / ') : 'license policy';
+  return { notices, licenses, crates, label };
+}
+
+function camelKey(value) {
+  const parts = String(value || '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (!parts.length) return 'product';
+  return parts[0].toLowerCase() + parts.slice(1).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+}
+
+function configuredHumanLogins(ctx) {
+  const roles = ctx.config?.roles || [];
+  const humanRoles = roles.filter((role) => role.kind === 'human');
+  const logins = humanRoles.flatMap((role) => role.githubLogins || []);
+  return [...new Set(logins)];
+}
+
+function configuredCriticalCategories(ctx) {
+  return new Set(ctx.config?.conventions?.driftRules?.criticalCategories || []);
+}
+
+function defaultBudgets(ctx) {
+  const budgets = configuredRoleBudgets(ctx.config);
+  if (!ctx.config?.roles) return budgets;
+  return budgets;
 }
 
 function iso(value) { return value ? new Date(value).toISOString() : null; }
@@ -63,10 +148,12 @@ function candidateRecords(ctx) {
   const entities = ctx.entities;
   const sequence = entities.candidate_sequence || [];
   const formal = ctx.candidate.candidates || [];
-  const activeFormal = formal.slice().sort((a, b) => String(b.declaredAt || '').localeCompare(String(a.declaredAt || '')))[0] || null;
+  const formalOrder = new Map(formal.map((item, index) => [item, index]));
+  const activeFormal = formal.slice().sort((a, b) => String(b.declaredAt || '').localeCompare(String(a.declaredAt || '')) || (formalOrder.get(b) - formalOrder.get(a)))[0] || null;
   const manifestCandidate = ctx.candidate.manifest?.candidateRevision || null;
   const records = [];
   const seen = new Set();
+  const sequenceOrder = new Map(sequence.map((item, index) => [item, index]));
   for (const item of sequence) {
     const rev = item.revision;
     if (!rev || seen.has(rev)) continue;
@@ -85,6 +172,7 @@ function candidateRecords(ctx) {
       confidence: item.confidence || formalRecord?.confidence || 'observed',
       manifestMatches: Boolean(manifestCandidate && (manifestCandidate === rev || manifestCandidate.startsWith(rev) || rev.startsWith(manifestCandidate))),
       declarationUrl: formalRecord?.sourceUrl || null,
+      includedRevisions: item.includedRevisions || formalRecord?.includedRevisions || [],
     });
   }
   for (const c of formal) {
@@ -96,16 +184,14 @@ function candidateRecords(ctx) {
       isActiveCandidate: Boolean(activeFormal && c.revision === activeFormal.revision),
       declaredAt: c.declaredAt || null, observedAt: c.declaredAt || null, supersededBy: null,
       sourceUrl: c.sourceUrl || null, confidence: c.confidence || 'tentative', manifestMatches: Boolean(manifestCandidate && manifestCandidate === c.revision),
-      declarationUrl: c.sourceUrl || null,
+      declarationUrl: c.sourceUrl || null, includedRevisions: c.includedRevisions || [],
     });
   }
-  records.sort((a, b) => {
-    const known = ['3bfdf0a5', 'c02b61eb', 'f539c377', '15b7afc7', '8e4e63ce'];
-    const ai = known.findIndex((sha) => a.revision.startsWith(sha));
-    const bi = known.findIndex((sha) => b.revision.startsWith(sha));
-    if (ai >= 0 && bi >= 0) return ai - bi;
-    return String(a.observedAt || '').localeCompare(String(b.observedAt || ''));
-  });
+  const recordOrder = new Map();
+  for (const [index, item] of sequence.entries()) recordOrder.set(item.revision, index);
+  for (const [index, item] of formal.entries()) if (!recordOrder.has(item.revision)) recordOrder.set(item.revision, sequence.length + index);
+  records.sort((a, b) => String(a.observedAt || a.declaredAt || '').localeCompare(String(b.observedAt || b.declaredAt || ''))
+    || (recordOrder.get(a.revision) ?? 9999) - (recordOrder.get(b.revision) ?? 9999));
   return { records, activeFormal, manifestCandidate };
 }
 
@@ -117,17 +203,19 @@ export function buildEvidenceApplicability(ctx) {
   const forgeCombinations = ctx.entities.forge_verification_combination || [];
   const verifications = ctx.verification.matrix;
   const current = activeFormal;
-  const currentVerifications = current ? verifications.filter((row) => row.productKey !== 'forge-vst3' && !row.isDocOnly && row.platform === 'windows' && !row.preCandidate && (
+  const primaryKey = primaryKeyOf(ctx);
+  const targetPlatform = primaryPlatformOf(ctx);
+  const currentVerifications = current ? verifications.filter((row) => (primaryKey ? row.productKey === primaryKey : row.productKey !== undefined) && !row.isDocOnly && (!targetPlatform || row.platform === targetPlatform) && !row.preCandidate && (
     row.revision === current.revision || (current.tree && row.treeSha === current.tree) || (current.revision && (row.mergeParents || []).includes(current.revision))
   )) : [];
-  const currentFullPasses = currentVerifications.filter((row) => isFullCandidateVerification(row));
-  const currentFocusedPasses = currentVerifications.filter((row) => row.result === 'passed' && !isFullCandidateVerification(row));
+  const currentFullPasses = currentVerifications.filter((row) => isFullCandidateVerification(row, { requiredPlatform: targetPlatform }));
+  const currentFocusedPasses = currentVerifications.filter((row) => row.result === 'passed' && !isFullCandidateVerification(row, { requiredPlatform: targetPlatform }));
   const currentPassed = currentFullPasses.length > 0;
   const exactVerificationStatus = currentPassed ? 'verified' : currentFocusedPasses.length ? 'focused_only' : (ctx.verification.currentCandidateVerification?.status || 'not_verified');
   const currentArtifact = current ? artifacts.find((artifact) => artifact.revision === current.revision) || null : null;
   const currentDefect = current ? defects.find((defect) => defect.revision === current.revision && defect.confirmed && !defect.resolved) || null : null;
   const candidateStates = records.map((record) => {
-    const matchingVerification = record.formal ? verifications.find((row) => row.productKey !== 'forge-vst3' && (row.revision === record.revision || (record.tree && row.treeSha === record.tree))) || null : null;
+    const matchingVerification = record.formal ? verifications.find((row) => (primaryKey ? row.productKey === primaryKey : true) && !row.isDocOnly && (!targetPlatform || row.platform === targetPlatform) && (row.revision === record.revision || (record.tree && row.treeSha === record.tree))) || null : null;
     const artifact = artifacts.find((item) => item.revision === record.revision) || null;
     const defect = defects.find((item) => item.revision === record.revision && item.confirmed) || null;
     const state = {
@@ -152,7 +240,9 @@ export function buildEvidenceApplicability(ctx) {
       confirmedDefect: defect ? { id: defect.id, kind: defect.kind, title: defect.title, blocking: defect.blocking, reportedAt: defect.reportedAt, sourceUrl: defect.sourceUrl } : null,
     };
   });
-  // Revision-level states for key change anchors (save-integrity / Forge / stream / trigger).
+  // Revision-level applicability is derived from observed anchors: candidate
+  // compositions, verification records, claims/requests and defect/artifact
+  // revisions. No historical revision list is embedded in engine code.
   const commitBySha = new Map((ctx.commits || []).map((commit) => [commit.sha, commit]));
   const ancestorSet = new Set();
   const visit = (sha, depth = 0) => {
@@ -167,17 +257,37 @@ export function buildEvidenceApplicability(ctx) {
     if (!record.formal) continue;
     const candidate = (ctx.candidate.candidates || []).find((item) => item.revision === record.revision);
     for (const inc of candidate?.includedRevisions || []) if (inc.revision) candidateIncluded.add(inc.revision);
-    for (const match of String(candidate?.rawText || '').matchAll(/`?([0-9a-f]{7,40})`?/g)) {
-      const sha = match[1];
-      if (!/^\d+$/.test(sha)) candidateIncluded.add(sha);
-    }
+    for (const inc of record.includedRevisions || []) if (inc.revision) candidateIncluded.add(inc.revision);
   }
-  const focusRevisions = [
-    '04789fa5edc0793db71754f95deacb089f2ad306', 'da4e9cb55fce84495d6368c26ba60e3be81cc211',
-    '5a2703862722b6c16d24f8de51a92a6202cf2cc6', '4a528778e865d418f4e693bc1a4eebf9eafbc04b',
-    'deac64e3a95f62839975484fa47ef36461a31001', '8e4e63ce42433211046d4a585ce3e4c88786308d',
-  ];
-  const revisionStates = focusRevisions.map((sha) => {
+  const anchorList = [];
+  const seenAnchors = new Set();
+  const addAnchor = (raw) => {
+    const value = String(raw || '').toLowerCase();
+    if (!/^[0-9a-f]{7,40}$/.test(value) || /^\d+$/.test(value) || seenAnchors.has(value)) return;
+    // Expand a short prefix against known commits/records when possible.
+    let expanded = value;
+    if (value.length < 40) {
+      const match = [...new Set([
+        ...records.flatMap((record) => [record.revision, record.tree]),
+        ...(ctx.commits || []).map((commit) => commit.sha),
+        ...candidateIncluded,
+        ...(ctx.entities.verification || []).flatMap((v) => [v.primaryRevision, v.sourceRevision, v.revision]),
+      ].filter(Boolean))].find((sha) => String(sha).toLowerCase().startsWith(value));
+      if (match) expanded = String(match).toLowerCase();
+    }
+    seenAnchors.add(expanded);
+    anchorList.push(expanded);
+  };
+  for (const candidate of ctx.candidate.candidates || []) for (const inc of candidate.includedRevisions || []) addAnchor(inc.revision || inc);
+  for (const record of records) for (const inc of record.includedRevisions || []) addAnchor(inc.revision || inc);
+  for (const inc of candidateIncluded) addAnchor(inc);
+  for (const verification of ctx.entities.verification || []) { addAnchor(verification.primaryRevision); addAnchor(verification.sourceRevision); }
+  for (const claim of ctx.entities.claim || []) for (const rev of claim.revisions || [claim.primaryRevision]) addAnchor(rev);
+  for (const request of ctx.entities.verification_request || []) addAnchor(request.primaryRevision);
+  for (const artifact of artifacts) addAnchor(artifact.revision);
+  for (const defect of defects) { addAnchor(defect.revision); addAnchor(defect.resolvedByRevision); }
+  const derivedAnchorRevisions = anchorList.slice(0, 40);
+  const revisionStates = derivedAnchorRevisions.map((sha) => {
     const prefix = sha.slice(0, 8);
     const exactVerifications = verifications.filter((row) => row.revision === sha || row.revision?.startsWith(prefix) || row.treeSha === sha || row.branch && row.revision?.startsWith(prefix));
     const focusedVerifications = exactVerifications.filter((row) => row.result === 'passed');
@@ -186,6 +296,7 @@ export function buildEvidenceApplicability(ctx) {
     const inCurrentText = current && (String(current.rawText || '').includes(prefix) || (current.includedRevisions || []).some((item) => String(item.revision || '').startsWith(prefix) || String(item.branch || '').includes(prefix)));
     const integrated = Boolean(inAncestors || inIncluded || inCurrentText);
     const verification = focusedVerifications[0] || exactVerifications[0] || null;
+    const integrationBranch = current?.branch || null;
     return {
       revision: sha,
       state: {
@@ -198,7 +309,7 @@ export function buildEvidenceApplicability(ctx) {
       verification: verification ? { id: verification.id, result: verification.result, revision: verification.revision, treeSha: verification.treeSha, applicability: verification.applicability, occurredAt: verification.occurredAt, sourceUrl: verification.sourceUrl } : null,
       integratedInActiveCandidate: Boolean(integrated),
       integrationBasis: integrated ? (inAncestors ? 'commit-ancestry' : inIncluded || inCurrentText ? 'candidate-declaration-content' : 'candidate-lineage') : null,
-      node: ctx.branchHeads?.['task/091-integration'] && ctx.branchHeads['task/091-integration'].startsWith(prefix) ? 'integration-branch-head' : null,
+      node: integrationBranch && ctx.branchHeads?.[integrationBranch] && ctx.branchHeads[integrationBranch].startsWith(prefix) ? 'integration-branch-head' : null,
       note: integrated && verification ? 'Integrated by observed lineage/content and independently verified at the named revision; candidate-level applicability still uses the exact candidate gate.' : !integrated && verification ? 'Focused verification observed, but current candidate integration was not established by observed lineage/content.' : null,
     };
   });
@@ -285,11 +396,22 @@ export function workEligibility(ctx, { role = null } = {}) {
   const findings = ctx.findings || [];
   const accepted = new Map(items.map((item) => [item.cardId || item.id, item]));
   const decisionsPending = ctx.decisions?.pending || [];
-  const roleOwnership = (ctx.entities.ownership || []).filter((item) => !role || item.roleKey === role || role === 'linux-coordinator');
+  const roleOwnership = (ctx.entities.ownership || []).filter((item) => !role || item.roleKey === role || seesAllWork(ctx, role));
+  const roleInfo = roleConfigFor(ctx, role);
+  const visibility = roleInfo?.workVisibility || {};
+  const roleProducts = roleProductList(ctx, role);
   const results = [];
   for (const item of items) {
     const ref = item.cardId || item.id;
-    const relevant = !role || role === 'linux-coordinator' || item.ownerRoleKey === role || (role === 'windows-integrator' && item.windowsVerification) || (role === 'windows-verification' && item.windowsVerification) || (role === 'forge-plugin' && item.productKey === 'forge-vst3') || roleOwnership.some((own) => own.paths?.some((p) => /forge|forge-vst3/.test(`${p} ${item.title}`)));
+    const ownershipMatch = roleOwnership.some((own) => own.roleKey === role && (
+      (Array.isArray(visibility.products) && visibility.products.includes(item.productKey))
+      || (own.paths || []).some((path) => String(`${item.title} ${item.summary || ''}`).toLowerCase().includes(String(path).split('/').filter(Boolean)[0]?.toLowerCase() || '__none__'))
+    ));
+    const relevant = !role || seesAllWork(ctx, role) || item.ownerRoleKey === role
+      || (visibility.windowsVerification === true && item.windowsVerification)
+      || (Array.isArray(visibility.products) && visibility.products.includes(item.productKey))
+      || (roleInfo?.kind === 'human' && item.productKey && roleProducts.includes(item.productKey))
+      || ownershipMatch;
     if (!relevant) continue;
     const reasons = [];
     const state = String(item.state || 'unknown').toLowerCase();
@@ -326,19 +448,19 @@ export function workEligibility(ctx, { role = null } = {}) {
       else if (eligibility === 'IN_PROGRESS') reasons.push({ code: 'work_recorded_active', detail: `state=${item.state} (not proof of live execution)` });
       else if (eligibility === 'BLOCKED') reasons.push({ code: 'blocked_or_deferred', detail: `state=${item.state}` });
       else if (eligibility === 'AWAITING_REVIEW') reasons.push({ code: 'awaiting_review', detail: 'state=review' });
-      else if (eligibility === 'AWAITING_VERIFICATION') reasons.push({ code: 'awaiting_verification', detail: 'Windows/candidate verification prerequisite not observed' });
+      else if (eligibility === 'AWAITING_VERIFICATION') reasons.push({ code: 'awaiting_verification', detail: 'required verification prerequisite not observed' });
     }
     const lastAt = item.lastObservedAt || item.sourceTimestamp || null;
     const age = ageSeconds(lastAt, ctx.now);
     results.push({
       id: item.id, cardId: item.cardId || null, title: item.title, state: item.state, eligibility,
-      role: item.ownerRoleKey || 'linux-coordinator', builder: item.builder || null, productKey: item.productKey || null,
+      role: item.ownerRoleKey || dispatchRole(ctx)?.key || roleInfo?.ownerRole || 'unassigned', builder: item.builder || null, productKey: item.productKey || null,
       milestone: item.milestone || null, sourceUrl: item.sourceUrl || item.evidenceUrl || null,
       dependencies: (item.requires || []).map((required) => ({ cardId: required, state: accepted.get(required)?.state || 'missing' })),
       reasons, sourceReferences: item.sourceRef ? [{ label: 'Dispatch/ledger source', sourceRef: item.sourceRef, url: item.sourceUrl || item.evidenceUrl || null }] : [],
       availability: 'unknown_not_confirmed', observableInactivitySeconds: age,
       inactivityNote: age !== null && age > ((ctx.config?.stallHours || 24) || 24) * 3600 ? 'No recent observed activity; this does not prove the agent is idle or available.' : null,
-      assignedByAuthority: 'linux-coordinator (not RizzForge; read-only advisory only)',
+      assignedByAuthority: `${dispatchRole(ctx)?.name || roleConfigFor(ctx, roleInfo?.ownerRole)?.name || 'configured coordinator'} (not RizzForge; read-only advisory only)`,
     });
   }
   const order = ['READY', 'IN_PROGRESS', 'AWAITING_VERIFICATION', 'AWAITING_REVIEW', 'AWAITING_OWNER', 'POTENTIAL_CONFLICT', 'BLOCKED', 'UNKNOWN', 'SUPERSEDED', 'COMPLETED'];
@@ -360,7 +482,8 @@ function handoffData(ctx, role) {
     claim: handoff.claim ? { id: handoff.claim.id, claimedAt: handoff.claim.claimedAt, roleKey: handoff.claim.claimedByRoleKey || null } : null,
     completion: handoff.completion || null, direction: role ? (handoff.toRoleKey === role ? 'incoming' : 'outgoing') : null,
   });
-  const integrationGaps = (ctx.entities.integration_gap || []).filter((gap) => !role || role === 'windows-integrator' || role === 'linux-coordinator' || role === 'human-owner')
+  const roleInfo = roleConfigFor(ctx, role);
+  const integrationGaps = (ctx.entities.integration_gap || []).filter((gap) => !role || roleInfo?.canDecideIntegration === true || seesAllWork(ctx, role) || roleInfo?.kind === 'human')
     .map((gap) => ({ id: gap.id, branch: gap.branch, revision: gap.revision, candidateRevision: gap.candidateRevision, status: gap.status, verificationId: gap.verificationId || null, sourceUrl: gap.sourceUrl, note: trim(gap.note, 300) }));
   return { handoffs: filtered.map(summarize), integrationDecisions: integrationGaps, counts: { total: filtered.length, incoming: filtered.filter((h) => h.toRoleKey === role).length, outgoing: filtered.filter((h) => h.fromRoleKey === role).length, unacknowledged: filtered.filter((h) => h.status === 'unacknowledged').length } };
 }
@@ -372,8 +495,11 @@ function verificationNeededData(ctx, role = null) {
   const isStaleClaim = (request) => request.isClaim && !request.matchedVerificationId && activeCandidate && request.primaryRevision && request.primaryRevision !== activeCandidate.revision &&
     (!Number.isFinite(activeDeclaredMs) || Date.parse(request.claimedAt || request.requestedAt || 0) < activeDeclaredMs);
   const staleClaims = requests.filter(isStaleClaim);
+  const roleInfo = roleConfigFor(ctx, role);
+  const seesAllRequests = !role || roleInfo?.seesAllVerification === true || roleInfo?.kind === 'human' || seesAllWork(ctx, role);
+  const requestTriage = roleInfo?.requestTriage === true || roleInfo?.verificationTriage === true;
   const allPending = requests.filter((request) => (!request.matchedVerificationId && !['completed', 'failed', 'passed', 'deferred'].includes(String(request.status || '').toLowerCase()) || request.isClaim && !request.matchedVerificationId) && !isStaleClaim(request))
-    .filter((request) => !role || request.targetRoleKey === role || request.claimedByRoleKey === role || request.ownerRoleKey === role || role === 'linux-coordinator' || role === 'human-owner' || (role === 'release-engineering' && /candidate|release|gate/i.test(request.title)));
+    .filter((request) => seesAllRequests || request.targetRoleKey === role || request.claimedByRoleKey === role || request.ownerRoleKey === role || (requestTriage && /candidate|release|gate|manifest|package/i.test(request.title)));
   const pending = allPending.slice(0, 10).map((request) => ({
       id: request.id, title: request.title, productKey: request.productKey || null, platform: request.platform || null,
       targetRoleKey: request.targetRoleKey || request.claimedByRoleKey || request.ownerRoleKey || null,
@@ -381,7 +507,8 @@ function verificationNeededData(ctx, role = null) {
       primaryBranch: request.primaryBranch || null, requestedAt: request.requestedAt || request.claimedAt || null,
       sourceUrl: request.source?.url || null, reason: request.isClaim ? 'verification claim has no matching completed result observed' : 'verification request has no matched result',
     }));
-  const stale = ctx.verification.matrix.filter((row) => row.productKey !== 'forge-vst3' && row.isHistoricalForCandidate && row.result === 'passed')
+  const primaryKey = primaryKeyOf(ctx);
+  const stale = ctx.verification.matrix.filter((row) => (!primaryKey || row.productKey === primaryKey) && row.isHistoricalForCandidate && row.result === 'passed')
     .slice(0, 15).map((row) => ({
       verificationId: row.id, title: row.title, productKey: row.productKey, platform: row.platform, result: row.result,
       revision: row.revision, treeSha: row.treeSha, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl,
@@ -389,19 +516,22 @@ function verificationNeededData(ctx, role = null) {
     }));
   const candidate = candidateRecords(ctx);
   const active = candidate.activeFormal;
+  const platform = primaryPlatformOf(ctx);
+  const gateLabel = platform ? `${platform} full/exact-candidate gate` : 'exact-candidate full gate';
   const currentNeeded = active && ctx.verification.currentCandidateVerification?.status !== 'verified'
-    ? [{ requirement: `Windows full/exact-candidate gate for ${active.revision.slice(0, 12)}`, candidateRevision: active.revision, candidateTree: active.tree, status: ctx.verification.currentCandidateVerification.status, reason: 'no passed exact-candidate Windows verification observed for the active declared candidate', sourceUrl: active.sourceUrl }] : [];
+    ? [{ requirement: `${gateLabel} for ${active.revision.slice(0, 12)}`, candidateRevision: active.revision, candidateTree: active.tree, status: ctx.verification.currentCandidateVerification.status, reason: `no passed exact-candidate ${platform || ''} verification observed for the active declared candidate`.replace('  ', ' '), sourceUrl: active.sourceUrl }] : [];
   const defects = (ctx.entities.product_defect || []).filter((defect) => defect.confirmed && defect.replacementCandidateRequired && !defect.resolved).map((defect) => ({
     requirement: `Replacement candidate verification after defect: ${defect.title}`, defectId: defect.id, candidateRevision: defect.revision, reason: 'confirmed product defect requires replacement candidate and re-verification', sourceUrl: defect.sourceUrl,
   }));
-  const forgeCombos = (ctx.entities.forge_verification_combination || []).map((combo) => ({
+  const comboProductFilter = (combo) => !role || seesAllRequests || roleProductList(ctx, role).includes(combo.productKey);
+  const forgeCombos = (ctx.entities.forge_verification_combination || []).filter(comboProductFilter).map((combo) => ({
     platform: combo.platform, adapterRevision: combo.adapterRevision, hostRevision: combo.hostRevision, clockRevision: combo.clockRevision,
     jointRevision: combo.jointRevision, moduleSha256: combo.moduleSha256 || null, scope: combo.scope, sampleAccurate: combo.sampleAccurate === true,
     result: combo.result, acceptedCombination: combo.acceptedCombination === true, independentProduct: true, sourceUrl: combo.sourceUrl || null,
   }));
   return {
     required: [...currentNeeded, ...defects], pendingRequests: pending, pendingRequestsTotal: allPending.length, staleClaims: staleClaims.slice(0, 5).map((request) => ({ id: request.id, title: trim(request.title, 120), status: request.status, revision: request.primaryRevision || null, roleKey: request.claimedByRoleKey || request.ownerRoleKey || null, claimedAt: request.claimedAt || request.requestedAt || null, sourceUrl: request.source?.url || null })), staleClaimCount: staleClaims.length, staleEvidence: stale.slice(0, 6), staleEvidenceTotal: stale.length,
-    forgeIndependent: ctx.verification.matrix.filter((row) => row.productKey === 'forge-vst3').slice(0, 12).map((row) => ({ id: row.id, title: row.title, platform: row.platform, result: row.result, revision: row.revision, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl })),
+    forgeIndependent: ctx.verification.matrix.filter((row) => !primaryKey || row.productKey !== primaryKey).filter((row) => !role || seesAllRequests || roleProductList(ctx, role).includes(row.productKey)).slice(0, 12).map((row) => ({ id: row.id, title: row.title, platform: row.platform, result: row.result, revision: row.revision, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl })),
     forgeCombinations: forgeCombos,
     counts: { required: currentNeeded.length + defects.length, pendingRequests: allPending.length, staleEvidence: stale.length, staleClaims: staleClaims.length, forgeCombinations: forgeCombos.length },
   };
@@ -409,7 +539,7 @@ function verificationNeededData(ctx, role = null) {
 
 function conflictData(ctx, role = null) {
   const relevant = ctx.incidents.filter((incident) => incident.counts.unresolved > 0 && (incident.kind === 'product' || incident.kind === 'release' || incident.categories.some((code) => ['D05', 'D10', 'D11', 'D12'].includes(code))))
-    .filter((incident) => !role || incident.roleKeys.includes(role) || role === 'human-owner' || role === 'linux-coordinator' || incident.productKeys.some((key) => (ctx.roleByKey.get(role)?.productKeys || []).includes(key)));
+    .filter((incident) => !role || roleConfigFor(ctx, role)?.seesAllConflicts === true || roleConfigFor(ctx, role)?.kind === 'human' || seesAllWork(ctx, role) || incident.roleKeys.includes(role) || incident.productKeys.some((key) => roleProductList(ctx, role).includes(key)));
   return {
     conflicts: relevant.map((incident) => ({
       key: incident.key, title: incident.title, severity: incident.severity, kind: incident.kind,
@@ -423,9 +553,11 @@ function conflictData(ctx, role = null) {
 }
 
 function licensingProvenance(ctx) {
-  const notices = (ctx.productStates || []).find((product) => product.key === 'rizzdaw-desktop')?.reconciled?.packaging?.notices || null;
+  const facts = licenseFacts(ctx);
+  const notices = facts.notices;
   if (!notices) return null;
   const recorded = notices.recordedOwnerApproval || null;
+  const humanLogins = configuredHumanLogins(ctx);
   return {
     status: notices.status, gapConfirmed: notices.gapConfirmed === true,
     recordedOwnerApproval: recorded ? {
@@ -435,66 +567,86 @@ function licensingProvenance(ctx) {
       authenticatedOwnerAuthorization: false, provenanceUncertainty: recorded.provenanceUncertainty,
     } : null,
     releaseEngineeringRecognition: notices.releaseEngineeringRecognition || null,
-    authenticatedOwnerAuthorization: notices.authenticatedOwnerAuthorization || { granted: false, status: 'not_independently_authenticated', note: 'No independently authenticated RizzForge owner authorization is observed.' },
+    licensePolicy: { licenses: facts.licenses, crates: facts.crates, label: facts.label },
+    authenticatedOwnerAuthorization: notices.authenticatedOwnerAuthorization || { granted: false, status: 'not_independently_authenticated', note: 'No independently authenticated owner authorization is observed.' },
     configurationImplemented: notices.configurationImplemented || null,
     noticesGenerated: notices.noticesGenerated || null,
     packagedNoticesVerified: notices.packagedNoticesVerified || null,
     ownerDecisionPending: notices.ownerDecisionPending === true,
     implementationPending: notices.implementationPending === true,
     resolvedByPolicy: notices.resolvedByPolicy === true,
-    provenanceCaveat: recorded ? 'Recorded approval appears in a GitHub comment via shared @mojomast. RizzForge cannot independently authenticate that the human owner authored it; it is recorded evidence, not authenticated owner authority.' : null,
+    provenanceCaveat: recorded ? `Recorded approval appears in a GitHub comment${humanLogins.length ? ` via shared account(s) @${humanLogins.join(', ')}` : ' via a possibly shared account'}. RizzForge cannot independently authenticate that the human owner authored it; it is recorded evidence, not authenticated owner authority.` : null,
   };
 }
 
 function ownerDecisionsData(ctx, role = null) {
-  return {
-    pending: ctx.decisions.pending.map((decision) => ({
+  const roleInfo = roleConfigFor(ctx, role);
+  const seesAll = !role || roleInfo?.seesOwnerDecisions === true || roleInfo?.kind === 'human';
+  const allPending = ctx.decisions.pending.map((decision) => ({
       id: decision.id, kind: decision.kind, derived: decision.derived === true, title: decision.title,
       text: decision.text, options: decision.options || [], blocking: decision.blocking || null,
       requestedAt: decision.requestedAt || null, sourceUrl: decision.sourceUrl || null, evidence: decision.evidence || [],
-    })),
+    }));
+  const pending = seesAll ? allPending : allPending.filter((decision) => decision.blocking || decision.kind === 'licensing_policy');
+  return {
+    pending,
     recordedDirectives: (ctx.entities.decision || []).filter((decision) => ['accepted', 'observed'].includes(decision.status))
       .slice(-15).map((decision) => ({ id: decision.id, kind: decision.kind, status: decision.status, roleKey: decision.roleKey || null, title: decision.title, decidedAt: decision.decidedAt || null, sourceUrl: decision.sourceUrl || null })),
     licensingProvenance: licensingProvenance(ctx),
     policy: 'Recommendations, inventories and agent statements never imply approval. A recorded GitHub comment (including a relayed owner decision via shared account) is evidence of a recorded approval, not independently authenticated RizzForge owner authorization.',
-    counts: { pending: ctx.decisions.pending.length, derivedPending: ctx.decisions.derivedPending?.length || 0 },
+    counts: { pending: pending.length, derivedPending: ctx.decisions.derivedPending?.length || 0 },
   };
 }
 
 function releaseReadinessData(ctx) {
   const applicability = buildEvidenceApplicability(ctx);
-  const desktop = applicability.productStates.find((product) => product.key === 'rizzdaw-desktop') || null;
-  const forge = applicability.productStates.find((product) => product.key === 'forge-vst3') || null;
+  const primaryKey = primaryKeyOf(ctx);
+  const products = applicability.productStates || [];
+  const primaryEntity = products.find((product) => product.key === primaryKey) || products.find((product) => product.independent !== true) || products[0] || null;
+  const independentEntities = products.filter((product) => product.independent === true && product.key !== primaryEntity?.key);
   const active = applicability.activeCandidate;
   const blockers = [];
   if (!active) blockers.push({ code: 'no_active_candidate', detail: 'no formally declared active candidate' });
   if (active && active.exactCandidateVerification !== 'verified') blockers.push({ code: 'current_candidate_verification_incomplete', detail: `exact-candidate verification status: ${active.exactCandidateVerification}` });
   if (active?.confirmedBlockingDefect) blockers.push({ code: 'confirmed_product_defect', detail: active.publicReleaseBlockedReason });
-  if (applicability.versionDiscrepancies.some((item) => item.blocking && !item.resolved)) blockers.push({ code: 'independent_package_version_discrepancy', detail: 'independent rizzdaw-rune package version differs from root workspace version' });
+  for (const item of applicability.versionDiscrepancies.filter((entry) => entry.blocking && !entry.resolved)) {
+    blockers.push({ code: 'independent_package_version_discrepancy', detail: item.title || item.summary || 'package version discrepancy' });
+  }
   const licensing = licensingProvenance(ctx);
-  if (licensing?.ownerDecisionPending) blockers.push({ code: 'owner_decision_pending', detail: 'BSL-1.0 licensing policy owner decision pending' });
-  if (licensing?.implementationPending) blockers.push({ code: 'licensing_notices_implementation_pending', detail: `Recorded BSL-1.0 approval remains to implement: configuration=${licensing.configurationImplemented?.status || 'not_observed'}, notices=${licensing.noticesGenerated?.status || 'not_observed'}, packaged verification=${licensing.packagedNoticesVerified?.status || 'not_observed'}${licensing.recordedOwnerApproval ? ' (recorded approval via shared GitHub account; not independently authenticated)' : ''}` });
+  if (licensing?.ownerDecisionPending) blockers.push({ code: 'owner_decision_pending', detail: `${licensing.licensePolicy?.label || 'license policy'} owner decision pending` });
+  if (licensing?.implementationPending) blockers.push({ code: 'licensing_notices_implementation_pending', detail: `Recorded ${licensing.licensePolicy?.label || 'license'} approval remains to implement: configuration=${licensing.configurationImplemented?.status || 'not_observed'}, notices=${licensing.noticesGenerated?.status || 'not_observed'}, packaged verification=${licensing.packagedNoticesVerified?.status || 'not_observed'}${licensing.recordedOwnerApproval ? ' (recorded approval via shared GitHub account; not independently authenticated)' : ''}` });
   for (const decision of ctx.decisions.pending) if (decision.blocking) blockers.push({ code: 'owner_decision_pending', detail: decision.title });
-  if (desktop?.reconciled?.discrepancies?.length) for (const item of desktop.reconciled.discrepancies) blockers.push({ code: 'documented_observed_conflict', detail: item.title });
+  if (primaryEntity?.reconciled?.discrepancies?.length) for (const item of primaryEntity.reconciled.discrepancies) blockers.push({ code: 'documented_observed_conflict', detail: item.title });
+  const primaryReadiness = {
+    productKey: primaryEntity?.key || null,
+    candidate: active, productState: primaryEntity, releaseReady: false,
+    publicReleaseReady: false, publicReleaseBlocked: true,
+    blockers: uniqueBy(blockers, (item) => `${item.code}:${item.detail}`),
+    artifacts: applicability.artifacts, defects: applicability.productDefects, versionDiscrepancies: applicability.versionDiscrepancies,
+    verification: applicability.verification.filter((row) => !primaryKey || row.productKey === primaryKey),
+    packaging: primaryEntity?.reconciled?.packaging || null,
+    licensing,
+    policy: 'A private artifact or ZIP is never release-ready evidence. Recorded owner approval comments via shared GitHub identities are not independently authenticated authorization; public release requires exact-candidate verification and all blocking gates/decisions resolved.',
+  };
+  const independentReadiness = independentEntities.map((product) => ({
+    productKey: product.key, productState: product, releaseReady: false,
+    independentProduct: product.independent === true, primaryReleaseDependency: false,
+    combinations: applicability.forgeCombinations.filter((combo) => combo.productKey === product.key),
+    verification: applicability.verification.filter((row) => row.productKey === product.key),
+    note: `Standalone ${product.name || product.key} readiness is independent of ${primaryEntity?.name || primaryEntity?.key || 'the primary product'} readiness; accepted combinations apply only to their exact declared revisions.`,
+  }));
+  const productResults = {};
+  if (primaryEntity) productResults[primaryEntity.key] = primaryReadiness;
+  for (const result of independentReadiness) productResults[result.productKey] = result;
+  const legacy = {};
+  if (primaryEntity) legacy[camelKey(primaryEntity.key)] = primaryReadiness;
+  for (const result of independentReadiness) legacy[camelKey(result.productKey)] = result;
   return {
     observedAt: new Date(ctx.now).toISOString(), revision: ctx.revision,
-    rizzdawDesktop: {
-      candidate: active, productState: desktop, releaseReady: false,
-      publicReleaseReady: false, publicReleaseBlocked: true,
-      blockers: uniqueBy(blockers, (item) => `${item.code}:${item.detail}`),
-      artifacts: applicability.artifacts, defects: applicability.productDefects, versionDiscrepancies: applicability.versionDiscrepancies,
-      verification: applicability.verification.filter((row) => row.productKey !== 'forge-vst3'),
-      packaging: desktop?.reconciled?.packaging || null,
-      licensing,
-      policy: 'A private artifact or ZIP is never release-ready evidence. Recorded owner approval comments via shared GitHub identities are not independently authenticated authorization; public release requires exact-candidate verification and all blocking gates/decisions resolved.',
-    },
-    forgeVst3: {
-      productState: forge, releaseReady: false,
-      independentProduct: true, desktopReleaseDependency: false,
-      combinations: applicability.forgeCombinations,
-      verification: applicability.verification.filter((row) => row.productKey === 'forge-vst3'),
-      note: 'Standalone Forge VST3 readiness is independent of RizzDAW Desktop readiness; accepted cross-platform combinations apply only to their exact declared revisions.',
-    },
+    primaryProductKey: primaryEntity?.key || null,
+    independentProductKeys: independentReadiness.map((item) => item.productKey),
+    products: productResults,
+    ...legacy,
     candidateSequence: applicability.candidates,
     revisionStates: applicability.revisionStates,
   };
@@ -504,8 +656,11 @@ function coordinationHealthData(ctx) {
   const findings = ctx.findings || [];
   const unresolved = findings.filter((finding) => finding.state !== 'resolved');
   const resolved = findings.filter((finding) => finding.state === 'resolved');
-  const ambiguous = unresolved.filter((finding) => finding.raw?.satisfaction === 'partial' || finding.raw?.inclusionMandatory === false || finding.category === 'D13' || finding.raw?.gateSatisfied === false);
-  const confirmedActionable = unresolved.filter((finding) => !ambiguous.includes(finding) && (finding.humanIntervention || CRITICAL_CATEGORIES.has(finding.category) || ['high', 'critical'].includes(finding.severity)));
+  const criticalCategories = configuredCriticalCategories(ctx);
+  const ambiguousCategories = new Set(ctx.config?.conventions?.driftHeuristics?.ambiguousCategories || []);
+  const explicitAmbiguous = new Set(ctx.config?.conventions?.driftHeuristics?.ambiguousFindingSubtypes || []);
+  const ambiguous = unresolved.filter((finding) => finding.raw?.satisfaction === 'partial' || finding.raw?.inclusionMandatory === false || finding.raw?.gateSatisfied === false || finding.raw?.ambiguous === true || finding.raw?.investigation === true || finding.raw?.branchDispositionAmbiguous === true || ambiguousCategories.has(finding.category) || explicitAmbiguous.has(finding.raw?.subtype));
+  const confirmedActionable = unresolved.filter((finding) => !ambiguous.includes(finding) && (finding.humanIntervention || criticalCategories.has(finding.category) || ['high', 'critical'].includes(finding.severity)));
   const candidates = candidateRecords(ctx);
   const formalTimes = candidates.records.filter((record) => record.formal && record.declaredAt).map((record) => Date.parse(record.declaredAt)).filter(Number.isFinite).sort((a, b) => a - b);
   const replacementIntervals = formalTimes.slice(1).map((time, index) => time - formalTimes[index]);
@@ -536,7 +691,7 @@ function coordinationHealthData(ctx) {
       open: unresolved.length, resolved: resolved.length,
       confirmedActionable: confirmedActionable.length, ambiguous: ambiguous.length,
       confirmedInformational: Math.max(0, unresolved.length - confirmedActionable.length - ambiguous.length),
-      classificationMethod: 'Deterministic heuristics from finding category/subtype/severity/humanIntervention/partial-satisfaction markers; see docs/operations-findings-accuracy.md for the human-reviewed classification.',
+      classificationMethod: 'Deterministic heuristics from finding category/subtype/severity/humanIntervention/partial-satisfaction markers; human-review methodology is documented in the operations findings accuracy report.',
     },
     handoffs: {
       total: handoffs.length, unacknowledged: handoffs.filter((handoff) => handoff.status === 'unacknowledged').length,
@@ -574,7 +729,7 @@ function coordinationHealthData(ctx) {
     },
     ownerInterventions: {
       pendingDecisions: ctx.decisions.pending.length,
-      recordedDecisionDirectives: (ctx.entities.decision || []).filter((decision) => decision.roleKey === 'human-owner').length,
+      recordedDecisionDirectives: (ctx.entities.decision || []).filter((decision) => isHumanRole(ctx, decision.roleKey)).length,
       frequencyRate: null, missingTelemetry: 'No complete owner session/time telemetry; counts are observed artifacts, not rate estimates.',
     },
     confirmations: { zeroInferredOwnerApprovals: true, zeroLlmCalls: true, readOnly: true },
@@ -588,13 +743,11 @@ function coordinationHealthData(ctx) {
 
 function roleRelevance(ctx, roleKey, finding) {
   if (!finding) return false;
-  if (roleKey === 'human-owner') return Boolean(finding.humanIntervention) || ['D02', 'D12', 'D11', 'D05', 'D10'].includes(finding.category) || finding.responsibleRoleKey === 'human-owner';
-  const role = ctx.roleByKey.get(roleKey);
-  const productKeys = role?.productKeys || [];
+  const roleInfo = roleConfigFor(ctx, roleKey);
+  const categories = Array.isArray(roleInfo?.relevantCategories) ? roleInfo.relevantCategories : [];
+  if (isHumanRole(ctx, roleKey)) return Boolean(finding.humanIntervention) || categories.includes(finding.category) || finding.responsibleRoleKey === roleKey;
   if (finding.responsibleRoleKey === roleKey) return true;
-  if (finding.productKey && productKeys.includes(finding.productKey) && ['D02', 'D03', 'D04', 'D08', 'D10', 'D12'].includes(finding.category)) return true;
-  if (roleKey === 'linux-coordinator' && ['D05', 'D07', 'D10', 'D11'].includes(finding.category)) return true;
-  if (roleKey === 'release-engineering' && ['D02', 'D09', 'D12'].includes(finding.category)) return true;
+  if (finding.productKey && roleProductList(ctx, roleKey).includes(finding.productKey) && categories.includes(finding.category)) return true;
   return false;
 }
 
@@ -602,53 +755,64 @@ function recommendedActions(ctx, roleKey, { relevance, verificationNeeded, hando
   const actions = [];
   const add = (priority, action, rationale, evidence = null) => { if (action && !actions.some((item) => item.action === action)) actions.push({ priority, action, rationale, evidence }); };
   const applicability = buildEvidenceApplicability(ctx);
+  const roleInfo = roleConfigFor(ctx, roleKey);
+  const human = isHumanRole(ctx, roleKey);
+  const canAct = roleInfo?.canActOnRelease === true || human || seesAllWork(ctx, roleKey);
+  const canVerify = roleInfo?.canVerify === true || roleInfo?.canActOnRelease === true || human;
+  const canDecide = roleInfo?.canDecideIntegration === true || human || seesAllWork(ctx, roleKey);
+  const dispatchName = dispatchRole(ctx)?.name || 'the configured coordinator';
   const defect = applicability.productDefects.find((item) => item.confirmed && item.blocking && !item.resolved);
   const version = applicability.versionDiscrepancies.find((item) => item.blocking && !item.resolved);
-  if (defect && ['windows-integrator', 'linux-coordinator', 'human-owner', 'windows-verification', 'release-engineering'].includes(roleKey)) {
+  if (defect && (canAct || defect.responsibleRoleKey === roleKey)) {
     add(1, `Fix the confirmed product defect on ${defect.revision?.slice(0, 12) || 'the active candidate'} and prepare a replacement candidate`, `Product defect "${defect.title}" is confirmed and respin-blocking; full verification is incomplete and public release remains blocked.`, defect.sourceUrl);
   }
-  if (version && ['windows-integrator', 'human-owner', 'release-engineering'].includes(roleKey)) {
-    add(1, 'Resolve the independent rizzdaw-rune package-version discrepancy separately from the root workspace version', version.summary, version.sourceUrl);
+  if (version && canAct) {
+    add(1, `Resolve the ${version.packageName || 'independent package'} version discrepancy (${version.packageVersion || '?'} vs ${version.workspaceVersion || '?'})`, version.title || version.summary || 'package version discrepancy', version.sourceUrl);
   }
   const licensingDecision = decisions.pending.find((decision) => decision.kind === 'licensing_policy');
-  if (licensingDecision && (roleKey === 'human-owner' || roleKey === 'release-engineering')) add(1, 'Owner decision required for BSL-1.0 policy before complete Rune notices can be produced', licensingDecision.text, licensingDecision.sourceUrl);
   const licensingState = licensingProvenance(ctx);
-  if (licensingState?.implementationPending && ['release-engineering', 'windows-integrator', 'linux-coordinator', 'human-owner'].includes(roleKey)) {
-    const approval = licensingState.recordedOwnerApproval;
-    const remaining = [licensingState.configurationImplemented?.verified ? null : 'license-policy configuration', licensingState.noticesGenerated?.verified ? null : 'Rune notice generation', licensingState.packagedNoticesVerified?.verified ? null : 'packaged notice verification'].filter(Boolean).join(', ');
-    add(1, 'Implement the recorded BSL-1.0 approval and verify packaged Rune notices', `Recorded approval${approval?.commentId ? ` in comment ${approval.commentId}` : ''} is via shared GitHub account${approval?.provenance === 'relayed_third_person_record' ? ' (third-person relay)' : ''}; it is not independently authenticated owner authorization. Release Engineering recognition${licensingState.releaseEngineeringRecognition?.commentId ? ` in comment ${licensingState.releaseEngineeringRecognition.commentId}` : ' not observed'}. Remaining stages: ${remaining || 'verification evidence'}.`, approval?.sourceUrl || licensingState.releaseEngineeringRecognition?.sourceUrl || null);
+  const licenseLabel = licensingState?.licensePolicy?.label || 'licensing policy';
+  if (licensingDecision && canAct) {
+    add(1, `Owner decision required for ${licenseLabel} before complete dependency notices can be produced`, licensingDecision.text, licensingDecision.sourceUrl);
   }
-  if (activeCandidate && activeCandidate.confirmedBlockingDefect) add(1, 'Hold public release and private RC as release evidence', 'Private packaging exists, but confirmed defect and incomplete verification block public release.', activeCandidate.sourceUrl);
-  if (activeCandidate && activeCandidate.exactCandidateVerification !== 'verified' && ['windows-verification', 'windows-integrator', 'linux-coordinator', 'release-engineering', 'human-owner'].includes(roleKey)) {
-    add(2, `Complete exact-candidate verification for ${activeCandidate.revision} (tree ${activeCandidate.tree || 'unknown'}) after any respin`, 'No passed exact-candidate Windows verification is observed; earlier passes are historical.', activeCandidate.sourceUrl);
+  if (licensingState?.implementationPending && canAct) {
+    const approval = licensingState.recordedOwnerApproval;
+    const remaining = [licensingState.configurationImplemented?.verified ? null : 'license-policy configuration', licensingState.noticesGenerated?.verified ? null : 'dependency notice generation', licensingState.packagedNoticesVerified?.verified ? null : 'packaged notice verification'].filter(Boolean).join(', ');
+    add(1, `Implement the recorded ${licenseLabel} approval and verify packaged dependency notices`, `Recorded approval${approval?.commentId ? ` in comment ${approval.commentId}` : ''} is via shared GitHub account${approval?.provenance === 'relayed_third_person_record' ? ' (third-person relay)' : ''}; it is not independently authenticated owner authorization. Release Engineering recognition${licensingState.releaseEngineeringRecognition?.commentId ? ` in comment ${licensingState.releaseEngineeringRecognition.commentId}` : ' not observed'}. Remaining stages: ${remaining || 'verification evidence'}.`, approval?.sourceUrl || licensingState.releaseEngineeringRecognition?.sourceUrl || null);
+  }
+  if (activeCandidate && activeCandidate.confirmedBlockingDefect && canAct) add(1, 'Hold public release and private packages as release evidence only', 'Private packaging exists, but confirmed defect and incomplete verification block public release.', activeCandidate.sourceUrl);
+  if (activeCandidate && activeCandidate.exactCandidateVerification !== 'verified' && canVerify) {
+    add(2, `Complete exact-candidate verification for ${activeCandidate.revision} (tree ${activeCandidate.tree || 'unknown'}) after any respin`, 'No passed exact-candidate verification is observed for the active product target; earlier passes are historical.', activeCandidate.sourceUrl);
   }
   for (const gap of handoffs.integrationDecisions.filter((item) => item.status === 'undecided')) {
-    if (['windows-integrator', 'linux-coordinator', 'human-owner'].includes(roleKey)) add(2, `Decide integration disposition for verified ${gap.branch} @ ${gap.revision.slice(0, 8)}`, 'Focused verification passed but explicit candidate inclusion/deferral decision is outstanding.', gap.sourceUrl);
+    if (canDecide) add(2, `Decide integration disposition for verified ${gap.branch} @ ${gap.revision.slice(0, 8)}`, 'Focused verification passed but explicit candidate inclusion/deferral decision is outstanding.', gap.sourceUrl);
   }
   for (const handoff of handoffs.handoffs.filter((item) => item.direction === 'incoming' && item.status === 'unacknowledged')) {
     add(2, `Acknowledge or act on incoming handoff: ${handoff.title}`, 'Handoff has no observed acknowledgement/claim/completion.', handoff.sourceUrl);
   }
-  if (roleKey === 'windows-verification') {
+  if (roleInfo?.canVerify === true) {
     for (const request of verificationNeeded.pendingRequests.filter((item) => item.targetRoleKey === roleKey || item.isClaim).slice(0, 3)) add(2, `Run or report verification for: ${trim(request.title, 110)}`, request.reason, request.sourceUrl);
   }
-  if (roleKey === 'release-engineering') {
+  if (roleInfo?.manifestReconciliation === true) {
     const manifestMismatch = relevance.some((finding) => finding.category === 'D02' || finding.category === 'D12');
     if (manifestMismatch) add(2, 'Reconcile readiness manifest with declared candidate and package-version evidence', 'Documented and observed states conflict in readiness findings.', relevance[0]?.evidence?.[0]?.url || null);
   }
-  if (roleKey === 'forge-plugin' || roleKey === 'forge-shared-interface') {
-    add(2, 'Preserve accepted Forge cross-platform combination evidence and verify only new runtime-affecting changes', 'Forge accepted combination (adapter 2085d9b4, host 58f087c9, clock 3056b1c0) applies only to those exact revisions; later runtime changes need new verification.', applicability.forgeCombinations[0]?.sourceUrl || null);
+  const roleProducts = roleProductList(ctx, roleKey);
+  for (const combo of applicability.forgeCombinations.filter((item) => roleProducts.includes(item.productKey) && roleInfo?.kind !== 'human').slice(0, 2)) {
+    add(2, `Preserve accepted ${combo.productKey} ${combo.platform} combination evidence and verify only new runtime-affecting changes`, `Accepted combination applies only to exact revisions adapter ${String(combo.adapterRevision).slice(0, 8)}, host ${String(combo.hostRevision).slice(0, 8)}, clock ${String(combo.clockRevision).slice(0, 8)}; later runtime changes need new verification.`, combo.sourceUrl || null);
   }
   if (defect) add(3, 'Keep documentation, packaging and test-only changes classified separately from runtime-affecting changes', 'Applicability requires distinguishing runtime vs compile-only/test-only evidence.', null);
   for (const item of ready.filter((entry) => entry.eligibility === 'READY').slice(0, 2)) {
-    add(3, `Consider ready task ${item.cardId || item.id} if assigned by Linux coordinator`, item.reasons.map((reason) => reason.detail).join('; '), item.sourceUrl);
+    add(3, `Consider ready task ${item.cardId || item.id} if assigned by ${dispatchName}`, item.reasons.map((reason) => reason.detail).join('; '), item.sourceUrl);
   }
   if (!actions.length) add(4, 'No action required from this briefing; no new blocking obligations were observed.', 'No pending decisions, unacknowledged handoffs, confirmed defects, or required verification were found for this role in current evidence.', null);
   return actions.sort((a, b) => a.priority - b.priority).slice(0, 8);
 }
 
 export async function buildBriefing(ctx, role, { since = null, maxTokens = null, maxChars = null } = {}) {
-  const roleConfig = ctx.roleByKey.get(role) || null;
-  const priorityFor = (finding) => (finding.humanIntervention ? 0 : CRITICAL_CATEGORIES.has(finding.category) ? 1 : 2) * 10 + ({ critical: 0, high: 1, medium: 2, low: 3, info: 4 }[finding.severity] ?? 5);
+  const roleConfig = roleConfigFor(ctx, role) || ctx.roleByKey.get(role) || null;
+  const criticalCategories = configuredCriticalCategories(ctx);
+  const priorityFor = (finding) => (finding.humanIntervention ? 0 : criticalCategories.has(finding.category) ? 1 : 2) * 10 + ({ critical: 0, high: 1, medium: 2, low: 3, info: 4 }[finding.severity] ?? 5);
   const relevance = ctx.findings.filter((finding) => finding.state !== 'resolved' && roleRelevance(ctx, role, finding)).sort((a, b) => priorityFor(a) - priorityFor(b) || String(b.lastReconciledAt || '').localeCompare(String(a.lastReconciledAt || '')));
   const incidents = ctx.incidents.filter((incident) => incident.counts.unresolved > 0 && incident.unresolvedFindingIds.some((id) => relevance.some((finding) => finding.id === id)));
   const handoffs = handoffData(ctx, role);
@@ -659,15 +823,35 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
   const activeCandidate = applicability.activeCandidate;
   const cursor = decodeChangeCursor(since || '');
   let changes = null;
-  if (since !== null && since !== undefined && since !== '') {
-    if (!cursor.valid) changes = { resyncRequired: true, reason: 'invalid_cursor', entries: [], cursor: null };
+  if (since === null || since === undefined || since === '') {
+    let headCursor = ctx.changeLogOverride?.cursor || null;
+    if (ctx.client && ctx.workspaceId && ctx.projectId) {
+      try {
+        const log = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: 0n, limit: 0, roleKeys: [role] });
+        headCursor = encodeChangeCursor(BigInt(log.latestSeq || 0));
+      } catch { /* optional initial cursor */ }
+    }
+    changes = { initialized: true, entries: [], cursor: headCursor, resyncRequired: false, noChanges: false, hasMore: false };
+  } else if (since !== null && since !== undefined && since !== '') {
+    if (!cursor.valid) {
+      let snapshotCursor = null;
+      try { const latest = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: 0n, limit: 1, roleKeys: [role] }); snapshotCursor = encodeChangeCursor(BigInt(latest.latestSeq || 0)); } catch { /* optional */ }
+      changes = { resyncRequired: true, reason: 'invalid_cursor', entries: [], cursor: null, snapshotCursor };
+    }
     else if (ctx.changeLogOverride) changes = ctx.changeLogOverride;
     else {
-      changes = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: cursor.seq, limit: 80, roleKeys: [role] });
+      const log = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: cursor.seq, limit: 8, roleKeys: [role] });
+      changes = { ...log, hasMore: (log.entries || []).length >= 8 };
     }
   }
   const recommended = recommendedActions(ctx, role, { relevance, verificationNeeded, handoffs, ready: eligibility, activeCandidate, decisions });
-  const briefingLicensing = licensingProvenance(ctx);
+  const roleProductsForBrief = roleProductList(ctx, role);
+  const primaryKeyForBrief = primaryKeyOf(ctx);
+  const includeLicensing = !roleConfig || seesAllWork(ctx, role) || roleConfig.kind === 'human' || roleConfig.seesOwnerDecisions === true || roleConfig.requestTriage === true || roleConfig.manifestReconciliation === true;
+  const briefingLicensing = includeLicensing ? licensingProvenance(ctx) : null;
+  const compactRole = Boolean(roleConfig && roleConfig.seesAllWork !== true && !roleIsCoordinator(ctx.config, role) && roleConfig.kind !== 'human' && roleConfig.kind !== 'advisory');
+  const authorityRole = dispatchRole(ctx);
+  const humanLogins = configuredHumanLogins(ctx);
   const briefVerification = {
     required: verificationNeeded.required,
     pendingRequests: verificationNeeded.pendingRequests.slice(0, 8).map((request) => ({ id: request.id, title: trim(request.title, 130), status: request.status, isClaim: request.isClaim, primaryRevision: request.primaryRevision, targetRoleKey: request.targetRoleKey, sourceUrl: request.sourceUrl })),
@@ -696,16 +880,28 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
       availability: 'unknown_not_confirmed',
     },
     licensing: briefingLicensing,
+    assignmentAuthority: { roleKey: authorityRole?.key || null, roleName: authorityRole?.name || 'configured coordinator' },
     currentCandidate: activeCandidate ? {
       revision: activeCandidate.revision, tree: activeCandidate.tree, branch: activeCandidate.branch, version: activeCandidate.version,
       frontend: activeCandidate.frontend, declaredAt: activeCandidate.declaredAt, manifestRecognizesCandidate: activeCandidate.manifestRecognizesCandidate,
       verification: activeCandidate.exactCandidateVerification, focusedVerificationPasses: activeCandidate.focusedVerificationPasses || [], fullGateVerificationPasses: activeCandidate.fullGateVerificationPasses || [], packagedPrivately: activeCandidate.packagedPrivately,
       confirmedBlockingDefect: activeCandidate.confirmedBlockingDefect, publicReleaseReady: false,
       publicReleaseBlockedReason: activeCandidate.publicReleaseBlockedReason,
-      sequence: applicability.candidates.map((item) => ({ revision: item.revision, tree: item.tree, formal: item.formal, kind: item.kind, status: item.status, supersededBy: item.supersededBy, observedAt: item.observedAt })),
-      artifacts: applicability.artifacts.map((item) => ({ name: item.name, sha256: item.sha256, revision: item.revision, distribution: item.distribution, manifestChecked: item.packageManifestChecked, releaseReady: false, blocked: item.state.blocked, superseded: item.state.superseded === true, supersededBy: item.supersededBy || null, currentForActiveCandidate: item.currentForActiveCandidate === true })),
+      sequence: (compactRole ? [] : applicability.candidates).map((item) => ({ revision: item.revision, tree: item.tree, formal: item.formal, kind: item.kind, status: item.status, supersededBy: item.supersededBy, observedAt: item.observedAt })),
+      artifacts: (compactRole ? applicability.artifacts.filter((item) => item.currentForActiveCandidate === true) : applicability.artifacts).map((item) => ({ name: item.name, sha256: item.sha256, revision: item.revision, distribution: item.distribution, manifestChecked: item.packageManifestChecked, releaseReady: false, blocked: item.state.blocked, superseded: item.state.superseded === true, supersededBy: item.supersededBy || null, currentForActiveCandidate: item.currentForActiveCandidate === true })),
     } : null,
-    changes: changes ? { available: !changes.resyncRequired, cursor: changes.cursor, resyncRequired: changes.resyncRequired === true, reason: changes.reason || null, entries: (changes.entries || []).slice(0, 12).map((entry) => ({ seq: entry.seq, kind: entry.kind, subjectId: entry.subjectId, at: entry.at, summary: entry.payload?.title || entry.payload?.eventKind || entry.payload?.entityType || entry.kind })), totalReturned: (changes.entries || []).length } : { available: false, note: 'No since cursor supplied.' },
+    changes: changes ? {
+      available: !changes.resyncRequired,
+      cursor: changes.resyncRequired ? null : changes.cursor,
+      snapshotCursor: changes.resyncRequired ? changes.cursor : undefined,
+      initialized: changes.initialized === true,
+      resyncRequired: changes.resyncRequired === true,
+      reason: changes.reason || null,
+      noChanges: !changes.initialized && !changes.resyncRequired && (changes.entries || []).length === 0,
+      hasMore: changes.hasMore === true,
+      entries: (changes.entries || []).slice(0, 8).map((entry) => ({ seq: entry.seq, kind: entry.kind, subjectId: entry.subjectId, at: entry.at, summary: entry.payload?.title || entry.payload?.eventKind || entry.payload?.entityType || entry.kind })),
+      totalReturned: (changes.entries || []).length,
+    } : { available: false, noChanges: false, note: 'No since cursor supplied.' },
     relevantFindings: relevance.slice(0, 12).map((finding) => ({ id: finding.id, ruleId: finding.category, severity: finding.severity, title: trim(finding.title, 170), humanIntervention: finding.humanIntervention, primaryEvidenceUrl: finding.evidence?.[0]?.url || null })),
     relevantFindingsTotal: relevance.length,
     incidents: incidents.slice(0, 5).map((incident) => ({ key: incident.key, title: incident.title, severity: incident.severity, findingCount: incident.findingCount, ruleCounts: incident.ruleCounts, unresolvedFindingIds: incident.unresolvedFindingIds.slice(0, 8), action: incident.action.slice(0, 1) })),
@@ -719,19 +915,19 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
     readyWork: eligibility.filter((item) => ['READY', 'IN_PROGRESS', 'AWAITING_VERIFICATION', 'AWAITING_REVIEW', 'AWAITING_OWNER', 'POTENTIAL_CONFLICT', 'BLOCKED'].includes(item.eligibility)).slice(0, 10).map((item) => ({ id: item.id, cardId: item.cardId, eligibility: item.eligibility, title: trim(item.title, 140), role: item.role, sourceUrl: item.sourceUrl, reasons: item.reasons.map((reason) => ({ code: reason.code, detail: trim(reason.detail, 120) })), availability: item.availability })),
     readyWorkCounts: eligibility.reduce((acc, item) => { acc[item.eligibility] = (acc[item.eligibility] || 0) + 1; return acc; }, {}),
     ownershipBoundaries: ownership,
-    ownerDecisions: role === 'human-owner' ? decisions.pending : decisions.pending.filter((decision) => decision.blocking || role === 'release-engineering' || role === 'windows-integrator' || role === 'linux-coordinator'),
-    policyBoundary: 'Recommendations, inventories and agent statements never imply approval. Recorded GitHub comments (including relayed owner decisions via shared @mojomast) are recorded evidence, not independently authenticated owner authority.',
+    ownerDecisions: decisions.pending,
+    policyBoundary: `Recommendations, inventories and agent statements never imply approval. Recorded GitHub comments${humanLogins.length ? ` (including relayed owner decisions via shared account @${humanLogins.join(', ')})` : ' (including relayed owner decisions via shared accounts)'} are recorded evidence, not independently authenticated owner authority.`,
     confidence: { attribution: roleConfig?.attribution?.latestActivityConfidence || 'unknown', policy: 'Observed vs claimed vs recorded approval vs independently authenticated owner authorization vs configured vs generated vs packaged-verified are tracked separately.', freshness: (ctx.trust || {}).visibilityHealthy ? 'fresh' : 'incomplete' },
     recommendedNextActions: recommended,
     fullEvidencePaths: { releaseReadiness: 'GET /operations/release-readiness', evidence: 'GET /operations/evidence/{id}', changes: 'GET /operations/changes?since={cursor}', verificationNeeded: 'GET /operations/verification-needed?role=' + role },
-    limitations: ['No live execution heartbeat: observable inactivity is not proof an agent is idle or stopped.', 'Forge combinations apply only to exact accepted pins; later runtime changes need new verification.', 'A private artifact is not public-release evidence.'],
+    limitations: ['No live execution heartbeat: observable inactivity is not proof an agent is idle or stopped.', 'Cross-platform/product combinations apply only to their exact accepted pins; later runtime changes need new verification.', 'A private artifact is not public-release evidence.'],
   };
-  return applyBriefingBudget(briefing, { role, maxTokens, maxChars });
+  return applyBriefingBudget(briefing, { role, maxTokens, maxChars, config: ctx.config || null, roleConfig });
 }
 
 function markdownForBriefing(b) {
   const lines = [];
-  const noChanges = b.changes?.available && b.changes.entries?.length === 0;
+  const noChanges = b.changes?.available && !b.changes.initialized && b.changes.entries?.length === 0;
   const noObligations = b.relevantFindings.length === 0 && b.incomingHandoffs.length === 0 && b.verificationNeeded.counts.required === 0 && b.verificationNeeded.pendingRequests.length === 0 && b.ownerDecisions.length === 0 && b.readyWork.filter((item) => ['READY', 'AWAITING_REVIEW', 'AWAITING_VERIFICATION', 'BLOCKED', 'POTENTIAL_CONFLICT'].includes(item.eligibility)).length === 0;
   if (noChanges && b.budget?.compact) {
     lines.push(`# ${b.role.name} briefing`);
@@ -744,7 +940,7 @@ function markdownForBriefing(b) {
     const verifyCount = b.verificationNeeded.counts.required + b.verificationNeeded.pendingRequests.length;
     if (verifyCount) counts.push(`${verifyCount} verification obligation(s)`);
     if (b.licensing?.implementationPending) counts.push('licensing implementation/package verification pending');
-    if (b.licensing?.ownerDecisionPending) counts.push('BSL-1.0 owner decision pending');
+    if (b.licensing?.ownerDecisionPending) counts.push('license policy decision pending');
     const ready = b.readyWorkCounts?.READY || 0;
     if (ready) counts.push(`${ready} ready task(s)`);
     if (counts.length) lines.push(`Standing obligations unchanged: ${counts.join(', ')}. Details remain in structured JSON; expand before acting.`);
@@ -772,15 +968,16 @@ function markdownForBriefing(b) {
       const rec = b.licensing.releaseEngineeringRecognition;
       lines.push(`- Release Engineering recognition: ${rec ? `comment ${rec.commentId} by @${rec.authorLogin || 'unknown'} (${/\[bot\]$/.test(String(rec.authorLogin || '')) ? 'bot account; ' : ''}attributed role ${rec.roleKey || 'unknown'}/${rec.attributionConfidence || 'unknown'}; recognition of recorded approval, implementation/verification remains)` : 'not observed'}.`);
     } else if (b.licensing.ownerDecisionPending) {
-      lines.push('- Owner decision pending for BSL-1.0 policy (clipboard-win 5.5.0, error-code 3.4.0); no recorded owner approval observed.');
+      const crates = b.licensing.licensePolicy?.crates?.length ? ` (${b.licensing.licensePolicy.crates.join(', ')})` : '';
+      lines.push(`- Owner decision pending for ${b.licensing.licensePolicy?.label || 'license policy'}${crates}; no recorded owner approval observed.`);
     }
     lines.push(`- Independently authenticated owner authorization: ${b.licensing.authenticatedOwnerAuthorization?.granted ? 'observed' : 'NOT established'}${b.licensing.authenticatedOwnerAuthorization?.note ? ` — ${b.licensing.authenticatedOwnerAuthorization.note}` : ''}`);
-    lines.push(`- Implementation stages: configuration=${b.licensing.configurationImplemented?.status || 'not_observed'}; Rune notices=${b.licensing.noticesGenerated?.status || 'not_observed'}; packaged notices verified=${b.licensing.packagedNoticesVerified?.verified ? 'yes' : (b.licensing.packagedNoticesVerified?.status || 'not_observed')}.`);
+    lines.push(`- Implementation stages: configuration=${b.licensing.configurationImplemented?.status || 'not_observed'}; dependency notices=${b.licensing.noticesGenerated?.status || 'not_observed'}; packaged notices verified=${b.licensing.packagedNoticesVerified?.verified ? 'yes' : (b.licensing.packagedNoticesVerified?.status || 'not_observed')}.`);
     lines.push('');
   }
-  if (b.changes?.available) {
+  if (b.changes?.available && !b.changes.initialized) {
     lines.push('## Changes since last briefing');
-    if (b.changes.resyncRequired) lines.push(`- RESYNC REQUIRED (${b.changes.reason}); use full briefing/release-readiness to rebuild cursor state.`);
+    if (b.changes.resyncRequired) lines.push(`- RESYNC REQUIRED (${b.changes.reason}); fetch a fresh full briefing/release-readiness snapshot before resuming from cursor ${b.changes.snapshotCursor || '(see /changes)'}.`);
     else if (b.changes.entries.length === 0) lines.push(`- No changes since cursor ${b.changes.cursor}.`);
     else for (const entry of b.changes.entries.slice(0, 8)) lines.push(`- [${entry.kind}] ${entry.at} ${entry.summary}`);
     lines.push(`- Cursor: ${b.changes.cursor}`);
@@ -812,7 +1009,7 @@ function markdownForBriefing(b) {
     lines.push('## Verification needed / applicability');
     for (const req of b.verificationNeeded.required.slice(0, 4)) lines.push(`- REQUIRED: ${req.requirement} — ${req.reason}`);
     for (const req of b.verificationNeeded.pendingRequests.slice(0, 6)) lines.push(`- ${req.isClaim ? 'CLAIM' : 'REQUEST'} [${req.status}] ${trim(req.title, 120)}${req.primaryRevision ? ` @ \`${req.primaryRevision.slice(0, 8)}\`` : ''}${req.sourceUrl ? ` (${req.sourceUrl})` : ''}`);
-    if (b.verificationNeeded.forgeCombinations?.length) for (const combo of b.verificationNeeded.forgeCombinations.slice(0, 4)) lines.push(`- Forge independent ${combo.platform} combination: adapter ${combo.adapterRevision.slice(0, 8)} / host ${combo.hostRevision.slice(0, 8)} / clock ${combo.clockRevision.slice(0, 8)} — ${combo.result} (${combo.scope}; exact pins only).`);
+    if (b.verificationNeeded.forgeCombinations?.length) for (const combo of b.verificationNeeded.forgeCombinations.slice(0, 4)) lines.push(`- Independent product combination (${combo.productKey || 'unknown'} · ${combo.platform}): adapter ${String(combo.adapterRevision || '').slice(0, 8)} / host ${String(combo.hostRevision || '').slice(0, 8)} / clock ${String(combo.clockRevision || '').slice(0, 8)} — ${combo.result} (${combo.scope}; exact pins only).`);
     if (b.verificationNeeded.pendingRequestsTotal > b.verificationNeeded.pendingRequests.length) lines.push(`- … ${b.verificationNeeded.pendingRequestsTotal - b.verificationNeeded.pendingRequests.length} more pending request(s); query /operations/verification-needed?role=${b.role.key}.`);
     if (b.verificationNeeded.staleEvidenceTotal) lines.push(`- Historical passes not applicable to the current candidate: ${b.verificationNeeded.staleEvidenceTotal}.`);
     if (b.verificationNeeded.staleClaimCount) lines.push(`- Superseded claims for earlier revisions excluded from active obligations: ${b.verificationNeeded.staleClaimCount}.`);
@@ -824,7 +1021,7 @@ function markdownForBriefing(b) {
     lines.push('');
   }
   if (b.readyWork.length) {
-    lines.push('## Ready / blocked work (advisory only; Linux coordinator assigns)');
+    lines.push(`## Ready / blocked work (advisory only; ${b.assignmentAuthority?.roleName || 'configured coordinator'} assigns)`);
     for (const item of b.readyWork.slice(0, 8)) lines.push(`- [${item.eligibility}] ${item.cardId || item.id}: ${trim(item.title, 130)}${item.reasons?.length ? ` — ${item.reasons.map((reason) => reason.detail).join('; ')}` : ''}`);
     if (b.readyWork.length > 8) lines.push(`- … ${b.readyWork.length - 8} more work items; query /operations/ready-work?role=${b.role.key}.`);
     lines.push('');
@@ -841,19 +1038,62 @@ function markdownForBriefing(b) {
 
 function estimateTokens(text) { return Math.ceil(String(text || '').length / 4); }
 
-function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null }) {
-  const budgetTokens = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Math.min(8000, Math.floor(Number(maxTokens))) : (DEFAULT_BUDGETS[role] || DEFAULT_BUDGETS.default);
-  const budgetChars = Number.isFinite(Number(maxChars)) && Number(maxChars) > 0 ? Math.min(32000, Math.floor(Number(maxChars))) : budgetTokens * 4;
+function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null, config = null, roleConfig = null }) {
+  const roleBudget = roleConfig?.briefing || {};
+  const coordinator = roleConfig?.seesAllWork === true || roleConfig?.kind === 'human' || roleIsCoordinator(config, role) || (roleConfig?.kind === 'human');
+  const defaultTokens = coordinator
+    ? (config?.briefing?.targetCoordinatorTokens || 2500)
+    : (config?.briefing?.defaultWorkerTokens || config?.briefing?.defaultTokens || 1000);
+  const budgetTokens = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0
+    ? Math.min(8000, Math.floor(Number(maxTokens)))
+    : Math.floor(Number(roleBudget.maxTokens) || defaultTokens);
+  const budgetChars = Number.isFinite(Number(maxChars)) && Number(maxChars) > 0
+    ? Math.min(32000, Math.floor(Number(maxChars)))
+    : Math.floor(Number(roleBudget.maxChars) || budgetTokens * 4);
   let markdown = markdownForBriefing(b);
   let truncated = false;
   const omitted = [];
+  const initialCritical = {
+    ownerDecisions: b.ownerDecisions.length,
+    required: b.verificationNeeded.required.length,
+    pendingRequests: b.verificationNeeded.pendingRequests.length,
+    unacknowledgedIncoming: b.incomingHandoffs.filter((item) => item.status === 'unacknowledged').length,
+  };
+  const setChangesKept = (limit) => {
+    if (!b.changes?.entries || b.changes.entries.length <= limit) return;
+    const kept = b.changes.entries.slice(0, limit);
+    const last = kept.at(-1);
+    if (last?.seq !== undefined) {
+      try { b.changes.cursor = encodeChangeCursor(BigInt(String(last.seq))); } catch { /* keep previous cursor */ }
+    }
+    omitted.push({ field: 'changes.entries', count: b.changes.entries.length - kept.length });
+    b.changes.entries = kept;
+    b.changes.hasMore = true;
+    b.changes.omittedCount = (b.changes.omittedCount || 0) + (b.changes.totalReturned || 0) - kept.length;
+  };
   const trimOptional = () => {
+    const priorities = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+    if (b.incomingHandoffs.length) {
+      const sorted = b.incomingHandoffs.slice().sort((a, c) => Number(c.status === 'unacknowledged') - Number(a.status === 'unacknowledged'));
+      const unack = sorted.filter((item) => item.status === 'unacknowledged');
+      const optional = sorted.filter((item) => item.status !== 'unacknowledged').slice(0, 4);
+      b.incomingHandoffs = [...unack, ...optional];
+    }
+    if (b.relevantFindings.length) {
+      b.relevantFindings = b.relevantFindings.slice().sort((a, c) => Number(Boolean(c.humanIntervention)) - Number(Boolean(a.humanIntervention)) || (priorities[a.severity] ?? 5) - (priorities[c.severity] ?? 5));
+    }
     const optionalFields = [
       ['readyWork', 6], ['relevantFindings', 8], ['incidents', 4], ['outgoingHandoffs', 4],
-      ['incomingHandoffs', 6], ['integrationDecisions', 5], ['blockedWork', 4],
+      ['incomingHandoffs', 6], ['integrationDecisions', 5],
     ];
     for (const [key, limit] of optionalFields) {
-      if (Array.isArray(b[key]) && b[key].length > limit) {
+      if (!Array.isArray(b[key]) || b[key].length <= limit) continue;
+      if (key === 'incomingHandoffs') {
+        const unack = b[key].filter((item) => item.status === 'unacknowledged');
+        const optional = b[key].filter((item) => item.status !== 'unacknowledged').slice(0, Math.max(0, limit - unack.length));
+        const kept = [...unack, ...optional];
+        if (kept.length < b[key].length) { omitted.push({ field: key, count: b[key].length - kept.length }); b[key] = kept; }
+      } else {
         const removed = b[key].length - limit;
         b[key] = b[key].slice(0, limit);
         omitted.push({ field: key, count: removed });
@@ -861,20 +1101,21 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null }) {
     }
     if (b.relevantFindings.length) b.relevantFindings = b.relevantFindings.map((item) => ({ ...item, summary: trim(item.summary, 140), evidence: item.evidence?.slice(0, 1) || [] }));
     if (b.verificationNeeded.staleEvidence.length > 5) { omitted.push({ field: 'verificationNeeded.staleEvidence', count: b.verificationNeeded.staleEvidence.length - 5 }); b.verificationNeeded.staleEvidence = b.verificationNeeded.staleEvidence.slice(0, 5); }
-    if (b.changes?.entries?.length > 6) { omitted.push({ field: 'changes.entries', count: b.changes.entries.length - 6 }); b.changes.entries = b.changes.entries.slice(0, 6); }
-    // Critical obligations are never dropped: ownerDecisions, verificationNeeded.required/pendingRequests, unacknowledged handoffs, recommended critical actions.
+    if (b.changes?.entries?.length > 6) setChangesKept(6);
   };
-  const noChanges = b.changes?.available && b.changes.entries?.length === 0;
-  const noObligations = b.relevantFindings.length === 0 && b.incomingHandoffs.length === 0 && b.verificationNeeded.counts.required === 0 && b.verificationNeeded.pendingRequests.length === 0 && b.ownerDecisions.length === 0;
+  const noChanges = b.changes?.available && !b.changes.initialized && b.changes.entries?.length === 0;
+  const noObligations = b.relevantFindings.length === 0 && b.incomingHandoffs.length === 0 && b.verificationNeeded.counts.required === 0 && b.verificationNeeded.pendingRequests.length === 0 && b.ownerDecisions.length === 0 && b.readyWork.filter((item) => ['READY', 'AWAITING_REVIEW', 'AWAITING_VERIFICATION', 'BLOCKED', 'POTENTIAL_CONFLICT'].includes(item.eligibility)).length === 0;
   if (noChanges) {
     const compact = { ...b, budget: { maxTokens: budgetTokens, maxChars: budgetChars, compact: true } };
     const compactMd = markdownForBriefing(compact);
+    const over = estimateTokens(compactMd) > budgetTokens || compactMd.length > budgetChars;
     b.budget = {
       maxTokens: budgetTokens, maxChars: budgetChars, estimatedTokens: estimateTokens(compactMd), estimatedChars: compactMd.length,
       compact: true, truncated: false, summarized: !noObligations, omittedOptionalCount: 0,
+      withinBudget: !over, overBudget: over, criticalObligationsRetained: true,
       note: noObligations ? 'No changes and no standing obligations.' : 'No changes; standing obligations summarized as counts. Structured JSON retains full details; expand before acting.',
     };
-    b.budgetTarget = 'no-change target 150 tokens';
+    b.budgetTarget = `no-change target ${config?.briefing?.noChangeTargetTokens || 150} tokens`;
     b.markdown = compactMd;
     b.estimatedTokens = b.budget.estimatedTokens;
     return b;
@@ -887,19 +1128,26 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null }) {
   let safety = 0;
   while ((estimateTokens(markdown) > budgetTokens || markdown.length > budgetChars) && safety < 6) {
     safety += 1;
+    const priority1 = b.recommendedNextActions.filter((action) => action.priority <= 1).length;
     if (b.readyWork.length > 2) { omitted.push({ field: 'readyWork', count: b.readyWork.length - 2 }); b.readyWork = b.readyWork.slice(0, 2); }
     else if (b.relevantFindings.length > 4) { omitted.push({ field: 'relevantFindings', count: b.relevantFindings.length - 4 }); b.relevantFindings = b.relevantFindings.slice(0, 4); }
-    else if (b.changes?.entries?.length > 3) { omitted.push({ field: 'changes.entries', count: b.changes.entries.length - 3 }); b.changes.entries = b.changes.entries.slice(0, 3); }
-    else if (b.recommendedNextActions.length > 3) { omitted.push({ field: 'recommendedNextActions', count: b.recommendedNextActions.length - 3 }); b.recommendedNextActions = b.recommendedNextActions.slice(0, 3); }
+    else if (b.changes?.entries?.length > 3) setChangesKept(3);
+    else if (b.recommendedNextActions.length > Math.max(3, priority1)) { const keep = Math.max(3, priority1); omitted.push({ field: 'recommendedNextActions', count: b.recommendedNextActions.length - keep }); b.recommendedNextActions = b.recommendedNextActions.slice(0, keep); }
+    else if (!roleConfig?.seesAllWork && roleConfig?.kind !== 'human' && b.relevantFindings.length > 2) { omitted.push({ field: 'relevantFindings', count: b.relevantFindings.length - 2 }); b.relevantFindings = b.relevantFindings.slice(0, 2); }
+    else if (!roleConfig?.seesAllWork && roleConfig?.kind !== 'human' && b.readyWork.length > 1) { omitted.push({ field: 'readyWork', count: b.readyWork.length - 1 }); b.readyWork = b.readyWork.slice(0, 1); }
     else break;
     markdown = markdownForBriefing(b);
   }
+  const criticalRetained = b.ownerDecisions.length === initialCritical.ownerDecisions
+    && b.verificationNeeded.required.length === initialCritical.required
+    && b.verificationNeeded.pendingRequests.length === initialCritical.pendingRequests
+    && b.incomingHandoffs.filter((item) => item.status === 'unacknowledged').length === initialCritical.unacknowledgedIncoming;
+  const withinBudget = estimateTokens(markdown) <= budgetTokens && markdown.length <= budgetChars;
   b.budget = {
     maxTokens: budgetTokens, maxChars: budgetChars, estimatedTokens: estimateTokens(markdown), estimatedChars: markdown.length,
     compact: false, truncated, summarized: truncated && omitted.length > 0, omittedOptionalCount: omitted.reduce((sum, item) => sum + item.count, 0),
-    omittedOptionalFields: omitted, criticalObligationsRetained: true,
+    omittedOptionalFields: omitted, criticalObligationsRetained: criticalRetained, withinBudget, overBudget: !withinBudget,
   };
-  b.recommendedNextActions = b.recommendedNextActions;
   b.markdown = markdownForBriefing(b);
   b.estimatedTokens = b.budget.estimatedTokens;
   return b;
@@ -907,16 +1155,24 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null }) {
 
 export function briefingMarkdown(briefing) { return markdownForBriefing(briefing); }
 
-export async function changesResponse(ctx, { since = null, role = null, limit = 80 } = {}) {
+export async function changesResponse(ctx, { since = null, role = null, limit = 80, tail = false } = {}) {
+  const roleKeys = role ? [role] : null;
+  if (tail) {
+    const log = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: 0n, limit: 0, roleKeys });
+    return {
+      revision: ctx.revision, generatedAt: new Date(ctx.now).toISOString(), role, cursor: encodeChangeCursor(BigInt(log.latestSeq || 0)),
+      previousCursor: null, latestSeq: log.latestSeq, earliestSeq: log.earliestSeq, noChanges: true, hasMore: false,
+      entries: [], resyncRequired: false, startedAtHead: true, retention: { maxEntries: 5000, earliestSeq: log.earliestSeq, latestSeq: log.latestSeq },
+    };
+  }
   const cursor = decodeChangeCursor(since);
   if (!cursor.valid) {
     const latest = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: 0n, limit: 0 });
     return {
-      resyncRequired: true, reason: 'invalid_cursor', cursor: latest.cursor, latestSeq: latest.latestSeq, earliestSeq: latest.earliestSeq,
+      resyncRequired: true, reason: 'invalid_cursor', cursor: encodeChangeCursor(BigInt(latest.latestSeq || 0)), latestSeq: latest.latestSeq, earliestSeq: latest.earliestSeq,
       revision: ctx.revision, snapshotHint: 'Fetch /operations/release-readiness or a full briefing snapshot, then restart cursor with the returned cursor.', entries: [],
     };
   }
-  const roleKeys = role ? [role] : null;
   const log = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: cursor.seq, limit: Math.min(200, Math.max(1, Number(limit) || 80)), roleKeys });
   if (log.resyncRequired) {
     return {
@@ -941,7 +1197,7 @@ export async function changesResponse(ctx, { since = null, role = null, limit = 
 export function readyWorkResponse(ctx, { role = null } = {}) {
   const items = workEligibility(ctx, { role });
   const counts = items.reduce((acc, item) => { acc[item.eligibility] = (acc[item.eligibility] || 0) + 1; return acc; }, {});
-  return { revision: ctx.revision, generatedAt: new Date(ctx.now).toISOString(), role: role || 'all', items, counts, total: items.length, authority: 'Advisory only. Linux coordinator retains assignment authority; RizzForge does not assign, dispatch, execute, merge or authorize work.', availabilityCaveat: 'Observable inactivity is distinguished from confirmed availability; availability is never inferred from GitHub activity alone.' };
+  return { revision: ctx.revision, generatedAt: new Date(ctx.now).toISOString(), role: role || 'all', items, counts, total: items.length, authority: `Advisory only. ${dispatchRole(ctx)?.name || 'The configured coordinator'} retains assignment authority; RizzForge does not assign, dispatch, execute, merge or authorize work.`, availabilityCaveat: 'Observable inactivity is distinguished from confirmed availability; availability is never inferred from GitHub activity alone.' };
 }
 export function handoffsResponse(ctx, { role = null } = {}) { return { revision: ctx.revision, generatedAt: new Date(ctx.now).toISOString(), role: role || 'all', ...handoffData(ctx, role) }; }
 export function conflictsResponse(ctx, { role = null } = {}) { return { revision: ctx.revision, generatedAt: new Date(ctx.now).toISOString(), role: role || 'all', ...conflictData(ctx, role) }; }

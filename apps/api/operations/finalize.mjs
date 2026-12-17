@@ -1,17 +1,14 @@
 // Assemble role state, work items, products, milestones and the chronological
 // timeline from extracted observations. Everything here is derived shadow state.
 
-import { productMap, repositoryList, trackedBranch } from './config.mjs';
+import { isProductionPath, primaryProductKey, productForText, productMap, productsForBranch, repositoryList, roleProductKeys, trackedBranch } from './config.mjs';
 import { sha256, truncate } from './evidence.mjs';
 import {
   firstLine, inferProductKey, normalizeText, parseTableBlocks, stripMarkdown,
 } from './parsing.mjs';
 import { branchNameFromText } from './parsing.mjs';
 
-const BUILDER_LABELS = {
-  I: 'Linux coordinator', A: 'Astra worker', F: 'DeepSeek Flash worker', lead: 'Linux coordinator',
-  'F → A': 'DeepSeek Flash → Astra worker', 'A → A': 'Astra worker', 'F → A (review)': 'DeepSeek Flash → Astra worker',
-};
+
 
 function ledgerStateMap(ledger) {
   const map = new Map();
@@ -30,16 +27,18 @@ function buildWorkItems(config, { dispatch, ledger, pulls, repository }) {
   const addCard = (id, card) => {
     const row = states.get(id) || null;
     const state = row?.state || 'planned';
-    const ownerRoleKey = 'linux-coordinator';
-    const builderLabel = row?.builder ? (BUILDER_LABELS[row.builder] || `${row.builder} worker`) : (card?.tier === 'integrator' ? 'Linux coordinator' : card?.tier === 'flash' ? 'DeepSeek Flash worker' : card?.tier === 'astra' ? 'Astra worker' : null);
+    const dispatcher = (config.roles || []).find((role) => role.dispatchAuthority === true) || (config.roles || []).find((role) => /coordinator/i.test(`${role.key} ${role.name}`)) || null;
+    const ownerRoleKey = dispatcher?.key || null;
+    const builderMap = config.conventions?.builderLabels || {};
+    const builderLabel = row?.builder ? (builderMap[row.builder] || `${row.builder} worker`) : (card?.tier === 'integrator' ? (dispatcher?.name || 'coordinator') : card?.tier ? `${card.tier} worker` : null);
     const title = card?.outcome ? `${id} · ${truncate(card.outcome, 180)}` : row?.scope ? `${id} · ${truncate(row.scope, 160)}` : `${id} · ${card?.packet || 'work package'}`;
     items.push({
       id: `card:${id}`, cardId: id, kind: 'work_package',
       title,
       summary: row?.scope ? truncate(row.scope, 400) : (card?.outcome || ''),
       state, status: state,
-      productKey: 'rizzdaw-desktop',
-      milestone: card?.milestone || (id.startsWith('D') ? 'D2' : 'NL1'),
+      productKey: primaryProductKey(config),
+      milestone: card?.milestone || (config.milestones || []).find((item) => (item.patterns || [item.key]).some((pattern) => { try { return new RegExp(pattern).test(id); } catch { return false; } }))?.key || (config.milestones || [])[0]?.key || null,
       lane: card?.lane || null,
       taskId: row?.task || null,
       tier: card?.tier || null,
@@ -72,7 +71,7 @@ function buildMilestones(config, workItems, statusReports) {
     if (!byMilestone.has(key)) byMilestone.set(key, { key, items: [] });
     byMilestone.get(key).items.push(item);
   }
-  const labels = { NL1: 'NL1 · Wobble', NL2: 'NL2 · Studio', NL3: 'NL3 · Time', D2: 'D2 · Windows worksheet' };
+  const labels = Object.fromEntries((config.milestones || []).map((item) => [item.key, item.label || item.key]));
   const milestones = [];
   for (const [key, group] of [...byMilestone.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const counts = {};
@@ -82,7 +81,7 @@ function buildMilestones(config, workItems, statusReports) {
     const latestReport = statusReports.filter((report) => report.milestone === key && report.accepted !== null)
       .sort((a, b) => String(b.occurredAt).localeCompare(String(a.occurredAt)))[0] || null;
     milestones.push({
-      id: `milestone:${key}`, key, productKey: 'rizzdaw-desktop', title: labels[key] || key,
+      id: `milestone:${key}`, key, productKey: (config.milestones || []).find((item) => item.key === key)?.productKey || primaryProductKey(config), title: labels[key] || key,
       total, accepted, review: counts.review || 0, active: counts.active || 0, blocked: counts.blocked || 0,
       planned: counts.planned || 0, deferred: counts.deferred || 0,
       remaining: total - accepted, progressPct: total ? Math.round((accepted / total) * 1000) / 10 : null,
@@ -282,19 +281,31 @@ export function finalizeModel(config, input) {
     if (!productEntities.some((item) => item.key === product.key)) productEntities.push(product);
   }
   const latestCandidate = candidateSignals?.latestCandidate || null;
-  const desktopProduct = productEntities.find((product) => product.key === 'rizzdaw-desktop');
-  if (desktopProduct) {
-    desktopProduct.declaredCandidate = latestCandidate;
-    desktopProduct.candidateDeclarations = candidateSignals?.candidates || [];
+  const declaredProductKeys = new Set();
+  for (const product of productEntities) {
+    const branchMatches = latestCandidate?.branch && (product.branchPatterns || []).some((pattern) => new RegExp(pattern).test(latestCandidate.branch));
+    const isPrimary = product.independent !== true;
+    if (branchMatches || !declaredProductKeys.size && isPrimary) {
+      product.declaredCandidate = latestCandidate;
+      product.candidateDeclarations = (candidateSignals?.candidates || []).filter((candidate) => !candidate.branch || !(product.branchPatterns || []).length || (product.branchPatterns || []).some((pattern) => new RegExp(pattern).test(candidate.branch)));
+      if (isPrimary) declaredProductKeys.add(product.key);
+    }
+  }
+  if (!declaredProductKeys.size) {
+    const fallback = productEntities.find((product) => product.independent !== true) || productEntities[0];
+    if (fallback) { fallback.declaredCandidate = latestCandidate; fallback.candidateDeclarations = candidateSignals?.candidates || []; }
   }
 
   // Ownership entities include configured components + doc declarations.
   const ownershipEntities = [];
   for (const role of config.roles) {
     for (const component of role.components || []) {
+      const paths = component.paths || [];
+      const matchedIndependent = config.products.find((product) => product.independent === true && paths.some((path) => isProductionPath(product, path) || (product.productionPaths || []).some((prefix) => path.startsWith(prefix))));
+      const matchedByText = productForText(config, `${component.name || ''} ${paths.join(' ')}`, { fallback: null });
       ownershipEntities.push({
         id: `ownership:config:${role.key}:${component.key}`, roleKey: role.key, componentKey: component.key,
-        component: component.name, paths: component.paths, scope: component.name, productKey: productEntities.find((product) => product.key === 'forge-vst3' && component.paths.some((path) => /forge/.test(path)))?.key || 'rizzdaw-desktop',
+        component: component.name, paths, scope: component.name, productKey: matchedIndependent?.key || matchedByText || primaryProductKey(config),
         transferStatus: 'active', sourceUrl: null, confidence: 'strongly_inferred', extractionMethod: 'config',
       });
     }
@@ -304,7 +315,7 @@ export function finalizeModel(config, input) {
     ownershipEntities.push({
       id: `ownership:doc:${item.roleKey}:${index}`, roleKey: item.roleKey, componentKey: null,
       component: item.component, paths: [], scope: item.component, transferStatus: item.transferStatus,
-      productKey: /forge|plugin/i.test(item.component || '') ? 'forge-vst3' : 'rizzdaw-desktop',
+      productKey: productForText(config, `${item.component || ''} ${item.scope || ''}`, { fallback: primaryProductKey(config) }),
       sourceUrl: item.sourceUrl, docRefSha: item.docRefSha, confidence: 'confirmed', extractionMethod: 'ownership_markdown',
     });
   }
@@ -312,7 +323,7 @@ export function finalizeModel(config, input) {
     ownershipEntities.push({
       id: `ownership:declaration:${decl.id}`, roleKey: decl.roleKey, componentKey: null,
       component: 'Declared scope', paths: [], scope: decl.scope, transferStatus: 'active',
-      productKey: 'rizzdaw-desktop', sourceUrl: decl.sourceUrl, confidence: 'strongly_inferred', extractionMethod: 'coordination_table',
+      productKey: productForText(config, `${decl.scope || ''}`, { fallback: primaryProductKey(config) }), sourceUrl: decl.sourceUrl, confidence: 'strongly_inferred', extractionMethod: 'coordination_table',
     });
   }
 
@@ -434,7 +445,7 @@ export function finalizeModel(config, input) {
       .sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || ''))).slice(0, 4)
       .map((item) => ({ id: item.id, title: item.title, at: item.occurredAt, sourceUrl: item.source?.url || null, summary: item.summary, revision: item.primaryRevision }));
     if (roleConfig.kind === 'human' && !recentlyCompleted.length) {
-      for (const decision of decisions.filter((item) => item.roleKey === 'human-owner').sort((a, b) => String(b.decidedAt || '').localeCompare(String(a.decidedAt || ''))).slice(0, 3)) {
+      for (const decision of decisions.filter((item) => item.roleKey === roleConfig.key).sort((a, b) => String(b.decidedAt || '').localeCompare(String(a.decidedAt || ''))).slice(0, 3)) {
         recentlyCompleted.push({ id: decision.id, title: truncate(decision.title, 160), at: decision.decidedAt, sourceUrl: decision.sourceUrl, summary: 'owner directive' });
       }
     }
@@ -456,11 +467,7 @@ export function finalizeModel(config, input) {
       branch: roleBranch, revision: roleRevision, relatedBranches: roleBranchHeads.slice(0, 5).map((head) => ({ branch: head.branch, revision: head.revision, at: head.at })),
       dependencies: [...new Set([
         ...incomingHandoffs.map((item) => `Handoff: ${item.title} (${item.status})`),
-        ...(roleConfig.key === 'windows-verification' ? ['Independent execution on the dedicated Windows VM; depends on pinned requested revisions and does not own merges.'] : []),
-        ...(roleConfig.key === 'windows-integrator' ? ['Depends on Windows Verification evidence for routine MSVC checks; retains physical-device and publication authority.'] : []),
-        ...(roleConfig.key === 'forge-shared-interface' ? ['Consumer compatibility evidence required from Native RizzDAW (Rune) and Forge VST3 adapters.'] : []),
-        ...(roleConfig.key === 'forge-plugin' ? ['Shared DSP/engine changes require Linux coordination and consumer evidence.'] : []),
-        ...(roleConfig.key === 'release-engineering' ? ['Windows execution delegated to Windows Verification; publication authority remains with Windows integrator.'] : []),
+        ...(roleConfig.dependencies || []),
       ])].slice(0, 8),
       outstandingRequests, recentlyCompleted,
       observedActivityCount: events.length,
@@ -468,10 +475,7 @@ export function finalizeModel(config, input) {
       observedUntil: latest?.at || null,
       activityNote: latest ? null : 'No GitHub activity observed in the imported evidence window. This does not establish that the role has stopped working.',
       identityLinks: [],
-      productKeys: [
-        ...(roleConfig.key === 'forge-plugin' || roleConfig.key === 'forge-shared-interface' ? ['forge-vst3'] : []),
-        ...(roleConfig.key === 'linux-coordinator' || roleConfig.key === 'windows-integrator' || roleConfig.key === 'windows-verification' || roleConfig.key === 'release-engineering' ? ['rizzdaw-desktop', 'forge-vst3'] : []),
-      ],
+      productKeys: roleProductKeys(config, roleConfig.key),
     };
     roles.push(role);
     // Identity links for configured logins, branch conventions, sessions and corrections.
@@ -527,14 +531,14 @@ export function finalizeModel(config, input) {
   for (const role of config.roles.filter((item) => item.kind === 'temporary')) {
     tempWorkerMap.set(role.name, {
       id: `temp:${role.key}`, name: role.name.replace(/^Temporary worker · /, ''), roleKey: role.key,
-      kind: 'temporary', ownerRoleKey: role.ownerRoleKey || 'linux-coordinator', responsibilities: role.responsibilities,
+      kind: 'temporary', ownerRoleKey: role.ownerRoleKey || (config.roles.find((item) => item.dispatchAuthority)?.key) || null, responsibilities: role.responsibilities,
       environment: role.environment, status: 'configured (release status from ownership map)',
       assignments: [], sourceUrl: null, confidence: 'confirmed',
     });
   }
   for (const worker of tempWorkersDoc || []) {
     const existing = [...tempWorkerMap.values()].find((item) => item.name.toLowerCase() === worker.name.toLowerCase() || item.name.toLowerCase().includes(worker.name.toLowerCase()));
-    const entry = existing || { id: worker.id, name: worker.name, kind: 'temporary', ownerRoleKey: 'linux-coordinator', responsibilities: [] };
+    const entry = existing || { id: worker.id, name: worker.name, kind: 'temporary', ownerRoleKey: config.roles.find((item) => item.dispatchAuthority)?.key || null, responsibilities: [] };
     entry.lastAssignment = worker.lastAssignment;
     entry.handoff = worker.handoff;
     entry.status = worker.status === 'released' ? 'released (per ownership map)' : 'active (per ownership map)';
@@ -542,12 +546,12 @@ export function finalizeModel(config, input) {
     entry.confidence = 'confirmed';
     tempWorkerMap.set(entry.name, entry);
   }
-  for (const builder of ['Astra worker', 'DeepSeek Flash worker']) {
+  for (const builder of config.conventions?.builderWorkers || []) {
     const tasks = workItems.filter((item) => item.builder && item.builder.includes(builder.split(' ')[0]) && ['active', 'review'].includes(item.state));
     if (!tasks.length) continue;
     tempWorkerMap.set(builder, {
       id: `temp:builder:${builder.toLowerCase().replace(/\s+/g, '-')}`, name: builder, kind: 'temporary',
-      ownerRoleKey: 'linux-coordinator', responsibilities: ['Parallel card implementation under Linux coordinator dispatch and review'],
+      ownerRoleKey: config.roles.find((item) => item.dispatchAuthority)?.key || null, responsibilities: ['Parallel card implementation under coordinator dispatch and review'],
       environment: 'Worker session (observed through ledger assignment)', status: 'active tasks observed in ledger; not a live heartbeat',
       assignments: tasks.slice(0, 12).map((task) => ({ cardId: task.cardId, taskId: task.taskId, title: task.title, state: task.state, milestone: task.milestone })),
       sourceUrl: dispatch?.docUrl || null, confidence: 'strongly_inferred',

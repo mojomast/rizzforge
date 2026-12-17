@@ -97,12 +97,12 @@ function productCard(tk, product, state, actions) {
   card.dataset.product = product.key;
   const head = tk.el('div', 'ops-product-head');
   const titleBox = tk.el('div', 'ops-product-title');
-  titleBox.append(tk.el('h3', '', product.name, tk.badge(product.independent ? 'Independent product' : '0.9.1 desktop release', product.independent ? 'info' : 'neutral')));
+  titleBox.append(tk.el('h3', '', product.name, tk.badge(product.independent ? 'Independent product' : `${product.version ? `v${product.version} ` : ''}primary release`, product.independent ? 'info' : 'neutral')));
   titleBox.append(tk.el('span', 'ops-small ops-muted', `Version ${txt(product.version)} · ${txt(product.docUrl ? 'Readiness document linked' : 'No readiness document URL')}`));
   head.append(titleBox);
   head.append(tk.badge(product.reconciled?.releaseReady ? 'Reconciled: release-ready' : product.reconciled?.releaseReady === false ? 'Reconciled: not release-ready' : 'Reconciled: unknown', product.reconciled?.releaseReady ? 'ok' : 'warn'));
   card.append(head);
-  if (product.independent) card.append(tk.el('p', 'ops-small ops-muted', 'Forge VST3 is tracked independently. Desktop frontend/candidate metadata is never applied to this product.'));
+  if (product.independent) card.append(tk.el('p', 'ops-small ops-muted', `${product.name} is tracked independently. Primary-product frontend/candidate metadata is never applied to this product.`));
 
   const grid = tk.el('div', 'ops-state-grid');
   // Documented state
@@ -166,7 +166,7 @@ function productCard(tk, product, state, actions) {
   grid.append(rec);
   card.append(grid);
   const actionsRow = tk.el('div', 'ops-link-row');
-  actionsRow.append(tk.btn(product.independent ? 'Open Forge readiness details' : 'Open 0.9.1 release details', () => { state.releaseProduct = product.key; actions.navigate('releases'); }, 'btn-sm'));
+  actionsRow.append(tk.btn(product.independent ? `Open ${product.name} readiness details` : `Open ${product.name} release details`, () => { state.releaseProduct = product.key; actions.navigate('releases'); }, 'btn-sm'));
   if (!product.independent) actionsRow.append(tk.btn('Verification evidence', () => actions.navigate('verification'), 'btn-sm btn-quiet'));
   const findingCount = product.driftFindingCount ?? product.driftFindingIds?.length ?? 0;
   if (findingCount) actionsRow.append(tk.btn(`Open findings (${findingCount})`, () => actions.navigate('drift'), 'btn-sm btn-quiet'));
@@ -181,7 +181,7 @@ export function renderOverviewTab(tk, { data, state, actions }) {
     return root;
   }
   const counts = data.counts || {};
-  const desktop = (data.products || []).find((product) => product.key === 'rizzdaw-desktop') || null;
+  const desktop = (data.products || []).find((product) => product.independent !== true) || null;
   const releaseState = data.release?.reconciledState || desktop?.reconciled || null;
   const q = data.ownerQuestions || {};
 
@@ -342,15 +342,15 @@ export function renderOverviewTab(tk, { data, state, actions }) {
   const v = q.verifiedAgainstCurrentCandidate || {};
   const desktopV = v.desktop || ccv;
   const vb = tk.el('div', 'ops-verification-summary');
-  vb.append(tk.el('div', 'ops-blocker-box', tk.el('h3', 'label-caps', 'RizzDAW Desktop'),
+  vb.append(tk.el('div', 'ops-blocker-box', tk.el('h3', 'label-caps', 'Primary product'),
     tk.el('div', 'ops-link-row', tk.badge(txt(desktopV.label, 'Unknown'), desktopV.status === 'verified' ? 'ok' : 'warn'), tk.el('span', 'ops-small mono', `${short(desktopV.candidateRevision || desktop?.candidateRevision, 16)} / ${short(desktopV.candidateTree || desktop?.candidateTree, 16)}`)),
     tk.el('p', 'ops-item-summary', txt(desktopV.detail)),
     desktopV.historicalPass ? tk.el('div', 'ops-historical-note', tk.badge('Historical — not current candidate', 'warn'), tk.el('span', 'ops-small', `${txt(desktopV.historicalPass.title)} · revision ${short(desktopV.historicalPass.revision, 12)} · ${tk.stamp(desktopV.historicalPass.occurredAt)}`), desktopV.historicalPass.sourceUrl ? extLink(tk, desktopV.historicalPass.sourceUrl, 'Source', 'ops-small') : null) : null,
   ));
   const forgeCoverage = v.forge || [];
   const forgeBox = tk.el('div', 'ops-blocker-box');
-  forgeBox.append(tk.el('h3', 'label-caps', 'Forge VST3 (independent track)'));
-  if (!forgeCoverage.length) forgeBox.append(tk.el('p', 'ops-muted', 'No Forge coverage records.'));
+  forgeBox.append(tk.el('h3', 'label-caps', 'Independent products'));
+  if (!forgeCoverage.length) forgeBox.append(tk.el('p', 'ops-muted', 'No independent-product coverage records.'));
   else for (const row of forgeCoverage) {
     forgeBox.append(tk.el('div', 'ops-item-meta', tk.badge(`${txt(row.platform)}: ${txt(row.status)}`, APP_TONE[row.status] || 'neutral'), tk.el('span', 'ops-small', row.latestVerificationResult ? `${row.latestVerificationResult} @ ${short(row.revision, 12)}` : 'no record'), row.staleForHead ? tk.badge('stale for branch head', 'warn') : null, row.sourceUrl ? extLink(tk, row.sourceUrl, 'Source', 'ops-small') : null));
     if (row.latestVerificationResult === 'passed' && row.staleForHead) forgeBox.append(tk.el('span', 'ops-small ops-muted', 'Latest pass is older than the observed branch head.'));
@@ -578,7 +578,7 @@ export function renderAgentsTab(tk, { data, state, actions }) {
     card.append(kv(tk, [
       ['Last assignment', worker.lastAssignment || worker.assignment],
       ['Handoff / release status', worker.handoff],
-      ['Owner role', worker.ownerRoleKey || worker.ownerRole || 'linux-coordinator'],
+      ['Owner role', worker.ownerRoleKey || worker.ownerRole || 'unassigned'],
       ['Source', worker.sourceUrl ? extLink(tk, worker.sourceUrl, 'Ownership map', 'ops-small') : null, true],
     ]));
     tempGrid.append(card);
@@ -773,7 +773,7 @@ export function renderVerificationTab(tk, { data, state, actions }) {
   root.append(tk.el('div', 'ops-kpis',
     tk.el('div', `ops-kpi tone-${ccv.status === 'verified' ? 'ok' : ccv.status === 'not_verified' ? 'warn' : 'info'}`, tk.el('span', 'ops-kpi-value', txt(ccv.status === 'not_verified' ? 'Not verified' : ccv.status, 'Unknown')), tk.el('span', 'ops-kpi-label', 'Current candidate gate'), tk.el('span', 'ops-kpi-sub', ccv.candidateRevision ? `${short(ccv.candidateRevision, 12)} / ${short(ccv.candidateTree, 12)}` : 'No declared candidate')),
     tk.el('div', 'ops-kpi', tk.el('span', 'ops-kpi-value', txt(summary.historicalPassesForEarlierRevisions ?? 0)), tk.el('span', 'ops-kpi-label', 'Historical passes'), tk.el('span', 'ops-kpi-sub', 'Earlier revisions — not current candidate')),
-    tk.el('div', 'ops-kpi', tk.el('span', 'ops-kpi-value', txt(summary.independentProductEvidence ?? 0)), tk.el('span', 'ops-kpi-label', 'Independent Forge evidence'), tk.el('span', 'ops-kpi-sub', 'Not desktop candidate gates')),
+    tk.el('div', 'ops-kpi', tk.el('span', 'ops-kpi-value', txt(summary.independentProductEvidence ?? 0)), tk.el('span', 'ops-kpi-label', 'Independent product evidence'), tk.el('span', 'ops-kpi-sub', 'Not desktop candidate gates')),
     tk.el('div', 'ops-kpi', tk.el('span', 'ops-kpi-value', txt(summary.totalRecords ?? 0)), tk.el('span', 'ops-kpi-label', 'Verification records'), tk.el('span', 'ops-kpi-sub', 'Observed reports and evidence')),
   ));
 
@@ -831,7 +831,7 @@ export function renderVerificationTab(tk, { data, state, actions }) {
   const resultSelect = tk.el('select'); resultSelect.dataset.focusKey = 'verification-result';
   for (const [value, label] of [['all', 'All results'], ['passed', 'Passed'], ['failed', 'Failed'], ['partial', 'Partial'], ['blocked', 'Blocked']]) { const option = tk.el('option'); option.value = value; option.textContent = label; resultSelect.append(option); }
   const appSelect = tk.el('select'); appSelect.dataset.focusKey = 'verification-applicability';
-  for (const [value, label] of [['all', 'All applicability'], ['current_candidate', 'Current candidate'], ['historical_not_current_candidate', 'Historical — not current'], ['pre_candidate_evidence', 'Pre-candidate'], ['independent_product_evidence', 'Independent Forge evidence'], ['observed_product_evidence', 'Other observed']]) { const option = tk.el('option'); option.value = value; option.textContent = label; appSelect.append(option); }
+  for (const [value, label] of [['all', 'All applicability'], ['current_candidate', 'Current candidate'], ['historical_not_current_candidate', 'Historical — not current'], ['pre_candidate_evidence', 'Pre-candidate'], ['independent_product_evidence', 'Independent product evidence'], ['observed_product_evidence', 'Other observed']]) { const option = tk.el('option'); option.value = value; option.textContent = label; appSelect.append(option); }
   toolbar.append(tk.el('label', '', 'Product', productSelect), tk.el('label', '', 'Platform', platformSelect), tk.el('label', '', 'Result', resultSelect), tk.el('label', '', 'Applicability', appSelect));
   const tableHost = tk.el('div', 'ops-table-wrap');
   const paintMatrix = () => {
@@ -1029,7 +1029,7 @@ function packagingPanel(tk, product, state, actions) {
   if (packaging.studio) {
     const studio = packaging.studio;
     const box = tk.el('div', 'ops-state ops-state-reconciled');
-    box.append(tk.el('span', 'ops-state-label', 'Rune Studio executable packaging'), tk.el('div', 'ops-link-row', statusBadge(tk, studio.status, studio.status === 'source_fixed_pending_declared_candidate' ? 'info' : studio.status === 'not_confirmed' ? 'ok' : 'warn'), studio.findingId ? tk.btn('Open drift finding', () => actions.openFinding(studio.findingId), 'btn-sm btn-quiet') : null));
+    box.append(tk.el('span', 'ops-state-label', 'Packaging script executable verification'), tk.el('div', 'ops-link-row', statusBadge(tk, studio.status, studio.status === 'source_fixed_pending_declared_candidate' ? 'info' : studio.status === 'not_confirmed' ? 'ok' : 'warn'), studio.findingId ? tk.btn('Open drift finding', () => actions.openFinding(studio.findingId), 'btn-sm btn-quiet') : null));
     box.append(kv(tk, [
       ['Claim validated', studio.validated ? 'yes' : 'no'],
       ['Defect confirmed', studio.confirmed === true ? 'yes' : studio.confirmed === false ? 'no' : 'unvalidated'],
@@ -1053,12 +1053,11 @@ function packagingPanel(tk, product, state, actions) {
   if (packaging.notices) {
     const notices = packaging.notices;
     const box = tk.el('div', 'ops-state ops-state-reconciled');
-    box.append(tk.el('span', 'ops-state-label', 'Rune workspace notices & licensing policy'), tk.el('div', 'ops-link-row', statusBadge(tk, notices.status, notices.ownerDecisionPending ? 'danger' : notices.resolvedByPolicy ? 'ok' : 'warn'), notices.findingId ? tk.btn('Open drift finding', () => actions.openFinding(notices.findingId), 'btn-sm btn-quiet') : null));
+    box.append(tk.el('span', 'ops-state-label', 'Workspace notices & licensing policy'), tk.el('div', 'ops-link-row', statusBadge(tk, notices.status, notices.ownerDecisionPending ? 'danger' : notices.resolvedByPolicy ? 'ok' : 'warn'), notices.findingId ? tk.btn('Open drift finding', () => actions.openFinding(notices.findingId), 'btn-sm btn-quiet') : null));
     box.append(kv(tk, [
-      ['Independent Rune workspace', notices.independentRuneWorkspace === true ? 'yes' : notices.independentRuneWorkspace === false ? 'no' : null],
-      ['Root workspace includes Rune', notices.rootIncludesRune === true ? 'yes' : notices.rootIncludesRune === false ? 'no' : null],
-      ['Rune pinned git dependency', notices.runePinnedGit === true ? 'yes' : notices.runePinnedGit === false ? 'no' : null],
-      ['Rune about.toml', notices.runeAboutPresent ? `present (accepts BSL-1.0: ${notices.runeAboutAcceptsBsl ? 'yes' : 'no'})` : 'absent'],
+      ['Independent workspace', notices.workspaceAbout?.workspacePath || 'configured workspace'],
+      ['Workspace about/policy file', notices.workspaceAbout?.path || notices.runeAboutPresent ? 'present' : 'absent'],
+      ['Workspace accepts attention license', notices.runeAboutAcceptsBsl ? 'yes' : 'no'],
       ['Accepted licenses (root)', notices.acceptedLicenses?.join(', ')],
       ['Affected crates', notices.licensing?.crates?.join(', ')],
       ['Licenses', notices.licensing?.licenses?.join(', ')],
@@ -1069,14 +1068,14 @@ function packagingPanel(tk, product, state, actions) {
       ['Independently authenticated owner authorization', notices.authenticatedOwnerAuthorization?.granted ? 'observed' : 'not established — recorded GitHub comment via shared account is not authenticated RizzForge authority'],
       ['Release Engineering recognition', notices.releaseEngineeringRecognition?.commentId ? `comment ${notices.releaseEngineeringRecognition.commentId}` : 'not observed'],
       ['Configuration implemented', `${notices.configurationImplemented?.status || 'not observed'}`],
-      ['Rune notices generated', `${notices.noticesGenerated?.status || 'not observed'}`],
+      ['Dependency notices generated', `${notices.noticesGenerated?.status || 'not observed'}`],
       ['Packaged notices verified', `${notices.packagedNoticesVerified?.verified ? 'yes' : (notices.packagedNoticesVerified?.status || 'not observed')}`],
       ['Owner decision pending', notices.ownerDecisionPending ? 'yes' : 'no'],
       ['Notices verified', notices.noticesVerified ? 'yes' : 'no'],
       ['Policy decision required', notices.ownerDecisionPending || notices.policyDecisionRequired ? 'yes' : 'no'],
     ]));
     if (notices.licensing?.summary) box.append(tk.el('p', 'ops-item-summary', notices.licensing.summary));
-    if (notices.ownerDecisionPending) box.append(tk.el('div', 'ops-banner danger', tk.el('div', 'ops-banner-body', tk.el('strong', '', 'Owner decision required'), tk.el('span', '', 'Notice coverage remains incomplete until the BSL-1.0 policy decision is made by the owner and notices are generated/verified.'))));
+    if (notices.ownerDecisionPending) box.append(tk.el('div', 'ops-banner danger', tk.el('div', 'ops-banner-body', tk.el('strong', '', 'Owner decision required'), tk.el('span', '', `Notice coverage remains incomplete until the ${notices.licensing?.licenses?.join('/') || 'licensing'} policy decision is made by the owner and notices are generated/verified.`))));
     else if (notices.recordedOwnerApproval) box.append(tk.el('div', 'ops-banner info', tk.el('div', 'ops-banner-body', tk.el('strong', '', 'Recorded owner approval present — implementation and provenance caveat'), tk.el('span', '', `${notices.recordedOwnerApproval.provenanceUncertainty} Configuration=${notices.configurationImplemented?.status || 'not_observed'}, notices=${notices.noticesGenerated?.status || 'not_observed'}, packaged verification=${notices.packagedNoticesVerified?.status || 'not_observed'}.`))));
     if (notices.policyDecision?.sourceUrl) box.append(evidenceInline(tk, [{ label: 'Latest policy note', url: notices.policyDecision.sourceUrl }], 1));
     if (notices.recordedOwnerApproval?.sourceUrl) box.append(evidenceInline(tk, [{ label: 'Recorded owner approval comment', url: notices.recordedOwnerApproval.sourceUrl }, ...(notices.releaseEngineeringRecognition?.sourceUrl ? [{ label: 'Release Engineering recognition', url: notices.releaseEngineeringRecognition.sourceUrl }] : [])], 2));
@@ -1109,7 +1108,7 @@ function packagingPanel(tk, product, state, actions) {
 function productReleaseDetail(tk, product, data, state, actions) {
   const box = tk.el('div', 'stack');
   const head = tk.el('section', 'ops-section');
-  head.append(tk.el('div', 'ops-section-head', tk.el('h2', '', `${txt(product.name)} · v${txt(product.version)}`), tk.el('div', 'ops-link-row', product.independent ? tk.badge('Independent product', 'info') : tk.badge('RizzDAW 0.9.1 release track', 'neutral'), tk.badge(product.reconciled?.releaseReady ? 'reconciled: release-ready' : 'reconciled: not release-ready', product.reconciled?.releaseReady ? 'ok' : 'warn'), product.docUrl ? extLink(tk, product.docUrl, 'Readiness document', 'ops-small') : null)));
+  head.append(tk.el('div', 'ops-section-head', tk.el('h2', '', `${txt(product.name)} · v${txt(product.version)}`), tk.el('div', 'ops-link-row', product.independent ? tk.badge('Independent product', 'info') : tk.badge(`${product.name} release track`, 'neutral'), tk.badge(product.reconciled?.releaseReady ? 'reconciled: release-ready' : 'reconciled: not release-ready', product.reconciled?.releaseReady ? 'ok' : 'warn'), product.docUrl ? extLink(tk, product.docUrl, 'Readiness document', 'ops-small') : null)));
   if (product.independent) head.append(tk.el('p', 'ops-muted', txt(product.independenceNote)));
   head.append(tk.el('p', 'ops-item-summary', txt(product.reconciled?.headline)));
   box.append(head);
@@ -1192,7 +1191,7 @@ function productReleaseDetail(tk, product, data, state, actions) {
   // Gates
   const gatesSection = tk.el('section', 'ops-section');
   gatesSection.append(tk.el('h2', '', 'Release gates, requirements & known defects'));
-  if (product.independent) gatesSection.append(tk.el('p', 'ops-muted', 'Forge VST3 gates are independent product requirements; they do not block RizzDAW 0.9.1 unless explicitly selected.'));
+  if (product.independent) gatesSection.append(tk.el('p', 'ops-muted', `${product.name} gates are independent product requirements; they do not block the primary product release unless explicitly selected.`));
   gatesSection.append(gateTable(tk, 'Release blockers', product.blockers || [], state, actions));
   gatesSection.append(gateTable(tk, 'Requirements', product.requirements || [], state, actions, { empty: 'No separate product requirements extracted.' }));
   gatesSection.append(gateTable(tk, 'Known defects', product.knownDefects || [], state, actions));
@@ -1220,7 +1219,7 @@ function productReleaseDetail(tk, product, data, state, actions) {
       evSection.append(tk.el('div', 'ops-state ops-state-reconciled', tk.el('span', 'ops-state-label', 'Independent package-version discrepancy'), tk.el('p', 'ops-item-summary', `${txt(versionIssue.packageName)} reports ${txt(versionIssue.packageVersion)} while root workspace reports ${txt(versionIssue.workspaceVersion)} — separate from root workspace version checks.`), versionIssue.sourceUrl ? evidenceInline(tk, [{ label: 'Version report', url: versionIssue.sourceUrl }], 1) : null));
     }
     for (const combo of product.forgeCombinations || []) {
-      evSection.append(tk.el('div', 'ops-state ops-state-observed', tk.el('span', 'ops-state-label', `Forge ${txt(combo.platform)} combination`), tk.el('p', 'ops-item-summary', `Adapter ${short(combo.adapterRevision, 12)} · Host ${short(combo.hostRevision, 12)} · Clock ${short(combo.clockRevision, 12)} · ${txt(combo.scope)} · ${txt(combo.result)} (accepted exact-pin combination; independent of Desktop readiness).`), combo.sourceUrl ? evidenceInline(tk, [{ label: 'Combination evidence', url: combo.sourceUrl }], 1) : null));
+      evSection.append(tk.el('div', 'ops-state ops-state-observed', tk.el('span', 'ops-state-label', `${txt(productName || 'Independent product')} ${txt(combo.platform)} combination`), tk.el('p', 'ops-item-summary', `Adapter ${short(combo.adapterRevision, 12)} · Host ${short(combo.hostRevision, 12)} · Clock ${short(combo.clockRevision, 12)} · ${txt(combo.scope)} · ${txt(combo.result)} (accepted exact-pin combination; independent of Desktop readiness).`), combo.sourceUrl ? evidenceInline(tk, [{ label: 'Combination evidence', url: combo.sourceUrl }], 1) : null));
     }
     box.append(evSection);
   }
@@ -1292,7 +1291,7 @@ export function renderReleasesTab(tk, { data, state, actions }) {
   const root = tk.el('div', 'ops-tab-panel');
   if (!data?.configured) return root;
   const products = data.products || [];
-  if (!state.releaseProduct || !products.some((item) => item.key === state.releaseProduct)) state.releaseProduct = products.find((item) => item.key === 'rizzdaw-desktop')?.key || products[0]?.key || null;
+  if (!state.releaseProduct || !products.some((item) => item.key === state.releaseProduct)) state.releaseProduct = products.find((item) => item.independent !== true)?.key || products[0]?.key || null;
   const top = tk.el('section', 'ops-section');
   top.append(tk.el('div', 'ops-section-head', tk.el('h2', '', 'Release & product readiness'), tk.el('span', 'ops-small ops-muted', `Release ${txt(data.release?.version)} · documented ${txt(data.release?.status)} · never implies release authorization`)));
   if (data.release?.docUrl) top.append(evidenceInline(tk, [{ label: 'Release readiness manifest', url: data.release.docUrl }], 1));

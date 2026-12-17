@@ -5,7 +5,7 @@ Authenticated, workspace/project-scoped, strictly read-only capabilities under `
 ## Credentials and least privilege
 
 - Agents use separate revocable `agent_device` credentials with role `observer` (only `workspace:read`; no mutation scopes). Do not give agents owner sessions.
-- Invite agents through the existing People & devices enrollment flow. After agent device confirmation, the owner/director explicitly assigns the logical operations role to that individual **device credential** via `POST /operations/agent-bindings` `{deviceId, logicalRoleKey}` (or Operations → Agents → Agent device role bindings). Display names and GitHub logins are never used for authorization. Role-specific endpoints return `403 role_binding_required` for unbound agent credentials and `403 role_forbidden` for a different role. `GET /operations/agent-binding` lets an agent/doctor confirm its own bound logical role; `POST /operations/agent-bindings/{deviceId}/revoke` revokes the binding independently of device revocation.
+- All agent operations endpoints require an active device role binding; unbound agents receive `403 role_binding_required` (changes/conflicts/readiness/health/evidence included), and role-specific endpoints reject mismatched roles with `403 role_forbidden`. Invite agents through the existing People & devices enrollment flow. After agent device confirmation, the owner/director explicitly assigns the logical operations role to that individual **device credential** via `POST /operations/agent-bindings` `{deviceId, logicalRoleKey}` (or Operations → Agents → Agent device role bindings). Display names and GitHub logins are never used for authorization. Role-specific endpoints return `403 role_binding_required` for unbound agent credentials and `403 role_forbidden` for a different role. `GET /operations/agent-binding` lets an agent/doctor confirm its own bound logical role; `POST /operations/agent-bindings/{deviceId}/revoke` revokes the binding independently of device revocation.
 - Human owner/director sessions may request any configured role for review/testing. Mutating operations endpoints remain restricted to human owners/directors and CSRF-protected.
 - Credentials are never included in responses, logs, URLs or briefings. Token files used by the CLI must be 0600.
 
@@ -45,12 +45,12 @@ Examples represented simultaneously for Scenario B: private artifact exists (`pa
 
 - `ops_change_log` stores ordered changes (finding lifecycle events, new timeline events, new tracked entities) with roles and revision. Unchanged reconciliations append nothing and skip reconstruction.
 - Cursors are opaque base64 values containing a monotonic `seq`; local CLI storage is per URL/project/role at `~/.config/rizzforge/operations-cursors.json` (0600).
-- If retention (5,000 entries) passes a client cursor, the API returns `resyncRequired:true` with `reason:"cursor_expired"`/`"invalid_cursor"`, earliest/latest sequence and a snapshot hint; the client must resync from a full briefing/readiness snapshot rather than silently skipping events.
+- The first briefing without a cursor returns a current head cursor (`changes.initialized:true`); save it for incremental calls. If retention (5,000 entries) passes a client cursor, the API returns `resyncRequired:true` with `reason:"cursor_expired"`/`"invalid_cursor"`, `snapshotCursor`, earliest/latest sequence and a snapshot hint; the CLI refreshes a full briefing/readiness snapshot before advancing and never silently skips events. `GET /operations/changes?tail=1` starts at the current head without replaying retained history.
 - No-change responses return `noChanges:true` and the same cursor; clients should not emit duplicate notifications or invoke inference.
 
 ## Briefing budgets
 
-- Defaults: worker roles 1,000 tokens; Linux coordinator/human owner up to 2,500. Configurable with `maxTokens`/`maxChars` (bounded).
+- Defaults are configured per role (`roles[].briefing.maxTokens/maxChars`); RizzDAW uses 2,500 for coordinator/owner, 1,800 integrator, and 600–1,000 for workers/advisory. Overrides via `maxTokens`/`maxChars` (bounded). Worker briefings omit unrelated licensing/global history and report `overBudget:true` rather than silently dropping critical obligations.
 - No-change briefings use a compact summary target under 150 tokens (standing obligations summarized as counts with explicit note; structured JSON retains details; expand via full-evidence paths).
 - Critical obligations (owner decisions, required verification, unacknowledged incoming handoffs, confirmed blocking defects) are never silently dropped. Optional lists are trimmed first and `budget.truncated/summarized/omittedOptionalCount/omittedOptionalFields` are reported with full-evidence paths.
 - All outputs are deterministic and stable-ordered; no LLM calls.
@@ -58,7 +58,7 @@ Examples represented simultaneously for Scenario B: private artifact exists (`pa
 ## Portable agent package
 
 The package in `agent/` provides:
-- `rizzforge.mjs` dependency-free Node 22 CLI with commands: `status`, `doctor`, `brief`, `changes`, `ready`, `handoffs`, `verify`, `conflicts`, `decisions`, `readiness`, `health`, `evidence`, `watch`, plus automatic short-lived bearer renewal when a protected device key is configured.
+- `rizzforge.mjs` dependency-free Node 22 CLI with commands: `diagnose` (one-command origin/health/enrollment-protocol/fingerprint/auth/scope/binding/freshness/brief diagnostic), `status`, `doctor`, `brief`, `changes --reset-cursor`/`--tail`, etc., `brief`, `changes`, `ready`, `handoffs`, `verify`, `conflicts`, `decisions`, `readiness`, `health`, `evidence`, `watch`, plus automatic short-lived bearer renewal when a protected device key is configured.
 - `device-auth.mjs` secure one-time agent enrollment (`start`, `confirm`) using the existing Ed25519 invitation/approval/activation protocol, and possession-proof `renew`; supports loopback/private Tailscale/HTTPS origins with explicit refusal of plain HTTP to unknown hosts. Device key and token files are 0600; revoked devices cannot renew.
 - Durable cursor storage, retry/backoff, timeouts, 0600 token file checks, HTTPS/loopback/tailnet URL guard, JSON and Markdown output.
 - `SKILL.md` universal skill, role onboarding prompts in `agent/onboarding/`, and OpenAPI schema.

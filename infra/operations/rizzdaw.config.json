@@ -43,35 +43,40 @@
             "preview/next-level-nl1",
             "plan/next-level"
           ],
-          "required": true
+          "required": true,
+          "kind": "dispatch-json"
         },
         {
           "path": "docs/next-level/ledger.md",
           "refs": [
             "preview/next-level-nl1"
           ],
-          "required": true
+          "required": true,
+          "kind": "ledger-markdown"
         },
         {
           "path": "docs/next-level/forge-consumers.md",
           "refs": [
             "task/forge-consumer-gate"
           ],
-          "required": true
+          "required": true,
+          "kind": "consumer-gate-markdown"
         },
         {
           "path": "docs/handoff/091-ownership.md",
           "refs": [
             "task/091-team-handoff"
           ],
-          "required": true
+          "required": true,
+          "kind": "ownership-markdown"
         },
         {
           "path": "docs/handoff/091-readiness.json",
           "refs": [
             "devin/1797532361-release-engineering-091"
           ],
-          "required": true
+          "required": true,
+          "kind": "readiness-json"
         },
         {
           "path": "docs/handoff/091-readiness.md",
@@ -144,7 +149,7 @@
       "key": "linux-coordinator",
       "name": "Linux Coordinator",
       "kind": "persistent",
-      "environment": "Linux VPS · 4 vCPU · 16 GB RAM · Astra 6.3 through OpenCode Go",
+      "environment": "Linux VPS \u00b7 4 vCPU \u00b7 16 GB RAM \u00b7 Astra 6.3 through OpenCode Go",
       "responsibilities": [
         "Technical coordination and worker dispatch",
         "Audio engine and DSP architecture",
@@ -202,7 +207,7 @@
           "scope": "head"
         },
         {
-          "pattern": "\\bLinux coordinator\\s*[—–-]",
+          "pattern": "\\bLinux coordinator\\s*[\u2014\u2013-]",
           "weight": 10,
           "scope": "any"
         },
@@ -267,7 +272,7 @@
           "scope": "head"
         },
         {
-          "pattern": "\\bLinux\\s*[-→]\\s*Windows\\b",
+          "pattern": "\\bLinux\\s*[-\u2192]\\s*Windows\\b",
           "weight": 7,
           "scope": "any"
         },
@@ -302,13 +307,43 @@
             "apps/"
           ]
         }
-      ]
+      ],
+      "productKeys": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 2500,
+        "maxChars": 10000
+      },
+      "seesAllWork": true,
+      "dispatchAuthority": true,
+      "canActOnRelease": true,
+      "seesAllVerification": true,
+      "seesOwnerDecisions": true,
+      "canDecideIntegration": true,
+      "seesAllConflicts": true,
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D07",
+        "D08",
+        "D10",
+        "D11",
+        "D12"
+      ],
+      "workVisibility": {
+        "all": true
+      },
+      "reportsProgress": true
     },
     {
       "key": "windows-integrator",
       "name": "Windows Integrator",
       "kind": "persistent",
-      "environment": "Physical Windows 11 laptop · RTX 4070 · i7-14650HX · 64 GB RAM",
+      "environment": "Physical Windows 11 laptop \u00b7 RTX 4070 \u00b7 i7-14650HX \u00b7 64 GB RAM",
       "responsibilities": [
         "Rune desktop interface and Windows application integration",
         "Physical audio and MIDI testing",
@@ -329,7 +364,7 @@
       ],
       "signatureRules": [
         {
-          "pattern": "^\\s*#{1,4}\\s*0\\.9\\.1 integration candidate\\s*[—-]\\s*respin pin\\b",
+          "pattern": "^\\s*#{1,4}\\s*0\\.9\\.1 integration candidate\\s*[\u2014-]\\s*respin pin\\b",
           "weight": 12,
           "scope": "head"
         },
@@ -411,7 +446,32 @@
             "packaging/"
           ]
         }
-      ]
+      ],
+      "productKeys": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 1800,
+        "maxChars": 7200
+      },
+      "canActOnRelease": true,
+      "seesOwnerDecisions": true,
+      "canDecideIntegration": true,
+      "canVerify": true,
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ],
+      "workVisibility": {
+        "windowsVerification": true
+      },
+      "reportsProgress": true,
+      "releaseAssemblyAuthority": true
     },
     {
       "key": "forge-plugin",
@@ -481,13 +541,33 @@
             "crates/rizz-vm/src/forge.rs"
           ]
         }
-      ]
+      ],
+      "productKeys": [
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 800,
+        "maxChars": 3200
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ],
+      "workVisibility": {
+        "products": [
+          "forge-vst3"
+        ]
+      }
     },
     {
       "key": "windows-verification",
       "name": "Windows Verification Agent",
       "kind": "persistent",
-      "environment": "Dedicated Devin Cloud Windows VM · Windows Server 2022 · MSVC 14.44 · Rust 1.100.1",
+      "environment": "Dedicated Devin Cloud Windows VM \u00b7 Windows Server 2022 \u00b7 MSVC 14.44 \u00b7 Rust 1.100.1",
       "responsibilities": [
         "Independent MSVC builds and native Windows regression verification",
         "Exact-revision evidence and isolated combined-candidate runs",
@@ -527,7 +607,7 @@
           "scope": "any"
         },
         {
-          "pattern": "\\bWindows Verification (?:Agent )?(?:online|—|acknowledged)\\b",
+          "pattern": "\\bWindows Verification (?:Agent )?(?:online|\u2014|acknowledged)\\b",
           "weight": 12,
           "scope": "any"
         },
@@ -572,7 +652,28 @@
           "scope": "any"
         }
       ],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 900,
+        "maxChars": 3600
+      },
+      "canActOnRelease": true,
+      "canVerify": true,
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ],
+      "workVisibility": {
+        "windowsVerification": true
+      }
     },
     {
       "key": "release-engineering",
@@ -627,7 +728,31 @@
             "docs/changes/"
           ]
         }
-      ]
+      ],
+      "productKeys": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 1000,
+        "maxChars": 4000
+      },
+      "canActOnRelease": true,
+      "seesOwnerDecisions": true,
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D09",
+        "D10",
+        "D12"
+      ],
+      "workVisibility": {
+        "ownerOnly": true
+      },
+      "requestTriage": true,
+      "manifestReconciliation": true
     },
     {
       "key": "forge-shared-interface",
@@ -682,13 +807,33 @@
             "crates/rizz-ui/examples/forge_editor.rs"
           ]
         }
-      ]
+      ],
+      "productKeys": [
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 800,
+        "maxChars": 3200
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ],
+      "workVisibility": {
+        "products": [
+          "forge-vst3"
+        ]
+      }
     },
     {
       "key": "human-owner",
       "name": "Kyle Durepos (Human Owner)",
       "kind": "human",
-      "environment": "Human owner · GitHub @mojomast",
+      "environment": "Human owner \u00b7 GitHub @mojomast",
       "responsibilities": [
         "Owner decisions, approvals, scope and priority changes",
         "Release authorization and human review"
@@ -721,18 +866,37 @@
           "scope": "any"
         },
         {
-          "pattern": "^\\s*\\*\\*0\\.9\\.1 preparation — owner priority change",
+          "pattern": "^\\s*\\*\\*0\\.9\\.1 preparation \u2014 owner priority change",
           "weight": 12,
           "scope": "head"
         }
       ],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 2500,
+        "maxChars": 10000
+      },
+      "seesAllConflicts": true,
+      "seesAllVerification": true,
+      "seesOwnerDecisions": true,
+      "canDecideIntegration": true,
+      "relevantCategories": [
+        "D02",
+        "D05",
+        "D10",
+        "D11",
+        "D12"
+      ]
     },
     {
       "key": "advisory",
       "name": "Independent Advisory (ChatGPT)",
       "kind": "advisory",
-      "environment": "External advisory layer · no GitHub write identity assumed",
+      "environment": "External advisory layer \u00b7 no GitHub write identity assumed",
       "responsibilities": [
         "Independent assessments, architectural guidance and planning recommendations",
         "Human-owner advisory layer"
@@ -742,11 +906,27 @@
       "sharedLogin": false,
       "branchPatterns": [],
       "signatureRules": [],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop",
+        "forge-vst3"
+      ],
+      "briefing": {
+        "maxTokens": 600,
+        "maxChars": 2400
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ]
     },
     {
       "key": "worker-audio",
-      "name": "Temporary worker · Audio",
+      "name": "Temporary worker \u00b7 Audio",
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
@@ -759,11 +939,26 @@
       "sharedLogin": false,
       "branchPatterns": [],
       "signatureRules": [],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop"
+      ],
+      "briefing": {
+        "maxTokens": 600,
+        "maxChars": 2400
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ]
     },
     {
       "key": "worker-effects",
-      "name": "Temporary worker · Effects",
+      "name": "Temporary worker \u00b7 Effects",
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
@@ -775,27 +970,57 @@
       "sharedLogin": false,
       "branchPatterns": [],
       "signatureRules": [],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop"
+      ],
+      "briefing": {
+        "maxTokens": 600,
+        "maxChars": 2400
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ]
     },
     {
       "key": "worker-studio",
-      "name": "Temporary worker · Studio",
+      "name": "Temporary worker \u00b7 Studio",
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
       "responsibilities": [
         "Rune Forge pedal, Matrix selectors, Sound focus and labels"
       ],
-      "authority": "Temporary implementation worker; released to Windows integrator at e6274e3e.",
+      "authority": "Temporary implementation worker; released to the owner role recorded in observed evidence.",
       "githubLogins": [],
       "sharedLogin": false,
       "branchPatterns": [],
       "signatureRules": [],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop"
+      ],
+      "briefing": {
+        "maxTokens": 600,
+        "maxChars": 2400
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ]
     },
     {
       "key": "worker-durability",
-      "name": "Temporary worker · Durability",
+      "name": "Temporary worker \u00b7 Durability",
       "kind": "temporary",
       "ownerRole": "linux-coordinator",
       "environment": "Linux temporary worker",
@@ -807,7 +1032,22 @@
       "sharedLogin": false,
       "branchPatterns": [],
       "signatureRules": [],
-      "components": []
+      "components": [],
+      "productKeys": [
+        "rizzdaw-desktop"
+      ],
+      "briefing": {
+        "maxTokens": 600,
+        "maxChars": 2400
+      },
+      "relevantCategories": [
+        "D02",
+        "D03",
+        "D04",
+        "D08",
+        "D10",
+        "D12"
+      ]
     }
   ],
   "products": [
@@ -849,7 +1089,30 @@
       "platforms": [
         "windows",
         "linux"
-      ]
+      ],
+      "aliases": [
+        "RizzDAW",
+        "RizzDAW Desktop",
+        "desktop application",
+        "desktop frontend"
+      ],
+      "matchTerms": [
+        "Rune",
+        "RizzDAW",
+        "desktop",
+        "transport",
+        "playback",
+        "Save As",
+        "Collect",
+        "tree_check",
+        "capture.py",
+        "Arrangement",
+        "Arrange",
+        "mixer",
+        "focus budget",
+        "desktop verification"
+      ],
+      "primaryPlatform": "windows"
     },
     {
       "key": "forge-vst3",
@@ -877,6 +1140,34 @@
       "platforms": [
         "windows",
         "linux"
+      ],
+      "aliases": [
+        "Forge VST3",
+        "Forge plugin",
+        "Forge adapter",
+        "Forge VST3 adapter"
+      ],
+      "matchTerms": [
+        "forge-vst3",
+        "forge_vst3",
+        "Forge VST3",
+        "Forge plugin",
+        "Forge adapter",
+        "plugins/forge-vst3",
+        "pluginval",
+        "osc1.pos",
+        "Forge.vst3",
+        "forge_vst3.dll",
+        "ForgeNode",
+        "ForgeParity",
+        "Forge Parity",
+        "Forge Cross-Link",
+        "Forge editor",
+        "Windows Live-Bundle",
+        "adapter M2",
+        "editor harness",
+        "Forge.so",
+        "Linux joint PASS"
       ]
     }
   ],
@@ -914,7 +1205,8 @@
     "version": "0.9.1",
     "baselineVersion": "0.9.0",
     "readinessDocument": "docs/handoff/091-readiness.json",
-    "ownershipDocument": "docs/handoff/091-ownership.md"
+    "ownershipDocument": "docs/handoff/091-ownership.md",
+    "integrationBranch": "task/091-integration"
   },
   "topics": [
     {
@@ -965,6 +1257,379 @@
         "package",
         "zip"
       ]
+    }
+  ],
+  "conventions": {
+    "packageScriptPath": "scripts/package.ps1",
+    "workspaceManifestPath": "Cargo.toml",
+    "workspaceAboutPath": "about.toml",
+    "lockfilePatterns": [
+      "(^|/)Cargo\\.lock$"
+    ],
+    "independentWorkspaces": [
+      {
+        "path": "experimental/rune",
+        "packageName": "rizzdaw-rune",
+        "manifestPath": "experimental/rune/Cargo.toml",
+        "aboutPath": "experimental/rune/about.toml"
+      }
+    ],
+    "driftRules": {
+      "enabled": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08",
+        "D09",
+        "D10",
+        "D11",
+        "D12",
+        "D13",
+        "D14"
+      ],
+      "severityOverrides": {},
+      "criticalCategories": [
+        "D03",
+        "D05",
+        "D08",
+        "D10",
+        "D11",
+        "D12"
+      ]
+    },
+    "verification": {
+      "coverageGroups": [
+        {
+          "key": "physical",
+          "requirementPatterns": [
+            "\\b(?:physical|hardware|wasapi|real device|device[- ]rate|sample[- ]rate switching|reconnect|real[- ]speaker)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:physical|hardware|wasapi|device switching)[^\\n.]{0,120}(?:passed|verified|complete|green)"
+          ]
+        },
+        {
+          "key": "interactive",
+          "requirementPatterns": [
+            "\\b(?:interactive|desktop walkthrough|desktop check|manual|gui editor windows?)\\b"
+          ],
+          "satisfiedPatterns": [
+            "interactive[^\\n.]{0,120}(?:pass|verified|complete)"
+          ],
+          "negativePatterns": [
+            "not run|pending|delegated|remain"
+          ]
+        },
+        {
+          "key": "package",
+          "requirementPatterns": [
+            "\\b(?:zip|packag(?:e|ing)|extracted|clean[- ]install|sha256sums)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:extracted package|package zip|fresh extraction|check_091_assets|smoke_091_cli)[^\\n.]{0,120}(?:pass|exit 0|succeeded)"
+          ],
+          "negativePatterns": [
+            "pending|missing|not run"
+          ]
+        },
+        {
+          "key": "compat",
+          "requirementPatterns": [
+            "\\b(?:compat(?:ibility)?|cross[- ]version|0\\.9\\.0 cli)\\b"
+          ],
+          "satisfiedPatterns": [
+            "check_091_compat[^\\n.]{0,120}(?:pass|exit 0)"
+          ]
+        },
+        {
+          "key": "gpu",
+          "requirementPatterns": [
+            "\\b(?:gpu|snapshot differences?|seven windows gpu)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:gpu|snapshot)[^\\n.]{0,80}(?:passed|verified|resolved|accepted)"
+          ],
+          "negativePatterns": [
+            "seven windows gpu snapshot differences remain unchanged"
+          ]
+        },
+        {
+          "key": "notes_traversal",
+          "requirementPatterns": [
+            "\\b(?:notes traversal|forward\\/reverse notes)\\b"
+          ],
+          "satisfiedPatterns": [
+            "notes traversal|forward\\/reverse notes|notes[^\\n.]{0,80}traversal"
+          ],
+          "negativePatterns": [
+            "not run|unverified|remain"
+          ]
+        },
+        {
+          "key": "focus_budget",
+          "requirementPatterns": [
+            "\\b(?:focus[- ]budget|24[- ]stop|25\\s*>\\s*24|focusable stops|tree_check)\\b"
+          ],
+          "satisfiedPatterns": [
+            "focus budget resolved|focusable stops|23 focusable|23 focus stops|25\\s*>\\s*24[^\\n.]{0,40}(?:resolved|fixed|eliminated)|focus[- ]budget[^\\n.]{0,40}(?:resolved|fixed)"
+          ]
+        },
+        {
+          "key": "fault_injection",
+          "requirementPatterns": [
+            "\\b(?:fault[- ]injection)\\b"
+          ],
+          "satisfiedPatterns": [
+            "fault[- ]injection[^\\n.]{0,120}(?:pass|exit\\s*`?0`?)"
+          ],
+          "negativePatterns": [
+            "not run|pending"
+          ]
+        },
+        {
+          "key": "full_gate",
+          "requirementPatterns": [
+            "\\b(?:full native windows (?:repository )?gate|scripts\\/check\\.ps1|repository gate)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:check\\.ps1|full native windows|repository gate)[^\\n.]{0,140}(?:pass|exit\\s*`?0`?|green)"
+          ],
+          "negativePatterns": [
+            "not run|pending"
+          ]
+        },
+        {
+          "key": "pluginval",
+          "requirementPatterns": [
+            "\\b(?:pluginval)\\b"
+          ],
+          "satisfiedPatterns": [
+            "pluginval[^\\n.]{0,140}(?:pass|success|exit\\s*`?0`?)"
+          ],
+          "negativePatterns": [
+            "not installed|not run|pluginval[^\\n.]{0,40}skipped"
+          ]
+        },
+        {
+          "key": "bundle",
+          "requirementPatterns": [
+            "\\b(?:bundle|scan\\/notes\\/automation\\/state|actual.*bundle|windows plugin|dll)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:live windows dll|actual staged windows|windows bundle|scan-plugins)[^\\n.]{0,180}(?:pass|exit\\s*`?0`?|ok)"
+          ],
+          "negativePatterns": [
+            "not repeated|not run"
+          ]
+        },
+        {
+          "key": "release_notes",
+          "requirementPatterns": [
+            "\\b(?:release notes)\\b"
+          ],
+          "satisfiedPatterns": [
+            "release notes[^\\n.]{0,120}(?:generated|complete|verified)"
+          ]
+        },
+        {
+          "key": "upgrade_rollback",
+          "requirementPatterns": [
+            "\\b(?:upgrade|rollback)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:upgrade|rollback)[^\\n.]{0,120}(?:documented|tested|pass)"
+          ]
+        },
+        {
+          "key": "launch",
+          "requirementPatterns": [
+            "\\b(?:desktop launches?|extracted package)\\b"
+          ],
+          "satisfiedPatterns": [
+            "desktop launch[^\\n.]{0,120}(?:pass|verified)"
+          ]
+        },
+        {
+          "key": "licensing",
+          "requirementPatterns": [
+            "\\b(?:licen[cs]e|third-party notices?|trademark|distribution requirements?|dependency inventory)\\b"
+          ],
+          "satisfiedPatterns": [
+            "(?:third-party notices|license (?:inventory|audit|compliance|metadata)|licenses? (?:ok|inventoried|verified)|dependency licenses?[^\\n.]{0,80}(?:inventor|verif|ok)|notices? (?:inventoried|collected|verified))"
+          ],
+          "negativePatterns": [
+            "pending|missing|not yet|in progress"
+          ]
+        },
+        {
+          "key": "transport_17",
+          "requirementPatterns": [
+            "\\b17\\s*\\/\\s*17\\b"
+          ],
+          "satisfiedPatterns": [
+            "17\\/17[^\\n.]{0,60}(?:pass|msvc)"
+          ],
+          "countAllPassed": [
+            [
+              17,
+              17
+            ]
+          ]
+        }
+      ],
+      "reportDetectors": [
+        "focus budget resolved at",
+        "full capture pipeline green",
+        "tree_check and the full capture pipeline green",
+        "Windows cloud-VM verification",
+        "Windows native gate report",
+        "PASS with Test-Reporting",
+        "Finding Resolved"
+      ],
+      "reportingDefect": {
+        "defectPatterns": [
+          "Test-Reporting Finding",
+          "Test Coverage / Parity Report Defect",
+          "reporting defect",
+          "Finding logged",
+          "overstates Cargo coverage",
+          "still claims[^\\n]{0,120}covered"
+        ],
+        "scopePatterns": [
+          "linux-only",
+          "cfg\\(target_os\\s*=\\s*\\\"linux\\\"\\)",
+          "Linux gated",
+          "actual_dynamic_shared_object",
+          "rizzdaw_native_vst3_host",
+          "parity-report",
+          "compiled_coverage_present"
+        ],
+        "resolvedPatterns": [
+          "Finding Resolved",
+          "reporting defect[^\\n]{0,160}corrected",
+          "no longer emit unconditional compiled coverage",
+          "now report Linux compiled coverage only",
+          "no longer emit\\b[^\\n]{0,120}compiled_coverage_present"
+        ],
+        "resolvedContextPatterns": [
+          "parity",
+          "actual_dynamic_shared_object",
+          "rizzdaw_native_vst3_host",
+          "reporting defect",
+          "compiled_coverage_present"
+        ]
+      },
+      "commandPatterns": [
+        "\\bcargo\\b",
+        "\\bpython3?\\b",
+        "\\bpowershell\\b",
+        "\\bbash\\b",
+        "\\bpluginval(?:\\.exe)?\\b",
+        "\\brizzdaw-cli\\b",
+        "\\bgit diff\\b",
+        "scripts/check"
+      ]
+    },
+    "decisionTopics": [
+      {
+        "key": "focus-budget-stops",
+        "patterns": [
+          "(?:keep|retain|raise|lower|set)\\s+(?:the\\s+)?(?:whole[- ]window\\s+)?(\\d+)[- ]stop\\b",
+          "\\bkeep\\s+24\\s+total\\b"
+        ],
+        "valueGroup": 1,
+        "requirement": "keep",
+        "requirementPatterns": [
+          "(raise|lower|increase|decrease)"
+        ]
+      },
+      {
+        "key": "additional-genre-packs",
+        "patterns": [
+          "\\bdefer\\b[^\\n.]{0,80}genre",
+          "genre packs?[^\\n.]{0,40}defer"
+        ],
+        "value": "deferred",
+        "requirement": "defer",
+        "includePatterns": [
+          "\\b(?:include|ship|implement)\\b[^\\n.]{0,60}genre packs?"
+        ],
+        "includedValue": "included"
+      },
+      {
+        "key": "windows-verification-assignment",
+        "patterns": [
+          "^\\s*assign\\b[^\\n.]{0,120}windows verification",
+          "windows verification[^\\n.]{0,80}(?:queue|msvc)"
+        ],
+        "value": "dedicated-devin-windows-vm",
+        "requirement": "assign"
+      }
+    ],
+    "decisionBranchPatterns": [
+      "^plan/"
+    ],
+    "builderLabels": {
+      "I": "Linux coordinator",
+      "A": "Astra worker",
+      "F": "DeepSeek Flash worker",
+      "lead": "Linux coordinator",
+      "F \u2192 A": "DeepSeek Flash \u2192 Astra worker",
+      "A \u2192 A": "Astra worker",
+      "F \u2192 A (review)": "DeepSeek Flash \u2192 Astra worker"
+    },
+    "builderWorkers": [
+      "Astra worker",
+      "DeepSeek Flash worker"
+    ],
+    "driftHeuristics": {
+      "ambiguousCategories": [
+        "D13"
+      ]
+    }
+  },
+  "briefing": {
+    "targetCoordinatorTokens": 2500,
+    "defaultWorkerTokens": 800,
+    "defaultTokens": 1000,
+    "noChangeTargetTokens": 150
+  },
+  "milestones": [
+    {
+      "key": "NL1",
+      "label": "NL1 \u00b7 Wobble",
+      "patterns": [
+        "NL1"
+      ],
+      "productKey": "rizzdaw-desktop"
+    },
+    {
+      "key": "NL2",
+      "label": "NL2 \u00b7 Studio",
+      "patterns": [
+        "NL2"
+      ],
+      "productKey": "rizzdaw-desktop"
+    },
+    {
+      "key": "NL3",
+      "label": "NL3 \u00b7 Time",
+      "patterns": [
+        "NL3"
+      ],
+      "productKey": "rizzdaw-desktop"
+    },
+    {
+      "key": "D2",
+      "label": "D2 \u00b7 Windows worksheet",
+      "patterns": [
+        "^D"
+      ],
+      "productKey": "rizzdaw-desktop"
     }
   ]
 }

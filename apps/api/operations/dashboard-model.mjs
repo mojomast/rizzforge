@@ -57,7 +57,7 @@ export function findingSummary(findings) {
 
 export function candidateBasics(entities) {
   const products = entities.product || [];
-  const desktopProduct = products.find((product) => product.key === 'rizzdaw-desktop') || null;
+  const desktopProduct = products.find((product) => product.independent !== true) || products[0] || null;
   const release = (entities.release || [])[0] || null;
   const candidates = (entities.candidate_declaration || []).slice().sort((a, b) => String(b.declaredAt || '').localeCompare(String(a.declaredAt || '')));
   const respinUpdates = (entities.respin_update || []).slice().sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || '')));
@@ -93,7 +93,7 @@ export function candidateBasics(entities) {
   const effective = observed?.revision ? { ...observed, source: 'candidate_declaration' } : null;
   return {
     products, desktopProduct, release, candidates, respinUpdates, latestCandidate, latestRespin, manifest, observed, effective,
-    forgeProduct: products.find((product) => product.key === 'forge-vst3') || null,
+    forgeProduct: products.find((product) => product.independent === true) || null,
     packagingReviews: entities.packaging_review || [],
     candidateGateFindings: entities.candidate_gate_finding || [],
     integrationGaps: entities.integration_gap || [],
@@ -110,8 +110,8 @@ export function frontendConflict(documented, observed) {
   const obs = normalizeText(observed);
   if (!obs) return null;
   if (!doc) return { documented: documented || null, observed, reason: 'missing' };
-  // Narrative phrases such as "Pending ... Rune is a candidate input but no
-  // release frontend is selected" mention Rune without selecting it. Ignore
+  // Narrative phrases such as "Pending ... X is a candidate input but no
+  // release frontend is selected" mention a candidate without selecting it. Ignore
   // unrelated later phrases such as "legacy binary ... pending final acceptance".
   const selectionPending = /^pending\b/.test(doc) ||
     /\b(?:frontend|interface)\b[^.]{0,60}\b(?:pending|undecided|unselected|not selected)\b/.test(doc) ||
@@ -122,19 +122,29 @@ export function frontendConflict(documented, observed) {
   return { documented, observed, reason: 'different' };
 }
 
-export function isFullCandidateVerification(row) {
-  if (!row || row.result !== 'passed' || row.isDocOnly || row.platform !== 'windows' || row.preCandidate) return false;
+export function isFullCandidateVerification(row, { requiredPlatform = null, fullGatePatterns = null } = {}) {
+  if (!row || row.result !== 'passed' || row.isDocOnly || row.preCandidate) return false;
+  if (requiredPlatform && row.platform !== requiredPlatform) return false;
   const title = String(row.title || '');
-  if (/focused|reusable core|partial|pre-candidate|addendum/i.test(title)) return false;
+  if (/focused|partial|pre-candidate|addendum/i.test(title)) return false;
   const excerpt = String(row.excerpt || '');
-  if (/held pending respin|full `?scripts\/check\.ps1`?[^\n]{0,80}held|not run|unexecuted/i.test(excerpt)) return false;
-  return /(?:full (?:native )?(?:windows )?(?:repository )?gate|full workspace|full `?scripts\/check\.ps1`?|exact[- ]candidate (?:full )?gate|candidate core[- ]gate)/i.test(`${title} ${row.scope || ''} ${(row.commands || []).join(' ')} ${excerpt}`);
+  if (/held pending respin|held pending|not run|unexecuted/i.test(excerpt)) return false;
+  const haystack = `${title} ${row.scope || ''} ${(row.commands || []).join(' ')} ${excerpt}`;
+  if (Array.isArray(fullGatePatterns) && fullGatePatterns.length) {
+    return fullGatePatterns.some((pattern) => { try { return new RegExp(pattern, 'i').test(haystack); } catch { return false; } });
+  }
+  return /(?:full (?:native )?(?:windows |release |repository |workspace )?gate|full workspace|full [`]?[^`\n]*check[^`\n]*[`]?|exact[- ]candidate (?:full )?gate|candidate core[- ]gate)/i.test(haystack);
 }
 
 export function buildVerificationData({ verifications, requests, products, branches, findings, candidate, now }) {
   const branchByName = new Map((branches || []).map((branch) => [branch.name, branch]));
   const findingList = findings || [];
   const current = candidate?.effective || null;
+  const productList = products || [];
+  const primaryProduct = productList.find((product) => product.independent !== true) || productList[0] || null;
+  const primaryKey = primaryProduct?.key || null;
+  const independentKeys = new Set(productList.filter((product) => product.independent === true).map((product) => product.key));
+  const targetPlatform = primaryProduct?.primaryPlatform || primaryProduct?.platforms?.[0] || null;
   const matrix = (verifications || []).map((verification) => {
     const branch = verification.branch && branchByName.has(verification.branch) ? branchByName.get(verification.branch) : null;
     let staleForHead = null;
@@ -146,14 +156,14 @@ export function buildVerificationData({ verifications, requests, products, branc
     const revision = verification.primaryRevision || verification.sourceRevision || null;
     const treeSha = verification.treeSha || null;
     const productKey = verification.productKey || null;
-    const coversCurrentCandidate = Boolean(current && productKey !== 'forge-vst3' && (
+    const coversCurrentCandidate = Boolean(current && (!primaryKey || productKey === primaryKey) && (
       (revision && current.revision && revision === current.revision) ||
       (treeSha && current.tree && treeSha === current.tree) ||
       (current.revision && (verification.mergeParents || []).includes(current.revision))
     ));
     let applicability = 'observed_product_evidence';
     if (coversCurrentCandidate) applicability = 'current_candidate';
-    else if (productKey === 'forge-vst3') applicability = 'independent_product_evidence';
+    else if (independentKeys.has(productKey)) applicability = 'independent_product_evidence';
     else if (verification.preCandidate === true) applicability = 'pre_candidate_evidence';
     else if (current) applicability = 'historical_not_current_candidate';
     const requestIds = (requests || []).filter((request) => request.matchedVerificationIds?.includes(verification.id) || request.primaryMatchId === verification.id).map((request) => request.id);
@@ -177,7 +187,7 @@ export function buildVerificationData({ verifications, requests, products, branc
       releaseCandidateVerification: verification.releaseCandidateVerification === true,
       staleForHead, scopeDefect: verification.scopeDefect === true,
       coversCurrentCandidate, applicability, applicabilityLabel: APPLICATION_LABEL[applicability] || applicability,
-      isHistoricalForCandidate: Boolean(current && !coversCurrentCandidate && productKey !== 'forge-vst3'),
+      isHistoricalForCandidate: Boolean(current && !coversCurrentCandidate && !independentKeys.has(productKey)),
       requestIds,
       driftFindingIds: findingList.filter((finding) => finding.raw?.matchedVerification?.id === verification.id || finding.raw?.matchedVerificationId === verification.id).map((finding) => finding.id),
       excerpt: verification.excerpt || null,
@@ -203,7 +213,7 @@ export function buildVerificationData({ verifications, requests, products, branc
   for (const product of products || []) {
     for (const platform of product.platforms || []) {
       const productRows = matrix.filter((row) => row.productKey === product.key && row.platform === platform && !row.scopeDefect);
-      if (current && product.key !== 'forge-vst3') {
+      if (current && product.independent !== true) {
         const currentRows = productRows.filter((row) => row.coversCurrentCandidate)
           .sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')));
         const latestCurrent = currentRows[0] || null;
@@ -247,10 +257,10 @@ export function buildVerificationData({ verifications, requests, products, branc
       }
     }
   }
-  const desktopPlatforms = coverage.filter((row) => row.productKey === 'rizzdaw-desktop');
-  const currentRows = matrix.filter((row) => row.productKey === 'rizzdaw-desktop' && row.coversCurrentCandidate && !row.scopeDefect && !row.isDocOnly && row.platform === 'windows');
-  const currentFullGatePasses = currentRows.filter((row) => isFullCandidateVerification(row));
-  const currentFocusedPasses = currentRows.filter((row) => row.result === 'passed' && !isFullCandidateVerification(row));
+  const primaryCoverage = coverage.filter((row) => !primaryKey || row.productKey === primaryKey);
+  const currentRows = matrix.filter((row) => (!primaryKey || row.productKey === primaryKey) && row.coversCurrentCandidate && !row.scopeDefect && !row.isDocOnly && (!targetPlatform || row.platform === targetPlatform));
+  const currentFullGatePasses = currentRows.filter((row) => isFullCandidateVerification(row, { requiredPlatform: targetPlatform }));
+  const currentFocusedPasses = currentRows.filter((row) => row.result === 'passed' && !isFullCandidateVerification(row, { requiredPlatform: targetPlatform }));
   const currentFailed = currentRows.some((row) => ['failed', 'partial', 'blocked'].includes(row.result));
   const currentCandidateVerification = {
     candidateRevision: current?.revision || null, candidateTree: current?.tree || null,
@@ -259,9 +269,10 @@ export function buildVerificationData({ verifications, requests, products, branc
     fullGateVerified: currentFullGatePasses.length > 0,
     fullGatePasses: currentFullGatePasses.slice(0, 4).map((row) => ({ id: row.id, title: row.title, platform: row.platform, revision: row.revision, treeSha: row.treeSha, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl })),
     focusedPasses: currentFocusedPasses.slice(0, 6).map((row) => ({ id: row.id, title: row.title, platform: row.platform, revision: row.revision, treeSha: row.treeSha, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl })),
-    windows: desktopPlatforms.find((row) => row.platform === 'windows') || null,
-    linux: desktopPlatforms.find((row) => row.platform === 'linux') || null,
-    historicalPasses: matrix.filter((row) => row.productKey === 'rizzdaw-desktop' && row.isHistoricalForCandidate && row.result === 'passed').slice(0, 8)
+    platforms: Object.fromEntries([...new Set(primaryCoverage.map((row) => row.platform))].map((platform) => [platform, primaryCoverage.find((row) => row.platform === platform) || null])),
+    ...(primaryCoverage.some((row) => row.platform === 'windows') ? { windows: primaryCoverage.find((row) => row.platform === 'windows') || null } : {}),
+    ...(primaryCoverage.some((row) => row.platform === 'linux') ? { linux: primaryCoverage.find((row) => row.platform === 'linux') || null } : {}),
+    historicalPasses: matrix.filter((row) => (!primaryKey || row.productKey === primaryKey) && row.isHistoricalForCandidate && row.result === 'passed').slice(0, 8)
       .map((row) => ({
         id: row.id, title: row.title, platform: row.platform, result: row.result, revision: row.revision,
         treeSha: row.treeSha, branch: row.branch, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl,
@@ -277,19 +288,19 @@ export function incidentMeta(finding) {
   const raw = finding.raw || {};
   const subtype = String(raw.subtype || '');
   if (category === 'D12' && subtype.startsWith('packaging_')) {
-    return { key: 'packaging-091', title: '0.9.1 packaging and Rune notice coverage', kind: 'packaging' };
+    return { key: 'packaging', title: 'Packaging and dependency notice coverage', kind: 'packaging' };
   }
   if (category === 'D12' && (subtype === 'candidate_documentation' || raw.candidateRevision)) {
     return { key: 'candidate-readiness', title: 'Release candidate declaration vs documentation', kind: 'release' };
   }
-  if (category === 'D02' && finding.productKey === 'forge-vst3') {
-    return { key: 'forge-readiness', title: 'Forge VST3 readiness evidence reconciliation', kind: 'product' };
+  if (category === 'D02' && finding.productKey) {
+    return { key: `readiness:${finding.productKey}`, title: 'Readiness evidence reconciliation', kind: 'product' };
   }
   if (['D01', 'D02'].includes(category) && /rune|focus|studio|clip-keys|keyboard/i.test(`${finding.title} ${finding.summary}`)) {
-    return { key: 'rune-readiness', title: 'Rune frontend readiness and verification applicability', kind: 'release' };
+    return { key: 'product-readiness', title: 'Product readiness and verification applicability', kind: 'release' };
   }
   if (['D01', 'D02'].includes(category) && /transport/i.test(`${finding.title} ${finding.summary}`)) {
-    return { key: 'transport-verification', title: 'Transport recovery verification staleness', kind: 'verification' };
+    return { key: 'verification-staleness', title: 'Verification scope and staleness', kind: 'verification' };
   }
   if (['D01', 'D02'].includes(category) && /candidate|manifest|readiness record|release blocker/i.test(finding.title)) {
     return { key: 'candidate-readiness', title: 'Release candidate declaration vs documentation', kind: 'release' };
@@ -302,7 +313,7 @@ export function incidentMeta(finding) {
   if (category === 'D13') return { key: 'stalled-work', title: 'Work with no observed activity', kind: 'coordination' };
   if (category === 'D14') return { key: 'visibility', title: 'Observation visibility failures', kind: 'sync' };
   if (category === 'D06') return { key: 'ownership-gaps', title: 'Unattributed work and orphaned PRs', kind: 'coordination' };
-  if (category === 'D10') return { key: 'shared-forge-interface', title: 'Shared Forge interface drift', kind: 'product' };
+  if (category === 'D10') return { key: 'shared-interface-drift', title: 'Shared interface drift', kind: 'product' };
   return { key: `${category}:${finding.productKey || finding.subjectKey || 'general'}`, title: `${category} finding cluster`, kind: 'drift' };
 }
 

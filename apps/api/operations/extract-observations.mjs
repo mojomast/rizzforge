@@ -9,12 +9,14 @@ import {
   splitVerificationChunks, stripMarkdown,
 } from './parsing.mjs';
 import { truncate } from './evidence.mjs';
+import { primaryProductKey, productsForBranch, roleByKey, roleProductKeys } from './config.mjs';
 
 export const BOT_REVIEW_PATTERN = /I'll fix CI failures|Devin Review analyzed|devin-pr-monitoring-controls|Stop Devin from responding|Devin automatically fixed|Devin Review found|Open in Devin Desktop|View findings.*Devin Review/i;
 
-function fillFallbackProduct(parsed, roleKey) {
-  if (roleKey === 'forge-plugin' || roleKey === 'forge-shared-interface') return 'forge-vst3';
-  return 'rizzdaw-desktop';
+function fillFallbackProduct(parsed, roleKey, config = null) {
+  const keys = roleProductKeys(config, roleKey);
+  if (keys.length === 1) return keys[0];
+  return primaryProductKey(config);
 }
 
 export function applyCorrection(corrections, { recordKey, login, pullNumber }, roles) {
@@ -63,7 +65,8 @@ export function attributeComment(config, comment, { pull, sessionRoles, correcti
   if (comment.kind === 'review' && BOT_REVIEW_PATTERN.test(comment.body)) {
     return { roleKey: null, confidence: 'confirmed', rationale: 'automated review bot output, not a logical role', automation: 'devin-review' };
   }
-  if (BOT_REVIEW_PATTERN.test(comment.body) && comment.authorLogin === 'devin-ai-integration[bot]' && !/Verification Status|Claiming|acknowledged|Forge Plugin|Shared Forge Interface|Release Engineering/i.test(comment.body)) {
+  const signatureForBot = matchRoleBySignature(config, comment.body, comment.authorLogin);
+  if (BOT_REVIEW_PATTERN.test(comment.body) && comment.authorLogin === 'devin-ai-integration[bot]' && !signatureForBot.roleKey && !/Verification Status|Claiming|acknowledged/i.test(comment.body)) {
     return { roleKey: null, confidence: 'confirmed', rationale: 'automated review bot output, not a logical role', automation: 'devin-review' };
   }
   const corrected = applyCorrection(corrections, { recordKey: `comment:${comment.commentKey}`, login: comment.authorLogin, pullNumber: comment.pullNumber }, config.roles);
@@ -133,7 +136,7 @@ export function attributeRecords(config, evidence, { corrections = [] } = {}) {
   }
   for (const comment of comments) {
     comment.attribution = attributeComment(config, comment, { sessionRoles, corrections });
-    if (comment.attribution?.roleKey && comment.attribution.roleKey !== 'human-owner') {
+    if (comment.attribution?.roleKey && roleByKey(config, comment.attribution.roleKey)?.kind !== 'human') {
       for (const session of extractSessions(comment.body)) if (!sessionRoles.has(session)) sessionRoles.set(session, comment.attribution.roleKey);
     }
   }
@@ -162,9 +165,11 @@ export function extractVerificationsFromComments(config, repository, comments, p
       index += 1;
       const pull = comment.pullNumber ? pullByNumber.get(comment.pullNumber) : null;
       const coordinationThread = pull && (/^(?:plan|docs)\//.test(pull.headRef || '') || (commentCountByPull.get(pull.number) || 0) > 40);
+      const roleInfo = roleByKey(config, comment.attribution.roleKey);
       const context = {
+        config,
         roleKey: comment.attribution.roleKey,
-        platform: comment.attribution.roleKey === 'windows-verification' ? 'windows' : undefined,
+        platform: roleInfo && /windows/i.test(`${roleInfo.name || ''} ${roleInfo.environment || ''}`) ? 'windows' : undefined,
         branch: null,
         pullHeadRef: pull && !coordinationThread ? pull.headRef : null,
         title: firstLine(chunk, 200),
@@ -189,11 +194,8 @@ export function extractVerificationsFromComments(config, repository, comments, p
       const sourceUrl = sourceUrlForComment(repository, comment);
       let productKey = inferProductKey(config, `${parsed.title}\n${parsed.scope || ''}\n${parsed.summary}\n${parsed.searchText}`, {
         branch: parsed.revisions.primaryBranch || context.pullHeadRef,
-        fallback: fillFallbackProduct(parsed, comment.attribution.roleKey),
+        fallback: fillFallbackProduct(parsed, comment.attribution.roleKey, config),
       });
-      const productHint = `${parsed.title}\n${parsed.scope || ''}`;
-      if (/(?:Forge VST3|Forge plugin|Forge adapter|Forge parity|Forge Parity|Forge\.vst3|Forge Cross-Link|ForgeNode|forge_vst3|Forge editor|plugins\/forge-vst3|pluginval|Windows Live-Bundle|adapter M2|editor harness)/i.test(productHint)) productKey = 'forge-vst3';
-      else if (/(?:transport recovery|Transport Recovery|Save As|Collect|Rune|tree_check|capture pipeline|Arrangement|focus budget|native gate report|desktop verification|B4 desktop|Forge Save As)/i.test(productHint)) productKey = 'rizzdaw-desktop';
       // Resolve short commit pins (headings often use 8-char pins). Prefer an actual commit pin over a tree hash.
       const shortPins = [];
       const combined = /\b([0-9a-f]{7,12})\b`?\s*\+\s*`?\b([0-9a-f]{7,12})\b/.exec(chunk);
@@ -204,8 +206,10 @@ export function extractVerificationsFromComments(config, repository, comments, p
       }
       let primaryRevision = parsed.revisions.primaryRevision || null;
       const isRealCommitPin = primaryRevision && primaryRevision !== parsed.revisions.treeSha && primaryRevision !== parsed.revisions.integrationCommit;
-      if ((!isRealCommitPin || productKey === 'forge-vst3') && shortPins.length) {
-        const chosenShort = productKey === 'forge-vst3' && shortPins.length >= 2 && combined ? shortPins[1] : shortPins[0];
+      const productInfo = (config?.products || []).find((product) => product.key === productKey) || null;
+      const independentProduct = productInfo?.independent === true;
+      if ((!isRealCommitPin || independentProduct) && shortPins.length) {
+        const chosenShort = independentProduct && shortPins.length >= 2 && combined ? shortPins[1] : shortPins[0];
         if (!isRealCommitPin || chosenShort) primaryRevision = chosenShort;
       }
       const branchCandidates = [...(parsed.revisions.branches || [])];
@@ -214,11 +218,14 @@ export function extractVerificationsFromComments(config, repository, comments, p
         if (branchForSha && !branchCandidates.includes(branchForSha)) branchCandidates.push(branchForSha);
       }
       let chosenBranch = parsed.revisions.primaryBranch || context.pullHeadRef || null;
-      if (productKey === 'forge-vst3') chosenBranch = branchCandidates.find((branch) => /forge/i.test(branch)) || chosenBranch;
-      else chosenBranch = branchCandidates.find((branch) => !/forge/i.test(branch)) || chosenBranch;
+      const productBranchMatch = branchCandidates.find((branch) => productsForBranch(config || { products: [] }, branch).some((product) => product.key === productKey));
+      if (productBranchMatch) chosenBranch = productBranchMatch;
+      const productConfig = (config?.products || []).find((product) => product.key === productKey) || null;
+      const inferredPlatform = parsed.platform && parsed.platform !== 'unspecified' ? parsed.platform : (productConfig?.primaryPlatform || productConfig?.platforms?.[0] || parsed.platform);
       const verification = {
         id: `verification:${sourceId}`,
         ...parsed,
+        platform: inferredPlatform,
         primaryRevision,
         productKey,
         roleKey: comment.attribution.roleKey,
@@ -283,27 +290,28 @@ export function extractRequestsAndClaims(config, repository, comments, pulls, { 
     const sourceUrl = sourceUrlForComment(repository, comment);
     const commentId = String(comment.commentKey).split(':')[1];
     const createdAt = comment.createdAt;
-    if (roleKey === 'linux-coordinator' || roleKey === 'windows-integrator') {
-      const status = parseStatusReport(comment.body, { resolver });
+    if (roleByKey(config, roleKey)?.reportsProgress === true) {
+      const status = parseStatusReport(comment.body, { resolver, config });
       if (status.isProgress || status.isPublication) {
+        const milestone = (config?.milestones || []).find((item) => (item.patterns || [item.key]).some((pattern) => new RegExp(pattern, 'i').test(comment.body)))?.key || null;
         statusReports.push({
           id: `status:comment:${commentId}`, roleKey, occurredAt: createdAt, sourceUrl, sourceId: commentId,
           title: status.title, accepted: status.accepted, total: status.total,
-          milestone: /NL1/i.test(comment.body) ? 'NL1' : null,
+          milestone,
           previewRevision: status.isPublication ? status.previewRevision : null,
           summary: status.summary, kind: status.isPublication ? 'publication' : 'progress',
-          productKey: 'rizzdaw-desktop',
+          productKey: inferProductKey(config, `${comment.body} ${pull?.title || ''}`, { branch: pull?.headRef || null, fallback: primaryProductKey(config) }),
         });
       }
     }
+    const inferredProduct = pull ? inferProductKey(config, `${pull.title} ${pull.headRef}`, { branch: pull.headRef, fallback: primaryProductKey(config) }) : primaryProductKey(config);
     const requestList = extractRequestsFromText(comment.body, {
-      roleKey, createdAt, sourceUrl, sourceId: commentId, resolver, config, productKey: pull ? inferProductKey(config, `${pull.title} ${pull.headRef}`, { branch: pull.headRef, fallback: 'rizzdaw-desktop' }) : 'rizzdaw-desktop',
+      roleKey, createdAt, sourceUrl, sourceId: commentId, resolver, config, productKey: inferredProduct,
       pullNumber: comment.pullNumber, prHeadRef: pull?.headRef || null,
     });
     for (const request of requestList) { request.roleKey = request.requestedByRoleKey; requests.push(request); }
     const claim = extractClaimFromText(comment.body, {
-      roleKey, createdAt, sourceUrl, sourceId: commentId, resolver, config,
-      productKey: pull ? inferProductKey(config, `${pull.title} ${pull.headRef}`, { branch: pull.headRef, fallback: 'rizzdaw-desktop' }) : 'rizzdaw-desktop',
+      roleKey, createdAt, sourceUrl, sourceId: commentId, resolver, config, productKey: inferredProduct,
       pullNumber: comment.pullNumber, prHeadRef: pull?.headRef || null,
     });
     if (claim) {
@@ -320,14 +328,15 @@ export function extractHandoffsAndAcks(config, repository, comments, pulls, { ve
   const handoffs = [];
   const acknowledgements = [];
   const ownershipDeclarations = [];
-  const aliases = [
-    [/linux coordinator/i, 'linux-coordinator'], [/windows integrator/i, 'windows-integrator'],
-    [/forge plugin/i, 'forge-plugin'], [/windows verification/i, 'windows-verification'],
-    [/release engineering/i, 'release-engineering'], [/shared forge interface/i, 'forge-shared-interface'],
-  ];
+  const roleAliases = (config.roles || []).map((role) => {
+    const labels = [role.key, role.key.replace(/-/g, ' '), role.name, String(role.name || '').replace(/\bagent\b/gi, '').trim(), ...(role.aliases || [])]
+      .filter(Boolean).map((label) => String(label).toLowerCase());
+    return { key: role.key, labels: [...new Set(labels)] };
+  });
   const roleFromCell = (cell) => {
-    for (const [regex, key] of aliases) if (regex.test(cell)) return key;
-    return roleKeyFromOwner(config, cell);
+    const lower = String(cell || '').toLowerCase();
+    const matched = roleAliases.find((item) => item.labels.some((label) => label.length >= 4 && lower.includes(label)));
+    return matched?.key || roleKeyFromOwner(config, cell);
   };
   for (const comment of comments) {
     if (!comment.attribution?.roleKey) continue;
@@ -336,7 +345,7 @@ export function extractHandoffsAndAcks(config, repository, comments, pulls, { ve
     const commentId = String(comment.commentKey).split(':')[1];
     const roleKey = comment.attribution.roleKey;
     // Acknowledgement or online self-introduction.
-    if (/\b(?:acknowledged|acknowledging|online|introducing myself|I read PR #7|UTC start)\b/i.test(body.slice(0, 1600)) &&
+    if (/\b(?:acknowledged|acknowledging|online|introducing myself|I read PR #?\d+|UTC start)\b/i.test(body.slice(0, 1600)) &&
         !/^\s*\|/.test(body)) {
       acknowledgements.push({
         id: `ack:comment:${commentId}`, roleKey, occurredAt: comment.createdAt, sourceUrl, sourceId: commentId,
@@ -368,7 +377,7 @@ export function extractHandoffsAndAcks(config, repository, comments, pulls, { ve
         });
         continue;
       }
-      if (comment.pullNumber !== 7 && !/handoff|first action/i.test(body)) continue;
+      if (!/accountable agent|scope and first action|handoff|first action/i.test(body)) continue;
       handoffs.push({
         id: `handoff:comment:${commentId}:${targetRole}`,
         fromRoleKey: roleKey,

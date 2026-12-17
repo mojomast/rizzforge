@@ -34,7 +34,7 @@ function freshState() {
       collapsed: new Set(), transform: null, layout: null, layoutKey: null, labels: true, fullscreen: false,
     },
     graphFindings: [], graphFindingsTotal: 0, graphFindingsLoaded: false, activeGraphData: null,
-    verificationUi: {}, releaseProduct: 'rizzdaw-desktop',
+    verificationUi: {}, releaseProduct: null,
     activeHash: null, activeMeta: null, modalOpen: false, interacting: false, pendingRefresh: null,
     timer: null, pollTimer: null, visibilityHandler: null, markedRevision: null, seq: 0, overviewSeq: 0, graphSeq: 0,
     navigationStart: null, modalEl: null, modalOnClose: null, syncRequested: false,
@@ -243,7 +243,7 @@ function buildShell(tk, view) {
   const header = tk.el('header', 'ops-header');
   const titleBox = tk.el('div', 'stack-xs');
   const title = tk.el('h1', '', tk.icon('pulse'), 'Operations');
-  const subtitle = tk.el('p', 'ops-subtitle', `${tk.readable?.(tk.session?.actor?.role || 'owner') || 'Owner'} view — read-only shadow observation. Synchronizes public RizzDAW evidence, separates documented / latest-observed / reconciled state, and never mutates observed repositories.`);
+  const subtitle = tk.el('p', 'ops-subtitle', `${tk.readable?.(tk.session?.actor?.role || 'owner') || 'Owner'} view — read-only shadow observation. Synchronizes observed repository evidence, separates documented / latest-observed / reconciled state, and never mutates observed repositories.`);
   titleBox.append(title, subtitle);
   const meta = tk.el('div', 'ops-header-meta');
   const freshHost = tk.el('span', '');

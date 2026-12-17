@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { renewDeviceToken } from './device-auth.mjs';
 
 const VERSION = '0.1.0';
-const COMMANDS = ['status', 'brief', 'changes', 'ready', 'handoffs', 'verify', 'conflicts', 'decisions', 'readiness', 'health', 'evidence', 'watch', 'doctor', 'help'];
+const COMMANDS = ['status', 'brief', 'changes', 'ready', 'handoffs', 'verify', 'conflicts', 'decisions', 'readiness', 'health', 'evidence', 'watch', 'doctor', 'diagnose', 'help'];
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -67,6 +67,7 @@ async function http(config, path, { method = 'GET', headers = {}, retries = 2 } 
       const res = await fetch(`${config.url}${path}`, { method, headers: requestHeaders, signal: controller.signal, redirect: 'error' });
       clearTimeout(timer);
       const text = await res.text();
+      if (res.status === 304) return { status: 304, data: null, headers: res.headers };
       if (res.status === 429 || res.status >= 500) {
         if (attempt < retries) { await sleep(500 * (2 ** attempt) + Math.floor(Math.random() * 200)); continue; }
       }
@@ -124,7 +125,8 @@ async function saveCursor(key, value) {
 function cursorKey(config, role, projectId) { return `${config.url}|${projectId}|${role || 'all'}`; }
 
 function printHelp() {
-  process.stdout.write(`rizzforge ${VERSION} — read-only operations intelligence CLI\n\nUsage:\n  rizzforge <command> [options]\n\nCommands:\n  status                 Connection, credential, project and freshness status\n  doctor                 Diagnostics (never prints credentials)\n  brief [--role R]       Role-specific briefing (Markdown; --json for structured JSON)\n  changes [--role R]     Durable-cursor change feed\n  ready [--role R]       Advisory work eligibility (READY/BLOCKED/...)\n  handoffs [--role R]    Incoming/outgoing handoffs and integration decisions\n  verify [--role R]      Verification needed, stale evidence and applicability\n  conflicts [--role R]   Conflicts/contradictions grouped as incidents\n  decisions [--role R]   Pending owner decisions and recorded directives\n  readiness              Release readiness (Desktop and independent Forge)\n  health                 Coordination health and deterministic metrics\n  evidence <id>          Evidence lookup by finding/verification/entity id\n  watch [--role R]       Bounded polling for relevant changes (no execution)\n\nOptions:\n  --url URL              Rizzforge base URL (env RIZZFORGE_URL)\n  --token-file PATH      Agent credential file (0600; env RIZZFORGE_TOKEN_FILE)
+  process.stdout.write(`rizzforge ${VERSION} — read-only operations intelligence CLI\n\nUsage:\n  rizzforge <command> [options]\n\nCommands:\n  status                 Connection, credential, project and freshness status\n  doctor                 Diagnostics (never prints credentials)\n  brief [--role R]       Role-specific briefing (Markdown; --json for structured JSON)\n  changes [--role R]     Durable-cursor change feed\n  ready [--role R]       Advisory work eligibility (READY/BLOCKED/...)\n  handoffs [--role R]    Incoming/outgoing handoffs and integration decisions\n  verify [--role R]      Verification needed, stale evidence and applicability\n  conflicts [--role R]   Conflicts/contradictions grouped as incidents\n  decisions [--role R]   Pending owner decisions and recorded directives\n  readiness              Release readiness (Desktop and independent Forge)\n  health                 Coordination health and deterministic metrics\n  evidence <id>          Evidence lookup by finding/verification/entity id\n  watch [--role R]       Bounded polling for relevant changes (no execution)\n\nOptions:\n  --url URL              Rizzforge base URL/origin (env RIZZFORGE_URL)
+  --fingerprint HEX      Expected enrollment instance fingerprint (diagnose)\n  --token-file PATH      Agent credential file (0600; env RIZZFORGE_TOKEN_FILE)
   --device-key-file PATH Protected device key for automatic short-lived token renewal\n  --project ID           Project id (env RIZZFORGE_PROJECT_ID; auto-discovered if single)\n  --role ROLE            Role key (env RIZZFORGE_ROLE/config)\n  --json                 Structured JSON output\n  --markdown             Markdown output (brief default)\n  --since CURSOR         Explicit durable change cursor\n  --no-cursor            Ignore locally stored cursor for brief\n  --reset-cursor         Restart change cursor from current head (explicit resync)\n  --max-tokens N         Briefing token target (critical obligations retained)\n  --max-chars N          Briefing character budget\n  --interval SEC         Watch poll interval (default 15)\n  --once                 Watch one poll only\n  --timeout-ms N         Request timeout (default 15000)\n\nRead-only boundary: no GitHub writes, merges, dispatch, assignment or approval authority. Agent statements never imply owner approval.\n`);
 }
 
@@ -134,6 +136,66 @@ async function main() {
   if (command === 'help' || command === '--help' || command === '-h' || !COMMANDS.includes(command)) { printHelp(); return command === 'help' || command === '--help' ? 0 : 2; }
   const config = await loadConfig(args);
   const asJson = args.json === true;
+  if (command === 'diagnose') {
+    const out = { cliVersion: VERSION, url: config.url, clientSide: 'run from the intended agent environment; server-side reachability is verified independently on the RizzForge host', checks: {}, secretsPrinted: false };
+    const parsed = new URL(config.url);
+    out.checks.originPolicy = parsed.protocol === 'https:' || ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname) || /(^|\.)ts\.net$/i.test(parsed.hostname) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(parsed.hostname) ? 'allowed_private_or_https' : 'unexpected_origin';
+    try {
+      const health = await http(config, '/healthz', { retries: 1 });
+      out.checks.healthz = health.status === 200 && health.data?.ok === true ? 'ok' : 'failed';
+    } catch (error) { out.checks.healthz = `failed: ${error.message}`; }
+    try {
+      const protocol = await http(config, '/enroll/v1/protocol', { retries: 1 });
+      const data = protocol.data || {};
+      out.checks.enrollmentProtocol = protocol.status === 200 && Array.isArray(data.versions) && data.versions.includes('1') ? 'ok' : 'failed';
+      out.instanceFingerprint = data.instanceFingerprint || null;
+      const expected = args.fingerprint || process.env.RIZZFORGE_INSTANCE_FINGERPRINT || null;
+      out.checks.fingerprint = expected ? (String(expected).toLowerCase() === String(out.instanceFingerprint || '').toLowerCase() ? 'ok' : 'MISMATCH') : 'not_supplied';
+    } catch (error) { out.checks.enrollmentProtocol = `failed: ${error.message}`; }
+    if (config.tokenFile) {
+      try { out.checks.tokenFilePermissions = (statSync(config.tokenFile).mode & 0o077) === 0 ? '0600/private' : 'INSECURE (must be chmod 600)'; }
+      catch { out.checks.tokenFilePermissions = 'unreadable_or_missing'; }
+    } else out.checks.tokenFilePermissions = config.token ? 'inline_token_not_file' : 'no_credential';
+    if (config.token) {
+      try {
+        const me = await http(config, '/api/v1/me');
+        out.identity = { actorType: me.data?.actorType, role: me.data?.role, scopes: me.data?.scopes };
+        out.checks.auth = 'ok';
+        out.checks.scopes = Array.isArray(me.data?.scopes) && me.data.scopes.length === 1 && me.data.scopes[0] === 'workspace:read' ? 'workspace:read_only' : 'unexpected_scopes';
+      } catch (error) { out.checks.auth = `failed: ${error.message}`; }
+      try {
+        out.projectId = await resolveProject(config);
+        out.checks.project = 'ok';
+        const base = await opsBase(config);
+        const binding = await http(config, `${base}/agent-binding`);
+        out.boundLogicalRoleKey = binding.data?.boundLogicalRoleKey || null;
+        out.checks.roleBinding = out.identity?.actorType === 'agent' ? (out.boundLogicalRoleKey ? 'ok' : 'role_binding_required') : 'n/a';
+        if (out.boundLogicalRoleKey && config.role && config.role !== out.boundLogicalRoleKey) out.checks.configuredRole = 'MISMATCH';
+        const snap = await http(config, `${base}/snapshot`);
+        out.checks.operations = snap.data?.trust?.visibilityHealthy ? 'fresh' : 'incomplete_or_stale';
+        out.revision = snap.data?.revision || null;
+        if (out.boundLogicalRoleKey && out.checks.auth === 'ok') {
+          const brief = await http(config, `${base}/briefing/${encodeURIComponent(out.boundLogicalRoleKey)}?maxTokens=2500`);
+          out.checks.briefing = brief.status === 200 ? 'ok' : 'failed';
+          out.checks.briefingEstimate = brief.data?.budget?.estimatedTokens ?? null;
+        }
+      } catch (error) { out.checks.project = `failed: ${error.message}`; }
+    } else {
+      out.checks.auth = 'not_configured';
+      out.checks.note = 'Pre-enrollment connectivity checks completed. Provide token file/config to check authenticated diagnostics.';
+    }
+    const failed = Object.values(out.checks).some((value) => typeof value === 'string' && (/failed|MISMATCH|INSECURE|unexpected|required/.test(value)));
+    out.ok = !failed;
+    if (asJson) console.log(JSON.stringify(out, null, 2));
+    else {
+      console.log(`RizzForge connection diagnostic — ${out.ok ? 'OK' : 'ATTENTION REQUIRED'}`);
+      console.log(`url: ${out.url}`);
+      for (const [key, value] of Object.entries(out.checks)) console.log(`${key}: ${value}`);
+      if (out.instanceFingerprint) console.log(`instanceFingerprint: ${out.instanceFingerprint}`);
+      if (out.boundLogicalRoleKey) console.log(`boundLogicalRole: ${out.boundLogicalRoleKey}`);
+    }
+    return out.ok ? 0 : 1;
+  }
   if (command === 'doctor' || command === 'status') {
     const out = { cliVersion: VERSION, url: config.url, tokenPresent: Boolean(config.token), tokenSource: args.token || process.env.RIZZFORGE_TOKEN ? 'inline/env' : (args['token-file'] || process.env.RIZZFORGE_TOKEN_FILE ? 'file' : 'none'), projectId: null, role: config.role || null, checks: {} };
     try { const me = await http(config, '/api/v1/me'); out.identity = { actorId: me.data.actorId, actorType: me.data.actorType, role: me.data.role, scopes: me.data.scopes, protocolVersion: me.data.protocolVersion }; out.checks.auth = 'ok'; }
@@ -165,25 +227,40 @@ async function main() {
   }
   if (command === 'watch') {
     const role = config.role || args.role || null;
+    const projectId = await resolveProject(config);
     const interval = Math.max(5, Math.min(300, Number(args.interval || 15)));
     const once = args.once === true;
-    let since = args.since || null;
-    if (!since) { const cursors = await loadCursors(); since = args['reset-cursor'] ? null : (cursors[cursorKey(config, role, await resolveProject(config))]?.cursor || null); }
+    const stored = (await loadCursors())[cursorKey(config, role, projectId)] || {};
+    let since = args.since || (args['reset-cursor'] ? null : stored.cursor || null);
+    let tail = !since;
+    let etag = args['reset-cursor'] ? null : (stored.etag || null);
+    const recover = async () => {
+      const b = await opsBase(config);
+      if (role) await http(config, `${b}/briefing/${encodeURIComponent(role)}?maxTokens=2500`);
+      else await http(config, `${b}/release-readiness`);
+      const headParams = new URLSearchParams({ tail: '1' }); if (role) headParams.set('role', role);
+      const head = await http(config, `${b}/changes?${headParams}`);
+      return { cursor: head.data?.cursor || null, etag: head.headers?.get('etag') || null };
+    };
     const pollOnce = async () => {
-      const base = await opsBase(config); const projectId = await resolveProject(config);
-      const params = new URLSearchParams(); if (since) params.set('since', since); if (role) params.set('role', role);
-      const res = await http(config, `${base}/changes?${params}`);
+      const base = await opsBase(config);
+      const params = new URLSearchParams(); if (since) params.set('since', since); if (role) params.set('role', role); if (tail) params.set('tail', '1');
+      const headers = etag && !tail ? { 'If-None-Match': etag } : {};
+      const res = await http(config, `${base}/changes?${params}`, { headers });
+      if (res.status === 304) return { noChanges: true, notModified: true };
       const data = res.data;
+      etag = res.headers?.get('etag') || null;
       if (data.resyncRequired) {
-        process.stdout.write(`${asJson ? JSON.stringify(data) : `RESYNC REQUIRED: ${data.reason || 'cursor invalid/expired'}. ${data.snapshotHint || ''}`}\n`);
-        if (asJson) { /* caller decides */ }
-        // Do not silently lose events: advance only to returned cursor after explicit resync notice (full sync snapshot available via brief/readiness).
-        since = data.cursor || since;
-        await saveCursor(cursorKey(config, role, projectId), { cursor: since, updatedAt: new Date().toISOString(), resyncRequired: true });
-        return data;
+        const recovered = await recover();
+        since = recovered.cursor || since; tail = false; etag = recovered.etag;
+        await saveCursor(cursorKey(config, role, projectId), { cursor: since, updatedAt: new Date().toISOString(), resyncRequired: true, resyncedAt: new Date().toISOString(), etag });
+        const out = { ...data, recovered: true, cursor: since, resyncRequired: false };
+        if (asJson) process.stdout.write(`${JSON.stringify(out)}\n`);
+        else process.stdout.write(`[${new Date().toISOString()}] RESYNC REQUIRED (${data.reason || 'cursor invalid/expired'}); full snapshot refreshed, resuming from cursor ${since}\n`);
+        return out;
       }
-      since = data.cursor || since;
-      await saveCursor(cursorKey(config, role, projectId), { cursor: since, updatedAt: new Date().toISOString() });
+      since = data.cursor || since; tail = false;
+      await saveCursor(cursorKey(config, role, projectId), { cursor: since, updatedAt: new Date().toISOString(), etag });
       if (asJson) process.stdout.write(`${JSON.stringify(data)}\n`);
       else if (data.noChanges) process.stdout.write(`[${new Date().toISOString()}] no relevant changes (cursor ${since})\n`);
       else process.stdout.write(`[${new Date().toISOString()}] ${data.entries.length} change(s)\n${data.entries.map((entry) => `- [${entry.kind}] ${entry.at} ${entry.subjectType || ''} ${entry.subjectId || ''}: ${String(entry.payload?.title || entry.payload?.eventKind || entry.payload?.entityType || '').replace(/\s+/g, ' ').slice(0, 180)}`).join('\n')}\n`);
@@ -198,7 +275,7 @@ async function main() {
   const base = await opsBase(config);
   const role = config.role || args.role || null;
   if (command === 'brief') {
-    if (!role) throw new Error('Pass --role or set RIZZFORGE_ROLE (e.g. linux-coordinator, windows-integrator, windows-verification, forge-plugin, forge-shared-interface, release-engineering, human-owner, advisory).');
+    if (!role) throw new Error('Pass --role or set RIZZFORGE_ROLE (for example linux-coordinator). The server validates configured roles and device bindings.');
     const projectId = await resolveProject(config);
     let since = args['no-cursor'] ? null : (args.since || null);
     if (!args['no-cursor'] && !since) { const cursors = await loadCursors(); since = cursors[cursorKey(config, role, projectId)]?.cursor || null; }
@@ -209,10 +286,12 @@ async function main() {
     const res = await http(config, `${base}/briefing/${encodeURIComponent(role)}?${params}`);
     if (asJson) {
       console.log(JSON.stringify(res.data, null, 2));
-      if (res.data?.changes?.cursor) await saveCursor(cursorKey(config, role, projectId), { cursor: res.data.changes.cursor, updatedAt: new Date().toISOString() });
+      const nextCursor = res.data?.changes?.cursor || (res.data?.changes?.resyncRequired ? res.data?.changes?.snapshotCursor : null);
+      if (nextCursor) await saveCursor(cursorKey(config, role, projectId), { cursor: nextCursor, updatedAt: new Date().toISOString(), etag: res.headers?.get('etag') || null });
     } else {
       console.log(res.data?.markdown || JSON.stringify(res.data, null, 2));
-      if (res.data?.changes?.cursor) await saveCursor(cursorKey(config, role, projectId), { cursor: res.data.changes.cursor, updatedAt: new Date().toISOString() });
+      const nextCursor = res.data?.changes?.cursor || (res.data?.changes?.resyncRequired ? res.data?.changes?.snapshotCursor : null);
+      if (nextCursor) await saveCursor(cursorKey(config, role, projectId), { cursor: nextCursor, updatedAt: new Date().toISOString(), etag: res.headers?.get('etag') || null });
     }
     return 0;
   }
@@ -238,14 +317,28 @@ async function main() {
     if (requestRole) params.set('role', requestRole);
     if (command === 'changes') {
       let since = args['reset-cursor'] ? null : (args.since || null);
-      if (!since) { const cursors = await loadCursors(); since = cursors[cursorKey(config, requestRole, projectId)]?.cursor || null; }
-      if (since) params.set('since', since);
+      if (!since && !args['reset-cursor']) { const cursors = await loadCursors(); const stored = cursors[cursorKey(config, requestRole, projectId)] || {}; since = stored.cursor || null; }
+      if (args['reset-cursor'] && !args.since) params.set('tail', '1');
+      else if (since) params.set('since', since);
       if (args.limit) params.set('limit', args.limit);
     }
     if (command !== 'changes' && !asJson) params.set('format', 'markdown');
     const res = await http(config, `${base}/${endpoint}?${params}`, { headers: (command !== 'changes' && !asJson) ? { Accept: 'text/markdown' } : {} });
     if (command === 'changes' && res.data) {
-      if (res.data.cursor) await saveCursor(cursorKey(config, requestRole, projectId), { cursor: res.data.cursor, updatedAt: new Date().toISOString(), resyncRequired: res.data.resyncRequired === true });
+      if (res.data.resyncRequired) {
+        // Re-fetch a full snapshot before advancing the cursor; never silently skip events.
+        if (requestRole) await http(config, `${base}/briefing/${encodeURIComponent(requestRole)}?maxTokens=2500`);
+        else await http(config, `${base}/release-readiness`);
+        const headParams = new URLSearchParams({ tail: '1' }); if (requestRole) headParams.set('role', requestRole);
+        const head = await http(config, `${base}/changes?${headParams}`);
+        const recoveredCursor = head.data?.cursor || res.data.cursor;
+        await saveCursor(cursorKey(config, requestRole, projectId), { cursor: recoveredCursor, updatedAt: new Date().toISOString(), resyncRequired: true, resyncedAt: new Date().toISOString(), etag: head.headers?.get('etag') || null });
+        const recovered = { ...res.data, recovered: true, cursor: recoveredCursor, resyncRequired: false };
+        if (asJson) console.log(JSON.stringify(recovered, null, 2));
+        else console.log(`RESYNC REQUIRED: ${res.data.reason}. Full snapshot refreshed before advancing cursor.\nNew cursor: ${recoveredCursor}`);
+        return 0;
+      }
+      if (res.data.cursor) await saveCursor(cursorKey(config, requestRole, projectId), { cursor: res.data.cursor, updatedAt: new Date().toISOString(), etag: res.headers?.get('etag') || null });
       if (asJson) console.log(JSON.stringify(res.data, null, 2));
       else if (res.data.resyncRequired) console.log(`RESYNC REQUIRED: ${res.data.reason}. ${res.data.snapshotHint || ''}\nCursor: ${res.data.cursor}`);
       else if (res.data.noChanges) console.log(`No changes since cursor ${res.data.previousCursor || 'start'}. Cursor: ${res.data.cursor}`);

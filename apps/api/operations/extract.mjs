@@ -42,7 +42,7 @@ function negativeScopeText(v) {
   return sentences.join(' ');
 }
 
-export function requestMatchScore(request, verification) {
+export function requestMatchScore(request, verification, config = null) {
   if (!verification || verification.isDocOnly) return null;
   if (request.productKey && verification.productKey && request.productKey !== verification.productKey) return null;
   const requestText = `${request.title} ${request.summary || ''} ${request.searchText || ''} ${(request.evidence || []).map((e) => e.label).join(' ')}`.trim();
@@ -71,8 +71,8 @@ export function requestMatchScore(request, verification) {
   // Keyword-only matching requires meaningful title/requirement overlap to avoid boilerplate matches.
   if (!revisionMatch && !branchMatch && (overlap.length < 2 || titleOverlap.length < 2)) return null;
   if (overlap.length === 0 && !revisionMatch && !branchMatch) return null;
-  const groups = coverageGroups(`${request.title} ${request.requiredVerification || ''} ${request.resolution || ''} ${request.impact || ''} ${(request.evidence || []).map((e) => e.label).join(' ')}`);
-  const covered = groups.filter((group) => verificationCoversGroup(group, verification));
+  const groups = coverageGroups(`${request.title} ${request.requiredVerification || ''} ${request.resolution || ''} ${request.impact || ''} ${(request.evidence || []).map((e) => e.label).join(' ')}`, config);
+  const covered = groups.filter((group) => verificationCoversGroup(group, verification, config));
   const uncovered = groups.filter((group) => !covered.includes(group));
   if (groups.length && covered.length === 0) return null;
   // Critical negative assertions: if the verification explicitly says a requested aspect is not run, do not treat it as covered.
@@ -85,14 +85,14 @@ export function requestMatchScore(request, verification) {
   };
 }
 
-function linkUnifiedRequests(requests, verifications, claims) {
+function linkUnifiedRequests(requests, verifications, claims, config = null) {
   for (const request of requests) {
     if (request.status === 'completed' || request.sourceStatus === 'passed') continue;
     const candidates = [];
     for (const verification of verifications) {
       if (!['passed', 'failed'].includes(verification.result)) continue;
       if (verification.result === 'failed' && !/compile failure|E0308|failed/i.test(`${request.title} ${request.searchText || ''}`)) continue;
-      const match = requestMatchScore(request, verification);
+      const match = requestMatchScore(request, verification, config);
       if (match) candidates.push({ verification, match });
     }
     candidates.sort((a, b) => b.match.score - a.match.score || String(b.verification.occurredAt || '').localeCompare(String(a.verification.occurredAt || '')));
@@ -181,7 +181,7 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
 
   const candidateSignals = extractCandidateSignals({ comments, verifications, resolver, now });
   const packagingSignals = extractPackagingSignals({ config, repository, comments, documents, resolver, now });
-  const artifactSignals = extractArtifactSignals({ comments, resolver, now });
+  const artifactSignals = extractArtifactSignals({ comments, resolver, now, config });
   const requestClaimResult = extractRequestsAndClaims(config, repository, comments, pulls, { resolver, verifications });
   const readinessRequests = docsResult.verificationRequests || [];
   const commentRequests = requestClaimResult.requests.map((request) => ({
@@ -215,9 +215,9 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
     searchText: claim.searchText || claim.summary,
   }));
   const verificationRequests = [...readinessRequests, ...commentRequests, ...claimsAsRequests];
-  linkUnifiedRequests(verificationRequests, verifications, requestClaimResult.claims);
+  linkUnifiedRequests(verificationRequests, verifications, requestClaimResult.claims, config);
 
-  // Handoffs use all comments for acknowledgements across PRs, not only PR #7.
+  // Handoffs use all comments for acknowledgements across all observed threads.
   const handoffResult = extractHandoffsAndAcks(config, repository, comments, pulls, {
     verifications, statusReports: requestClaimResult.statusReports, claims: requestClaimResult.claims,
   });
@@ -230,12 +230,16 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
     if (!comment.roleKey) continue;
     const body = normalizeText(comment.body);
     const commentId = String(comment.commentKey).split(':')[1];
-    const topics = detectDecisionTopicsLocal(body);
-    const isOwnerDecision = comment.roleKey === 'human-owner' &&
+    const topics = detectDecisionTopicsLocal(body, config);
+    const humanRoles = (config.roles || []).filter((role) => role.kind === 'human').map((role) => role.key);
+    const directiveRoles = (config.roles || []).filter((role) => role.kind === 'human' || /coordinator|integrator/i.test(`${role.key} ${role.name}`)).map((role) => role.key);
+    const isOwnerDecision = humanRoles.includes(comment.roleKey) &&
       /(?:owner (?:decision|priority change|approved|directed)|owner-gated|Decisions for the owner|Owner decisions requested)/i.test(body);
-    const isDirective = topics.length > 0 && /\b(?:keep|retain|raise|lower|defer|approve|assign|owns|owner|decision)\b/i.test(body) &&
-      ['human-owner', 'linux-coordinator', 'windows-integrator'].includes(comment.roleKey);
-    if (isOwnerDecision || (isDirective && comment.pullNumber === 2)) {
+    const pullInfo = (pulls || []).find((pull) => pull.number === comment.pullNumber) || null;
+    const decisionThread = !pullInfo || (config.conventions?.decisionBranchPatterns || ['^plan/']).some((pattern) => { try { return new RegExp(pattern).test(pullInfo.headRef || ''); } catch { return false; } });
+    const isDirective = decisionThread && topics.length > 0 && /\b(?:keep|retain|raise|lower|defer|approve|assign|owns|owner|decision)\b/i.test(body) &&
+      directiveRoles.includes(comment.roleKey);
+    if (isOwnerDecision || isDirective) {
       decisions.push({
         id: `decision:comment:${commentId}`,
         title: truncate(firstLine(body, 220), 220),
@@ -254,7 +258,6 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
       });
     }
   }
-  // PR #7 decision directive from body is already in pullDecisions (accepted_directive).
 
   const model = finalizeModel(config, {
     repository, branches, commits, pulls, comments, documents, releases, tags, checks,
@@ -283,18 +286,25 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
   return model;
 }
 
-function detectDecisionTopicsLocal(text) {
+function detectDecisionTopicsLocal(text, config = null) {
   const value = String(text ?? '').toLowerCase();
   const topics = [];
-  const match = /(?:keep|retain|raise|lower|set)\s+(?:the\s+)?(?:whole[- ]window\s+)?(\d+)[- ]stop\b/.exec(value);
-  if (match) {
-    const before = value.slice(Math.max(0, match.index - 30), match.index);
-    const verb = /(raise|lower|increase|decrease)/.exec(before)?.[1] || 'keep';
-    topics.push({ topic: 'focus-budget-stops', value: match[1], requirement: verb });
-  } else if (/\bkeep\s+24\s+total\b/.test(value)) {
-    topics.push({ topic: 'focus-budget-stops', value: '24', requirement: 'keep' });
+  const configured = config?.conventions?.decisionTopics || [];
+  for (const rule of configured) {
+    let matched = false;
+    for (const pattern of rule.patterns || []) {
+      let regex; try { regex = new RegExp(pattern, 'i'); } catch { continue; }
+      const match = regex.exec(value);
+      if (!match) continue;
+      matched = true;
+      let requirement = rule.requirement || 'keep';
+      try { if (rule.requirementPatterns) for (const rp of rule.requirementPatterns) { const m = new RegExp(rp, 'i').exec(value.slice(Math.max(0, match.index - 50), match.index)); if (m) { requirement = m[1] || rule.requirement || requirement; break; } } } catch { /* optional */ }
+      topics.push({ topic: rule.key, value: rule.valueGroup ? (match[rule.valueGroup] ?? rule.value) : (rule.value ?? null), requirement });
+      break;
+    }
+    if (!matched && rule.includePatterns?.some((pattern) => { try { return new RegExp(pattern, 'i').test(value); } catch { return false; } })) {
+      topics.push({ topic: rule.key, value: rule.includedValue || 'included', requirement: 'include' });
+    }
   }
-  if (/\bdefer\b[^\n.]{0,80}genre/i.test(value) || /genre packs?[^\n.]{0,40}defer/i.test(value)) topics.push({ topic: 'additional-genre-packs', value: 'deferred', requirement: 'defer' });
-  else if (/\b(?:include|ship|implement)\b[^\n.]{0,60}genre packs?/i.test(value)) topics.push({ topic: 'additional-genre-packs', value: 'included', requirement: 'include' });
   return topics;
 }

@@ -108,7 +108,9 @@ export async function loadCore(client, w, p, { now = Date.now(), rawCounts = fal
   const freshness = sourceFreshness(config, sources, now);
   const candidate = candidateBasics(entities);
   const branchHeads = {};
-  const branchNames = [...new Set([candidate.effective?.branch, candidate.observed?.branch, candidate.manifest?.candidateRevision ? 'task/091-integration' : null].filter(Boolean))];
+  const declaredBranch = (candidate.candidates || []).find((item) => item.revision && candidate.manifest?.candidateRevision && item.revision.startsWith(String(candidate.manifest.candidateRevision).slice(0, 8)))?.branch || null;
+  const configuredIntegrationBranch = config?.release?.integrationBranch || null;
+  const branchNames = [...new Set([candidate.effective?.branch, candidate.observed?.branch, declaredBranch, candidate.manifest?.candidateRevision ? configuredIntegrationBranch : null].filter(Boolean))];
   if (repo && branchNames.length) {
     const branchRows = (await client.query('SELECT name, head_sha FROM ops_branches WHERE w=$1 AND p=$2 AND repo_id=$3 AND name = ANY($4::text[])', [w, p, repo.id, branchNames])).rows;
     for (const row of branchRows) branchHeads[row.name] = row.head_sha;
@@ -160,7 +162,7 @@ function buildTrust(core, now) {
     },
     disclaimers: [
       'Observed GitHub activity records artifacts; it does not prove an agent is currently running or live. Absence of activity does not prove an agent stopped.',
-      'RizzDAW Desktop and Forge VST3 are reported separately; Forge VST3 is an independent product track, not a 0.9.1 desktop dependency.',
+      'Products are reported separately; independent product tracks are not primary-release dependencies unless explicitly selected.',
       'Historical verifications remain historical unless they match the declared candidate revision/tree.',
       'Rizzforge is a read-only shadow observer: it never grants execution, merge or publication authority.',
     ],
@@ -336,8 +338,8 @@ export async function buildOverview(client, w, p, { actor = null, now = Date.now
   const stalledFindings = findings.filter((finding) => finding.state !== 'resolved' && finding.category === 'D13');
   const recentChangesSince = viewState?.lastSeenAt ? await changesSinceVisit(client, w, p, viewState, now) : null;
   const verificationBacklog = verificationRequests.filter((request) => !request.isClaim && !['completed', 'failed', 'passed', 'deferred'].includes(request.status) && !request.matchedVerificationId);
-  const desktop = productStates.find((product) => product.key === 'rizzdaw-desktop') || null;
-  const forbiddenWords = productStates.some((product) => product.key === 'forge-vst3' && product.intendedFrontend);
+  const desktop = productStates.find((product) => product.independent !== true) || productStates[0] || null;
+  const forbiddenWords = productStates.some((product) => product.independent === true && product.intendedFrontend);
   const actionableIncidents = incidents.filter((incident) => incident.counts.unresolved > 0)
     .sort((a, b) => (Number(b.humanIntervention) - Number(a.humanIntervention)) || 0).slice(0, 8).map(compactIncident);
   const topNextSteps = [];
@@ -396,13 +398,13 @@ export async function buildOverview(client, w, p, { actor = null, now = Date.now
         firstVisit: true, available: false, note: 'No previous dashboard visit recorded for this actor. Recent observed changes are shown below.',
         events: recentChanges.slice(0, 5), since: null,
       },
-      agentWork: agents.filter((agent) => agent.kind !== 'human-owner' && agent.kind !== 'advisory').map((agent) => ({
+      agentWork: agents.filter((agent) => agent.kind !== 'human' && agent.kind !== 'advisory').map((agent) => ({
         key: agent.key, name: agent.name, workingOn: agent.workingOn, lastObservedAt: agent.lastObservedAt,
         observedAgeSeconds: agent.observedAgeSeconds, stalledObserved: agent.stalledObserved, openFindingCount: agent.openFindingCount,
       })),
       verifiedAgainstCurrentCandidate: {
         desktop: desktop?.reconciled?.currentCandidateVerification || null,
-        forge: productStates.find((product) => product.key === 'forge-vst3')?.verificationCoverage || [],
+        forge: productStates.find((product) => product.independent === true)?.verificationCoverage || [],
       },
       stalled: {
         agents: agents.filter((agent) => agent.stalledObserved).map((agent) => ({
@@ -676,7 +678,7 @@ export async function buildVerificationTab(client, w, p, { now = Date.now() } = 
       current_candidate: 'Matches the declared candidate revision or tree; applicable as current evidence.',
       historical_not_current_candidate: 'Passed or reported at an earlier revision; not evidence for the currently declared candidate.',
       pre_candidate_evidence: 'Pre-candidate verification evidence, not a release gate for the current candidate.',
-      independent_product_evidence: 'Forge VST3 independent product evidence; not a RizzDAW desktop candidate gate.',
+      independent_product_evidence: 'Independent product evidence; not a primary-product candidate gate.',
       observed_product_evidence: 'Observed product evidence without a declared candidate match.',
     },
   };
@@ -703,7 +705,7 @@ export async function buildReleasesTab(client, w, p, { now = Date.now() } = {}) 
     ...gap,
     driftFindingIds: findings.filter((drift) => drift.category === 'D12' && drift.raw?.subtype === 'integration_decision' && (drift.raw?.gapId === gap.id || (drift.raw?.revision === gap.revision && drift.raw?.candidateRevision === gap.candidateRevision))).map((drift) => drift.id),
   }));
-  const packagingReviews = productStates.find((item) => item.key === 'rizzdaw-desktop')?.packagingReviews || [];
+  const packagingReviews = (productStates.find((item) => item.independent !== true) || productStates[0])?.packagingReviews || [];
   const policyDecisions = [];
   for (const review of packagingReviews) {
     const decision = review.validation?.noticesClaim?.policyDecision;
@@ -728,7 +730,7 @@ export async function buildReleasesTab(client, w, p, { now = Date.now() } = {}) 
     policyDecisions, decisions,
     sharedSurfaces: config.sharedSurfaces || [],
     gates: entities.gate_meta || [],
-    findingsIndex: findings.filter((finding) => finding.state !== 'resolved' && (finding.productKey === 'rizzdaw-desktop' || finding.productKey === 'forge-vst3')).map((finding) => ({
+    findingsIndex: findings.filter((finding) => finding.state !== 'resolved' && finding.productKey && productStates.some((product) => product.key === finding.productKey)).map((finding) => ({
       id: finding.id, category: finding.category, severity: finding.severity, state: finding.state,
       title: finding.title, productKey: finding.productKey || null, humanIntervention: finding.humanIntervention === true,
       sourceUrl: finding.evidence?.[0]?.url || null,

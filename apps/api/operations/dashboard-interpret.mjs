@@ -61,7 +61,7 @@ function packagingHighlights(packaging, findings) {
       status: notices.status, validated: notices.validated, gapConfirmed: notices.gapConfirmed,
       independentRuneWorkspace: notices.independentRuneWorkspace, rootIncludesRune: notices.rootIncludesRune,
       runePinnedGit: notices.runePinnedGit, runeAboutPresent: notices.runeAboutPresent, runeAboutAcceptsBsl: notices.runeAboutAcceptsBsl,
-      acceptedLicenses: notices.acceptedLicenses || [], licensing: notices.licensing || null,
+      acceptedLicenses: notices.acceptedLicenses || [], licensing: notices.licensing || null, workspaceAbout: notices.workspaceAbout || null,
       policyDecision, policyAccepted, noticesVerified, policyDecisionRequired: notices.policyDecisionRequired,
       ownerDecisionPending, implementationPending, resolvedByPolicy: notices.resolvedByPolicy,
       recordedOwnerApproval: notices.recordedOwnerApproval || null, releaseEngineeringRecognition: notices.releaseEngineeringRecognition || null,
@@ -114,7 +114,7 @@ export function buildProductStates({ entities, findings, candidate, verification
   const forgeCombinations = entities.forge_verification_combination || [];
 
   return products.map((product) => {
-    const isDesktop = product.key === 'rizzdaw-desktop';
+    const isDesktop = product.independent !== true;
     const blockers = gateItems.filter((gate) => gate.productKey === product.key && gate.gateType === 'release_blocker');
     const knownDefects = gateItems.filter((gate) => gate.productKey === product.key && gate.gateType === 'known_defect');
     const requirements = gateItems.filter((gate) => gate.productKey === product.key && gate.gateType === 'forge_requirement');
@@ -143,25 +143,25 @@ export function buildProductStates({ entities, findings, candidate, verification
       const windows = productCoverage.find((row) => row.platform === 'windows') || null;
       const linux = productCoverage.find((row) => row.platform === 'linux') || null;
       const documented = {
-        concept: 'Documented state', source: 'Forge readiness documentation', sourceUrl: product.docUrl || null,
+        concept: 'Documented state', source: `${product.name || product.key} readiness documentation`, sourceUrl: product.docUrl || null,
         status: product.readinessStatus || 'unknown', version: product.version || null,
         intendedFrontend: null, candidateRevision: null, candidateTree: null, generatedAt: product.generatedAt || null,
         candidateSelected: false, openGateCount, openGates: openGates.map(gateSummary),
       };
       const latestObserved = {
-        concept: 'Latest observed state', source: 'independent Forge VST3 product evidence',
+        concept: 'Latest observed state', source: `independent ${product.name || product.key} evidence`,
         candidateRevision: null, candidateTree: null, intendedFrontend: null,
         verification: { windows, linux }, independent: true, releaseDependency: false,
       };
       const notes = [];
-      if (packagingInfo) notes.push('Packaging review findings apply to the shared 0.9.1 release materials; Forge VST3 remains an independent product track.');
+      if (packagingInfo) notes.push(`Packaging review findings apply to release materials; ${product.name || product.key} remains an independent product track.`);
       const discrepancies = unresolvedProductFindings.filter((finding) => ['D02', 'D08', 'D09', 'D10'].includes(finding.category)).map((finding) => buildDiscrepancy(
         finding.id, finding.title, finding.summary, finding.severity === 'high' || finding.severity === 'critical' ? 'danger' : 'warn',
         { findingId: finding.id, category: finding.category, evidenceUrl: finding.evidence?.[0]?.url || null },
       ));
       const verifiedBoth = windows?.status === 'verified' && linux?.status === 'verified';
       const releaseReady = openGates.length === 0 && verifiedBoth && unresolvedProductFindings.filter((finding) => ['D10'].includes(finding.category)).length === 0;
-      const headline = `Independent Forge VST3 track (v${product.version || '?'}): ${openRequirements.length} open requirement(s), ${openDefects.length} open known defect(s), ${openBlockers.length} blocker(s). Not a RizzDAW 0.9.1 release dependency unless explicitly selected.`;
+      const headline = `Independent ${product.name || product.key} track (v${product.version || '?'}): ${openRequirements.length} open requirement(s), ${openDefects.length} open known defect(s), ${openBlockers.length} blocker(s). Not a primary-release dependency unless explicitly selected.`;
       return {
         key: product.key, name: product.name, kind: product.kind, independent: true, releaseDependency: false,
         version: product.version || null, docUrl: product.docUrl || null,
@@ -171,7 +171,7 @@ export function buildProductStates({ entities, findings, candidate, verification
         candidateRevision: null, candidateTree: null, manifestCandidateRevision: null, manifestCandidateTree: null,
         candidateSelected: false, candidateDeclarations: [], declaredCandidate: null,
         baselineVersion: product.baselineVersion || null, baselineRevision: product.baselineRevision || null,
-        independenceNote: product.summary || 'Forge VST3 is an independent product sharing Forge technology with RizzDAW.',
+        independenceNote: product.summary || `${product.name || product.key} is an independent product track.`,
         documented, latestObserved,
         reconciled: {
           concept: 'Reconciled operational state', headline, releaseReady,
@@ -200,7 +200,7 @@ export function buildProductStates({ entities, findings, candidate, verification
     const manifest = candidate.manifest;
     const observed = candidate.observed;
     const documented = {
-      concept: 'Documented state', source: 'docs/handoff/091-readiness.json (readiness manifest)', sourceUrl: manifest.docUrl || product.docUrl || null,
+      concept: 'Documented state', source: `${product.docUrl || 'readiness manifest'}`, sourceUrl: manifest.docUrl || product.docUrl || null,
       status: manifest.status || 'unknown', version: manifest.version || null,
       candidateRevision: manifest.candidateRevision || null, candidateTree: manifest.candidateTree || null,
       intendedFrontend: manifest.frontend || null, generatedAt: manifest.generatedAt || null,
@@ -303,17 +303,21 @@ export function buildProductStates({ entities, findings, candidate, verification
       }
       if (packagingInfo.notices) {
         const n = packagingInfo.notices;
+        const licensing = n.licensing || {};
+        const licenses = (licensing.licenses || []).join(' / ') || 'license policy';
+        const crates = (licensing.crates || []).join(', ') || 'affected dependencies';
+        const workspaceLabel = n.workspaceAbout?.label || n.workspaceAbout?.workspacePath || 'independent workspace';
         if (n.recordedOwnerApproval) {
           const approval = n.recordedOwnerApproval;
           const stages = n.licensingStages || {};
-          notes.push(`Recorded owner approval for BSL-1.0 exists in comment ${approval.commentId} (@${approval.authorLogin || 'unknown'} shared GitHub account; ${approval.provenance === 'relayed_third_person_record' ? 'third-person relay wording; ' : ''}role attribution ${approval.roleKey || 'unknown'}/${approval.attributionConfidence || 'unknown'}); RizzForge has not independently authenticated that the human owner authored it. Release Engineering recognition: ${n.releaseEngineeringRecognition?.commentId ? `comment ${n.releaseEngineeringRecognition.commentId}` : 'not observed'}. Owner decision is no longer pending; remaining stages — configuration implementation: ${stages.configurationImplemented?.status || 'not_observed'}, notice generation: ${stages.noticesGenerated?.status || 'not_observed'}, packaged notice verification: ${stages.packagedNoticesVerified?.status || 'not_observed'}${n.resolvedByPolicy ? ' (all observed/verified)' : ''}.`);
+          const approvalLicenses = (approval.licenses || licensing.licenses || []).join(' / ') || licenses;
+          notes.push(`Recorded owner approval for ${approvalLicenses} exists in comment ${approval.commentId} (@${approval.authorLogin || 'unknown'} shared GitHub account; ${approval.provenance === 'relayed_third_person_record' ? 'third-person relay wording; ' : ''}role attribution ${approval.roleKey || 'unknown'}/${approval.attributionConfidence || 'unknown'}); RizzForge has not independently authenticated that the human owner authored it. Approval recognition: ${n.releaseEngineeringRecognition?.commentId ? `comment ${n.releaseEngineeringRecognition.commentId}` : 'not observed'}. Owner decision is no longer pending; remaining stages — configuration implementation: ${stages.configurationImplemented?.status || 'not_observed'}, notice generation: ${stages.noticesGenerated?.status || 'not_observed'}, packaged notice verification: ${stages.packagedNoticesVerified?.status || 'not_observed'}${n.resolvedByPolicy ? ' (all observed/verified)' : ''}.`);
         } else if (n.status === 'confirmed_notice_gap_policy_decision_required' || packagingInfo.policyPending) {
-          const crates = n.licensing?.crates?.join(', ') || 'Rune transitive dependencies';
-          notes.push(`Rune notice coverage is incomplete: the independent Rune workspace/pinned Rune graph is not covered by root cargo-about; ${crates} are ${(n.licensing?.licenses || ['BSL-1.0']).join('/')} and require an owner policy decision before notices can be finalized.`);
+          notes.push(`Dependency notice coverage is incomplete for ${workspaceLabel}: the independent workspace/pinned dependency graph is not covered by the root notice policy; ${crates} are ${licenses} and require an owner policy decision before notices can be finalized.`);
         } else if (n.status === 'policy_accepted_notices_verification_pending') {
-          notes.push('Owner accepted the licensing policy, but Rune notice generation/verification is still pending.');
+          notes.push(`Owner accepted the licensing policy, but ${workspaceLabel} dependency notice generation/verification is still pending.`);
         } else if (n.status === 'policy_resolved_notices_verified') {
-          notes.push('Rune notice coverage policy and verification are recorded as resolved.');
+          notes.push(`${workspaceLabel} notice coverage policy and verification are recorded as resolved.`);
         }
       }
     }
@@ -329,7 +333,7 @@ export function buildProductStates({ entities, findings, candidate, verification
       notes.push(`Confirmed product defect on ${String(blockingDefect.revision || currentRevision || '').slice(0, 12)}: ${blockingDefect.title || blockingDefect.summary}. Full verification is incomplete, a replacement candidate is required, and public release remains blocked.`);
     }
     for (const versionIssue of versionDiscrepancies) {
-      notes.push(`Independent package-version discrepancy: ${versionIssue.packageName || 'rizzdaw-rune'} reports ${versionIssue.packageVersion || '0.0.1'} while root workspace reports ${versionIssue.workspaceVersion || '0.9.1'}; separate from root workspace version checks.`);
+      notes.push(`Package-version discrepancy: ${versionIssue.packageName || 'independent package'} reports ${versionIssue.packageVersion || 'unknown'} while the root workspace reports ${versionIssue.workspaceVersion || 'unknown'}; tracked separately from root workspace version checks.`);
     }
     const candidateAligned = Boolean(obsRev && docRev && obsRev === docRev);
     const releaseReady = Boolean(candidateAligned && openGateCount === 0 && ccv.status === 'verified' &&
@@ -349,7 +353,7 @@ export function buildProductStates({ entities, findings, candidate, verification
     }
     if (ccv.status !== 'verified') nextSteps.push(`Complete and publish exact-candidate Windows verification for ${String(obsRev || docRev || '').slice(0, 12)} (tree ${String(latestObserved.candidateTree || '').slice(0, 12) || 'unknown'}); earlier passes do not count as current evidence.`);
     if (openGateCount) nextSteps.push(`Reconcile or close ${openGateCount} open readiness gate(s) against matching verification evidence.`);
-    if (packagingInfo?.policyPending) nextSteps.push('Owner decision required on BSL-1.0 policy for clipboard-win 5.5.0 / error-code 3.4.0, then produce and verify complete Rune notices.');
+    if (packagingInfo?.policyPending) { const lic = (packagingInfo.notices?.licensing?.licenses || []).join('/') || 'licensing policy'; const crates = (packagingInfo.notices?.licensing?.crates || []).join(' / ') || 'affected dependencies'; nextSteps.push(`Owner decision required on ${lic} policy for ${crates}, then produce and verify complete dependency notices.`); }
     if (packagingInfo?.studio?.fixRequiresDeclaredCandidatePackageVerification) nextSteps.push('Verify the packaging script fix from the declared candidate by producing/inspecting the package; record package evidence.');
     if (!nextSteps.length) nextSteps.push('Keep verification and manifest evidence synchronized with the declared candidate.');
 
@@ -411,29 +415,33 @@ export function buildOwnerDecisions({ entities, findings, productStates }) {
     humanIntervention: true, blocking: null,
   }));
   const derived = [];
-  const desktop = productStates.find((product) => product.key === 'rizzdaw-desktop') || null;
+  const desktop = productStates.find((product) => product.independent !== true) || productStates[0] || null;
   const notices = desktop?.reconciled?.packaging?.notices || null;
   if (notices && notices.ownerDecisionPending === true) {
     const info = notices.licensing || {};
-    const crates = info.crates || ['clipboard-win 5.5.0', 'error-code 3.4.0'];
-    const licenses = info.licenses || ['BSL-1.0'];
+    const crates = (info.crates || []).length ? info.crates : ['affected dependencies'];
+    const licenses = (info.licenses || []).length ? info.licenses : ['the restricted license policy'];
+    const workspacePath = notices.workspaceAbout?.workspacePath || info.component || 'independent workspace';
+    const workspaceLeaf = String(workspacePath).split('/').filter(Boolean).at(-1) || 'workspace';
+    const workspaceName = workspaceLeaf.charAt(0).toUpperCase() + workspaceLeaf.slice(1);
+    const releaseVersion = desktop.version || '';
     const evidence = [];
     const reviews = desktop.reconciled.packaging.licensingReviews || [];
     for (const review of reviews) if (review.sourceUrl) evidence.push({ label: `Licensing review comment ${review.commentId || ''}`.trim(), url: review.sourceUrl });
     if (desktop.reconciled.packaging.sourceUrl) evidence.push({ label: 'Packaging review', url: desktop.reconciled.packaging.sourceUrl });
     derived.push({
-      id: 'derived:owner:bsl-1.0-policy', kind: 'licensing_policy', status: 'pending', derived: true, humanIntervention: true,
-      title: 'Licensing policy decision: BSL-1.0 for Rune clipboard dependencies',
-      text: `Rune Studio's independent workspace resolves ${crates.join(' and ')} under ${licenses.join(' / ')}. Root accepted-license policy does not cover the independent Rune workspace, and cargo-about notice generation fails for Rune. Decide whether to accept ${licenses.join('/')} for these crates and include full terms/notices, require an upstream optional clipboard backend, or choose another compliant approach. Notice coverage is incomplete until the owner decides and the notices are verified.`,
+      id: 'derived:owner:licensing-policy', kind: 'licensing_policy', status: 'pending', derived: true, humanIntervention: true,
+      title: `Licensing policy decision: ${licenses.join(' / ')} for ${crates.join(', ')}`,
+      text: `The independent ${workspacePath} workspace resolves ${crates.join(' and ')} under ${licenses.join(' / ')}. Root accepted-license policy does not cover this workspace, and notice generation fails for those dependencies. Decide whether to accept ${licenses.join('/')} for these crates and include full terms/notices, require an upstream optional dependency path, or choose another compliant approach. Notice coverage is incomplete until the owner decides and notices are verified.`,
       options: [
-        'Accept BSL-1.0 for the two named crates; generate and verify separate Rune notices including full terms.',
-        'Ask upstream Rune to make the clipboard backend optional and ship without the BSL-1.0 crates.',
+        `Accept ${licenses.join('/')} for the named crates; generate and verify separate dependency notices including full terms.`,
+        `Require an upstream optional dependency path and ship without the ${licenses.join('/')} crates.`,
         'Choose another compliant licensing solution (do not ship incomplete notices).',
       ],
-      blocking: 'Rune notice coverage and 0.9.1 release packaging',
+      blocking: `${workspaceName} notice coverage and ${releaseVersion ? `${releaseVersion} ` : ''}release packaging`,
       requestedAt: reviews.at(-1)?.occurredAt || desktop.latestObserved?.latestRespin?.reportedAt || null,
       sourceUrl: evidence[0]?.url || desktop.reconciled.packaging.sourceUrl || null,
-      evidence: evidence.slice(0, 5), topics: ['licensing', 'release-packaging'], productKey: 'rizzdaw-desktop',
+      evidence: evidence.slice(0, 5), topics: ['licensing', 'release-packaging'], productKey: desktop?.key || null,
     });
   }
   const allPending = [...existing, ...derived];

@@ -4,36 +4,55 @@
 // unvalidated rather than assumed.
 
 import { truncate } from './evidence.mjs';
+import { configuredWorkspaces, convention, primaryProduct } from './config.mjs';
 import { firstLine, normalizeText, stripMarkdown } from './parsing.mjs';
 
-function analyzePackageScript(content) {
+function analyzePackageScript(content, config = null) {
   const lines = normalizeText(content).split('\n');
-  let buildIndex = lines.findIndex((line) => /cargo\s+build/i.test(line) && /experimental\/rune\/Cargo\.toml/i.test(line) && /studio/i.test(line));
+  const workspace = configuredWorkspaces(config)[0] || null;
+  const manifestNeedle = workspace?.manifestPath || null;
+  const workspacePath = workspace?.path || null;
+  let buildIndex = lines.findIndex((line) => /(?:cargo|dotnet|npm|go|make|msbuild)\s+(?:build|publish)/i.test(line) && (!manifestNeedle || line.includes(manifestNeedle)));
   if (buildIndex < 0) {
-    // Flags/manifest may be assembled into an array just above the cargo invocation.
     for (let index = 0; index < lines.length; index += 1) {
-      if (!/cargo\s+build/i.test(lines[index])) continue;
+      if (!/(?:cargo|dotnet|npm|go|make|msbuild)\s+(?:build|publish)/i.test(lines[index])) continue;
       const window = lines.slice(Math.max(0, index - 8), index + 3).join('\n');
-      if (/experimental\/rune\/Cargo\.toml/i.test(window) && /studio/i.test(window)) { buildIndex = index; break; }
+      if (!manifestNeedle || window.includes(manifestNeedle)) { buildIndex = index; break; }
     }
   }
-  const copyIndex = lines.findIndex((line) => /copy-item/i.test(line) && /studio/i.test(line));
+  if (buildIndex < 0) {
+    // Generic fallback: choose the last build invocation after an initial root build.
+    const allBuilds = lines.map((line, index) => ({ line, index })).filter((item) => /(?:cargo|dotnet|npm|go|make|msbuild)\s+(?:build|publish)/i.test(item.line));
+    buildIndex = allBuilds.length > 1 ? allBuilds.at(-1).index : (allBuilds[0]?.index ?? -1);
+  }
   const buildLine = buildIndex >= 0 ? lines[buildIndex].trim() : null;
+  const binaryName = /--bin[=\s]+([A-Za-z0-9_.-]+)/i.exec(buildLine || '')?.[1]
+    || /--bin[=\s]+([A-Za-z0-9_.-]+)/i.exec(lines.slice(Math.max(0, buildIndex - 3), buildIndex + 4).join(' '))?.[1]
+    || /-p[=\s]+([A-Za-z0-9_.-]+)/i.exec(buildLine || '')?.[1]
+    || null;
+  let copyIndex = lines.findIndex((line) => /copy-item/i.test(line) && binaryName && line.includes(binaryName));
+  if (copyIndex < 0) copyIndex = lines.findIndex((line) => /copy-item/i.test(line) && /(?:target[\\/](?:release|debug)|targetDir)/i.test(line) && workspacePath && line.includes(workspacePath));
+  if (copyIndex < 0) copyIndex = lines.findIndex((line) => /copy-item/i.test(line) && /target[\\/](?:release|debug)/i.test(line));
   const copyLine = copyIndex >= 0 ? lines[copyIndex].trim() : null;
   let previousBuildIndex = -1;
   for (let index = buildIndex - 1; index >= 0; index -= 1) {
-    if (/cargo\s+build/i.test(lines[index])) { previousBuildIndex = index; break; }
+    if (/(?:cargo|dotnet|npm|go|make|msbuild)\s+(?:build|publish)/i.test(lines[index])) { previousBuildIndex = index; break; }
   }
   const buildWindowStart = Math.max(0, previousBuildIndex + 1, buildIndex - 8);
   const buildWindow = buildIndex >= 0 ? lines.slice(buildWindowStart, buildIndex + 2).join('\n') : '';
-  const buildUsesFlags = Boolean(buildLine && (/@(?:runeFlags|flags)\b|--locked|--offline/i.test(buildWindow)));
+  const buildUsesFlags = Boolean(buildLine && (/@(?:[A-Za-z0-9_-]*flags)\b|--locked|--offline/i.test(buildWindow)));
   const buildHasLocked = Boolean(buildLine && /--locked/i.test(buildWindow));
   const buildHasOffline = Boolean(buildLine && /--offline/i.test(buildWindow));
   const buildHasTargetDir = Boolean(buildLine && /--target-dir/i.test(buildWindow));
-  const copyHardcodedTarget = Boolean(copyLine && (/experimental\/rune\/target\/release\/studio/i.test(copyLine) ||
-    (/Join-Path\s+\$root/i.test(copyLine) && /experimental\/rune\/target\/release/i.test(copyLine))));
+  const copyHardcodedTarget = Boolean(copyLine && (
+    (workspacePath && copyLine.includes(workspacePath) && /target[\\/](?:release|debug)/i.test(copyLine))
+    || /(?:^|[\\/])target[\\/](?:release|debug)[\\/]/i.test(copyLine)
+    || (/Join-Path\s+\$root/i.test(copyLine) && /target[\\/](?:release|debug)/i.test(copyLine))
+  ) && !/--target-dir|\$targetDir/i.test(copyLine));
   return {
     lineCount: lines.length,
+    manifestPath: manifestNeedle,
+    binaryName,
     buildLine, buildLineNumber: buildIndex >= 0 ? buildIndex + 1 : null,
     copyLine, copyLineNumber: copyIndex >= 0 ? copyIndex + 1 : null,
     buildWindow: truncate(buildWindow, 700),
@@ -78,19 +97,66 @@ function parseWorkspaceMembers(content) {
 }
 
 function blobUrl(repo, revision, path, lineNumber = null) {
-  const ref = revision || 'main';
+  if (!repo?.htmlUrl) return null;
+  const ref = revision || repo.defaultBranch || 'main';
   const encoded = String(path).split('/').map(encodeURIComponent).join('/');
-  return `${repo.htmlUrl || 'https://github.com/mojomast/rizzdaw'}/blob/${ref}/${encoded}${lineNumber ? `#L${lineNumber}` : ''}`;
+  return `${repo.htmlUrl}/blob/${ref}/${encoded}${lineNumber ? `#L${lineNumber}` : ''}`;
 }
 
-function parseRespinUpdates(comments) {
+function detectLicenseTokens(text) {
+  const matches = [...String(text || '').matchAll(/\b(?:[A-Z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*-[0-9]+(?:\.[0-9]+)*|MIT|ISC|Unlicense|Zlib)\b/g)]
+    .map((match) => match[0]);
+  return [...new Set(matches)].filter((token) => token !== 'UTF-8' && token !== 'SHA-256' && token !== 'SHA-1');
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function configuredHumanRoleKeys(config) {
+  const keys = (config?.roles || []).filter((role) => role.kind === 'human').map((role) => role.key);
+  return keys.length ? keys : [];
+}
+
+function configuredSharedLogins(config) {
+  const logins = new Set();
+  for (const role of config?.roles || []) {
+    if (role.sharedLogin !== true) continue;
+    for (const login of role.githubLogins || []) logins.add(login);
+  }
+  return [...logins];
+}
+
+function workspaceMeta(config, documents = [], revision = null) {
+  const configured = configuredWorkspaces(config);
+  const rootManifest = convention(config, 'workspaceManifestPath', 'Cargo.toml');
+  const rootAbout = convention(config, 'workspaceAboutPath', 'about.toml');
+  const scriptPath = convention(config, 'packageScriptPath', 'scripts/package.ps1');
+  let workspace = configured[0] || null;
+  if (!workspace) {
+    const nested = (documents || []).find((doc) => /(?:^|\/)[^/]+\/Cargo\.toml$/.test(doc.path || '') && /^\s*\[workspace\]/m.test(doc.content || ''));
+    if (nested) {
+      const dir = nested.path.replace(/\/Cargo\.toml$/, '');
+      workspace = { path: dir, manifestPath: nested.path, aboutPath: `${dir}/about.toml`, packageName: dir.split('/').filter(Boolean).at(-1) };
+    }
+  }
+  const workspacePath = workspace?.path || null;
+  const manifestPath = workspace?.manifestPath || null;
+  const aboutPath = workspace?.aboutPath || null;
+  const leaf = workspacePath ? (workspacePath.split('/').filter(Boolean).at(-1) || workspacePath) : 'workspace';
+  const label = workspace?.packageName || leaf;
+  return { rootManifest, rootAbout, scriptPath, workspacePath, manifestPath, aboutPath, leaf, label };
+}
+
+function parseRespinUpdates(comments, config = null) {
+  const releaseVersionPattern = '\\b\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?\\b';
   const updates = [];
   for (const comment of comments) {
     const body = normalizeText(comment.body);
     if (!/(?:candidate respin|Integration update[^\n]*respin|Respin composition|Composition since)/i.test(body)) continue;
     if (!/(?:respin composition|composition since|responding to the verification findings|Fixed the lockfile defect|Fixed the packaging defect|Licensing finding)/i.test(body)) continue;
     if (/^\s*Claiming\b/i.test(body.slice(0, 300))) continue;
-    if (/Candidate commit:\*{0,2}/i.test(body) && /^#{1,4}\s*0\.9\.1 integration candidate/im.test(body)) continue;
+    if (/Candidate commit:\*{0,2}/i.test(body) && /^#{1,4}\s*[\w.-]+\s+integration candidate/im.test(body)) continue;
     const head = /head\s+`?([0-9a-f]{7,40})`?/i.exec(body)?.[1] || null;
     const branch = /branch\s+`([^`]+)`/i.exec(body)?.[1] || null;
     const mergeCommits = [];
@@ -99,16 +165,17 @@ function parseRespinUpdates(comments) {
     for (const match of body.matchAll(/(?:\*\*)?Included(?:\*\*)?\s+`?(task\/[A-Za-z0-9._/-]+)`?\s*@\s*`?([0-9a-f]{7,40})`?(?:\s*\(contains[^)]*?`?([0-9a-f]{7,40})`?\))?/gi)) {
       included.push({ branch: match[1], revision: match[2], containsRevision: match[3] || null });
     }
-    const lockfileFixed = /fixed the lockfile defect|refreshed to\s+0\.9\.1|cargo check --locked[^\n]{0,120}exit\s*0/i.test(body);
-    const packagingFixed = /fixed the packaging defect|dedicated\s+`?--target-dir`?|copies?\s+only from that exact output|studio build now passes/i.test(body);
+    const lockfileFixed = new RegExp(`fixed the lockfile defect|refreshed? to\\s+v?\\d+\\.\\d+\\.\\d+|cargo check --locked[^\\n]{0,120}exit\\s*0`, 'i').test(body);
+    const packagingFixed = /fixed the packaging defect|dedicated\s+`?--target-dir`?|copies?\s+only from that exact output|build now passes/i.test(body);
     const licensingBlock = /Licensing finding[^\n]*\n([\s\S]*?)(?=\n### |$)/i.exec(body)?.[1] || null;
+    const detectedLicenses = detectLicenseTokens(licensingBlock || '');
     const licensing = licensingBlock ? {
-      policyDecisionRequired: /policy decision|has not decided|notice coverage is incomplete|outside the project's accepted-license/i.test(licensingBlock),
+      policyDecisionRequired: /policy decision|has not decided|notice coverage is incomplete|outside the project.?s accepted-license/i.test(licensingBlock),
       summary: truncate(stripMarkdown(licensingBlock), 900),
-      crates: [...licensingBlock.matchAll(/`([a-z0-9_-]+ \d+\.\d+\.\d+)`/gi)].map((match) => match[1]),
-      licenses: [...new Set([...licensingBlock.matchAll(/\b([A-Za-z0-9.-]+-\d+\.\d+)\b/g)].map((match) => match[1]))].filter((value) => /^[A-Z]/.test(value) || /BSD|MIT|Apache|BSL/i.test(value)),
-      bsl: /BSL-1\.0/i.test(licensingBlock),
-      independentRuneWorkspace: /Rune workspace/i.test(licensingBlock),
+      crates: [...new Set([...licensingBlock.matchAll(/`([a-z0-9_-]+ \d+\.\d+\.\d+)`/gi)].map((match) => match[1]))],
+      licenses: detectedLicenses,
+      licenseAttention: detectedLicenses.length > 0,
+      independentWorkspace: /(?:independent|separate)\s+[^\n]{0,40}workspace/i.test(licensingBlock),
       cargoAboutFails: /cargo about[^\n]{0,120}fails/i.test(licensingBlock),
     } : null;
     const commentId = String(comment.commentKey || '').split(':').at(-1);
@@ -130,33 +197,37 @@ function parseRespinUpdates(comments) {
 
 function timeMs(value) { return typeof value === 'number' ? value : (Date.parse(value || 0) || 0); }
 
-function extractLicensingApprovalProvenance(comments = []) {
+function extractLicensingApprovalProvenance(comments = [], config = null) {
   const recorded = [];
   const recognition = [];
+  const sharedLogins = configuredSharedLogins(config);
   for (const comment of comments) {
     const body = normalizeText(comment.body);
-    if (!/BSL-1\.0/i.test(body)) continue;
+    const licenses = detectLicenseTokens(body);
+    if (!licenses.length && !/license policy|accepted-license|dependency notices/i.test(body)) continue;
     const commentId = String(comment.commentKey || '').split(':').at(-1);
     const authorLogin = comment.authorLogin || null;
-    const sharedAccount = ['mojomast', 'devin-ai-integration[bot]'].includes(String(authorLogin || ''));
-    const approvalWording = /(?:Owner decision received\s*:?[^\n]{0,80}BSL-1\.0[^\n]{0,80}(?:is\s+)?approved|Kyle confirmed acceptance[^.]{0,160}BSL-1\.0|owner (?:has )?(?:approved|accepted)[^.]{0,120}BSL-1\.0|BSL-1\.0[^\n.]{0,40}(?:is\s+)?approved by (?:the )?owner)/i.test(body);
+    const sharedAccount = sharedLogins.includes(String(authorLogin || ''));
+    const licenseAlternation = licenses.length ? licenses.map(escapeRegExp).join('|') : '[A-Z][A-Za-z0-9.-]+';
+    const approvalWording = new RegExp(`(?:owner\\s+decision\\s+received[^\\n]{0,80}(?:${licenseAlternation})[^\\n]{0,80}(?:is\\s+)?approved|confirmed\\s+acceptance[^.]{0,160}(?:${licenseAlternation})|owner\\s+(?:has\\s+)?(?:approved|accepted)[^.]{0,120}(?:${licenseAlternation})|(?:${licenseAlternation})[^\\n.]{0,40}(?:is\\s+)?approved\\s+by\\s+(?:the\\s+)?owner)`, 'i').test(body);
     if (approvalWording && !/(?:not approved|no policy approval|recommend|has not decided|policy decision remains|if approved)/i.test(body)) {
-      const thirdPersonRelay = /Owner decision received/i.test(body) && /(?:Kyle|owner)\b/i.test(body) && !/^(?:Owner decision|Decision)\s*:/im.test(body);
+      const thirdPersonRelay = /Owner decision received/i.test(body) && !/^(?:\s*(?:#{1,4}\s*)?(?:\*\*)?(?:Decision|Owner decision)\s*:)/im.test(body);
       recorded.push({
         id: `recorded-owner-approval:comment:${commentId}`, commentId, sourceUrl: comment.htmlUrl || null,
         authorLogin, roleKey: comment.roleKey || null, attributionConfidence: comment.attribution?.confidence || null,
         recordedAt: comment.createdAt || null, sharedGitHubLogin: sharedAccount,
+        licenses,
         authority: 'recorded_owner_approval_relayed', authenticatedOwnerAuthorization: false,
         provenance: thirdPersonRelay ? 'relayed_third_person_record' : 'recorded_github_owner_comment',
-        provenanceUncertainty: `Recorded in a GitHub comment by @${authorLogin || 'unknown'} via a shared account used by both the human owner and agents${comment.roleKey ? ` (role attribution: ${comment.roleKey}, confidence ${comment.attribution?.confidence || 'unknown'})` : ''}. RizzForge cannot independently authenticate that the human owner authored the comment.${thirdPersonRelay ? ' The wording is a third-person relay (“Owner decision received… Kyle confirmed…”).' : ''}`,
+        provenanceUncertainty: `Recorded in a GitHub comment by @${authorLogin || 'unknown'}${sharedAccount ? ' via a shared account used by both the human owner and agents' : ''}${comment.roleKey ? ` (role attribution: ${comment.roleKey}, confidence ${comment.attribution?.confidence || 'unknown'})` : ''}. RizzForge cannot independently authenticate that the human owner authored the comment.${thirdPersonRelay ? ' The wording is a third-person relay (“Owner decision received… confirmed…”).' : ''}`,
         note: truncate(stripMarkdown(body), 900),
       });
     }
-    if (/(?:owner approval is recorded|owner BSL-1\.0 decision|policy blocker is no longer blocked on an owner decision)/i.test(body) && !approvalWording) {
+    if (/(?:owner approval is recorded|owner[^\n.]{0,60}decision|policy blocker is no longer blocked on an owner decision)/i.test(body) && !approvalWording) {
       recognition.push({
         id: `approval-recognition:comment:${commentId}`, commentId, sourceUrl: comment.htmlUrl || null,
         authorLogin, roleKey: comment.roleKey || null, attributionConfidence: comment.attribution?.confidence || null,
-        occurredAt: comment.createdAt || null, note: truncate(stripMarkdown(body), 600),
+        occurredAt: comment.createdAt || null, licenses, note: truncate(stripMarkdown(body), 600),
       });
     }
   }
@@ -169,7 +240,7 @@ function stageClaim(comments, approvalMs, patterns, exclude) {
   for (const comment of comments.slice().sort((a, b) => timeMs(b.createdAt) - timeMs(a.createdAt))) {
     if (timeMs(comment.createdAt) <= approvalMs) continue;
     const body = normalizeText(comment.body);
-    if (!/BSL-1\.0|notices?|about\.toml/i.test(body)) continue;
+    if (!/license|notices?|about\.toml/i.test(body)) continue;
     if (exclude.test(body)) continue;
     if (patterns.some((pattern) => pattern.test(body))) {
       const id = String(comment.commentKey || '').split(':').at(-1);
@@ -179,17 +250,28 @@ function stageClaim(comments, approvalMs, patterns, exclude) {
   return null;
 }
 
-function validateLicensingStages({ comments = [], documents = [], repo, approvalRecorded = null, recognition = null }) {
+function validateLicensingStages({ comments = [], documents = [], repo, approvalRecorded = null, recognition = null, config = null, meta = null }) {
+  const info = meta || workspaceMeta(config, documents);
   const approvalMs = timeMs(approvalRecorded?.recordedAt || 0);
-  const runeAboutDoc = latestDoc(documents, 'experimental/rune/about.toml');
-  const accepted = parseAboutAccepted(runeAboutDoc?.content);
-  const configObserved = accepted.some((license) => /BSL-1\.0/i.test(license));
+  const approvalLicenses = [...new Set([...(approvalRecorded?.licenses || []), ...(recognition?.licenses || [])])];
+  const aboutDoc = latestDoc(documents, info.aboutPath);
+  const accepted = parseAboutAccepted(aboutDoc?.content);
+  const watchedLicenses = approvalLicenses.length ? approvalLicenses : detectLicenseTokens((documents || []).map((doc) => doc.content || '').filter((content) => /license/i.test(content)).join('\n')).slice(0, 4);
+  const configObserved = watchedLicenses.length ? accepted.some((license) => watchedLicenses.some((watched) => String(license).toLowerCase() === watched.toLowerCase())) : false;
+  const licensePattern = watchedLicenses.length ? watchedLicenses.map(escapeRegExp).join('|') : 'license';
+  const aboutPathPattern = escapeRegExp(info.aboutPath);
+  const workspaceLabel = info.label || info.leaf || 'independent workspace';
   const configClaim = stageClaim(comments, approvalMs,
-    [/experimental\/rune\/about\.toml[^\n]{0,100}(?:updated|adds?|accepts?|includes?)[^\n]{0,40}BSL/i, /(?:updated|configured|implemented|added)[^\n]{0,80}BSL-1\.0[^\n]{0,80}(?:license policy|about\.toml|accepted-license)/i, /license policy (?:configuration )?(?:updated|implemented)[^\n]{0,80}BSL/i],
+    [new RegExp(`${aboutPathPattern}[^\\n]{0,100}(?:updated|adds?|accepts?|includes?)[^\\n]{0,40}(?:${licensePattern}|license)`, 'i'),
+     new RegExp(`(?:updated|configured|implemented|added)[^\\n]{0,80}(?:${licensePattern})[^\\n]{0,80}(?:license policy|about\\.toml|accepted-license)`, 'i'),
+     new RegExp(`license policy (?:configuration )?(?:updated|implemented)[^\\n]{0,80}(?:${licensePattern})`, 'i')],
     /implementing|remains? open|pending|must|needs? to|not yet/i);
-  const noticeDocs = (documents || []).filter((doc) => /rune/i.test(doc.path || '') && /notice|third[-_ ]party|license/i.test(doc.path || '') && !/Cargo\.toml|Cargo\.lock|about\.toml/i.test(doc.path || ''));
+  const workspaceTokens = [info.leaf, info.label, info.workspacePath].filter(Boolean).map(escapeRegExp);
+  const workspacePattern = workspaceTokens.length ? workspaceTokens.join('|') : 'workspace';
+  const noticeDocs = (documents || []).filter((doc) => doc.path && new RegExp(workspacePattern, 'i').test(doc.path) && /notice|third[-_ ]party|license/i.test(doc.path) && !/Cargo\.toml|Cargo\.lock|about\.toml/i.test(doc.path));
   const noticeClaim = stageClaim(comments, approvalMs,
-    [/(?:Rune[^\n]{0,100}notices?[^\n]{0,100}(?:generated|produced|added|integrated|contain|include))|(?:(?:generated|created|added)[^\n]{0,80}(?:Rune|third-party|third party)[^\n]{0,80}notices?)/i],
+    [new RegExp(`(?:${workspacePattern}|workspace)[^\\n]{0,100}(?:notices?)[^\\n]{0,100}(?:generated|produced|added|integrated|contain|include)`, 'i'),
+     /(?:generated|created|added)[^\n]{0,80}(?:third-party|third party|dependency|workspace)[^\n]{0,80}notices?/i],
     /remains? open|pending|must|needs? to|not yet|blocker/i);
   const packageClaim = stageClaim(comments, approvalMs,
     [/packaged[^\n]{0,100}notices?[^\n]{0,100}(?:verified|confirmed|contain|include|present)|extracted package[^\n]{0,120}notices?[^\n]{0,80}(?:verified|confirmed|present|contain)/i],
@@ -197,16 +279,17 @@ function validateLicensingStages({ comments = [], documents = [], repo, approval
   const configurationImplemented = {
     status: configObserved ? 'observed' : configClaim ? 'claimed' : 'not_observed',
     verified: configObserved, claimed: Boolean(configClaim),
-    evidence: runeAboutDoc ? { path: 'experimental/rune/about.toml', ref: runeAboutDoc.ref || null, refSha: runeAboutDoc.refSha || null, acceptedLicenses: accepted, url: blobUrl(repo, runeAboutDoc.refSha || runeAboutDoc.ref, 'experimental/rune/about.toml') } : null,
+    watchedLicenses,
+    evidence: aboutDoc ? { path: info.aboutPath, ref: aboutDoc.ref || null, refSha: aboutDoc.refSha || null, acceptedLicenses: accepted, url: blobUrl(repo, aboutDoc.refSha || aboutDoc.ref, info.aboutPath) } : null,
     claim: configClaim,
-    missingEvidence: configObserved ? null : 'No observed experimental/rune/about.toml accepting BSL-1.0 at a resolved ref.',
+    missingEvidence: configObserved ? null : `No observed ${info.aboutPath} accepting the required license(s)${watchedLicenses.length ? ` (${watchedLicenses.join(', ')})` : ''} at a resolved ref.`,
   };
   const noticesGenerated = {
     status: noticeDocs.length ? 'observed' : noticeClaim ? 'claimed' : 'not_observed',
     verified: noticeDocs.length > 0, claimed: Boolean(noticeClaim),
     evidence: noticeDocs.slice(0, 4).map((doc) => ({ path: doc.path, ref: doc.ref || null, refSha: doc.refSha || null, url: doc.url || blobUrl(repo, doc.refSha || doc.ref, doc.path) })),
     claim: noticeClaim,
-    missingEvidence: noticeDocs.length ? null : 'No generated Rune third-party notice/license artifact observed yet.',
+    missingEvidence: noticeDocs.length ? null : `No generated ${workspaceLabel} notice/license artifact observed yet.`,
   };
   const packagedNoticesVerified = {
     status: packageClaim ? 'claimed' : 'not_observed',
@@ -220,7 +303,7 @@ function validateLicensingStages({ comments = [], documents = [], repo, approval
     releaseEngineeringRecognition: recognition,
     authenticatedOwnerAuthorization: {
       granted: false, status: 'not_independently_authenticated', method: null,
-      note: 'No independently authenticated RizzForge owner authorization is observed. GitHub comments, including relayed “Owner decision received” comments via shared @mojomast, are recorded evidence only and are not elevated to authenticated owner authority.',
+      note: 'No independently authenticated owner authorization is observed. GitHub comments, including relayed “Owner decision received” comments via shared accounts, are recorded evidence only and are not elevated to authenticated owner authority.',
     },
     configurationImplemented, noticesGenerated, packagedNoticesVerified,
     remainingStages: [
@@ -233,54 +316,67 @@ function validateLicensingStages({ comments = [], documents = [], repo, approval
   };
 }
 
-function validatePackagingReview(review, docs, respinUpdates, policyDecisions, repo, comments = [], approvalProvenance = {}) {
+function validatePackagingReview(review, docs, respinUpdates, policyDecisions, repo, comments = [], approvalProvenance = {}, config = null) {
+  const info = workspaceMeta(config, docs, review.reviewedRevision);
   const revision = review.reviewedRevision;
-  const packageDoc = findDocAt(docs, 'scripts/package.ps1', revision);
-  const packageAnalysis = packageDoc ? analyzePackageScript(packageDoc.content) : null;
+  const packageDoc = findDocAt(docs, info.scriptPath, revision) || (docs || []).filter((doc) => /package\.(?:ps1|sh|bat)$/i.test(doc.path || '')).find((doc) => doc.ref === revision || doc.refSha === revision) || null;
+  const packageAnalysis = packageDoc ? analyzePackageScript(packageDoc.content, config) : null;
 
-  const rootCargoDoc = findDocAt(docs, 'Cargo.toml', revision);
-  const runeCargoDoc = findDocAt(docs, 'experimental/rune/Cargo.toml', revision);
-  const rootAboutDoc = findDocAt(docs, 'about.toml', revision);
-  const runeAboutDoc = findDocAt(docs, 'experimental/rune/about.toml', revision);
+  const rootCargoDoc = findDocAt(docs, info.rootManifest, revision);
+  const workspaceCargoDoc = findDocAt(docs, info.manifestPath, revision);
+  const rootAboutDoc = findDocAt(docs, info.rootAbout, revision);
+  const workspaceAboutDoc = findDocAt(docs, info.aboutPath, revision);
   const rootMembers = parseWorkspaceMembers(rootCargoDoc?.content);
-  const runeIsWorkspace = Boolean(runeCargoDoc && /^\s*\[workspace\]/m.test(runeCargoDoc.content));
-  const rootIncludesRune = rootMembers.includes('experimental/rune');
-  const runePinnedGit = runeCargoDoc ? /rune\s*=\s*\{[^}]*git\s*=\s*"https:\/\/github\.com\/[^"]+"/i.test(runeCargoDoc.content) : null;
+  const workspaceIsIndependent = Boolean(workspaceCargoDoc && /^\s*\[workspace\]/m.test(workspaceCargoDoc.content));
+  const rootIncludesWorkspace = rootMembers.includes(info.workspacePath);
+  const dependencyName = info.leaf;
+  const workspacePinnedGit = workspaceCargoDoc ? new RegExp(`${escapeRegExp(dependencyName)}\\s*=\\s*\\{[^}]*git\\s*=\\s*"https:\\/\\/github\\.com\\/[^"]+"`, 'i').test(workspaceCargoDoc.content) : null;
   const acceptedLicenses = parseAboutAccepted(rootAboutDoc?.content);
-  const runeAboutPresent = Boolean(runeAboutDoc);
-  const runeAboutAcceptsBsl = runeAboutPresent && /\bBSL-1\.0\b/i.test(runeAboutDoc.content);
-  const independentRuneWorkspace = runeCargoDoc ? (runeIsWorkspace && !rootIncludesRune) : null;
-  const rootAboutCoversRune = rootAboutDoc && rootCargoDoc && runeCargoDoc ? !(independentRuneWorkspace === true) : null;
+  const workspaceAboutPresent = Boolean(workspaceAboutDoc);
+  const approvalLicenses = [...new Set([...(approvalProvenance.recordedApproval?.licenses || approvalProvenance.recordedOwnerApproval?.licenses || []), ...(respinUpdates.find((item) => item.licensing)?.licensing?.licenses || [])])];
+  const workspaceAccepted = parseAboutAccepted(workspaceAboutDoc?.content);
+  const workspaceAboutAcceptsAttention = workspaceAboutPresent && (approvalLicenses.length ? approvalLicenses.some((license) => workspaceAccepted.some((accepted) => String(accepted).toLowerCase() === String(license).toLowerCase())) : workspaceAccepted.length > 0);
+  const independentWorkspace = workspaceCargoDoc ? (workspaceIsIndependent && !rootIncludesWorkspace) : null;
+  const rootAboutCoversWorkspace = rootAboutDoc && rootCargoDoc && workspaceCargoDoc ? !(independentWorkspace === true) : null;
+  // Backwards-compatible field aliases for existing dashboard consumers.
+  const runeIsWorkspace = workspaceIsIndependent;
+  const rootIncludesRune = rootIncludesWorkspace;
+  const runePinnedGit = workspacePinnedGit;
+  const runeAboutPresent = workspaceAboutPresent;
+  const runeAboutAcceptsBsl = workspaceAboutAcceptsAttention;
+  const independentRuneWorkspace = independentWorkspace;
+  const rootAboutCoversRune = rootAboutCoversWorkspace;
 
   const evidence = [];
   if (packageDoc) {
     evidence.push({
-      label: `scripts/package.ps1 at ${revision} (Studio build line ${packageAnalysis.buildLineNumber ?? '?'}, copy line ${packageAnalysis.copyLineNumber ?? '?'})`,
-      url: blobUrl(repo, revision, 'scripts/package.ps1', packageAnalysis.buildLineNumber),
-      path: 'scripts/package.ps1', excerpt: packageAnalysis.buildLine || packageAnalysis.copyLine,
+      label: `${info.scriptPath} at ${revision} (build line ${packageAnalysis.buildLineNumber ?? '?'}, copy line ${packageAnalysis.copyLineNumber ?? '?'})`,
+      url: blobUrl(repo, revision, info.scriptPath, packageAnalysis.buildLineNumber),
+      path: info.scriptPath, excerpt: packageAnalysis.buildLine || packageAnalysis.copyLine,
     });
   }
-  if (rootCargoDoc) evidence.push({ label: `Root Cargo.toml workspace members at ${revision}`, url: blobUrl(repo, revision, 'Cargo.toml'), path: 'Cargo.toml', excerpt: `members include experimental/rune: ${rootIncludesRune}` });
-  if (runeCargoDoc) evidence.push({ label: `Independent Rune workspace Cargo.toml at ${revision}`, url: blobUrl(repo, revision, 'experimental/rune/Cargo.toml'), path: 'experimental/rune/Cargo.toml', excerpt: `workspace: ${runeIsWorkspace}; pinned Rune git dependency: ${runePinnedGit}` });
-  if (rootAboutDoc) evidence.push({ label: `Root about.toml accepted licenses at ${revision}`, url: blobUrl(repo, revision, 'about.toml'), path: 'about.toml', excerpt: acceptedLicenses.join(', ') });
-  if (runeAboutDoc) evidence.push({ label: `Rune workspace about.toml at ${revision}`, url: blobUrl(repo, revision, 'experimental/rune/about.toml'), path: 'experimental/rune/about.toml', excerpt: runeAboutDoc.content.slice(0, 160) });
+  if (rootCargoDoc) evidence.push({ label: `Root ${info.rootManifest} workspace members at ${revision}`, url: blobUrl(repo, revision, info.rootManifest), path: info.rootManifest, excerpt: `members include ${info.workspacePath}: ${rootIncludesWorkspace}` });
+  if (workspaceCargoDoc) evidence.push({ label: `Independent ${info.leaf} workspace ${info.manifestPath} at ${revision}`, url: blobUrl(repo, revision, info.manifestPath), path: info.manifestPath, excerpt: `workspace: ${workspaceIsIndependent}; pinned git dependency: ${workspacePinnedGit}` });
+  if (rootAboutDoc) evidence.push({ label: `Root ${info.rootAbout} accepted licenses at ${revision}`, url: blobUrl(repo, revision, info.rootAbout), path: info.rootAbout, excerpt: acceptedLicenses.join(', ') });
+  if (workspaceAboutDoc) evidence.push({ label: `${info.leaf} workspace ${info.aboutPath} at ${revision}`, url: blobUrl(repo, revision, info.aboutPath), path: info.aboutPath, excerpt: workspaceAboutDoc.content.slice(0, 160) });
 
   const studioClaim = review.claims.studioTargetDir;
   const noticesClaim = review.claims.runeNotices;
   const studioValidated = Boolean(packageAnalysis);
   const studioConfirmed = studioValidated ? Boolean(packageAnalysis.staleTargetRisk) : null;
-  const noticesValidated = Boolean(rootCargoDoc && runeCargoDoc && rootAboutDoc);
-  const noticesGapConfirmed = noticesValidated ? Boolean(independentRuneWorkspace && (!runeAboutPresent || !rootAboutCoversRune)) : null;
+  const noticesValidated = Boolean(rootCargoDoc && workspaceCargoDoc && rootAboutDoc);
+  const noticesGapConfirmed = noticesValidated ? Boolean(independentWorkspace && (!workspaceAboutPresent || !rootAboutCoversWorkspace)) : null;
 
   // Later respin or branch-head source validation for the packaging fix.
   const respin = [...respinUpdates]
     .filter((update) => Date.parse(update.reportedAt || 0) > Date.parse(review.reviewedAt || 0))
     .filter((update) => update.packagingFixed || update.lockfileFixed || update.licensing)
     .sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || '')))[0] || null;
-  const latestScriptDoc = latestDoc(docs, 'scripts/package.ps1');
-  const latestScriptAnalysis = latestScriptDoc && latestScriptDoc !== packageDoc ? analyzePackageScript(latestScriptDoc.content) : null;
+  const latestScriptDoc = latestDoc(docs, info.scriptPath);
+  const latestScriptAnalysis = latestScriptDoc && latestScriptDoc !== packageDoc ? analyzePackageScript(latestScriptDoc.content, config) : null;
   const fixedScriptRevision = latestScriptAnalysis?.studioFlagsAndDedicatedTarget ? (latestScriptDoc.refSha || latestScriptDoc.ref || null) : null;
   const licensing = respin?.licensing || null;
+  const attentionLicenses = [...new Set([...(licensing?.licenses || []), ...(approvalProvenance.recordedOwnerApproval?.licenses || []), ...(approvalProvenance.releaseEngineeringRecognition?.licenses || [])])];
   const reviewTime = Date.parse(review.reviewedAt || 0);
   const policyDecision = [...(policyDecisions || [])]
     .filter((decision) => Date.parse(decision.occurredAt || 0) > reviewTime)
@@ -289,10 +385,10 @@ function validatePackagingReview(review, docs, respinUpdates, policyDecisions, r
   const noticesVerified = Boolean(policyDecision?.noticesVerified);
   const recordedOwnerApproval = approvalProvenance.recordedOwnerApproval || null;
   const releaseEngineeringRecognition = approvalProvenance.releaseEngineeringRecognition || null;
-  const licensingStages = validateLicensingStages({ comments, documents: docs, repo, approvalRecorded: recordedOwnerApproval, recognition: releaseEngineeringRecognition });
+  const licensingStages = validateLicensingStages({ comments, documents: docs, repo, approvalRecorded: recordedOwnerApproval, recognition: releaseEngineeringRecognition, config, meta: { ...info, aboutPath: info.aboutPath } });
   const effectiveApprovalRecorded = Boolean(recordedOwnerApproval);
   const noticesResolvedByPolicy = Boolean(licensingStages.complete);
-  const ownerDecisionPending = Boolean(noticesGapConfirmed && !effectiveApprovalRecorded && !policyAccepted && (licensing?.policyDecisionRequired || licensing?.bsl));
+  const ownerDecisionPending = Boolean(noticesGapConfirmed && !effectiveApprovalRecorded && !policyAccepted && (licensing?.policyDecisionRequired || licensing?.licenseAttention || attentionLicenses.length > 0));
   const implementationPending = Boolean(noticesGapConfirmed && !noticesResolvedByPolicy);
   const studioFixedInSource = Boolean(fixedScriptRevision);
   const studioFixedReported = Boolean(respin?.packagingFixed);
@@ -301,11 +397,11 @@ function validatePackagingReview(review, docs, respinUpdates, policyDecisions, r
     validationStatus: studioValidated && noticesValidated ? 'validated' : (studioValidated || noticesValidated ? 'partially_validated' : 'unvalidated'),
     studioClaim: {
       claim: studioClaim, validated: studioValidated, confirmed: studioConfirmed,
-      analysis: packageAnalysis, evidenceUrl: packageDoc ? blobUrl(repo, revision, 'scripts/package.ps1', packageAnalysis.buildLineNumber) : null,
-      copyEvidenceUrl: packageDoc ? blobUrl(repo, revision, 'scripts/package.ps1', packageAnalysis.copyLineNumber) : null,
+      analysis: packageAnalysis, evidenceUrl: packageDoc ? blobUrl(repo, revision, info.scriptPath, packageAnalysis.buildLineNumber) : null,
+      copyEvidenceUrl: packageDoc ? blobUrl(repo, revision, info.scriptPath, packageAnalysis.copyLineNumber) : null,
       fixReportedAt: respin?.reportedAt || null, fixReportedSourceUrl: respin?.packagingFixed ? respin.sourceUrl : null,
       fixedInSourceRevision: fixedScriptRevision, fixedInSourceRef: latestScriptDoc?.ref || null,
-      fixedInSourceEvidenceUrl: fixedScriptRevision ? blobUrl(repo, latestScriptDoc.refSha || fixedScriptRevision, 'scripts/package.ps1', latestScriptAnalysis.buildLineNumber) : null,
+      fixedInSourceEvidenceUrl: fixedScriptRevision ? blobUrl(repo, latestScriptDoc.refSha || fixedScriptRevision, info.scriptPath, latestScriptAnalysis.buildLineNumber) : null,
       status: studioConfirmed && !studioFixedInSource && !studioFixedReported ? 'confirmed_defect'
         : studioConfirmed && !studioFixedInSource && studioFixedReported ? 'respin_fix_reported_source_unverified'
         : studioConfirmed && studioFixedInSource ? 'source_fixed_pending_declared_candidate'
@@ -313,8 +409,9 @@ function validatePackagingReview(review, docs, respinUpdates, policyDecisions, r
     },
     noticesClaim: {
       claim: noticesClaim, validated: noticesValidated, gapConfirmed: noticesGapConfirmed,
-      independentRuneWorkspace, runeIsWorkspace, rootIncludesRune, runePinnedGit,
-      acceptedLicenses, runeAboutPresent, runeAboutAcceptsBsl, rootAboutCoversRune,
+      independentWorkspace, independentRuneWorkspace, runeIsWorkspace, rootIncludesRune, runePinnedGit,
+      acceptedLicenses, workspaceAboutPresent: workspaceAboutPresent, workspaceAboutAcceptsAttention, workspaceAbout: { path: info.aboutPath, manifestPath: info.manifestPath, workspacePath: info.workspacePath, label: info.label },
+      runeAboutPresent, runeAboutAcceptsBsl, rootAboutCoversRune,
       licensing, policyDecision, policyAccepted, noticesVerified,
       recordedOwnerApproval, releaseEngineeringRecognition, licensingStages,
       authenticatedOwnerAuthorization: licensingStages.authenticatedOwnerAuthorization,
@@ -336,27 +433,30 @@ function validatePackagingReview(review, docs, respinUpdates, policyDecisions, r
 }
 
 export function extractPackagingSignals({ config, repository, comments = [], documents = [], resolver, now = Date.now() }) {
-  const respinUpdates = parseRespinUpdates(comments);
-  const approvalProvenance = extractLicensingApprovalProvenance(comments);
+  const info = workspaceMeta(config, documents);
+  const respinUpdates = parseRespinUpdates(comments, config);
+  const approvalProvenance = extractLicensingApprovalProvenance(comments, config);
+  const humanRoleKeys = configuredHumanRoleKeys(config);
   const policyDecisions = [];
   for (const comment of comments) {
     const body = normalizeText(comment.body);
-    if (!/BSL-1\.0/i.test(body)) continue;
-    // Only the human owner can make this licensing-policy decision. Agent
-    // inventories/recommendations must never be parsed as owner approval.
-    if (comment.roleKey !== 'human-owner') continue;
-    if (/(?:has not decided|not decided|remains with|policy not changed|outside the project's accepted-license|needs a policy decision|policy decision remains|recommend(?:s|ed|ation)?\b|no policy approval|not (?:yet )?(?:approved|accepted)|awaiting (?:the )?owner|blocked on (?:the )?owner|if approved|has not decided this|not decided this)/i.test(body)) continue;
+    const licenses = detectLicenseTokens(body);
+    if (!licenses.length && !/license policy/i.test(body)) continue;
+    // Only a configured human owner role can make a licensing-policy decision.
+    // Agent inventories/recommendations must never be parsed as owner approval.
+    if (!humanRoleKeys.includes(comment.roleKey)) continue;
+    if (/(?:has not decided|not decided|remains with|policy not changed|outside the project.?s accepted-license|needs a policy decision|policy decision remains|recommend(?:s|ed|ation)?\b|no policy approval|not (?:yet )?(?:approved|accepted)|awaiting (?:the )?owner|blocked on (?:the )?owner|if approved|has not decided this|not decided this)/i.test(body)) continue;
     const explicitDecision = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?(?:Decision|Owner decision|Policy decision)\s*:\s*(?:accept|approve|allow)/i.test(body)
       || /\bowner\s+(?:accepts|approved|decided to accept|decision\s*:\s*accept)\b/i.test(body)
-      || /\bpolicy\s+(?:is\s+)?updated\b[^\n.]{0,120}BSL-1\.0/i.test(body)
-      || /\baccept(?:s|ed)?\s+BSL-1\.0\s+for\b/i.test(body);
+      || /\bpolicy\s+(?:is\s+)?updated\b[^\n.]{0,120}(?:license|license token)/i.test(body)
+      || licenses.some((license) => new RegExp(`\\baccept(?:s|ed)?\\s+${escapeRegExp(license)}\\s+for\\b`, 'i').test(body));
     if (!explicitDecision) continue;
     if (!/polic|licen[cs]e|notice|about\.toml/i.test(body)) continue;
     const commentId = String(comment.commentKey || '').split(':').at(-1);
-    const excluded = /(?:exclude|remove|defer|reject)[^\n.]{0,60}BSL-1\.0|BSL-1\.0[^\n.]{0,60}(?:excluded|rejected|deferred)/i.test(body);
-    const noticesVerified = /(?:separate\s+)?Rune[^\n.]{0,120}notices?[^\n.]{0,80}\b(?:verified|confirmed|generated)\b|\bnotices?\b[^\n.]{0,80}\b(?:verified|confirmed|generated)\b[^\n.]{0,80}Rune/i.test(body);
+    const excluded = licenses.some((license) => new RegExp(`(?:exclude|remove|defer|reject)[^\\n.]{0,60}${escapeRegExp(license)}|${escapeRegExp(license)}[^\\n.]{0,60}(?:excluded|rejected|deferred)`, 'i').test(body));
+    const noticesVerified = /(?:separate\s+)?(?:[A-Za-z0-9_-]+\s+)?notices?[^\n.]{0,80}\b(?:verified|confirmed|generated)\b|\bnotices?\b[^\n.]{0,80}\b(?:verified|confirmed|generated)\b/i.test(body);
     policyDecisions.push({
-      id: `policy-decision:comment:${commentId}`, commentId,
+      id: `policy-decision:comment:${commentId}`, commentId, licenses,
       status: excluded ? 'rejected_or_deferred' : 'accepted',
       noticesVerified,
       occurredAt: comment.createdAt, roleKey: comment.roleKey || null, sourceUrl: comment.htmlUrl || null,
@@ -366,13 +466,15 @@ export function extractPackagingSignals({ config, repository, comments = [], doc
   const licensingReviews = [];
   for (const comment of comments) {
     const body = normalizeText(comment.body);
-    if (!/BSL-1\.0/i.test(body) || !/clipboard-win|error-code/i.test(body)) continue;
+    const licenses = detectLicenseTokens(body);
+    if (!licenses.length || !/(?:license|SPDX|notice)/i.test(body) || !/(?:crate|dependency|package|checksum|version|workspace)/i.test(body)) continue;
     const commentId = String(comment.commentKey || '').split(':').at(-1);
     licensingReviews.push({
-      id: `licensing-review:comment:${commentId}`, commentId,
+      id: `licensing-review:comment:${commentId}`, commentId, licenses,
+      crates: [...new Set([...body.matchAll(/`?([a-z0-9_-]+ \d+\.\d+\.\d+)`?/gi)].map((match) => match[1]))],
       occurredAt: comment.createdAt, roleKey: comment.roleKey || null, sourceUrl: comment.htmlUrl || null,
       identityVerified: /checksum|SPDX|byte-identical|LICENSE/i.test(body),
-      recommendation: /recommend narrow approval|recommend.*approv/i.test(body),
+      recommendation: /recommend[^\n.]{0,40}approv/i.test(body),
       policyStillPending: /policy not changed|remains with (?:the )?owner|policy decision remains/i.test(body),
       note: truncate(stripMarkdown(body), 900),
     });
@@ -384,8 +486,8 @@ export function extractPackagingSignals({ config, repository, comments = [], doc
     if (!revisionMatch) continue;
     const rawRevision = revisionMatch[1].toLowerCase();
     const reviewedRevision = resolver.resolve(rawRevision) || rawRevision;
-    const studioTargetDir = /(?:package\.ps1|Studio|Rune)/i.test(body) && /(?:hard-coded|CARGO_TARGET_DIR|@flags|explicit target|stale Studio)/i.test(body);
-    const runeNotices = /cargo about|Rune notices|Rune workspace|dependency notice|notice coverage/i.test(body);
+    const studioTargetDir = /(?:package script|package\.ps1|cargo build|Copy-Item|target directory)/i.test(body) && /(?:hard-coded|CARGO_TARGET_DIR|@flags|explicit target|stale)/i.test(body);
+    const runeNotices = /cargo about|dependency notice|notice coverage|independent .*workspace|third-party notices/i.test(body);
     const commentId = String(comment.commentKey || '').split(':').at(-1);
     const review = {
       id: `packaging-review:comment:${commentId}`,
@@ -393,12 +495,12 @@ export function extractPackagingSignals({ config, repository, comments = [], doc
       title: firstLine(body, 240),
       claims: {
         studioTargetDir: studioTargetDir ? {
-          summary: 'scripts/package.ps1 builds Studio without locked/offline/target flags or an explicit target directory, then copies from hard-coded experimental/rune/target/release; CARGO_TARGET_DIR/configured target can fail or pick up stale Studio bytes.',
-          recommendation: 'Pass locked/offline/target flags and a dedicated target directory, and copy from that exact triple-specific output.',
+          summary: `Static review raised a packaging target-directory / stale-output risk in ${info.scriptPath} for ${info.leaf}.`,
+          recommendation: 'Use locked/offline/target flags with a dedicated target directory and copy from that exact output.',
           raw: truncate(stripMarkdown(body), 900),
         } : null,
         runeNotices: runeNotices ? {
-          summary: 'Root cargo about generate --workspace does not cover the independent Rune workspace and pinned Rune git dependency; separate Rune notices/dependency coverage for the packaged binary must be confirmed.',
+          summary: `Notice coverage for the independent ${info.leaf} workspace (${info.workspacePath}) requires confirmation for the packaged binary.`,
           raw: truncate(stripMarkdown(body), 900),
         } : null,
       },
@@ -409,9 +511,9 @@ export function extractPackagingSignals({ config, repository, comments = [], doc
       validation: null,
       respin: null,
     };
-    review.validation = validatePackagingReview(review, documents, respinUpdates, policyDecisions, repository, comments, approvalProvenance);
+    review.validation = validatePackagingReview(review, documents, respinUpdates, policyDecisions, repository, comments, approvalProvenance, config);
     review.validation.licensingReviews = licensingReviews.filter((item) => Date.parse(item.occurredAt || 0) >= Date.parse(review.reviewedAt || 0));
-    const matchingRespin = [...respinUpdates].sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || '')))[0] || null;
+    const matchingRespin = respinUpdates.filter((item) => Date.parse(item.reportedAt || 0) >= Date.parse(review.reviewedAt || 0)).sort((a, b) => String(b.reportedAt || '').localeCompare(String(a.reportedAt || '')))[0] || null;
     review.respin = matchingRespin ? {
       commentId: matchingRespin.commentId, reportedAt: matchingRespin.reportedAt, sourceUrl: matchingRespin.sourceUrl,
       head: matchingRespin.head, branch: matchingRespin.branch, packagingFixed: matchingRespin.packagingFixed,

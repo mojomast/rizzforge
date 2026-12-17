@@ -1,9 +1,9 @@
 // Deterministic extraction from versioned planning and coordination documents.
 // Documents are untrusted data; parsers only extract structured facts and links.
 
-import { ownerRoleKey, productMap } from './config.mjs';
+import { independentProducts, ownerRoleKey, primaryProductKey, productForText, productMap } from './config.mjs';
 import {
-  createShaResolver, extractFullShas, extractRequestsFromText, firstLine, normalizeText,
+  branchNameFromText, createShaResolver, extractFullShas, extractRequestsFromText, firstLine, normalizeText,
   parseTableBlocks, parseVerificationText, stripMarkdown, tokenSet, topicOverlap,
 } from './parsing.mjs';
 import { truncate } from './evidence.mjs';
@@ -23,8 +23,11 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
   if (!data || typeof data !== 'object' || !data.release) return { error: 'readiness_schema_missing', releaseBlockers: [], verificationRequests: [], knownDefects: [], sourceInputs: [], artifacts: [], products: [], pins: [] };
   const docUrl = resolveDocUrl(repository, doc);
   const generatedAt = data.release.generated_utc || doc.refHeadCommittedAt || doc.observedAt || null;
+  const primaryKey = primaryProductKey(config);
+  const independentKey = independentProducts(config)[0]?.key || null;
+  const humanRoleKey = (config.roles || []).find((role) => role.kind === 'human')?.key || null;
   const release = {
-    version: data.release.version || null,
+    version: data.release.version || config.release?.version || null,
     status: data.release.status || null,
     generatedAt,
     generatedUtc: data.release.generated_utc || null,
@@ -55,19 +58,20 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
     const haystack = `${id} ${title} ${extra}`.toLowerCase();
     for (const branch of model.branches || []) {
       const last = branch.name.split('/').at(-1).toLowerCase();
-      if (last.length >= 8 && haystack.includes(last.replace(/^091-/, ''))) return branch;
+      if (last.length >= 8 && haystack.includes(last.replace(/^v?\d+(?:\.\d+)*-/, '').replace(/^\d+-/, ''))) return branch;
     }
     return null;
   };
-  const productFor = (item, defaultProduct) => {
-    const id = String(item.id || '');
+  const productFor = (item, defaultProduct = primaryKey) => {
+    const id = `${item.id || ''} ${item.title || ''} ${item.impact || ''}`;
     const owner = mapOwnerRole(config, item.owner);
-    if (owner === 'forge-plugin' || /^forge-|^defect-forge|forge-msvc|forge-vst3|forge_vst3/i.test(id)) return 'forge-vst3';
-    return defaultProduct;
+    const ownerRole = (config.roles || []).find((role) => role.key === owner);
+    if (ownerRole && Array.isArray(ownerRole.productKeys) && ownerRole.productKeys.length === 1) return ownerRole.productKeys[0];
+    return productForText(config, id, { fallback: defaultProduct || primaryKey });
   };
 
   const releaseBlockers = (data.release_blockers || []).map((item) => {
-    const productKey = productFor(item, 'rizzdaw-desktop');
+    const productKey = productFor(item, primaryKey);
     const linked = linkBranch(item.id, item.title, item.required_verification);
     const revisions = revisionsIn(`${item.id} ${item.title} ${item.required_verification} ${JSON.stringify(item.evidence || [])}`);
     if (linked && !revisions.includes(linked.headSha)) revisions.push(linked.headSha);
@@ -99,7 +103,7 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
   });
 
   const verificationRequests = (data.verification_requirements || []).map((item) => {
-    const productKey = productFor(item, 'rizzdaw-desktop');
+    const productKey = productFor(item, primaryKey);
     const linked = linkBranch(item.id, item.title, item.gate_type);
     const revisions = revisionsIn(`${item.id} ${item.title} ${JSON.stringify(item.evidence || [])}`);
     if (linked && !revisions.includes(linked.headSha)) revisions.push(linked.headSha);
@@ -139,7 +143,7 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
     resolution: item.impact || null,
     requiredVerification: null,
     evidence: evidenceList(item.evidence),
-    productKey: productFor(item, 'rizzdaw-desktop'),
+    productKey: productFor(item, primaryKey),
     docId: doc.entityId,
     docUrl,
     docPath: doc.path,
@@ -153,7 +157,9 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
     searchText: truncate(`${item.id} ${item.title} ${item.impact || ''}`, 4000),
   }));
 
-  const forge = data.forge_vst3_distribution || null;
+  const distributionEntry = Object.entries(data).find(([key, value]) => value && typeof value === 'object' && !Array.isArray(value) && /distribution|product_requirements|requirements/i.test(key) && productForText(config, key, { fallback: null }));
+  const distributionKey = distributionEntry ? productForText(config, distributionEntry[0], { fallback: null }) : independentKey;
+  const forge = distributionEntry?.[1] || null;
   const forgeRequirements = (forge?.requirements || []).map((item) => {
     const linked = linkBranch(item.id, item.title, '');
     const revisions = revisionsIn(item.title);
@@ -169,7 +175,7 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
       resolution: item.title,
       requiredVerification: item.title,
       evidence: evidenceList(item.evidence),
-      productKey: 'forge-vst3',
+      productKey: distributionKey || independentKey,
       docId: doc.entityId,
       docUrl,
       docPath: doc.path,
@@ -179,7 +185,7 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
       linkedBranch: linked?.name || null,
       primaryRevision: revisions[0] || linked?.headSha || null,
       revisions,
-      sourceId: `readiness:forge_requirement:${item.id}`,
+      sourceId: `readiness:product_requirement:${distributionKey || 'independent'}:${item.id}`,
       searchText: truncate(item.title, 4000),
     };
   });
@@ -191,14 +197,14 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
     ownerRoleKey: mapOwnerRole(config, item.owner),
     sha256: item.sha256 || null,
     evidence: evidenceList(item.evidence),
-    productKey: /forge/i.test(item.id || '') ? 'forge-vst3' : 'rizzdaw-desktop',
+    productKey: productForText(config, `${item.id || ''} ${item.title || ''}`, { fallback: primaryKey }),
   }));
 
   const sourceInputs = (data.source_inputs || []).map((item) => {
     const match = /^([^·]+?)\s*·\s*([0-9a-f]{7,40})\s*$/i.exec(String(item.branch_revision || '').trim());
     const branch = match ? match[1].trim() : null;
     const revision = match ? (resolver.resolve(match[2]) || match[2].toLowerCase()) : null;
-    const productKey = /forge/i.test(`${item.id} ${item.title}`) ? 'forge-vst3' : 'rizzdaw-desktop';
+    const productKey = productForText(config, `${item.id} ${item.title}`, { branch, fallback: primaryKey });
     return {
       id: item.id,
       title: item.title,
@@ -238,16 +244,18 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
     status: item.status || null,
     responsibilities: item.responsibilities || [],
     evidence: evidenceList(item.evidence),
-    productKey: 'rizzdaw-desktop',
+    productKey: productForText(config, `${item.role || ''} ${item.responsibilities?.join(' ') || ''}`, { fallback: primaryKey }),
   }));
 
+  const primaryConfig = (config.products || []).find((product) => product.key === primaryKey) || { key: primaryKey, name: config.displayName || primaryKey, kind: 'product', independent: false, version: release.version, baselineVersion: release.baselineVersion };
   const product = {
-    key: 'rizzdaw-desktop',
-    name: 'RizzDAW Desktop',
-    kind: 'desktop-application',
-    independent: false,
-    version: release.version,
-    baselineVersion: release.baselineVersion,
+    ...primaryConfig,
+    key: primaryConfig.key,
+    name: primaryConfig.name,
+    kind: primaryConfig.kind || 'product',
+    independent: primaryConfig.independent === true,
+    version: release.version || primaryConfig.version || null,
+    baselineVersion: release.baselineVersion || primaryConfig.baselineVersion || null,
     baselineRevision: release.baselineRevision,
     candidateRevision: release.candidateSourceRevision,
     candidateTree: release.candidateTree,
@@ -262,31 +270,32 @@ export function parseReadinessDocument(config, doc, { repository, resolver, mode
     sourceInputs,
     deferredFeatures: (data.deferred_features || []).map((item) => ({
       id: item.id, title: item.title, status: item.status, ownerRoleKey: mapOwnerRole(config, item.owner),
-      reason: item.reason || null, evidence: evidenceList(item.evidence), productKey: productFor(item, 'rizzdaw-desktop'),
+      reason: item.reason || null, evidence: evidenceList(item.evidence), productKey: productFor(item, primaryKey),
     })),
     knownDefects,
   };
-
-  const forgeProduct = {
-    key: 'forge-vst3',
-    name: 'Forge VST3',
-    kind: 'audio-plugin',
+  const independentProductConfigs = (config.products || []).filter((item) => item.independent === true && item.key !== primaryKey);
+  const independentProductEntities = independentProductConfigs.map((productConfig) => ({
+    ...productConfig,
+    key: productConfig.key,
+    name: productConfig.name || productConfig.key,
+    kind: productConfig.kind || 'independent-product',
     independent: true,
-    version: '0.1.0',
-    baselineVersion: '0.1.0',
+    version: productConfig.version || null,
+    baselineVersion: productConfig.baselineVersion || null,
     candidateRevision: null,
     candidateTree: null,
-    readinessStatus: forge?.status || 'unknown',
-    releaseDependency: forge?.release_dependency === true,
+    readinessStatus: productConfig.key === distributionKey ? (forge?.status || 'unknown') : 'not_reported',
+    releaseDependency: productConfig.key === distributionKey && forge?.release_dependency === true,
     generatedAt,
     docUrl,
-    requirements: forgeRequirements,
+    requirements: productConfig.key === distributionKey ? forgeRequirements : [],
     artifacts: [],
-    sourceInputs: sourceInputs.filter((item) => item.productKey === 'forge-vst3'),
-    knownDefects: knownDefects.filter((item) => item.productKey === 'forge-vst3'),
-  };
+    sourceInputs: sourceInputs.filter((item) => item.productKey === productConfig.key),
+    knownDefects: knownDefects.filter((item) => item.productKey === productConfig.key),
+  }));
 
-  return { release, releaseBlockers, verificationRequests, knownDefects, forgeRequirements, artifacts, sourceInputs, pins, ownership, products: [product, forgeProduct], error: null };
+  return { release, releaseBlockers, verificationRequests, knownDefects, forgeRequirements, artifacts, sourceInputs, pins, ownership, products: [product, ...independentProductEntities], error: null };
 }
 
 export function parseOwnershipDocument(config, doc, { repository, resolver, model }) {
@@ -343,35 +352,35 @@ export function parseOwnershipDocument(config, doc, { repository, resolver, mode
           lastAssignment: assignment,
           handoff,
           status: /released|transferred/i.test(handoff) ? 'released' : 'active',
-          ownerRoleKey: 'linux-coordinator',
+          ownerRoleKey: (config.roles || []).find((role) => role.dispatchAuthority === true)?.key || (config.roles || []).find((role) => /coordinator/i.test(`${role.key} ${role.name}`))?.key || null,
           sourceUrl: docUrl, docRefSha: doc.refSha,
         });
       }
     }
   }
   const textPins = [];
-  const textPinPatterns = [
-    /`task\/forge-plugin`\s*(?:at|@)?\s*`?([0-9a-f]{7,40})`?/gi,
-    /\[Plugin runtime and adapter\][^\n]*?`([0-9a-f]{7,40})`/gi,
-  ];
-  for (const regex of textPinPatterns) {
-    for (const match of value.matchAll(regex)) {
-      const sha = resolver.resolve(match[1]);
-      if (sha && !textPins.includes(sha)) textPins.push(sha);
+  for (const line of value.split('\n')) {
+    if (!/pin|runtime|adapter|active|head|owned/i.test(line)) continue;
+    for (const branch of branchNameFromText(line)) {
+      const after = line.slice(line.indexOf(branch) + branch.length, line.indexOf(branch) + branch.length + 100);
+      const raw = /\b([0-9a-f]{7,40})\b/i.exec(after)?.[1];
+      const sha = raw ? (resolver.resolve(raw) || (/^[0-9a-f]{40}$/i.test(raw) ? raw.toLowerCase() : null)) : null;
+      if (sha && !textPins.some((item) => item.branch === branch && item.revision === sha)) textPins.push({ branch, revision: sha, label: truncate(stripMarkdown(line), 120) });
     }
   }
-  const noRcSelected = /\bNo RC selected\b/i.test(value);
-  const acknowledged = /All six roles acknowledged/i.test(value) || /All six roles acknowledged/i.test(value);
-  const openGpu = [...value.matchAll(/\[([^\]]*seven Windows GPU differences[^\]]*)\]/gi)].map((m) => m[1]);
+  const noRcSelected = /\bno (?:RC|candidate) selected\b/i.test(value);
+  const roleCount = (config.roles || []).length;
+  const acknowledged = /all\s+(?:[a-z0-9]+|\d+)\s+roles acknowledged/i.test(value);
+  const openGpu = [...value.matchAll(/\[([^\]]*(?:gpu|snapshot)[^\]]*)\]/gi)].map((m) => m[1]);
   const pinsOut = pins.map((pin) => ({ ...pin }));
   // Keep active textual current pins separate so historical baselines above remain valid.
-  const activePluginPins = baselineRows.filter((pin) => !pin.historical && /plugin|forge/i.test(pin.label));
+  const activePluginPins = baselineRows.filter((pin) => !pin.historical && /pin|runtime|adapter|active/i.test(pin.label));
   return {
     pins: pinsOut,
-    activePins: [...activePluginPins, ...textPins.map((sha) => ({
+    activePins: [...activePluginPins, ...textPins.map((pin) => ({
       docPath: doc.path, docRef: doc.ref, docRefSha: doc.refSha, docUrl,
       docGeneratedAt: doc.refHeadCommittedAt || doc.observedAt || null,
-      label: 'Plugin runtime and adapter (ownership map)', branch: 'task/forge-plugin', revision: sha,
+      label: pin.label, branch: pin.branch, revision: pin.revision,
       historical: false, status: 'in_progress', sourceType: 'ownership_text',
     }))].slice(0, 1),
     ownership, temporaryWorkers, baselineRows, noRcSelected, acknowledged, openGpu,
@@ -417,7 +426,9 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
   for (const [path, doc] of authoritative.entries()) {
     const docEntityId = `doc:${path}@${doc.ref}@${(doc.refSha || doc.blobSha || '').slice(0, 12)}`;
     const contextDoc = { ...doc, entityId: docEntityId };
-    if (path.endsWith('091-readiness.json')) {
+    const documentConfig = (config.repositories || []).flatMap((repo) => repo.documents || []).find((item) => item.path === path) || null;
+    const docKind = documentConfig?.kind || (path === config.release?.readinessDocument ? 'readiness-json' : path === config.release?.ownershipDocument ? 'ownership-markdown' : null);
+    if (docKind === 'readiness-json') {
       const parsed = parseReadinessDocument(config, contextDoc, { repository, resolver, model });
       fragments.readiness = parsed;
       if (parsed.error) parseErrors.push({ path, error: parsed.error });
@@ -430,20 +441,20 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
       pins.push(...parsed.pins);
       products.push(...parsed.products);
       if (parsed.release) fragments.release = parsed.release;
-    } else if (path.endsWith('091-ownership.md')) {
+    } else if (docKind === 'ownership-markdown') {
       const parsed = parseOwnershipDocument(config, contextDoc, { repository, resolver, model });
       fragments.ownership = parsed;
       ownership.push(...parsed.ownership);
       tempWorkers.push(...parsed.temporaryWorkers);
       pins.push(...parsed.pins, ...parsed.activePins);
       if (parsed.release) fragments.release = parsed.release;
-    } else if (path.endsWith('dispatch.json')) {
+    } else if (docKind === 'dispatch-json') {
       try {
         const data = JSON.parse(doc.content);
         const cards = Array.isArray(data.cards) ? data.cards : [];
         fragments.dispatch = { ...data, cards, docUrl: resolveDocUrl(repository, doc), docRef: doc.ref, docRefSha: doc.refSha, sourceId: docEntityId };
       } catch { parseErrors.push({ path, error: 'dispatch_json_invalid' }); }
-    } else if (path.endsWith('ledger.md')) {
+    } else if (docKind === 'ledger-markdown') {
       const blocks = parseTableBlocks(doc.content);
       const rows = [];
       for (const block of blocks) {
@@ -472,7 +483,7 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
         }
       }
       fragments.ledger = { rows, docUrl: resolveDocUrl(repository, doc), docRef: doc.ref, docRefSha: doc.refSha, sourceId: docEntityId };
-    } else if (path.endsWith('forge-consumers.md')) {
+    } else if (docKind === 'consumer-gate-markdown') {
       const requirements = [...doc.content.matchAll(/require(?:\s+all)?\s+(\d+)\s+named\s+(?:Linux\s+)?plugin\s+tests/gi)].map((m) => ({ tests: Number(m[1]), text: truncate(stripMarkdown(m[0]), 160) }));
       fragments.forgeGate = { docUrl: resolveDocUrl(repository, doc), docRef: doc.ref, docRefSha: doc.refSha, requirements, text: doc.content, sourceId: docEntityId };
     }
@@ -485,21 +496,19 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
 
 export function parsePullRequestDocument(config, pull, { repository, resolver, model }) {
   const body = normalizeText(pull.body);
+  const humanRoleKey = (config.roles || []).find((role) => role.kind === 'human')?.key || null;
   const prUrl = pull.htmlUrl || `${repository.htmlUrl}/pull/${pull.number}`;
   const branch = pull.headRef;
-  const productKey = (() => {
-    if (/release-engineering|release readiness/i.test(`${branch} ${pull.title}`)) return 'rizzdaw-desktop';
-    if (/forge-shared-ui|shared forge|forge editor/i.test(`${branch} ${pull.title}`)) return 'forge-vst3';
-    if (/forge-plugin|Forge VST3 adapter/i.test(`${branch} ${pull.title}`)) return 'forge-vst3';
-    return 'rizzdaw-desktop';
-  })();
+  const primaryKey = primaryProductKey(config);
+  const productKey = productForText(config, `${branch || ''} ${pull.title || ''} ${pull.body || ''}`, { branch, fallback: primaryKey });
   const result = { verification: null, decisions: [], limitations: [], keyFiles: [], scope: null };
   const isDocOnly = /docs?[- ]only|changes documentation only|documentation and evidence only|no (?:application|Rust\/runtime) code/i.test(body);
   if (looksLikePullValidation(body, isDocOnly)) {
-    const platform = /Validation actually run|Checks actually run/i.test(body)
-      ? (/Forge VST3 adapter|forge-vst3|plugins\/forge-vst3|pluginval|FORGE_PLUGINVAL/i.test(body) ? 'linux' : 'linux')
-      : (/Windows|MSVC/i.test(body) ? 'windows' : 'linux');
-    const parsed = parseVerificationText(body, { roleKey: pull.ownerRoleKey, platform, branch, productKey, title: pull.title });
+    const validationRun = /Validation actually run|Checks actually run/i.test(body);
+    const nativeWindowsClaimed = /(?:Windows Server|Windows 11|native Windows|native MSVC|MSVC\s+[0-9]|cl\.exe)/i.test(body)
+      && !/(?:no MSVC execution|compile-only Windows coverage|x86_64-pc-windows-gnu|does not cover|not run on Windows)/i.test(body);
+    const platform = nativeWindowsClaimed ? 'windows' : 'linux';
+    const parsed = parseVerificationText(body, { roleKey: pull.ownerRoleKey, platform, branch, productKey, title: pull.title, config });
     const limitations = [...parsed.limitations];
     for (const match of body.matchAll(/(?:Not yet claimed|Not run|Known limits remain explicit):\s*([^\n]+)/gi)) {
       for (const part of stripMarkdown(match[1]).split(/,\s*(?=(?:no |the |native |full |interactive |physical |real |macOS)|complete )/)) {
@@ -548,13 +557,13 @@ export function parsePullRequestDocument(config, pull, { repository, resolver, m
         text: truncate(section.text, 4000),
         kind: section.kind,
         status: section.kind === 'accepted_directive' ? 'accepted' : 'requested',
-        roleKey: section.kind === 'accepted_directive' ? (pull.ownerRoleKey || 'human-owner') : 'human-owner',
+        roleKey: section.kind === 'accepted_directive' ? (pull.ownerRoleKey || humanRoleKey) : humanRoleKey,
         decidedAt: section.kind === 'accepted_directive' ? pull.createdAt : null,
         requestedAt: section.kind === 'owner_decision_request' ? pull.createdAt : null,
         sourceUrl: prUrl,
         sourceId: `pull:${pull.number}`,
         pullNumber: pull.number,
-        topics: detectDecisionTopics(section.text),
+        topics: detectDecisionTopics(section.text, config),
         supersedes: /supersedes|superseding|replaces/i.test(section.text) ? true : null,
         confidence: 'strongly_inferred',
       });
@@ -570,17 +579,25 @@ function looksLikePullValidation(body, isDocOnly) {
   return false;
 }
 
-export function detectDecisionTopics(text) {
+export function detectDecisionTopics(text, config = null) {
   const value = String(text ?? '').toLowerCase();
   const topics = [];
-  const budget = /(?:keep|retain|raise|lower|set)\s+(?:the\s+)?(?:whole[- ]window\s+)?(\d+)[- ]stop/.exec(value) || /(\d+)[- ]stop\b/.exec(value);
-  if (budget) {
-    const verb = /(raise|lower|increase|decrease)/.exec(value.slice(Math.max(0, value.indexOf(budget[0]) - 40), value.indexOf(budget[0]))) ;
-    topics.push({ topic: 'focus-budget-stops', value: `${budget[1]}`, requirement: verb ? verb[1] : 'keep' });
+  for (const rule of config?.conventions?.decisionTopics || []) {
+    let matched = false;
+    for (const pattern of rule.patterns || []) {
+      let regex; try { regex = new RegExp(pattern, 'i'); } catch { continue; }
+      const match = regex.exec(value);
+      if (!match) continue;
+      matched = true;
+      let requirement = rule.requirement || 'keep';
+      for (const rp of rule.requirementPatterns || []) { try { const m = new RegExp(rp, 'i').exec(value.slice(Math.max(0, match.index - 50), match.index)); if (m) { requirement = m[1] || requirement; break; } } catch { /* optional */ } }
+      topics.push({ topic: rule.key, value: rule.valueGroup ? (match[rule.valueGroup] ?? rule.value) : (rule.value ?? null), requirement });
+      break;
+    }
+    if (!matched && (rule.includePatterns || []).some((pattern) => { try { return new RegExp(pattern, 'i').test(value); } catch { return false; } })) {
+      topics.push({ topic: rule.key, value: rule.includedValue || 'included', requirement: 'include' });
+    }
   }
-  if (/\bdefer\b[^\n.]{0,80}genre/i.test(value) || /genre packs?[^\n.]{0,40}defer/i.test(value)) topics.push({ topic: 'additional-genre-packs', value: 'deferred' });
-  else if (/\b(?:include|ship|implement)\b[^\n.]{0,60}genre packs?/i.test(value)) topics.push({ topic: 'additional-genre-packs', value: 'included' });
-  if (/^\s*assign\b[^\n.]{0,120}windows verification/i.test(value) || /windows verification[^\n.]{0,80}(?:queue|msvc)/i.test(value)) topics.push({ topic: 'windows-verification-assignment', value: 'dedicated-devin-windows-vm' });
   return topics;
 }
 

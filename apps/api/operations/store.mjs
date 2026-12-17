@@ -568,7 +568,7 @@ export async function readChangeLog(client, w, p, { sinceSeq = 0n, limit = 100, 
   }
   const params = [w, p, String(sinceSeq), limit];
   let where = 'w=$1 AND p=$2 AND seq > $3::bigint';
-  if (roleKeys?.length) { params.push(roleKeys); where += ` AND (role_keys && $${params.length}::text[] OR 'human-owner' = ANY(role_keys))`; }
+  if (roleKeys?.length) { params.push(roleKeys); where += ` AND (role_keys && $${params.length}::text[] OR cardinality(role_keys) = 0)`; }
   if (revision) { params.push(revision); where += ` AND revision = $${params.length}`; }
   const { rows } = await client.query(`SELECT seq, kind, subject_type, subject_id, role_keys, at, revision, payload FROM ops_change_log
     WHERE ${where} ORDER BY seq ASC LIMIT $4`, params);
@@ -576,7 +576,7 @@ export async function readChangeLog(client, w, p, { sinceSeq = 0n, limit = 100, 
     seq: String(row.seq), cursor: encodeChangeCursor(row.seq), kind: row.kind, subjectType: row.subject_type,
     subjectId: row.subject_id, roleKeys: row.role_keys || [], at: row.at, revision: row.revision, payload: row.payload || {},
   }));
-  const cursorSeq = rows.length ? BigInt(rows[rows.length - 1].seq) : sinceSeq;
+  const cursorSeq = rows.length ? BigInt(rows[rows.length - 1].seq) : (sinceSeq >= maxSeq ? maxSeq : sinceSeq);
   return { entries, cursor: encodeChangeCursor(cursorSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: false, total: count };
 }
 

@@ -65,7 +65,7 @@ docker exec rizzforge-ops-rizzdaw sh -lc '
 
 Notes:
 - The excluded tables are the tables without grants for the application role (`rf_schema`, merge-approval internals, identity audit). For a complete disaster-recovery backup including those, use an operator-level/cold volume backup (below). The workspace/project IDs above identify the live RizzDAW project.
-- Measured dump: ~2.1 MB custom-format for a 67 MB database; permissions 0600.
+- Measured dump: ~2.1 MB custom-format earlier; re-verified 2026-12-17 at **2,551,259 bytes**, mode 0600, 351 restorable TOC entries for the current 53 MB database; restore into a fresh database verified earlier with matching entity/finding/event counts and snapshot revision.
 - Do not place backup files in the repository or share them in chat; they contain workspace data and credential hashes. Encrypt before off-host storage if that is required by policy.
 
 ### Tested restore verification
@@ -98,11 +98,11 @@ Measured live with `docker stats --no-stream` and database size queries:
 
 | Resource | Measured |
 | --- | --- |
-| Container memory | 255.7 MiB / 15.62 GiB limit (1.6%) |
-| CPU sample | 7.9% of one host CPU during sync/API activity (idle polling much lower) |
+| Container memory | 141.4 MiB / 15.62 GiB limit (0.9%) latest; earlier 255.7 MiB peak during sync/validation |
+| CPU sample | 6.59% of one host CPU during latest sampling (sync/API activity; idle polling lower) |
 | PIDs | 38 (entrypoint + PostgreSQL + Node API + GET-only sync worker) |
-| Database size | 67 MB |
-| `/data` volume | ~170 MB (includes PostgreSQL data directory) |
+| Database size | 53 MB latest |
+| `/data` volume | ~170 MB (includes PostgreSQL data directory; includes backups) |
 | Compressed operational dump | ~2.1 MB |
 | Browser JS heap (headless overview) | ~5–6 MB |
 | Sync API budget observed | 4,896–4,897 remaining of 5,000; reset shown in dashboard |

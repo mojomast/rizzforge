@@ -42,7 +42,10 @@ After `confirm`, the owner assigns your logical role (`linux-coordinator`) to th
 
 ## 2. Verify identity, scope and freshness
 
+The one-command connection diagnostic checks origin policy, health, enrollment protocol/fingerprint, token file permissions, auth/scopes, project, role binding, freshness and briefing before you proceed:
+
 ```sh
+node agent/rizzforge.mjs diagnose --fingerprint "$INSTANCE_FINGERPRINT"
 node agent/rizzforge.mjs doctor
 ```
 

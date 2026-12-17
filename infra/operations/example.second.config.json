@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "projectKey": "docs-portal",
+  "displayName": "Docs Portal",
+  "description": "Second independent example: documentation site product with different keys, roles and verification terminology.",
+  "freshnessMinutes": 45,
+  "stallHours": 72,
+  "fullReconcileHours": 6,
+  "activeBranchHours": 72,
+  "repositories": [{
+    "provider": "github", "owner": "sample-org", "name": "portal-docs", "alias": "portal", "defaultBranch": "main",
+    "documents": [{ "path": "release/readiness.json", "kind": "readiness-json", "refs": ["main"], "required": true }],
+    "trackedBranchPatterns": ["^main$", "^topic/"],
+    "requiredSources": ["repo", "branches", "pulls", "issues", "issue_comments", "reviews", "releases", "tags", "documents", "commits", "checks"]
+  }],
+  "roles": [
+    { "key": "maintainer", "name": "Maintainer", "kind": "human", "responsibilities": ["Release approval"], "authority": "Release approval", "githubLogins": ["shared-human"], "sharedLogin": true, "signatureRules": [{ "pattern": "^Maintainer decision", "weight": 12, "scope": "head" }], "briefing": { "maxTokens": 2400 }, "seesOwnerDecisions": true, "seesAllConflicts": true, "seesAllVerification": true, "canDecideIntegration": true },
+    { "key": "editor", "name": "Editor", "kind": "persistent", "responsibilities": ["Documentation edits"], "authority": "Edit coordination", "githubLogins": ["shared-human"], "sharedLogin": true, "branchPatterns": ["^topic/"], "signatureRules": [{ "pattern": "^Editor update", "weight": 10, "scope": "head" }], "productKeys": ["portal"], "dispatchAuthority": true, "seesAllWork": true, "seesAllVerification": true, "seesOwnerDecisions": true, "seesAllConflicts": true, "canActOnRelease": true, "canDecideIntegration": true, "relevantCategories": ["D01", "D02", "D03", "D04", "D10", "D11", "D12"], "briefing": { "maxTokens": 2500 } },
+    { "key": "reviewer", "name": "Reviewer", "kind": "persistent", "responsibilities": ["Independent verification"], "authority": "Verification", "githubLogins": ["reviewer-bot"], "sharedLogin": false, "productKeys": ["portal"], "workVisibility": { "products": ["portal"] }, "canVerify": true, "canActOnRelease": true, "relevantCategories": ["D02", "D03", "D04", "D10", "D12"], "briefing": { "maxTokens": 800 } }
+  ],
+  "products": [{ "key": "portal", "name": "Docs Portal", "kind": "website", "repo": "portal", "version": "3.1.0", "baselineVersion": "3.0.0", "independent": false, "summary": "Documentation portal", "branchPatterns": ["^main$", "^topic/"], "productionPaths": ["site/"], "excludeProductionPaths": [], "platforms": ["linux"], "primaryPlatform": "linux", "aliases": ["Docs Portal"], "matchTerms": ["docs portal", "site"] }],
+  "sharedSurfaces": [],
+  "release": { "version": "3.1.0", "baselineVersion": "3.0.0", "readinessDocument": "release/readiness.json" },
+  "topics": [],
+  "milestones": [{ "key": "M1", "label": "M1", "patterns": ["M1"], "productKey": "portal" }],
+  "briefing": { "targetCoordinatorTokens": 2400, "defaultWorkerTokens": 700, "defaultTokens": 900, "noChangeTargetTokens": 150 },
+  "conventions": {
+    "workspaceManifestPath": "Cargo.toml", "workspaceAboutPath": "about.toml", "independentWorkspaces": [],
+    "decisionBranchPatterns": ["^plan/"], "decisionTopics": [],
+    "driftRules": { "criticalCategories": ["D01", "D02", "D03", "D04", "D10", "D11", "D12"] },
+    "driftHeuristics": { "ambiguousCategories": ["D13"] },
+    "verification": {
+      "coverageGroups": [{ "key": "link_check", "requirementPatterns": ["link check"], "satisfiedPatterns": ["link check[^\\n.]{0,80}(?:passed|green)"] }],
+      "reportDetectors": ["Reviewer report"], "commandPatterns": ["\\bnpm\\b"]
+    }
+  }
+}
