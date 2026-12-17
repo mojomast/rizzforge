@@ -3,7 +3,7 @@
 // conditional client refresh. No I/O against GitHub occurs here.
 
 import { evaluateSources } from './drift-operations.mjs';
-import { getSnapshot, loadConfig, listRepositories, getViewState } from './store.mjs';
+import { getSnapshot, loadConfig, listRepositories, getViewState, listAgentRoleBindings, listAgentDevices } from './store.mjs';
 import { loadEntities, loadFindings, listIdentityCorrections } from './persist.mjs';
 import {
   ageSeconds, findingSummary, candidateBasics, buildVerificationData, groupIncidents,
@@ -478,8 +478,12 @@ export async function buildAgentsTab(client, w, p, { now = Date.now() } = {}) {
     currentTaskFindingIds: findingsByRole.get(role.key) || [],
   }));
   const tempWorkers = entities.temp_worker || [];
+  const agentBindings = await listAgentRoleBindings(client, w, p);
+  const agentDevices = await listAgentDevices(client, w, p);
   return {
     configured: true, generatedAt: core.generatedAt, revision: core.revision,
+    agentBindings, agentDevices,
+    logicalRoles: (config.roles || []).map((role) => ({ key: role.key, name: role.name, kind: role.kind })),
     persistent: agents.filter((role) => role.kind === 'persistent'),
     humanOwner: agents.find((role) => role.kind === 'human') || null,
     advisory: agents.filter((role) => role.kind === 'advisory'),

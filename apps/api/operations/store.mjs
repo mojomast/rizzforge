@@ -32,7 +32,7 @@ export async function initOperationsSchema(pool, migrations = pool) {
         ops_config, ops_repositories, ops_sync_state, ops_sync_runs, ops_sync_requests,
         ops_records, ops_documents, ops_branches, ops_commits, ops_pull_requests, ops_comments,
         ops_releases, ops_tags, ops_checks, ops_entities, ops_events, ops_findings,
-        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state, ops_change_log TO ${grantee}`);
+        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state, ops_change_log, ops_agent_role_bindings TO ${grantee}`);
       await client.query(`GRANT USAGE, SELECT ON SEQUENCE
         ops_sync_runs_id_seq, ops_sync_requests_id_seq, ops_finding_events_id_seq, ops_change_log_seq_seq TO ${grantee}`);
     }
@@ -578,6 +578,61 @@ export async function readChangeLog(client, w, p, { sinceSeq = 0n, limit = 100, 
   }));
   const cursorSeq = rows.length ? BigInt(rows[rows.length - 1].seq) : sinceSeq;
   return { entries, cursor: encodeChangeCursor(cursorSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: false, total: count };
+}
+
+function bindingRow(row) {
+  return {
+    deviceId: row.device_id, actorId: row.actor_id, logicalRoleKey: row.logical_role_key,
+    assignedByActorId: row.assigned_by_actor_id, assignedAt: iso(row.assigned_at),
+    revokedAt: iso(row.revoked_at), revokedByActorId: row.revoked_by_actor_id || null,
+    active: row.revoked_at == null,
+  };
+}
+
+export async function getAgentRoleBinding(client, w, p, deviceId) {
+  if (!deviceId) return null;
+  const { rows } = await client.query('SELECT * FROM ops_agent_role_bindings WHERE w=$1 AND p=$2 AND device_id=$3', [w, p, deviceId]);
+  return rows[0] ? bindingRow(rows[0]) : null;
+}
+
+export async function listAgentRoleBindings(client, w, p) {
+  const { rows } = await client.query('SELECT * FROM ops_agent_role_bindings WHERE w=$1 AND p=$2 ORDER BY assigned_at DESC', [w, p]);
+  return rows.map(bindingRow);
+}
+
+export async function assignAgentRoleBinding(client, w, p, { deviceId, actorId, logicalRoleKey, assignedByActorId }) {
+  const { rows } = await client.query(`INSERT INTO ops_agent_role_bindings (w,p,device_id,actor_id,logical_role_key,assigned_by_actor_id,assigned_at,revoked_at,revoked_by_actor_id)
+    VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp(),NULL,NULL)
+    ON CONFLICT (w,p,device_id) DO UPDATE SET actor_id=EXCLUDED.actor_id, logical_role_key=EXCLUDED.logical_role_key,
+      assigned_by_actor_id=EXCLUDED.assigned_by_actor_id, assigned_at=clock_timestamp(), revoked_at=NULL, revoked_by_actor_id=NULL
+    RETURNING *`, [w, p, deviceId, actorId, logicalRoleKey, assignedByActorId]);
+  return bindingRow(rows[0]);
+}
+
+export async function revokeAgentRoleBinding(client, w, p, deviceId, revokedByActorId) {
+  const { rows } = await client.query(`UPDATE ops_agent_role_bindings SET revoked_at=clock_timestamp(), revoked_by_actor_id=$4
+    WHERE w=$1 AND p=$2 AND device_id=$3 AND revoked_at IS NULL RETURNING *`, [w, p, deviceId, revokedByActorId]);
+  return rows[0] ? bindingRow(rows[0]) : null;
+}
+
+export async function listAgentDevices(client, w, p) {
+  const { rows } = await client.query(`SELECT d.id AS device_id, d.actor_id, d.activated_at, d.revoked_at,
+      a.display_name, a.actor_type, a.role, a.revoked_at AS actor_revoked_at
+    FROM identity_devices d JOIN identity_actors a ON a.id=d.actor_id AND a.workspace_id=d.workspace_id
+    WHERE d.workspace_id=$1 AND a.project_id=$2 AND a.actor_type='agent' ORDER BY d.activated_at DESC NULLS LAST LIMIT 100`, [w, p]);
+  return rows.map((row) => ({
+    deviceId: row.device_id, actorId: row.actor_id, displayName: row.display_name, identityRole: row.role,
+    state: row.actor_revoked_at || row.revoked_at ? 'revoked' : row.activated_at ? 'active' : 'pending',
+    activatedAt: iso(row.activated_at),
+  }));
+}
+
+export async function getAgentDevice(client, w, p, deviceId) {
+  const { rows } = await client.query(`SELECT d.id AS device_id, d.actor_id, d.activated_at, d.revoked_at, a.display_name, a.actor_type, a.role, a.revoked_at AS actor_revoked_at
+    FROM identity_devices d JOIN identity_actors a ON a.id=d.actor_id AND a.workspace_id=d.workspace_id
+    WHERE d.workspace_id=$1 AND a.project_id=$2 AND d.id=$3 AND a.actor_type='agent'`, [w, p, deviceId]);
+  const row = rows[0]; if (!row) return null;
+  return { deviceId: row.device_id, actorId: row.actor_id, displayName: row.display_name, identityRole: row.role, state: row.actor_revoked_at || row.revoked_at ? 'revoked' : row.activated_at ? 'active' : 'pending', activatedAt: iso(row.activated_at) };
 }
 
 export { randomUUID, trackedBranch, sha256, canonicalize };

@@ -14,6 +14,10 @@ function resolveOperationsRoute(req,url){
     [new RegExp(`^${base}/releases$`),'GET','operationsReleases',()=>({}),true],
     [new RegExp(`^${base}/graph$`),'GET','operationsGraph',()=>({}),true],
     [new RegExp(`^${base}/decisions$`),'GET','operationsDecisions',()=>({}),true],
+    [new RegExp(`^${base}/agent-binding$`),'GET','operationsAgentBindingSelf',()=>({}),false],
+    [new RegExp(`^${base}/agent-bindings$`),'GET','operationsAgentBindings',()=>({}),false],
+    [new RegExp(`^${base}/agent-bindings$`),'POST','operationsAgentBindingAssign',()=>({}),false],
+    [new RegExp(`^${base}/agent-bindings/([A-Za-z0-9_-]{1,120})/revoke$`),'POST','operationsAgentBindingRevoke',m=>({deviceId:m[2]}),false],
     [new RegExp(`^${base}/briefing/([a-z0-9-]{1,60})$`),'GET','operationsBriefing',m=>({role:m[2]}),true],
     [new RegExp(`^${base}/changes$`),'GET','operationsChanges',()=>({}),true],
     [new RegExp(`^${base}/ready-work$`),'GET','operationsReadyWork',()=>({}),true],
@@ -34,9 +38,10 @@ function resolveOperationsRoute(req,url){
     [new RegExp(`^${base}/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]}),false],
   ];
   const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars']);
+  let methodMismatch=false;
   for(const [regex,method,op,paramFn,allowQuery] of patterns){
     const match=regex.exec(url.pathname);if(!match)continue;
-    if(req.method!==method)fail(405,'method_not_allowed');
+    if(req.method!==method){methodMismatch=true;continue;}
     if(url.search){
       if(!allowQuery)fail(400,'invalid_query');
       if(url.searchParams.size>10)fail(400,'invalid_query');
@@ -48,6 +53,7 @@ function resolveOperationsRoute(req,url){
     }
     return {params:{projectId:match[1],...paramFn(match)},op,route:{scope:'workspace:read',status:method==='POST'?201:200}};
   }
+  if(methodMismatch)fail(405,'method_not_allowed');
   return undefined;
 }
 export function resolve(req,url){

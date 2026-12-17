@@ -586,6 +586,35 @@ export function renderAgentsTab(tk, { data, state, actions }) {
   tempSection.append(tempGrid);
   root.append(tempSection);
 
+  // Explicit owner-assigned logical role bindings for agent device credentials.
+  const bindingSection = tk.el('section', 'ops-section');
+  bindingSection.append(tk.el('div', 'ops-section-head', tk.el('h2', '', 'Agent device role bindings'), tk.el('span', 'ops-small ops-muted', 'Explicit owner-assigned logical role IDs bound to individual agent device credentials. Display names and GitHub logins are never used for authorization.')));
+  const bindings = data.agentBindings || [];
+  const devices = (data.agentDevices || []).filter((device) => device.state !== 'revoked');
+  const logicalRoleOptions = data.logicalRoles || [];
+  if (bindings.length) {
+    const list = tk.el('ul', 'ops-list');
+    for (const binding of bindings) {
+      const device = (data.agentDevices || []).find((item) => item.deviceId === binding.deviceId);
+      const li = tk.el('li', 'ops-list-item');
+      li.append(tk.el('div', 'ops-item-title', `${txt(device?.displayName || binding.actorId)} → ${txt(binding.logicalRoleKey)}`, ' ', tk.badge(binding.active ? 'active' : 'revoked', binding.active ? 'ok' : 'neutral')));
+      li.append(tk.el('div', 'ops-item-meta', tk.el('span', 'mono', binding.deviceId), tk.el('span', '', `assigned ${tk.stamp(binding.assignedAt)}`), binding.active ? tk.btn('Revoke binding', () => actions.revokeAgentBinding(binding.deviceId), 'btn-sm btn-quiet') : null));
+      list.append(li);
+    }
+    bindingSection.append(list);
+  } else bindingSection.append(tk.el('p', 'ops-muted', 'No explicit agent role bindings yet. Role-scoped agent endpoints return 403 role_binding_required until the owner assigns a logical role to a device.'));
+  if (devices.length && logicalRoleOptions.length) {
+    const select = tk.el('select'); select.dataset.focusKey = 'agent-binding-device';
+    for (const device of devices) { const option = tk.el('option'); option.value = device.deviceId; option.textContent = `${device.displayName} · ${device.deviceId} · ${device.state}`; select.append(option); }
+    const roleSelect = tk.el('select'); roleSelect.dataset.focusKey = 'agent-binding-role';
+    for (const role of logicalRoleOptions.filter((item) => !['advisory'].includes(item.kind) && !['advisory'].includes(item.key))) { const option = tk.el('option'); option.value = role.key; option.textContent = `${role.name} (${role.key})`; roleSelect.append(option); }
+    const assign = tk.btn('Assign logical role to device', () => actions.assignAgentRole(select.value, roleSelect.value), 'btn-sm');
+    const form = tk.el('div', 'ops-form-inline');
+    form.append(tk.el('div', 'ops-toolbar', tk.el('label', '', 'Agent device', select), tk.el('label', '', 'Logical role', roleSelect), assign));
+    bindingSection.append(tk.el('span', 'label-caps', 'Assign / replace binding'), form);
+  } else bindingSection.append(tk.el('p', 'ops-small ops-muted', 'No active agent devices available to bind. Enroll an agent device first.'));
+  root.append(bindingSection);
+
   // Identity corrections
   const corrSection = tk.el('section', 'ops-section');
   corrSection.append(tk.el('div', 'ops-section-head', tk.el('h2', '', 'Identity attribution & corrections'), tk.el('span', 'ops-small ops-muted', `Ambiguity records: ${data.ambiguityTotal ?? 0}. Corrections apply only to local Rizzforge attribution, never GitHub.`)));
@@ -1024,7 +1053,7 @@ function packagingPanel(tk, product, state, actions) {
   if (packaging.notices) {
     const notices = packaging.notices;
     const box = tk.el('div', 'ops-state ops-state-reconciled');
-    box.append(tk.el('span', 'ops-state-label', 'Rune workspace notices & licensing policy'), tk.el('div', 'ops-link-row', statusBadge(tk, notices.status, notices.policyDecisionRequired ? 'danger' : notices.resolvedByPolicy ? 'ok' : 'warn'), notices.findingId ? tk.btn('Open drift finding', () => actions.openFinding(notices.findingId), 'btn-sm btn-quiet') : null));
+    box.append(tk.el('span', 'ops-state-label', 'Rune workspace notices & licensing policy'), tk.el('div', 'ops-link-row', statusBadge(tk, notices.status, notices.ownerDecisionPending ? 'danger' : notices.resolvedByPolicy ? 'ok' : 'warn'), notices.findingId ? tk.btn('Open drift finding', () => actions.openFinding(notices.findingId), 'btn-sm btn-quiet') : null));
     box.append(kv(tk, [
       ['Independent Rune workspace', notices.independentRuneWorkspace === true ? 'yes' : notices.independentRuneWorkspace === false ? 'no' : null],
       ['Root workspace includes Rune', notices.rootIncludesRune === true ? 'yes' : notices.rootIncludesRune === false ? 'no' : null],
@@ -1034,14 +1063,23 @@ function packagingPanel(tk, product, state, actions) {
       ['Affected crates', notices.licensing?.crates?.join(', ')],
       ['Licenses', notices.licensing?.licenses?.join(', ')],
       ['Cargo-about fails', notices.licensing?.cargoAboutFails ? 'yes' : null],
-      ['Policy decision', notices.policyDecision ? `${notices.policyDecision.status} · ${notices.policyDecision.roleKey || 'unknown role'} · ${tk.stamp(notices.policyDecision.occurredAt)}` : 'not recorded'],
-      ['Policy accepted by owner', notices.policyAccepted ? 'yes' : 'no — pending owner decision'],
+      ['Policy decision', notices.policyDecision ? `${notices.policyDecision.status} · ${notices.policyDecision.roleKey || 'unknown role'} · ${tk.stamp(notices.policyDecision.occurredAt)}` : 'not recorded as first-person policy directive'],
+      ['Recorded owner approval', notices.recordedOwnerApproval ? `comment ${notices.recordedOwnerApproval.commentId} · @${notices.recordedOwnerApproval.authorLogin || 'unknown'} · ${notices.recordedOwnerApproval.provenance}` : 'none observed'],
+      ['Owner approval provenance', notices.recordedOwnerApproval?.provenanceUncertainty],
+      ['Independently authenticated owner authorization', notices.authenticatedOwnerAuthorization?.granted ? 'observed' : 'not established — recorded GitHub comment via shared account is not authenticated RizzForge authority'],
+      ['Release Engineering recognition', notices.releaseEngineeringRecognition?.commentId ? `comment ${notices.releaseEngineeringRecognition.commentId}` : 'not observed'],
+      ['Configuration implemented', `${notices.configurationImplemented?.status || 'not observed'}`],
+      ['Rune notices generated', `${notices.noticesGenerated?.status || 'not observed'}`],
+      ['Packaged notices verified', `${notices.packagedNoticesVerified?.verified ? 'yes' : (notices.packagedNoticesVerified?.status || 'not observed')}`],
+      ['Owner decision pending', notices.ownerDecisionPending ? 'yes' : 'no'],
       ['Notices verified', notices.noticesVerified ? 'yes' : 'no'],
-      ['Policy decision required', notices.policyDecisionRequired ? 'yes' : 'no'],
+      ['Policy decision required', notices.ownerDecisionPending || notices.policyDecisionRequired ? 'yes' : 'no'],
     ]));
     if (notices.licensing?.summary) box.append(tk.el('p', 'ops-item-summary', notices.licensing.summary));
-    if (notices.licensing?.policyDecisionRequired) box.append(tk.el('div', 'ops-banner danger', tk.el('div', 'ops-banner-body', tk.el('strong', '', 'Owner decision required'), tk.el('span', '', 'Notice coverage remains incomplete until the BSL-1.0 policy decision is made by the owner and notices are generated/verified.'))));
+    if (notices.ownerDecisionPending) box.append(tk.el('div', 'ops-banner danger', tk.el('div', 'ops-banner-body', tk.el('strong', '', 'Owner decision required'), tk.el('span', '', 'Notice coverage remains incomplete until the BSL-1.0 policy decision is made by the owner and notices are generated/verified.'))));
+    else if (notices.recordedOwnerApproval) box.append(tk.el('div', 'ops-banner info', tk.el('div', 'ops-banner-body', tk.el('strong', '', 'Recorded owner approval present — implementation and provenance caveat'), tk.el('span', '', `${notices.recordedOwnerApproval.provenanceUncertainty} Configuration=${notices.configurationImplemented?.status || 'not_observed'}, notices=${notices.noticesGenerated?.status || 'not_observed'}, packaged verification=${notices.packagedNoticesVerified?.status || 'not_observed'}.`))));
     if (notices.policyDecision?.sourceUrl) box.append(evidenceInline(tk, [{ label: 'Latest policy note', url: notices.policyDecision.sourceUrl }], 1));
+    if (notices.recordedOwnerApproval?.sourceUrl) box.append(evidenceInline(tk, [{ label: 'Recorded owner approval comment', url: notices.recordedOwnerApproval.sourceUrl }, ...(notices.releaseEngineeringRecognition?.sourceUrl ? [{ label: 'Release Engineering recognition', url: notices.releaseEngineeringRecognition.sourceUrl }] : [])], 2));
     section.append(box);
   }
   if (packaging.licensingReviews?.length) {

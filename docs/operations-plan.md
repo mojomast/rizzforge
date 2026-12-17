@@ -1,6 +1,6 @@
 # Rizzforge operations — living implementation plan and status
 
-Last updated: 2026-12-17 (CI fixture fix pushed at `2ba83d3`; intelligence layer, evidence applicability and Linux pilot package in review/final validation)
+Last updated: 2026-12-17 (CI green for `2ba83d3`; intelligence layer at `f911920`; post-review additions for explicit role bindings, licensing approval provenance and tailnet onboarding in final validation)
 
 ## Goal
 

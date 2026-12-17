@@ -711,3 +711,80 @@ test('full candidate gate verification is distinguished from documentation-only 
   assert.equal(full.currentCandidateVerification.status, 'verified');
   assert.equal(full.currentCandidateVerification.fullGateVerified, true);
 });
+
+test('recorded relayed owner approval is distinguished from authenticated owner authority and implementation/package stages', () => {
+  const ev = evidenceAt(corpus, '2026-12-17T21:50:00Z');
+  const reviewComment = ev.comments.find((comment) => String(comment.commentKey).includes('7819518471'));
+  const approvalComment = {
+    commentKey: 'issue_comment:7822021886', createdAt: '2026-12-17T21:44:01Z', htmlUrl: 'https://example.invalid/owner-approval',
+    authorLogin: 'mojomast', roleKey: 'human-owner', attribution: { confidence: 'tentative' },
+    body: '**Owner decision received: BSL-1.0 is approved.** Kyle confirmed acceptance of the Boost Software License 1.0 dependencies (`clipboard-win 5.5.0`, `error-code 3.4.0`) entering through the Rune framework clipboard chain. Windows integrator is implementing: accept BSL-1.0 in the license policy configuration, generate the independent Rune workspace notices with both crate notices and the full BSL-1.0 text, and integrate them into the package alongside the existing workspace notices.',
+  };
+  const recognitionComment = {
+    commentKey: 'issue_comment:7822078573', createdAt: '2026-12-17T21:45:51Z', htmlUrl: 'https://example.invalid/recognition',
+    authorLogin: 'devin-ai-integration[bot]', roleKey: 'release-engineering', attribution: { confidence: 'confirmed' },
+    body: 'Response to the owner BSL-1.0 decision in comment `7822021886`: Readiness is updated at `6b5bef19`. The owner approval is recorded as release evidence for `clipboard-win 5.5.0` and `error-code 3.4.0`; the policy blocker is no longer blocked on an owner decision. The release blocker remains open only for implementation/verification: accept BSL-1.0 in the independent Rune license policy configuration, generate Studio/Rune notices containing both crate notices plus the full BSL-1.0 text, integrate them beside the root notices, and verify them in the extracted package.',
+  };
+  const signals = extractPackagingSignals({
+    config, repository: { htmlUrl: 'https://github.com/mojomast/rizzdaw' },
+    comments: [reviewComment, approvalComment, recognitionComment], documents: ev.documents, resolver: liveResolver, now: Date.parse('2026-12-17T21:50:00Z'),
+  });
+  assert.equal(signals.packagingReviews.length, 1);
+  const notices = signals.packagingReviews[0].validation.noticesClaim;
+  assert.ok(notices.recordedOwnerApproval);
+  assert.equal(notices.recordedOwnerApproval.commentId, '7822021886');
+  assert.equal(notices.recordedOwnerApproval.sharedGitHubLogin, true);
+  assert.equal(notices.recordedOwnerApproval.authenticatedOwnerAuthorization, false);
+  assert.equal(notices.recordedOwnerApproval.provenance, 'relayed_third_person_record');
+  assert.match(notices.recordedOwnerApproval.provenanceUncertainty, /shared account/i);
+  assert.match(notices.recordedOwnerApproval.provenanceUncertainty, /cannot independently authenticate/i);
+  assert.equal(notices.authenticatedOwnerAuthorization.granted, false);
+  assert.equal(notices.authenticatedOwnerAuthorization.status, 'not_independently_authenticated');
+  assert.equal(notices.releaseEngineeringRecognition.commentId, '7822078573');
+  assert.equal(notices.ownerDecisionPending, false);
+  assert.equal(notices.implementationPending, true);
+  assert.equal(notices.policyDecisionRequired, false);
+  assert.equal(notices.status, 'recorded_owner_approval_implementation_pending');
+  assert.equal(notices.configurationImplemented.status, 'not_observed');
+  assert.equal(notices.configurationImplemented.verified, false);
+  assert.equal(notices.noticesGenerated.status, 'not_observed');
+  assert.equal(notices.packagedNoticesVerified.verified, false);
+  assert.equal(notices.resolvedByPolicy, false);
+
+  // A claims-only comment may mark a claimed stage but never independently verified stages.
+  const claimsOnly = extractPackagingSignals({
+    config, repository: { htmlUrl: 'https://github.com/mojomast/rizzdaw' },
+    comments: [reviewComment, approvalComment, recognitionComment, {
+      commentKey: 'issue_comment:7823000000', createdAt: '2026-12-17T21:55:00Z', htmlUrl: 'https://example.invalid/claim', authorLogin: 'mojomast', roleKey: 'windows-integrator',
+      body: 'Updated experimental/rune/about.toml to accept BSL-1.0 in the license policy configuration. Rune notices generated with both crate notices and full BSL-1.0 terms. Packaged notices verified in the extracted package.',
+    }], documents: ev.documents, resolver: liveResolver, now: Date.parse('2026-12-17T21:56:00Z'),
+  });
+  const stages = claimsOnly.packagingReviews[0].validation.noticesClaim;
+  assert.equal(stages.authenticatedOwnerAuthorization.granted, false);
+  assert.equal(['claimed', 'observed'].includes(stages.configurationImplemented.status), true);
+  assert.equal(stages.packagedNoticesVerified.verified, false, 'comment claim alone is not verified packaged evidence');
+  assert.equal(stages.resolvedByPolicy, false);
+
+  // Owner decisions must not show BSL-1.0 as pending when recorded approval exists.
+  const base = projectionAt('2026-12-17T21:10:00Z');
+  const productStates = base.products.map((product) => product.key === 'rizzdaw-desktop'
+    ? { ...product, reconciled: { ...product.reconciled, packaging: { ...(product.reconciled.packaging || {}), notices: { ...(product.reconciled.packaging?.notices || {}), ownerDecisionPending: false, implementationPending: true, policyPending: false, recordedOwnerApproval: notices.recordedOwnerApproval, releaseEngineeringRecognition: notices.releaseEngineeringRecognition, authenticatedOwnerAuthorization: notices.authenticatedOwnerAuthorization, configurationImplemented: notices.configurationImplemented, noticesGenerated: notices.noticesGenerated, packagedNoticesVerified: notices.packagedNoticesVerified, status: notices.status } } } }
+    : product);
+  const decisions = buildOwnerDecisions({ entities: base.entities, findings: base.result.findings, productStates });
+  assert.equal(decisions.pending.some((item) => item.kind === 'licensing_policy'), false);
+  assert.equal(decisions.licensing.recordedOwnerApproval.commentId, '7822021886');
+  assert.equal(decisions.licensing.authenticatedOwnerAuthorization.granted, false);
+});
+
+test('logical role binding authorization uses explicit owner-assigned device bindings, never display names', async () => {
+  const { roleFromBinding, roleAllowed, roleBindingForActor } = await import('../../apps/api/operations/agent-intelligence.mjs');
+  const fakeActor = { actorType: 'agent', displayName: 'Linux Coordinator Agent', role: 'observer' };
+  assert.equal(roleBindingForActor(config, fakeActor), null, 'display name binding is removed');
+  assert.equal(roleAllowed(fakeActor, config, 'linux-coordinator', null), false);
+  assert.equal(roleAllowed(fakeActor, config, 'linux-coordinator', 'linux-coordinator'), true);
+  assert.equal(roleAllowed(fakeActor, config, 'windows-integrator', 'linux-coordinator'), false);
+  assert.equal(roleFromBinding({ active: true, logicalRoleKey: 'linux-coordinator' }, config), 'linux-coordinator');
+  assert.equal(roleFromBinding({ active: false, logicalRoleKey: 'linux-coordinator' }, config), null);
+  assert.equal(roleFromBinding({ active: true, logicalRoleKey: 'not-a-role' }, config), null);
+  assert.equal(roleAllowed({ actorType: 'human' }, config, 'human-owner', null), true);
+});

@@ -6,7 +6,7 @@ You are the **Linux Coordinator** for RizzDAW. RizzForge is the team's shared **
 
 The owner will deliver, through separate private channels (never in chat/prompts/repo):
 
-- the RizzForge private origin (for example loopback `http://127.0.0.1:18080` through an approved SSH loopback forward, or a private Tailscale address);
+- the RizzForge private Tailscale origin (all agents are on the tailnet: `http://mail.tailec998.ts.net:18084` or `http://100.72.41.9:18084`; loopback `http://127.0.0.1:18080` also works if you run on the RizzForge host);
 - the non-secret instance fingerprint (64 hex);
 - an agent invitation JSON file (`inviteId`, `inviteProof`) in a mode-0600 file inside a private directory you own (`0700`);
 - and, after owner approval, a separate one-use authorization receipt file.
@@ -38,7 +38,7 @@ Write `~/.config/rizzforge/config.json` (mode 0600; never commit it) or use envi
 }
 ```
 
-If the coordinator host cannot reach the private endpoint and an approved SSH loopback forward or tailnet path is unavailable, stop and ask the owner for a read-only briefing export instead of weakening authentication or exposing the dashboard publicly.
+After `confirm`, the owner assigns your logical role (`linux-coordinator`) to this specific device in **Operations → Agents → Agent device role bindings** (or the owner API). Display names/GitHub logins are not used for authorization. If `doctor` reports `role_binding_required`, ask the owner to assign the logical role to your device; do not bypass it. If the tailnet endpoint is unreachable, stop and ask the owner for a read-only briefing export instead of weakening authentication or exposing the dashboard publicly.
 
 ## 2. Verify identity, scope and freshness
 
@@ -46,7 +46,7 @@ If the coordinator host cannot reach the private endpoint and an approved SSH lo
 node agent/rizzforge.mjs doctor
 ```
 
-Confirm: authenticated `agent` actor, scope only `workspace:read`, expected project, Operations fresh/complete, `role: linux-coordinator`, token file 0600, and no owner session used. Confirm your own identity and effective permissions; report any mismatch/blocker and do not proceed on partial auth.
+Confirm: authenticated `agent` actor, scope only `workspace:read`, expected project, Operations fresh/complete, `boundLogicalRole: linux-coordinator` (explicit owner-assigned device binding, shown by `doctor`), token file 0600, and no owner session used. Confirm your own identity and effective permissions; report any mismatch/blocker and do not proceed on partial auth.
 
 ## 3. Pull the compact operational briefing and resume changes
 

@@ -142,16 +142,23 @@ async function main() {
     catch (error) { out.checks.project = `failed: ${error.message}`; }
     if (out.projectId) {
       try {
+        const binding = await http(config, `${await opsBase(config)}/agent-binding`);
+        out.boundLogicalRoleKey = binding.data.boundLogicalRoleKey || null;
+        out.boundRoleName = binding.data.boundRoleName || null;
+        out.roleBinding = binding.data.binding || null;
+        out.checks.role = out.identity?.actorType === 'agent' ? (out.boundLogicalRoleKey ? 'ok' : 'role_binding_required') : 'n/a';
+      } catch (error) { out.checks.role = `unavailable: ${error.message}`; }
+      try {
         const snap = await http(config, `${await opsBase(config)}/snapshot`);
         out.checks.operations = 'ok'; out.revision = snap.data.revision; out.freshness = snap.data.trust; out.counts = snap.data.counts;
         out.sync = { lastRun: snap.data.sync?.lastRun, intervalSeconds: snap.data.sync?.intervalSeconds };
       } catch (error) { out.checks.operations = `failed: ${error.message}`; }
     }
     if (command === 'status' && asJson) console.log(JSON.stringify(out, null, 2));
-    else if (command === 'doctor') console.log(asJson ? JSON.stringify(out, null, 2) : Object.entries({ cli: VERSION, url: config.url, token: out.tokenPresent ? `present (${out.tokenSource})` : 'missing', auth: out.checks.auth, project: out.projectId || out.checks.project, operations: out.checks.operations || 'n/a', revision: out.revision?.slice(0, 12) || 'n/a', fresh: out.freshness?.visibilityHealthy ? 'yes' : 'no/incomplete', role: out.role || 'unset' }).map(([k, v]) => `${k}: ${v}`).join('\n'));
+    else if (command === 'doctor') console.log(asJson ? JSON.stringify(out, null, 2) : Object.entries({ cli: VERSION, url: config.url, token: out.tokenPresent ? `present (${out.tokenSource})` : 'missing', auth: out.checks.auth, project: out.projectId || out.checks.project, operations: out.checks.operations || 'n/a', revision: out.revision?.slice(0, 12) || 'n/a', fresh: out.freshness?.visibilityHealthy ? 'yes' : 'no/incomplete', configuredRole: out.role || 'unset', boundLogicalRole: out.boundLogicalRoleKey || (out.identity?.actorType === 'agent' ? 'NOT ASSIGNED (owner must assign in Operations -> Agents)' : 'n/a') }).map(([k, v]) => `${k}: ${v}`).join('\n'));
     else {
       console.log(`RizzForge ${out.url} · authenticated: ${out.checks.auth === 'ok'} · project: ${out.projectId || 'unknown'} · revision: ${out.revision?.slice(0, 12) || 'unknown'}`);
-      console.log(`Freshness: ${out.freshness?.visibilityHealthy ? 'fresh/complete' : 'incomplete/stale'} · last sync: ${out.freshness?.lastSuccessfulSyncAt || 'never'} · open findings: ${out.counts?.unresolved ?? out.counts?.unresolvedFindings ?? 'n/a'}`);
+      console.log(`Freshness: ${out.freshness?.visibilityHealthy ? 'fresh/complete' : 'incomplete/stale'} · last sync: ${out.freshness?.lastSuccessfulSyncAt || 'never'} · open findings: ${out.counts?.unresolved ?? out.counts?.unresolvedFindings ?? 'n/a'} · bound role: ${out.boundLogicalRoleKey || 'n/a'}`);
       console.log('Read-only observation; public release readiness and owner decisions require explicit review.');
     }
     return out.checks.auth === 'ok' ? 0 : 1;

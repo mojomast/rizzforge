@@ -10,7 +10,7 @@ Portable read-only integration for Devin Cloud, OpenCode, Codex, Claude Code, He
 
 ## Setup
 
-1. Owner invites a separate revocable `agent_device` with least-privilege role `observer` (scope `workspace:read`) using People & devices. Use a display name containing the RizzDAW role key (e.g. "Linux Coordinator Agent") so RizzForge can enforce role-specific briefing access. Never share the owner session.
+1. Owner invites a separate revocable `agent_device` with least-privilege role `observer` (scope `workspace:read`) using People & devices. After device enrollment, owner explicitly assigns a logical role (e.g. `linux-coordinator`) to that specific device in **Operations → Agents → Agent device role bindings** (display names are not authorization). Never share the owner session.
 2. Put the resulting bearer token in a 0600 file outside the repository, e.g. `~/.config/rizzforge/agent-token`.
 3. Write `~/.config/rizzforge/config.json` (0600) or use env vars (`RIZZFORGE_URL`, `RIZZFORGE_TOKEN_FILE`, `RIZZFORGE_ROLE`, optional `RIZZFORGE_PROJECT_ID`).
 4. Enroll with `node agent/device-auth.mjs start ...` → owner approves fingerprint in People & devices → separate receipt → `confirm ...` (retains device key for renewal).

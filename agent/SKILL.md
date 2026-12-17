@@ -17,7 +17,7 @@ RizzForge is the shared operational intelligence layer over observed RizzDAW Git
 
 ## Connect
 
-Use only a separately provisioned read-only `observer` agent credential. For new devices, the owner invites an agent device with a display name matching your logical role (e.g. “Linux Coordinator Agent”, role Observer). With the private invitation JSON (`0600`) in an owned private directory (`0700`):
+Use only a separately provisioned read-only `observer` agent credential. For new devices, the owner invites an agent device (role Observer), you complete device enrollment, and the owner explicitly assigns your logical role to that individual device credential in Operations → Agents. Display names and GitHub logins are never used for authorization. With the private invitation JSON (`0600`) in an owned private directory (`0700`):
 
 ```sh
 node agent/device-auth.mjs start "$ORIGIN" "$INSTANCE_FINGERPRINT" invite.json PRIVATE_DIR
@@ -38,9 +38,9 @@ Configure `~/.config/rizzforge/config.json` (mode 0600) or environment variables
 }
 ```
 
-`url` must be loopback, a private Tailscale address/`.ts.net`, or HTTPS; plain HTTP to unknown hosts is refused. If you cannot reach the private endpoint, ask the owner for a read-only briefing export (`brief --role <role> --json`) rather than weakening auth or exposing the dashboard publicly. Run `node agent/rizzforge.mjs doctor` to verify identity, scopes (`workspace:read` only), project, role binding and freshness without printing credentials.
+`url` must be loopback, a private Tailscale address/`.ts.net`, or HTTPS; plain HTTP to unknown hosts is refused. All RizzDAW agents are on the tailnet, so the intended shared origin is the private tailnet URL (e.g. `http://mail.tailec998.ts.net:18084`). If you cannot reach the private endpoint, ask the owner for a read-only briefing export (`brief --role <role> --json`) rather than weakening auth or exposing the dashboard publicly. Run `node agent/rizzforge.mjs doctor` to verify identity, scopes (`workspace:read` only), project, role binding and freshness without printing credentials.
 
-Agent credentials are bound to one logical role via the invited display name. Requesting another role returns `403 role_forbidden`; unbound agents receive `403 role_binding_required`. Never use an owner session.
+Agent credentials are bound to one logical role by explicit owner/director assignment stored per device credential (`ops_agent_role_bindings`). Requesting another role returns `403 role_forbidden`; unbound agents receive `403 role_binding_required`. Never use an owner session.
 
 ## Commands
 

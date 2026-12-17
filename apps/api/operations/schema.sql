@@ -399,6 +399,19 @@ CREATE TABLE IF NOT EXISTS ops_change_log (
 );
 CREATE INDEX IF NOT EXISTS ops_change_log_role_idx ON ops_change_log (w, p, seq) WHERE cardinality(role_keys) > 0;
 CREATE INDEX IF NOT EXISTS ops_change_log_rev_idx ON ops_change_log (w, p, revision);
+CREATE TABLE IF NOT EXISTS ops_agent_role_bindings (
+  w text NOT NULL,
+  p text NOT NULL,
+  device_id text NOT NULL,
+  actor_id text NOT NULL,
+  logical_role_key text NOT NULL,
+  assigned_by_actor_id text NOT NULL,
+  assigned_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revoked_at timestamptz,
+  revoked_by_actor_id text,
+  PRIMARY KEY (w, p, device_id)
+);
+CREATE INDEX IF NOT EXISTS ops_agent_role_bindings_actor_idx ON ops_agent_role_bindings (w, p, actor_id);
 DO $$
 DECLARE
   t text;
@@ -408,7 +421,7 @@ BEGIN
     'ops_records','ops_documents','ops_branches','ops_commits','ops_pull_requests',
     'ops_comments','ops_releases','ops_tags','ops_checks','ops_entities','ops_events',
     'ops_findings','ops_finding_events','ops_identity_corrections',
-    'ops_snapshots','ops_sync_pages','ops_view_state','ops_change_log'
+    'ops_snapshots','ops_sync_pages','ops_view_state','ops_change_log','ops_agent_role_bindings'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);

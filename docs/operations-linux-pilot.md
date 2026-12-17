@@ -8,10 +8,10 @@ No live secrets belong in prompts, this repository, chat, screenshots or logs.
 
 1. Sign in to the private RizzForge dashboard over the tailnet (`http://mail.tailec998.ts.net:18084/#operations` or `http://100.72.41.9:18084/#operations`).
 2. Open **People & devices**. Under **Create a separate invitation**, choose **Invite agent (CLI)**.
-3. Enter display name containing the logical role name, e.g. **`Linux Coordinator Pilot`** (role binding requires the display name to include the configured role key/name; without it role-scoped endpoints return `403 role_binding_required`).
+3. Enter a human-readable label, e.g. **`Linux Coordinator Pilot`**. The label is informational only; authorization uses the explicit device binding assigned in step 8 (unbound agent devices get `403 role_binding_required`).
 4. Choose role **Observer** (`workspace:read` only; no mutation scopes), purpose Agent, and a short expiry (≤24h; use e.g. 1 hour). Create the invitation.
 5. Deliver through separate trusted channels (never chat/prompts):
-   - the non-secret **welcome packet** fields: private origin (loopback/approved SSH loopback forward/tailnet URL) and 64-hex instance fingerprint;
+   - the non-secret **welcome packet** fields: private tailnet origin (all agents are on the tailnet — `http://mail.tailec998.ts.net:18084` or `http://100.72.41.9:18084`) and 64-hex instance fingerprint;
    - the one-time **invitation ID + proof** written as JSON `{"inviteId":"…","inviteProof":"…"}` to a mode-0600 file in the agent's private directory;
    - the reviewed `agent/` integration package (source/tarball) via an approved channel.
 6. The coordinator runs:
@@ -28,14 +28,14 @@ No live secrets belong in prompts, this repository, chat, screenshots or logs.
      ~/.config/rizzforge-private/receipt ~/.config/rizzforge-private/token
    ```
    This produces a short-lived bearer (0600) and retains `device-key.json` (0600) for automatic possession-proof renewal. Delete handed-off invite/receipt files. The device remains independently revocable in People & devices; revocation immediately invalidates tokens and renewal.
-9. Send the coordinator the onboarding prompt from `agent/onboarding/linux-coordinator.md` and ask it to run `node agent/rizzforge.mjs doctor` first. Do not send any owner cookie/session.
+9. Open **Operations → Agents → Agent device role bindings**, select the newly enrolled agent device and logical role **Linux Coordinator**, and click **Assign logical role to device**. (Owner API equivalent: `POST /operations/agent-bindings` with `{deviceId, logicalRoleKey: "linux-coordinator"}` using the owner's authenticated dashboard session; never give that session to the agent.) The binding is per device credential, not display name, and is independently revocable.
+10. Send the coordinator the onboarding prompt from `agent/onboarding/linux-coordinator.md` and ask it to run `node agent/rizzforge.mjs doctor` first; confirm `boundLogicalRole: linux-coordinator`, `auth: ok`, `workspace:read` only, and freshness. Do not send any owner cookie/session.
 
 ### Connectivity options (private only)
 
-- **Coordinator on the RizzForge host / same Linux VPS**: use loopback origin `http://127.0.0.1:18080` (enrollment helper and CLI both work; CLI also supports Agent credential URLs allowed by policy).
-- **Remote coordinator with approved SSH access**: create a local forward (e.g. `ssh -N -L 18080:127.0.0.1:18080 user@vps`) and use loopback origin; do not expose port 18080/18084 publicly.
-- **Tailnet-capable host**: use the private tailnet URL `http://mail.tailec998.ts.net:18084` (or `http://100.72.41.9:18084`); the origin guard accepts loopback/tailnet/HTTPS. Do not enable Tailscale Funnel/public exposure.
-- **No direct connectivity**: safe read-only **briefing export fallback** — owner runs `node agent/rizzforge.mjs brief --role linux-coordinator --json` (and optionally `changes`/`readiness`) locally and transfers only the resulting read-only briefing JSON via the approved private channel. No credential is shared and no public listener is opened. The agent cannot call live endpoints until connectivity exists; note this limitation.
+- **All RizzDAW agents are on the tailnet — intended primary path**: use private URL `http://mail.tailec998.ts.net:18084` (or `http://100.72.41.9:18084`). The RizzForge proxy listens only on tailnet IP `100.72.41.9:18084` and forwards to loopback `127.0.0.1:18080`; verified `/healthz` and `/enroll/v1/protocol` return 200 from the tailnet address. Device-auth and CLI accept this tailnet origin; no SSH forward or external infrastructure change is required.
+- **Same-host/loopback**: `http://127.0.0.1:18080` remains available.
+- **If tailnet connectivity is unavailable**: safe read-only **briefing export fallback** — owner runs `node agent/rizzforge.mjs brief --role linux-coordinator --json` (and optionally `changes`/`readiness`) locally and transfers only the resulting read-only briefing JSON via the approved private channel. No credential is shared and no public listener is opened.
 
 ## Revocation / rotation
 

@@ -41,7 +41,9 @@ function packagingHighlights(packaging, findings) {
   const policyDecision = notices?.policyDecision || null;
   const policyAccepted = notices?.policyAccepted === true;
   const noticesVerified = notices?.noticesVerified === true;
-  const policyPending = Boolean(notices && (notices.policyDecisionRequired || (notices.gapConfirmed && !policyAccepted)));
+  const ownerDecisionPending = notices?.ownerDecisionPending !== undefined ? notices.ownerDecisionPending === true : Boolean(notices && (notices.policyDecisionRequired || (notices.gapConfirmed && !policyAccepted)));
+  const implementationPending = notices?.implementationPending !== undefined ? notices.implementationPending === true : Boolean(notices && notices.gapConfirmed && !notices.resolvedByPolicy);
+  const policyPending = ownerDecisionPending;
   return {
     reviewId: review.id, reviewedRevision: review.reviewedRevision, reviewedAt: review.reviewedAt,
     reviewedByRoleKey: review.reviewedByRoleKey || null, sourceUrl: review.sourceUrl || null,
@@ -61,9 +63,14 @@ function packagingHighlights(packaging, findings) {
       runePinnedGit: notices.runePinnedGit, runeAboutPresent: notices.runeAboutPresent, runeAboutAcceptsBsl: notices.runeAboutAcceptsBsl,
       acceptedLicenses: notices.acceptedLicenses || [], licensing: notices.licensing || null,
       policyDecision, policyAccepted, noticesVerified, policyDecisionRequired: notices.policyDecisionRequired,
-      resolvedByPolicy: notices.resolvedByPolicy, findingId: noticesFinding?.id || null, findingState: noticesFinding?.state || null,
+      ownerDecisionPending, implementationPending, resolvedByPolicy: notices.resolvedByPolicy,
+      recordedOwnerApproval: notices.recordedOwnerApproval || null, releaseEngineeringRecognition: notices.releaseEngineeringRecognition || null,
+      authenticatedOwnerAuthorization: notices.authenticatedOwnerAuthorization || null,
+      configurationImplemented: notices.configurationImplemented || null, noticesGenerated: notices.noticesGenerated || null,
+      packagedNoticesVerified: notices.packagedNoticesVerified || null, licensingStages: notices.licensingStages || null,
+      findingId: noticesFinding?.id || null, findingState: noticesFinding?.state || null,
     } : null,
-    policyPending,
+    policyPending, ownerDecisionPending, implementationPending,
     evidence: review.validation?.evidence || [],
     licensingReviews: review.validation?.licensingReviews || [],
   };
@@ -296,7 +303,11 @@ export function buildProductStates({ entities, findings, candidate, verification
       }
       if (packagingInfo.notices) {
         const n = packagingInfo.notices;
-        if (n.status === 'confirmed_notice_gap_policy_decision_required' || packagingInfo.policyPending) {
+        if (n.recordedOwnerApproval) {
+          const approval = n.recordedOwnerApproval;
+          const stages = n.licensingStages || {};
+          notes.push(`Recorded owner approval for BSL-1.0 exists in comment ${approval.commentId} (@${approval.authorLogin || 'unknown'} shared GitHub account; ${approval.provenance === 'relayed_third_person_record' ? 'third-person relay wording; ' : ''}role attribution ${approval.roleKey || 'unknown'}/${approval.attributionConfidence || 'unknown'}); RizzForge has not independently authenticated that the human owner authored it. Release Engineering recognition: ${n.releaseEngineeringRecognition?.commentId ? `comment ${n.releaseEngineeringRecognition.commentId}` : 'not observed'}. Owner decision is no longer pending; remaining stages — configuration implementation: ${stages.configurationImplemented?.status || 'not_observed'}, notice generation: ${stages.noticesGenerated?.status || 'not_observed'}, packaged notice verification: ${stages.packagedNoticesVerified?.status || 'not_observed'}${n.resolvedByPolicy ? ' (all observed/verified)' : ''}.`);
+        } else if (n.status === 'confirmed_notice_gap_policy_decision_required' || packagingInfo.policyPending) {
           const crates = n.licensing?.crates?.join(', ') || 'Rune transitive dependencies';
           notes.push(`Rune notice coverage is incomplete: the independent Rune workspace/pinned Rune graph is not covered by root cargo-about; ${crates} are ${(n.licensing?.licenses || ['BSL-1.0']).join('/')} and require an owner policy decision before notices can be finalized.`);
         } else if (n.status === 'policy_accepted_notices_verification_pending') {
@@ -402,7 +413,7 @@ export function buildOwnerDecisions({ entities, findings, productStates }) {
   const derived = [];
   const desktop = productStates.find((product) => product.key === 'rizzdaw-desktop') || null;
   const notices = desktop?.reconciled?.packaging?.notices || null;
-  if (notices && (notices.policyDecisionRequired || (notices.gapConfirmed && !notices.policyAccepted))) {
+  if (notices && notices.ownerDecisionPending === true) {
     const info = notices.licensing || {};
     const crates = info.crates || ['clipboard-win 5.5.0', 'error-code 3.4.0'];
     const licenses = info.licenses || ['BSL-1.0'];
@@ -427,8 +438,19 @@ export function buildOwnerDecisions({ entities, findings, productStates }) {
   }
   const allPending = [...existing, ...derived];
   const conflicts = (findings || []).filter((finding) => finding.state !== 'resolved' && (finding.category === 'D11' || /conflict/i.test(finding.title))).map((finding) => compactFinding(finding));
+  const desktopNotices = desktop?.reconciled?.packaging?.notices || null;
   return {
     pending: allPending, explicitPending: existing, derivedPending: derived,
+    licensing: desktopNotices ? {
+      recordedOwnerApproval: desktopNotices.recordedOwnerApproval || null,
+      releaseEngineeringRecognition: desktopNotices.releaseEngineeringRecognition || null,
+      authenticatedOwnerAuthorization: desktopNotices.authenticatedOwnerAuthorization || null,
+      configurationImplemented: desktopNotices.configurationImplemented || null,
+      noticesGenerated: desktopNotices.noticesGenerated || null,
+      packagedNoticesVerified: desktopNotices.packagedNoticesVerified || null,
+      status: desktopNotices.status, ownerDecisionPending: desktopNotices.ownerDecisionPending === true,
+      implementationPending: desktopNotices.implementationPending === true, resolvedByPolicy: desktopNotices.resolvedByPolicy === true,
+    } : null,
     conflicts, all: decisions.map((decision) => ({
       id: decision.id, kind: decision.kind, status: decision.status, title: decision.title,
       text: decision.text ? String(decision.text).slice(0, 1600) : '', roleKey: decision.roleKey || null,

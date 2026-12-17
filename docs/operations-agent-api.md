@@ -5,7 +5,7 @@ Authenticated, workspace/project-scoped, strictly read-only capabilities under `
 ## Credentials and least privilege
 
 - Agents use separate revocable `agent_device` credentials with role `observer` (only `workspace:read`; no mutation scopes). Do not give agents owner sessions.
-- Invite agents through the existing People & devices enrollment flow. Set the invitation display name to include the logical role key/name (e.g. “Windows Verification Agent”) so RizzForge binds the credential to that role. Role-specific endpoints return `403 role_binding_required` for unbound agent credentials and `403 role_forbidden` for a different role.
+- Invite agents through the existing People & devices enrollment flow. After agent device confirmation, the owner/director explicitly assigns the logical operations role to that individual **device credential** via `POST /operations/agent-bindings` `{deviceId, logicalRoleKey}` (or Operations → Agents → Agent device role bindings). Display names and GitHub logins are never used for authorization. Role-specific endpoints return `403 role_binding_required` for unbound agent credentials and `403 role_forbidden` for a different role. `GET /operations/agent-binding` lets an agent/doctor confirm its own bound logical role; `POST /operations/agent-bindings/{deviceId}/revoke` revokes the binding independently of device revocation.
 - Human owner/director sessions may request any configured role for review/testing. Mutating operations endpoints remain restricted to human owners/directors and CSRF-protected.
 - Credentials are never included in responses, logs, URLs or briefings. Token files used by the CLI must be 0600.
 

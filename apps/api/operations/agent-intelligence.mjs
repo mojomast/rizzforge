@@ -15,22 +15,25 @@ export function normalizeRole(value) {
   return ROLES.includes(key) ? key : null;
 }
 
-export function roleBindingForActor(config, actor) {
-  if (!actor || actor.actorType === 'human') return null; // human sessions may request any configured role
-  const name = String(actor.displayName || actor.name || '').toLowerCase().trim();
-  if (!name) return null;
-  for (const role of config.roles || []) {
-    const key = String(role.key || '').toLowerCase();
-    const label = String(role.name || '').toLowerCase();
-    if (name === key || name === label || name.includes(key) || (label.length > 3 && name.includes(label))) return role.key;
-  }
-  return null;
+// Logical operations roles are explicitly assigned by a human owner/director
+// to a specific agent device credential (ops_agent_role_bindings). Display
+// names and GitHub logins are never used for authorization.
+export function roleBindingForActor() {
+  return null; // display-name binding removed; retained as a no-op for compatibility
 }
 
-export function roleAllowed(actor, config, requestedRole) {
+export function roleFromBinding(binding, config) {
+  if (!binding || !binding.active) return null;
+  const key = String(binding.logicalRoleKey || '');
+  if (!ROLES.includes(key)) return null;
+  if (!(config.roles || []).some((role) => role.key === key)) return null;
+  return key;
+}
+
+export function roleAllowed(actor, config, requestedRole, boundRole = null) {
   if (!requestedRole) return true;
   if (!actor || actor.actorType === 'human') return true;
-  return roleBindingForActor(config, actor) === requestedRole;
+  return boundRole === requestedRole;
 }
 
 function iso(value) { return value ? new Date(value).toISOString() : null; }
@@ -419,6 +422,30 @@ function conflictData(ctx, role = null) {
   };
 }
 
+function licensingProvenance(ctx) {
+  const notices = (ctx.productStates || []).find((product) => product.key === 'rizzdaw-desktop')?.reconciled?.packaging?.notices || null;
+  if (!notices) return null;
+  const recorded = notices.recordedOwnerApproval || null;
+  return {
+    status: notices.status, gapConfirmed: notices.gapConfirmed === true,
+    recordedOwnerApproval: recorded ? {
+      commentId: recorded.commentId, sourceUrl: recorded.sourceUrl, authorLogin: recorded.authorLogin,
+      roleKey: recorded.roleKey, attributionConfidence: recorded.attributionConfidence, recordedAt: recorded.recordedAt,
+      sharedGitHubLogin: recorded.sharedGitHubLogin === true, authority: recorded.authority, provenance: recorded.provenance,
+      authenticatedOwnerAuthorization: false, provenanceUncertainty: recorded.provenanceUncertainty,
+    } : null,
+    releaseEngineeringRecognition: notices.releaseEngineeringRecognition || null,
+    authenticatedOwnerAuthorization: notices.authenticatedOwnerAuthorization || { granted: false, status: 'not_independently_authenticated', note: 'No independently authenticated RizzForge owner authorization is observed.' },
+    configurationImplemented: notices.configurationImplemented || null,
+    noticesGenerated: notices.noticesGenerated || null,
+    packagedNoticesVerified: notices.packagedNoticesVerified || null,
+    ownerDecisionPending: notices.ownerDecisionPending === true,
+    implementationPending: notices.implementationPending === true,
+    resolvedByPolicy: notices.resolvedByPolicy === true,
+    provenanceCaveat: recorded ? 'Recorded approval appears in a GitHub comment via shared @mojomast. RizzForge cannot independently authenticate that the human owner authored it; it is recorded evidence, not authenticated owner authority.' : null,
+  };
+}
+
 function ownerDecisionsData(ctx, role = null) {
   return {
     pending: ctx.decisions.pending.map((decision) => ({
@@ -428,7 +455,8 @@ function ownerDecisionsData(ctx, role = null) {
     })),
     recordedDirectives: (ctx.entities.decision || []).filter((decision) => ['accepted', 'observed'].includes(decision.status))
       .slice(-15).map((decision) => ({ id: decision.id, kind: decision.kind, status: decision.status, roleKey: decision.roleKey || null, title: decision.title, decidedAt: decision.decidedAt || null, sourceUrl: decision.sourceUrl || null })),
-    policy: 'Only explicit human owner decisions are owner authorization. Recommendations, inventories and agent statements never imply approval.',
+    licensingProvenance: licensingProvenance(ctx),
+    policy: 'Recommendations, inventories and agent statements never imply approval. A recorded GitHub comment (including a relayed owner decision via shared account) is evidence of a recorded approval, not independently authenticated RizzForge owner authorization.',
     counts: { pending: ctx.decisions.pending.length, derivedPending: ctx.decisions.derivedPending?.length || 0 },
   };
 }
@@ -443,6 +471,9 @@ function releaseReadinessData(ctx) {
   if (active && active.exactCandidateVerification !== 'verified') blockers.push({ code: 'current_candidate_verification_incomplete', detail: `exact-candidate verification status: ${active.exactCandidateVerification}` });
   if (active?.confirmedBlockingDefect) blockers.push({ code: 'confirmed_product_defect', detail: active.publicReleaseBlockedReason });
   if (applicability.versionDiscrepancies.some((item) => item.blocking && !item.resolved)) blockers.push({ code: 'independent_package_version_discrepancy', detail: 'independent rizzdaw-rune package version differs from root workspace version' });
+  const licensing = licensingProvenance(ctx);
+  if (licensing?.ownerDecisionPending) blockers.push({ code: 'owner_decision_pending', detail: 'BSL-1.0 licensing policy owner decision pending' });
+  if (licensing?.implementationPending) blockers.push({ code: 'licensing_notices_implementation_pending', detail: `Recorded BSL-1.0 approval remains to implement: configuration=${licensing.configurationImplemented?.status || 'not_observed'}, notices=${licensing.noticesGenerated?.status || 'not_observed'}, packaged verification=${licensing.packagedNoticesVerified?.status || 'not_observed'}${licensing.recordedOwnerApproval ? ' (recorded approval via shared GitHub account; not independently authenticated)' : ''}` });
   for (const decision of ctx.decisions.pending) if (decision.blocking) blockers.push({ code: 'owner_decision_pending', detail: decision.title });
   if (desktop?.reconciled?.discrepancies?.length) for (const item of desktop.reconciled.discrepancies) blockers.push({ code: 'documented_observed_conflict', detail: item.title });
   return {
@@ -454,7 +485,8 @@ function releaseReadinessData(ctx) {
       artifacts: applicability.artifacts, defects: applicability.productDefects, versionDiscrepancies: applicability.versionDiscrepancies,
       verification: applicability.verification.filter((row) => row.productKey !== 'forge-vst3'),
       packaging: desktop?.reconciled?.packaging || null,
-      policy: 'A private artifact or ZIP is never release-ready evidence; public release requires exact-candidate verification and all blocking gates/decisions resolved.',
+      licensing,
+      policy: 'A private artifact or ZIP is never release-ready evidence. Recorded owner approval comments via shared GitHub identities are not independently authenticated authorization; public release requires exact-candidate verification and all blocking gates/decisions resolved.',
     },
     forgeVst3: {
       productState: forge, releaseReady: false,
@@ -578,8 +610,14 @@ function recommendedActions(ctx, roleKey, { relevance, verificationNeeded, hando
   if (version && ['windows-integrator', 'human-owner', 'release-engineering'].includes(roleKey)) {
     add(1, 'Resolve the independent rizzdaw-rune package-version discrepancy separately from the root workspace version', version.summary, version.sourceUrl);
   }
-  const licensing = decisions.pending.find((decision) => decision.kind === 'licensing_policy');
-  if (licensing && (roleKey === 'human-owner' || roleKey === 'release-engineering')) add(1, 'Owner decision required for BSL-1.0 policy before complete Rune notices can be produced', licensing.text, licensing.sourceUrl);
+  const licensingDecision = decisions.pending.find((decision) => decision.kind === 'licensing_policy');
+  if (licensingDecision && (roleKey === 'human-owner' || roleKey === 'release-engineering')) add(1, 'Owner decision required for BSL-1.0 policy before complete Rune notices can be produced', licensingDecision.text, licensingDecision.sourceUrl);
+  const licensingState = licensingProvenance(ctx);
+  if (licensingState?.implementationPending && ['release-engineering', 'windows-integrator', 'linux-coordinator', 'human-owner'].includes(roleKey)) {
+    const approval = licensingState.recordedOwnerApproval;
+    const remaining = [licensingState.configurationImplemented?.verified ? null : 'license-policy configuration', licensingState.noticesGenerated?.verified ? null : 'Rune notice generation', licensingState.packagedNoticesVerified?.verified ? null : 'packaged notice verification'].filter(Boolean).join(', ');
+    add(1, 'Implement the recorded BSL-1.0 approval and verify packaged Rune notices', `Recorded approval${approval?.commentId ? ` in comment ${approval.commentId}` : ''} is via shared GitHub account${approval?.provenance === 'relayed_third_person_record' ? ' (third-person relay)' : ''}; it is not independently authenticated owner authorization. Release Engineering recognition${licensingState.releaseEngineeringRecognition?.commentId ? ` in comment ${licensingState.releaseEngineeringRecognition.commentId}` : ' not observed'}. Remaining stages: ${remaining || 'verification evidence'}.`, approval?.sourceUrl || licensingState.releaseEngineeringRecognition?.sourceUrl || null);
+  }
   if (activeCandidate && activeCandidate.confirmedBlockingDefect) add(1, 'Hold public release and private RC as release evidence', 'Private packaging exists, but confirmed defect and incomplete verification block public release.', activeCandidate.sourceUrl);
   if (activeCandidate && activeCandidate.exactCandidateVerification !== 'verified' && ['windows-verification', 'windows-integrator', 'linux-coordinator', 'release-engineering', 'human-owner'].includes(roleKey)) {
     add(2, `Complete exact-candidate verification for ${activeCandidate.revision} (tree ${activeCandidate.tree || 'unknown'}) after any respin`, 'No passed exact-candidate Windows verification is observed; earlier passes are historical.', activeCandidate.sourceUrl);
@@ -629,6 +667,7 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
     }
   }
   const recommended = recommendedActions(ctx, role, { relevance, verificationNeeded, handoffs, ready: eligibility, activeCandidate, decisions });
+  const briefingLicensing = licensingProvenance(ctx);
   const briefVerification = {
     required: verificationNeeded.required,
     pendingRequests: verificationNeeded.pendingRequests.slice(0, 8).map((request) => ({ id: request.id, title: trim(request.title, 130), status: request.status, isClaim: request.isClaim, primaryRevision: request.primaryRevision, targetRoleKey: request.targetRoleKey, sourceUrl: request.sourceUrl })),
@@ -656,6 +695,7 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
       observableInactivitySeconds: ageSeconds(roleConfig?.lastObservedActivity?.at || roleConfig?.observedUntil, ctx.now),
       availability: 'unknown_not_confirmed',
     },
+    licensing: briefingLicensing,
     currentCandidate: activeCandidate ? {
       revision: activeCandidate.revision, tree: activeCandidate.tree, branch: activeCandidate.branch, version: activeCandidate.version,
       frontend: activeCandidate.frontend, declaredAt: activeCandidate.declaredAt, manifestRecognizesCandidate: activeCandidate.manifestRecognizesCandidate,
@@ -680,8 +720,8 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
     readyWorkCounts: eligibility.reduce((acc, item) => { acc[item.eligibility] = (acc[item.eligibility] || 0) + 1; return acc; }, {}),
     ownershipBoundaries: ownership,
     ownerDecisions: role === 'human-owner' ? decisions.pending : decisions.pending.filter((decision) => decision.blocking || role === 'release-engineering' || role === 'windows-integrator' || role === 'linux-coordinator'),
-    policyBoundary: decisions.policy,
-    confidence: { attribution: roleConfig?.attribution?.latestActivityConfidence || 'unknown', policy: 'Observed vs claimed vs independently verified vs integrated vs packaged are tracked separately.', freshness: (ctx.trust || {}).visibilityHealthy ? 'fresh' : 'incomplete' },
+    policyBoundary: 'Recommendations, inventories and agent statements never imply approval. Recorded GitHub comments (including relayed owner decisions via shared @mojomast) are recorded evidence, not independently authenticated owner authority.',
+    confidence: { attribution: roleConfig?.attribution?.latestActivityConfidence || 'unknown', policy: 'Observed vs claimed vs recorded approval vs independently authenticated owner authorization vs configured vs generated vs packaged-verified are tracked separately.', freshness: (ctx.trust || {}).visibilityHealthy ? 'fresh' : 'incomplete' },
     recommendedNextActions: recommended,
     fullEvidencePaths: { releaseReadiness: 'GET /operations/release-readiness', evidence: 'GET /operations/evidence/{id}', changes: 'GET /operations/changes?since={cursor}', verificationNeeded: 'GET /operations/verification-needed?role=' + role },
     limitations: ['No live execution heartbeat: observable inactivity is not proof an agent is idle or stopped.', 'Forge combinations apply only to exact accepted pins; later runtime changes need new verification.', 'A private artifact is not public-release evidence.'],
@@ -703,6 +743,8 @@ function markdownForBriefing(b) {
     if (incoming) counts.push(`${incoming} handoff(s)`);
     const verifyCount = b.verificationNeeded.counts.required + b.verificationNeeded.pendingRequests.length;
     if (verifyCount) counts.push(`${verifyCount} verification obligation(s)`);
+    if (b.licensing?.implementationPending) counts.push('licensing implementation/package verification pending');
+    if (b.licensing?.ownerDecisionPending) counts.push('BSL-1.0 owner decision pending');
     const ready = b.readyWorkCounts?.READY || 0;
     if (ready) counts.push(`${ready} ready task(s)`);
     if (counts.length) lines.push(`Standing obligations unchanged: ${counts.join(', ')}. Details remain in structured JSON; expand before acting.`);
@@ -722,6 +764,19 @@ function markdownForBriefing(b) {
     if (b.currentCandidate.sequence?.length > 1) lines.push(`- Candidate sequence: ${b.currentCandidate.sequence.map((item) => `\`${item.revision.slice(0, 8)}\` (${item.formal ? item.status : item.kind})`).join(' → ')}.`);
   } else lines.push('- No active declared candidate.');
   lines.push('');
+  if (b.licensing && (b.licensing.recordedOwnerApproval || b.licensing.ownerDecisionPending || b.licensing.authenticatedOwnerAuthorization?.granted)) {
+    lines.push('## Licensing / owner approval provenance');
+    if (b.licensing.recordedOwnerApproval) {
+      const a = b.licensing.recordedOwnerApproval;
+      lines.push(`- Recorded approval: comment ${a.commentId} by @${a.authorLogin || 'unknown'} (shared GitHub login: ${a.sharedGitHubLogin ? 'yes' : 'no'}; attribution ${a.roleKey || 'unknown'}/${a.attributionConfidence || 'unknown'}; ${a.provenance}). ${a.provenanceUncertainty}`);
+      lines.push(`- Release Engineering recognition: ${b.licensing.releaseEngineeringRecognition?.commentId ? `comment ${b.licensing.releaseEngineeringRecognition.commentId} (${b.licensing.releaseEngineeringRecognition.roleKey || 'role unknown'}); policy blocker no longer pending an owner decision, implementation/verification remains` : 'not observed'}.`);
+    } else if (b.licensing.ownerDecisionPending) {
+      lines.push('- Owner decision pending for BSL-1.0 policy (clipboard-win 5.5.0, error-code 3.4.0); no recorded owner approval observed.');
+    }
+    lines.push(`- Independently authenticated owner authorization: ${b.licensing.authenticatedOwnerAuthorization?.granted ? 'observed' : 'NOT established'}${b.licensing.authenticatedOwnerAuthorization?.note ? ` — ${b.licensing.authenticatedOwnerAuthorization.note}` : ''}`);
+    lines.push(`- Implementation stages: configuration=${b.licensing.configurationImplemented?.status || 'not_observed'}; Rune notices=${b.licensing.noticesGenerated?.status || 'not_observed'}; packaged notices verified=${b.licensing.packagedNoticesVerified?.verified ? 'yes' : (b.licensing.packagedNoticesVerified?.status || 'not_observed')}.`);
+    lines.push('');
+  }
   if (b.changes?.available) {
     lines.push('## Changes since last briefing');
     if (b.changes.resyncRequired) lines.push(`- RESYNC REQUIRED (${b.changes.reason}); use full briefing/release-readiness to rebuild cursor state.`);

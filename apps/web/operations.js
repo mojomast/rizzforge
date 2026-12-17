@@ -990,6 +990,28 @@ actions = {
     paintActiveTab({ cached: true });
     await fetchTimeline({ append: true, force: true });
   },
+  async assignAgentRole(deviceId, logicalRoleKey) {
+    if (state.actionBusy || !deviceId || !logicalRoleKey) return;
+    state.actionBusy = true; updateHeader();
+    try {
+      await state.tk.request(state.tk.localPath('operations/agent-bindings'), { deviceId, logicalRoleKey });
+      state.tk.announce?.(`Assigned logical role ${logicalRoleKey} to agent device ${deviceId}.`, '');
+      await afterMutation({ refreshActive: true });
+    } catch (error) {
+      state.tk.announce?.('', error?.message || 'Could not assign agent role binding.');
+    } finally { state.actionBusy = false; updateHeader(); scheduleFlush(); }
+  },
+  async revokeAgentBinding(deviceId) {
+    if (state.actionBusy || !deviceId) return;
+    state.actionBusy = true; updateHeader();
+    try {
+      await state.tk.request(state.tk.localPath(`operations/agent-bindings/${encodeURIComponent(deviceId)}/revoke`), {});
+      state.tk.announce?.('Agent role binding revoked.', '');
+      await afterMutation({ refreshActive: true });
+    } catch (error) {
+      state.tk.announce?.('', error?.message || 'Could not revoke agent role binding.');
+    } finally { state.actionBusy = false; updateHeader(); scheduleFlush(); }
+  },
   async identityCorrect(payload) {
     if (state.actionBusy) return;
     state.actionBusy = true; updateHeader();
