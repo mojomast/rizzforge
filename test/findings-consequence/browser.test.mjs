@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { serveWebAsset } from '../ui/static-assets.mjs';
 
 const { CONSEQUENCE_PLAYWRIGHT, CONSEQUENCE_CHROMIUM } = process.env;
-const web = new URL('../../apps/web/', import.meta.url);
 const project = { id: 'garden', name: 'Synthetic garden' };
 const history = '11111111-1111-4111-8111-111111111111';
 const artifact = { id: 'note', type: 'note', title: 'Synthetic field note', revision: 1, content: { text: 'Compare finishes' } };
@@ -66,8 +65,7 @@ async function fixture(t, grouped) {
         d.answer = { choiceId: payload.choiceId, actorId: role, answeredAt: '2026-01-01T00:00:00Z' };
         return send(d);
       }
-      const entry = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }[path];
-      if (entry) return res.writeHead(200, { 'Content-Type': entry[1] }).end(await readFile(new URL(entry[0], web)));
+      if (await serveWebAsset(path, res)) return;
       send({}, 404);
     } catch {
       if (!res.headersSent) send({}, 500);
@@ -84,6 +82,14 @@ async function fixture(t, grouped) {
     const page = await browser.newPage({ extraHTTPHeaders: { 'x-test-role': role } });
     page.setDefaultTimeout(3500);
     page.on('pageerror', err => errors.push(err.message));
+    page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) errors.push(`console: ${msg.text()}`); });
+    page.on('requestfailed', request => {
+      if (['script', 'stylesheet', 'document'].includes(request.resourceType()) && !request.url().endsWith('/favicon.ico')) errors.push(`requestfailed: ${request.url()} ${request.failure()?.errorText || ''}`);
+    });
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (response.status() >= 400 && /\/(?:\.?[A-Za-z0-9_-]+\.(?:js|css|html))?$/.test(path) && path !== '/' && !path.endsWith('/favicon.ico')) errors.push(`http ${response.status()}: ${response.url()}`);
+    });
     await page.goto(`http://127.0.0.1:${server.address().port}/${role === 'owner' ? '' : '#mission/inbox'}`);
     await page.getByRole('heading', { name: 'Mission Control', exact: true }).waitFor();
     await page.locator('#connection-status').getByText(/Live · seq/).waitFor();

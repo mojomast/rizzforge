@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {pathToFileURL} from 'node:url';
+import { serveWebAsset } from '../ui/static-assets.mjs';
 
 const {CONTRIBUTOR_PLAYWRIGHT: playwright, CONTRIBUTOR_CHROMIUM: executablePath} = process.env;
 const root = new URL('../../', import.meta.url);
@@ -98,8 +99,8 @@ test('Studio and Chat stage, recover and authorize explicitly against current re
           ++canvasRevision; return send(canvas());
         }
       }
-      const asset = path === '/' ? 'apps/web/index.html' : ['/app.js','/style.css'].includes(path) ? `apps/web${path}` :
-        /^\/studio-ui\/(?:chunks\/)?[\w.-]+\.(?:js|css)$/.test(path) ? `apps/studio-client/dist/${path.slice('/studio-ui/'.length)}` : null;
+      if (await serveWebAsset(path, res)) return;
+      const asset = /^\/studio-ui\/(?:chunks\/)?[\w.-]+\.(?:js|css)$/.test(path) ? `apps/studio-client/dist/${path.slice('/studio-ui/'.length)}` : null;
       if (!asset) return send({},404);
       const content = await readFile(new URL(asset,root));
       res.writeHead(200,{'Content-Type':asset.endsWith('.js')?'text/javascript':asset.endsWith('.css')?'text/css':'text/html'}).end(content);

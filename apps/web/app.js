@@ -1,8 +1,6 @@
 // rizzforge unified workspace application
 // Strict CSP safe: zero inline styles, zero innerHTML, zero web storage.
 
-import { renderOperationsView } from './operations.js';
-
 const app = document.querySelector('#app');
 const statusEl = document.querySelector('#status');
 const errorEl = document.querySelector('#error');
@@ -1403,6 +1401,26 @@ function renderSetup() {
   app.replaceChildren(mainNode);
 }
 
+// Operations is lazy-loaded so Mission Control and the rest of the workspace do
+// not depend on the Operations module graph at startup. If loading fails, show
+// an explicit error instead of hiding the failure.
+function renderOperationsLazy(toolkit) {
+  const host = el('div', 'sheet ops-lazy-host', muted('Loading Operations…'));
+  host.setAttribute('aria-busy', 'true');
+  import('./operations.js').then(({ renderOperationsView }) => {
+    if (!host.isConnected) return;
+    const [view] = renderOperationsView(toolkit);
+    if (host.isConnected) host.replaceWith(view);
+  }).catch(error => {
+    if (!host.isConnected) return;
+    const message = error instanceof Error ? error.message : 'Unknown module load error.';
+    host.removeAttribute('aria-busy');
+    host.replaceChildren(el('div', 'ops-error', el('strong', '', 'Operations view failed to load'), el('p', '', 'The Operations module could not be loaded. Check static asset routing and retry.'), el('p', 'muted', message)));
+    announce('', 'Operations view failed to load.');
+  });
+  return [host];
+}
+
 function renderGate(title, message, showSetup = false) {
   app.before(feedback);
   document.title = `rizzforge — ${title}`;
@@ -1711,7 +1729,7 @@ function render() {
 
   const content = {
     mission: () => renderMissionControl(route.sub),
-    operations: () => renderOperationsView({
+    operations: () => renderOperationsLazy({
       projectId, session, request, localPath, announce,
       el, btn, badge, icon, muted, mono, stamp, readable, navAnchor, codeBlock,
     }),

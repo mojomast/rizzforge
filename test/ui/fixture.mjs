@@ -1,11 +1,9 @@
 // Loopback-only, in-memory browser fixture. Never mount this in the product server.
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { serveWebAsset } from './static-assets.mjs';
 
-const assets = { '/': ['index.html', 'text/html'], '/setup': ['index.html', 'text/html'],
-  '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
 const studio = '/internal/projects/night_garden/';
 const api = '/api/v1/projects/night_garden/';
 const csrf = randomUUID(), cookie = `ui_fixture=${randomUUID()}`;
@@ -26,11 +24,7 @@ createServer(async (req, res) => {
   const reply = (value, status = 200) => { res.writeHead(status, {'Content-Type':'application/json'}); res.end(JSON.stringify(value)); };
   const fail = (status, code) => reply({status, code, title:'Fixture request rejected'}, status);
   try {
-    if (!post && Object.hasOwn(assets, path)) {
-      const [name, type] = assets[path];
-      res.writeHead(200, {'Content-Type':`${type}; charset=utf-8`});
-      return res.end(readFileSync(new URL(`../../apps/web/${name}`, import.meta.url)));
-    }
+    if (!post && await serveWebAsset(path, res)) return;
     let body;
     if (post) {
       assert.match(req.headers['content-type'], /^application\/json/);

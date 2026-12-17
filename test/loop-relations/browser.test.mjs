@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { serveWebAsset } from '../ui/static-assets.mjs';
 import { graph } from '../../apps/api/graph.mjs';
 import { actor, fixture, pi, verifies } from './fixture.mjs';
 
@@ -47,8 +48,7 @@ test('Studio shows exact Go link changes in the card and confirm; a concurrent e
           writes.push(payload);
           return send(await apply(payload), 201);
         }
-        const asset = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }[path];
-        if (asset) return res.writeHead(200, { 'Content-Type': asset[1] }).end(await readFile(new URL(asset[0], root)));
+        if (await serveWebAsset(path, res)) return;
         send({}, 404);
       } catch (err) {
         if (!res.headersSent) send({ code: err.code }, err.status ?? 500);
