@@ -32,9 +32,9 @@ export async function initOperationsSchema(pool, migrations = pool) {
         ops_config, ops_repositories, ops_sync_state, ops_sync_runs, ops_sync_requests,
         ops_records, ops_documents, ops_branches, ops_commits, ops_pull_requests, ops_comments,
         ops_releases, ops_tags, ops_checks, ops_entities, ops_events, ops_findings,
-        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state TO ${grantee}`);
+        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state, ops_change_log TO ${grantee}`);
       await client.query(`GRANT USAGE, SELECT ON SEQUENCE
-        ops_sync_runs_id_seq, ops_sync_requests_id_seq, ops_finding_events_id_seq TO ${grantee}`);
+        ops_sync_runs_id_seq, ops_sync_requests_id_seq, ops_finding_events_id_seq, ops_change_log_seq_seq TO ${grantee}`);
     }
     await client.query('COMMIT');
   } catch (error) {
@@ -529,6 +529,55 @@ export async function bumpSnapshotRevision(client, w, p, seed = '') {
     summary=jsonb_set(COALESCE(summary,'{}'::jsonb), '{revision}', to_jsonb($4::text), true)
     WHERE w=$1 AND p=$2 AND repo_id=$3`, [w, p, rows[0].repo_id, next]);
   return next;
+}
+
+export async function appendChangeLog(client, w, p, entries = [], revision = null) {
+  if (!entries.length) return;
+  const rev = revision || (await client.query('SELECT revision FROM ops_snapshots WHERE w=$1 AND p=$2 ORDER BY updated_at DESC LIMIT 1', [w, p])).rows[0]?.revision || null;
+  for (const entry of entries) {
+    await client.query(`INSERT INTO ops_change_log (w,p,kind,subject_type,subject_id,role_keys,at,revision,payload)
+      VALUES ($1,$2,$3,$4,$5,$6::text[],$7::timestamptz,$8,$9::jsonb)`,
+    [w, p, entry.kind, entry.subjectType || null, entry.subjectId || null, entry.roleKeys || [], entry.at || new Date().toISOString(), rev, JSON.stringify(entry.payload || {})]);
+  }
+  const { rows } = await client.query('SELECT max(seq)::bigint AS max_seq FROM ops_change_log WHERE w=$1 AND p=$2', [w, p]);
+  const maxSeq = BigInt(rows[0]?.max_seq || 0);
+  if (maxSeq > 5000n) await client.query('DELETE FROM ops_change_log WHERE w=$1 AND p=$2 AND seq <= $3::bigint', [w, p, String(maxSeq - 5000n)]);
+}
+
+export function encodeChangeCursor(seq) {
+  return Buffer.from(JSON.stringify({ v: 1, seq: String(seq) }), 'utf8').toString('base64url');
+}
+
+export function decodeChangeCursor(cursor) {
+  if (cursor === null || cursor === undefined || cursor === '') return { seq: 0n, valid: true };
+  try {
+    const parsed = JSON.parse(Buffer.from(String(cursor), 'base64url').toString('utf8'));
+    if (parsed?.v === 1 && /^\d+$/.test(String(parsed.seq))) return { seq: BigInt(parsed.seq), valid: true };
+  } catch { /* fall through */ }
+  return { seq: 0n, valid: false };
+}
+
+export async function readChangeLog(client, w, p, { sinceSeq = 0n, limit = 100, roleKeys = null, revision = null } = {}) {
+  const minRes = await client.query('SELECT min(seq)::bigint AS min_seq, max(seq)::bigint AS max_seq, count(*)::int AS count FROM ops_change_log WHERE w=$1 AND p=$2', [w, p]);
+  const minSeq = BigInt(minRes.rows[0]?.min_seq || 0);
+  const maxSeq = BigInt(minRes.rows[0]?.max_seq || 0);
+  const count = minRes.rows[0]?.count || 0;
+  if (count === 0) return { entries: [], cursor: encodeChangeCursor(maxSeq), latestSeq: String(maxSeq), earliestSeq: null, resyncRequired: false, total: 0 };
+  if (sinceSeq < minSeq - 1n) {
+    return { entries: [], cursor: encodeChangeCursor(maxSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: true, reason: 'cursor_expired', total: count };
+  }
+  const params = [w, p, String(sinceSeq), limit];
+  let where = 'w=$1 AND p=$2 AND seq > $3::bigint';
+  if (roleKeys?.length) { params.push(roleKeys); where += ` AND (role_keys && $${params.length}::text[] OR 'human-owner' = ANY(role_keys))`; }
+  if (revision) { params.push(revision); where += ` AND revision = $${params.length}`; }
+  const { rows } = await client.query(`SELECT seq, kind, subject_type, subject_id, role_keys, at, revision, payload FROM ops_change_log
+    WHERE ${where} ORDER BY seq ASC LIMIT $4`, params);
+  const entries = rows.map((row) => ({
+    seq: String(row.seq), cursor: encodeChangeCursor(row.seq), kind: row.kind, subjectType: row.subject_type,
+    subjectId: row.subject_id, roleKeys: row.role_keys || [], at: row.at, revision: row.revision, payload: row.payload || {},
+  }));
+  const cursorSeq = rows.length ? BigInt(rows[rows.length - 1].seq) : sinceSeq;
+  return { entries, cursor: encodeChangeCursor(cursorSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: false, total: count };
 }
 
 export { randomUUID, trackedBranch, sha256, canonicalize };

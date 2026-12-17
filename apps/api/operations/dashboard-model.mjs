@@ -71,7 +71,7 @@ export function candidateBasics(entities) {
     status: desktopProduct?.readinessStatus || release?.status || null,
     version: desktopProduct?.version || release?.version || null,
     docUrl: desktopProduct?.docUrl || release?.docUrl || null,
-    noRcSelected: release?.noRcSelected === true,
+    noRcSelected: !(!release?.candidateSourceRevision && !desktopProduct?.candidateRevision) && release?.noRcSelected === true ? false : (!release?.candidateSourceRevision && !desktopProduct?.candidateRevision && release?.noRcSelected === true),
   };
   const observed = latestCandidate ? {
     revision: latestCandidate.revision || null,
@@ -122,6 +122,15 @@ export function frontendConflict(documented, observed) {
   return { documented, observed, reason: 'different' };
 }
 
+export function isFullCandidateVerification(row) {
+  if (!row || row.result !== 'passed' || row.isDocOnly || row.platform !== 'windows' || row.preCandidate) return false;
+  const title = String(row.title || '');
+  if (/focused|reusable core|partial|pre-candidate|addendum/i.test(title)) return false;
+  const excerpt = String(row.excerpt || '');
+  if (/held pending respin|full `?scripts\/check\.ps1`?[^\n]{0,80}held|not run|unexecuted/i.test(excerpt)) return false;
+  return /(?:full (?:native )?(?:windows )?(?:repository )?gate|full workspace|full `?scripts\/check\.ps1`?|exact[- ]candidate (?:full )?gate|candidate core[- ]gate)/i.test(`${title} ${row.scope || ''} ${(row.commands || []).join(' ')} ${excerpt}`);
+}
+
 export function buildVerificationData({ verifications, requests, products, branches, findings, candidate, now }) {
   const branchByName = new Map((branches || []).map((branch) => [branch.name, branch]));
   const findingList = findings || [];
@@ -164,6 +173,7 @@ export function buildVerificationData({ verifications, requests, products, branc
       attribution: verification.attribution ? { confidence: verification.attribution.confidence, rationale: verification.attribution.rationale } : null,
       failureClassifications: verification.failureClassifications || [],
       preCandidate: verification.preCandidate === true,
+      isDocOnly: verification.isDocOnly === true,
       releaseCandidateVerification: verification.releaseCandidateVerification === true,
       staleForHead, scopeDefect: verification.scopeDefect === true,
       coversCurrentCandidate, applicability, applicabilityLabel: APPLICATION_LABEL[applicability] || applicability,
@@ -238,12 +248,17 @@ export function buildVerificationData({ verifications, requests, products, branc
     }
   }
   const desktopPlatforms = coverage.filter((row) => row.productKey === 'rizzdaw-desktop');
+  const currentRows = matrix.filter((row) => row.productKey === 'rizzdaw-desktop' && row.coversCurrentCandidate && !row.scopeDefect && !row.isDocOnly && row.platform === 'windows');
+  const currentFullGatePasses = currentRows.filter((row) => isFullCandidateVerification(row));
+  const currentFocusedPasses = currentRows.filter((row) => row.result === 'passed' && !isFullCandidateVerification(row));
+  const currentFailed = currentRows.some((row) => ['failed', 'partial', 'blocked'].includes(row.result));
   const currentCandidateVerification = {
     candidateRevision: current?.revision || null, candidateTree: current?.tree || null,
-    declared: Boolean(current), status: !current ? 'no_candidate' :
-      desktopPlatforms.some((row) => row.platform === 'windows' && row.status === 'verified_current_candidate') ? 'verified' :
-      desktopPlatforms.some((row) => row.platform === 'windows' && ['failed_current_candidate', 'partial_current_candidate'].includes(row.status)) ? 'failed_or_partial' :
-      'not_verified',
+    declared: Boolean(current),
+    status: !current ? 'no_candidate' : currentFullGatePasses.length ? 'verified' : currentFailed ? 'failed_or_partial' : currentFocusedPasses.length ? 'focused_only' : 'not_verified',
+    fullGateVerified: currentFullGatePasses.length > 0,
+    fullGatePasses: currentFullGatePasses.slice(0, 4).map((row) => ({ id: row.id, title: row.title, platform: row.platform, revision: row.revision, treeSha: row.treeSha, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl })),
+    focusedPasses: currentFocusedPasses.slice(0, 6).map((row) => ({ id: row.id, title: row.title, platform: row.platform, revision: row.revision, treeSha: row.treeSha, occurredAt: row.occurredAt, sourceUrl: row.sourceUrl })),
     windows: desktopPlatforms.find((row) => row.platform === 'windows') || null,
     linux: desktopPlatforms.find((row) => row.platform === 'linux') || null,
     historicalPasses: matrix.filter((row) => row.productKey === 'rizzdaw-desktop' && row.isHistoricalForCandidate && row.result === 'passed').slice(0, 8)

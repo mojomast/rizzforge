@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { sha256 } from './evidence.mjs';
 import { transitionFinding } from './drift.mjs';
-import { getSnapshot } from './store.mjs';
+import { getSnapshot, appendChangeLog } from './store.mjs';
 
 export async function loadFindings(client, w, p) {
   const { rows } = await client.query('SELECT * FROM ops_findings WHERE w=$1 AND p=$2 ORDER BY last_reconciled_at DESC, id', [w, p]);
@@ -94,6 +94,12 @@ export async function applyFindingAction(client, w, p, { findingId, action, reas
     findingId, at: new Date(now).toISOString(), kind: eventKind, actorId: actorId || null,
     note: reason || null, evidenceHash: next.evidenceHash, evidence: next.evidence || [],
   });
+  await appendChangeLog(client, w, p, [{
+    kind: 'finding', subjectType: 'finding', subjectId: findingId,
+    roleKeys: [next.responsibleRoleKey, next.humanIntervention ? 'human-owner' : null].filter(Boolean),
+    at: new Date(now).toISOString(),
+    payload: { eventKind, note: reason || null, title: next.title, category: next.category, severity: next.severity, state: next.state, actorId: actorId || null, lifecycleAction: action },
+  }], null);
   return { finding: next, changed: true };
 }
 
@@ -180,6 +186,13 @@ function entityList(repoId, model) {
     const data = { ...item };
     push('packaging_review', item.id, data, { confidence: 'strongly_inferred', sourceUrls: [item.sourceUrl, ...(item.validation?.evidence || []).map((ev) => ev.url)].filter(Boolean), repo: '' });
   }
+  for (const item of model.candidateSequence || []) {
+    push('candidate_sequence', `candidate-sequence:${item.revision}`, item, { confidence: item.confidence || null, sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
+  }
+  for (const item of model.releaseArtifacts || []) push('release_artifact', item.id, item, { confidence: 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
+  for (const item of model.productDefects || []) push('product_defect', item.id, item, { confidence: item.confirmed ? 'confirmed' : 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
+  for (const item of model.versionDiscrepancies || []) push('version_discrepancy', item.id, item, { confidence: 'confirmed', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
+  for (const item of model.forgeCombinations || []) push('forge_verification_combination', item.id, item, { confidence: 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   for (const item of model.respinUpdates || []) {
     const data = { ...item };
     delete data.rawText;
@@ -194,7 +207,7 @@ function entityList(repoId, model) {
       workItems: (model.workItems || []).length, decisions: (model.decisions || []).length,
       handoffs: (model.handoffs || []).length, timelineEvents: (model.timelineEvents || []).length,
       candidateDeclarations: (model.candidateDeclarations || []).length, candidateGateFindings: (model.candidateGateFindings || []).length,
-      integrationGaps: (model.integrationGaps || []).length, packagingReviews: (model.packagingReviews || []).length,
+      integrationGaps: (model.integrationGaps || []).length, packagingReviews: (model.packagingReviews || []).length, releaseArtifacts: (model.releaseArtifacts || []).length, productDefects: (model.productDefects || []).length, forgeCombinations: (model.forgeCombinations || []).length,
       respinUpdates: (model.respinUpdates || []).length,
     },
   }, { confidence: 'strongly_inferred', repo: '' });
@@ -221,6 +234,9 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
     return { entities: entities.length, events: (model.timelineEvents || []).length, findings: findings.length, findingEvents: 0, revision, unchanged: true };
   }
   const types = [...new Set(entities.map((entity) => entity.type))];
+  const trackedEntityTypes = ['candidate_declaration', 'candidate_sequence', 'release_artifact', 'product_defect', 'version_discrepancy', 'forge_verification_combination', 'integration_gap', 'respin_update', 'packaging_review'];
+  const existingTracked = new Map((await client.query('SELECT entity_type, entity_id FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[])', [w, p, trackedEntityTypes])).rows.map((row) => [`${row.entity_type}|${row.entity_id}`, row.entity_id]));
+  const existingEventKeys = new Set((await client.query('SELECT event_key FROM ops_events WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows.map((row) => row.event_key));
   await client.query('DELETE FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[]) AND (repo_id=$4 OR repo_id=\'\')', [w, p, types, repoId]);
   for (const entity of entities) {
     await client.query(`INSERT INTO ops_entities (w,p,repo_id,entity_type,entity_id,data,confidence,source_urls,updated_at)
@@ -253,6 +269,39 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
     ON CONFLICT (w,p,repo_id) DO UPDATE SET revision=EXCLUDED.revision, last_reconciled_at=clock_timestamp(),
       summary=EXCLUDED.summary, updated_at=clock_timestamp()`,
   [w, p, repoId, revision, JSON.stringify(summary)]);
+  // Durable change log for resumable agent cursors. Only real changes are
+  // appended; unchanged reconciliations return before this point.
+  const changeEntries = [];
+  const findingById = new Map(findings.map((finding) => [finding.id, finding]));
+  for (const event of findingEvents) {
+    const finding = findingById.get(event.findingId) || null;
+    changeEntries.push({
+      kind: 'finding', subjectType: 'finding', subjectId: event.findingId,
+      roleKeys: [finding?.responsibleRoleKey, finding?.humanIntervention ? 'human-owner' : null].filter(Boolean),
+      at: event.at, payload: {
+        eventKind: event.kind, note: event.note || null, title: finding?.title || null,
+        category: finding?.category || null, severity: finding?.severity || null, state: finding?.state || null,
+        productKey: finding?.productKey || null, evidence: (finding?.evidence || []).slice(0, 3),
+      },
+    });
+  }
+  for (const event of model.timelineEvents || []) {
+    if (existingEventKeys.has(event.eventKey)) continue;
+    changeEntries.push({
+      kind: 'timeline', subjectType: event.sourceType || 'event', subjectId: event.sourceId || event.eventKey,
+      roleKeys: [event.roleKey].filter(Boolean), at: event.occurredAt,
+      payload: { eventKey: event.eventKey, eventKind: event.kind, title: event.title, summary: event.summary, sourceUrl: event.sourceUrl, revision: event.revision },
+    });
+  }
+  for (const entity of entities) {
+    if (!trackedEntityTypes.includes(entity.type) || existingTracked.has(`${entity.type}|${entity.id}`)) continue;
+    const roleKeys = /candidate|artifact|defect|packaging|respin|version|integration_gap/.test(entity.type) ? ['windows-integrator', 'release-engineering', 'human-owner'] : ['linux-coordinator'];
+    changeEntries.push({
+      kind: 'entity', subjectType: entity.type, subjectId: entity.id, roleKeys, at: model.generatedAt,
+      payload: { entityType: entity.type, entityId: entity.id, data: entity.data },
+    });
+  }
+  await appendChangeLog(client, w, p, changeEntries, revision);
   return { entities: entities.length, events: (model.timelineEvents || []).length, findings: findings.length, findingEvents: findingEvents.length, revision, unchanged: false };
 }
 

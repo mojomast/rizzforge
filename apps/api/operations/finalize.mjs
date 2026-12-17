@@ -246,7 +246,7 @@ export function finalizeModel(config, input) {
     repository, branches, commits, pulls, comments, documents, releases, tags, checks, documentsResult,
     verifications, verificationRequests, releaseBlockers, release, ownership, ownershipDoc, ownershipDeclarations,
     tempWorkersDoc, handoffs, acknowledgements, statusReports, claims, decisions, reportingDefects, reportingResolutions,
-    dispatch, ledger, forgeGate, documentEntities, ambiguousRecords, corrections, resolver, now, candidateSignals, packagingSignals,
+    dispatch, ledger, forgeGate, documentEntities, ambiguousRecords, corrections, resolver, now, candidateSignals, packagingSignals, artifactSignals,
   } = input;
   const nowIso = new Date(now).toISOString();
   const products = productMap(config);
@@ -613,7 +613,12 @@ export function finalizeModel(config, input) {
       candidateDeclarations: candidateSignals?.candidates || [],
     } : null,
     candidateDeclarations: candidateSignals?.candidates || [],
+    candidateSequence: candidateSignals?.candidateSequence || [],
     latestCandidate,
+    releaseArtifacts: artifactSignals?.releaseArtifacts || [],
+    productDefects: artifactSignals?.productDefects || [],
+    versionDiscrepancies: artifactSignals?.versionDiscrepancies || [],
+    forgeCombinations: artifactSignals?.forgeCombinations || [],
     candidateGateFindings: candidateSignals?.gateFindings || [],
     integrationGaps: candidateSignals?.integrationGaps || [],
     packagingReviews: packagingSignals?.packagingReviews || [],

@@ -1,6 +1,6 @@
 # Rizzforge operations — living implementation plan and status
 
-Last updated: 2026-12-17 (prioritized performance/graph/correctness pass deployed; PR update pending)
+Last updated: 2026-12-17 (CI fixture fix pushed at `2ba83d3`; intelligence layer, evidence applicability and Linux pilot package in review/final validation)
 
 ## Goal
 
@@ -15,9 +15,10 @@ Make Rizzforge the read-only operational coordination, verification and human-de
 | **M2 — Operational reconstruction** | Live + regression-covered | Six persistent roles + human owner/advisory + temporary workers, products (Desktop/Forge independent), 98 work packages, verification/packaging/candidate tools, ownership/decisions; candidate scenarios covered by tests |
 | **M3 — Drift detection** | Live + historical/synthetic/regression tests | D01–D14 with lifecycle; D07 doc-handoff false positives removed, D08 same-comment claim/request false positive fixed, attribution weights corrected; 39 operations tests passing |
 | **M4 — Dashboard** | Live, optimized and browser-verified | Lightweight overview + lazy tabs + pagination + conditional refresh; overview 193 KB JSON / 33 KB gzip, initial useful 114–214 ms, cached tab navigation 7–27 ms, zero DOM mutations on unchanged poll; graph rebuilt (Team/Product/Release/Investigation) with ELK-like hierarchical crossing-minimized layout, explicit aggregation, keyboard/accessibility and inspector; live screenshots captured (`/home/mojo/rizz-operations/screenshots/`) |
-| **M5 — Sustained shadow operation** | Active / validated scenarios | Live observation captured candidate f539c377 respin including save-guard `04789fa5`, lockfile fix, packaging fix and Rune BSL-1.0 policy decision pending; documented vs observed vs reconciled states separated; historical passes no longer presented as current candidate evidence |
-| **M6 — Production deployment proposal** | Documentation complete | `docs/operations-access-and-backup.md` covers tailnet-only laptop access, backup/restore verification, resource usage (≈256 MiB RAM, 67 MB DB, 2.1 MB dump), VPS headroom assessment and rollback |
-| **M7 — Future active coordination proposal** | Deferred | Intentionally not started; Rizzforge remains strictly read-only toward RizzDAW/GitHub |
+| **M5 — Sustained shadow operation** | Active / validated scenarios | Live observation followed candidate evolution `3bfdf0a5 → c02b61eb → f539c377 → 15b7afc7 → 8e4e63ce → ade89114`, private RC2/RC3, confirmed `--snap` defect resolution, Rune package-version resolution, accepted Forge combinations and BSL-1.0 owner decision pending; applicability separates observed/claimed/verified/integrated/packaged/superseded/released and full-gate vs focused/doc-only evidence |
+| **M6 — Production deployment proposal** | Documentation complete | `docs/operations-access-and-backup.md` covers private access, backup/restore, resource usage and VPS assessment; `docs/operations-agent-api.md`, `docs/operations-linux-pilot.md` and `agent/` provide deterministic read-only agent API, enrollment/renewal, CLI, prompts and secure connectivity fallback |
+| **M7 — Linux coordinator shadow pilot** | Ready for owner to initiate | Live briefing validated (Markdown ~8.4 KB / 2,094 estimated tokens / 15–57 ms; JSON ~38.9 KB / 10.9 ms cached); restart/cursor/role/revocation/expired-cursor proofs passed; owner provisioning + prompt in `docs/operations-linux-pilot.md`; RizzForge never contacts the agent |
+| **M8 — Future active coordination proposal** | Deferred | Intentionally not started; RizzForge remains strictly read-only toward RizzDAW/GitHub |
 
 
 ## Core verification record

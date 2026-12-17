@@ -14,6 +14,16 @@ function resolveOperationsRoute(req,url){
     [new RegExp(`^${base}/releases$`),'GET','operationsReleases',()=>({}),true],
     [new RegExp(`^${base}/graph$`),'GET','operationsGraph',()=>({}),true],
     [new RegExp(`^${base}/decisions$`),'GET','operationsDecisions',()=>({}),true],
+    [new RegExp(`^${base}/briefing/([a-z0-9-]{1,60})$`),'GET','operationsBriefing',m=>({role:m[2]}),true],
+    [new RegExp(`^${base}/changes$`),'GET','operationsChanges',()=>({}),true],
+    [new RegExp(`^${base}/ready-work$`),'GET','operationsReadyWork',()=>({}),true],
+    [new RegExp(`^${base}/handoffs$`),'GET','operationsHandoffs',()=>({}),true],
+    [new RegExp(`^${base}/conflicts$`),'GET','operationsConflicts',()=>({}),true],
+    [new RegExp(`^${base}/verification-needed$`),'GET','operationsVerificationNeeded',()=>({}),true],
+    [new RegExp(`^${base}/owner-decisions$`),'GET','operationsOwnerDecisions',()=>({}),true],
+    [new RegExp(`^${base}/release-readiness$`),'GET','operationsReleaseReadiness',()=>({}),true],
+    [new RegExp(`^${base}/coordination-health$`),'GET','operationsCoordinationHealth',()=>({}),true],
+    [new RegExp(`^${base}/evidence/([A-Za-z0-9_:.%-]{1,240})$`),'GET','operationsEvidence',m=>({evidenceId:m[2]}),true],
     [new RegExp(`^${base}/visit$`),'POST','operationsVisit',()=>({}),false],
     [new RegExp(`^${base}/dashboard$`),'GET','operationsDashboard',()=>({}),false],
     [new RegExp(`^${base}/sync$`),'POST','operationsSyncRequest',()=>({}),false],
@@ -23,7 +33,7 @@ function resolveOperationsRoute(req,url){
     [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})$`),'GET','operationsFinding',m=>({findingId:m[2]}),true],
     [new RegExp(`^${base}/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]}),false],
   ];
-  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand']);
+  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars']);
   for(const [regex,method,op,paramFn,allowQuery] of patterns){
     const match=regex.exec(url.pathname);if(!match)continue;
     if(req.method!==method)fail(405,'method_not_allowed');

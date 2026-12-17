@@ -1,0 +1,68 @@
+# Deterministic Operations Intelligence API & agent integration
+
+Authenticated, workspace/project-scoped, strictly read-only capabilities under `/internal/projects/{projectId}/operations/...`. No LLM call is needed to build any response. JSON is the default; request `?format=markdown` or `Accept: text/markdown` for agent-friendly Markdown. Responses support `ETag`/`If-None-Match` (`304`), gzip, revision headers and snapshot-revisioned caching.
+
+## Credentials and least privilege
+
+- Agents use separate revocable `agent_device` credentials with role `observer` (only `workspace:read`; no mutation scopes). Do not give agents owner sessions.
+- Invite agents through the existing People & devices enrollment flow. Set the invitation display name to include the logical role key/name (e.g. “Windows Verification Agent”) so RizzForge binds the credential to that role. Role-specific endpoints return `403 role_binding_required` for unbound agent credentials and `403 role_forbidden` for a different role.
+- Human owner/director sessions may request any configured role for review/testing. Mutating operations endpoints remain restricted to human owners/directors and CSRF-protected.
+- Credentials are never included in responses, logs, URLs or briefings. Token files used by the CLI must be 0600.
+
+## Endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /operations/briefing/{role}` | Compact deterministic role briefing (JSON with `markdown`, or `format=markdown`). Includes current assignment, candidate, changes, handoffs, verification needs, findings, conflicts, owner decisions, work eligibility and recommended actions with rationale. |
+| `GET /operations/changes?since={cursor}&role=...&limit=...` | Durable change feed after a cursor. Returns `resyncRequired:true` with `reason` and snapshot hint when a cursor is invalid/expired. |
+| `GET /operations/ready-work?role=...` | Advisory work eligibility (`READY`, `BLOCKED`, `IN_PROGRESS`, `AWAITING_VERIFICATION`, `AWAITING_REVIEW`, `AWAITING_OWNER`, `POTENTIAL_CONFLICT`, `SUPERSEDED`, `COMPLETED`, `UNKNOWN`) with machine-readable reasons. Availability is always `unknown_not_confirmed`. |
+| `GET /operations/handoffs?role=...` | Incoming/outgoing handoffs plus verified-change integration decisions. |
+| `GET /operations/conflicts?role=...` | Conflict/contradiction incidents preserving individual finding IDs and rule counts. |
+| `GET /operations/verification-needed?role=...` | Required candidate/defect re-verification, unmatched requests/claims, stale historical evidence, independent Forge evidence. |
+| `GET /operations/owner-decisions?role=...` | Pending owner decisions (explicit + derived evidence) and recorded directives; recommendations never imply approval. |
+| `GET /operations/release-readiness` | Desktop and independent Forge readiness, active candidate identity, private artifacts (SHA-256), confirmed defects, package-version discrepancies, blockers and revision states. Private artifacts are never release-ready evidence. |
+| `GET /operations/coordination-health` | Deterministic metrics with sample counts and explicit `missingTelemetry` labels (never fabricated utilization/inference cost/productivity). |
+| `GET /operations/evidence/{id}` | Evidence lookup by finding, verification, or persisted entity ID, with provenance and source links. |
+
+Existing owner endpoints remain (`snapshot`, `overview`, lazy tabs, findings lifecycle, identity corrections, sync request, visit). Full schema: `agent/operations-openapi.json`.
+
+## Evidence applicability model
+
+`/operations/release-readiness` returns explicit dimensions and independent states:
+
+- Dimensions: product, repository, branch, commit SHA, Git tree, merge ancestry, candidate identity, verification platform, hardware scope, runtime vs compile-only, artifact SHA-256 identity, evidence timestamp, supersession, completeness, source authority, confidence, explicit owner approval.
+- States tracked independently: `observed`, `claimed`, `implemented`, `independentlyVerified`, `integrated`, `packaged`, `superseded`, `deferred`, `blocked`, `released`, `unknown`.
+
+Examples represented simultaneously for Scenario B: private artifact exists (`packaged:true`, distribution private, SHA-256 recorded, manifest checked), candidate has a confirmed blocking product defect (`blocked:true`), full verification incomplete, replacement candidate required, public release blocked (`released:false`, `publicReleaseReady:false`). A private ZIP never implies release readiness.
+
+### Candidate succession and package versions
+
+- Formal declarations are tracked separately from intermediate integration pins: `3bfdf0a5` (formal), `c02b61eb` (intermediate/reviewed integration commit), `f539c377` (formal superseded), `15b7afc7` (integration head update), `8e4e63ce` (active formal candidate, tree `5375c314b18f02d536ad0030a14d94ba27fc9d41` when observed). Newer authoritative evidence supersedes this historical anchor.
+- Readiness manifest candidate selection and the independent `rizzdaw-rune` package version (`0.0.1` vs root workspace `0.9.1`) are separate findings/blockers.
+- Owner approval is only parsed from explicit human-owner directives; Release Engineering inventories/recommendations/agent statements do not approve BSL-1.0 policy.
+
+## Durable change cursors
+
+- `ops_change_log` stores ordered changes (finding lifecycle events, new timeline events, new tracked entities) with roles and revision. Unchanged reconciliations append nothing and skip reconstruction.
+- Cursors are opaque base64 values containing a monotonic `seq`; local CLI storage is per URL/project/role at `~/.config/rizzforge/operations-cursors.json` (0600).
+- If retention (5,000 entries) passes a client cursor, the API returns `resyncRequired:true` with `reason:"cursor_expired"`/`"invalid_cursor"`, earliest/latest sequence and a snapshot hint; the client must resync from a full briefing/readiness snapshot rather than silently skipping events.
+- No-change responses return `noChanges:true` and the same cursor; clients should not emit duplicate notifications or invoke inference.
+
+## Briefing budgets
+
+- Defaults: worker roles 1,000 tokens; Linux coordinator/human owner up to 2,500. Configurable with `maxTokens`/`maxChars` (bounded).
+- No-change briefings use a compact summary target under 150 tokens (standing obligations summarized as counts with explicit note; structured JSON retains details; expand via full-evidence paths).
+- Critical obligations (owner decisions, required verification, unacknowledged incoming handoffs, confirmed blocking defects) are never silently dropped. Optional lists are trimmed first and `budget.truncated/summarized/omittedOptionalCount/omittedOptionalFields` are reported with full-evidence paths.
+- All outputs are deterministic and stable-ordered; no LLM calls.
+
+## Portable agent package
+
+The package in `agent/` provides:
+- `rizzforge.mjs` dependency-free Node 22 CLI with commands: `status`, `doctor`, `brief`, `changes`, `ready`, `handoffs`, `verify`, `conflicts`, `decisions`, `readiness`, `health`, `evidence`, `watch`, plus automatic short-lived bearer renewal when a protected device key is configured.
+- `device-auth.mjs` secure one-time agent enrollment (`start`, `confirm`) using the existing Ed25519 invitation/approval/activation protocol, and possession-proof `renew`; supports loopback/private Tailscale/HTTPS origins with explicit refusal of plain HTTP to unknown hosts. Device key and token files are 0600; revoked devices cannot renew.
+- Durable cursor storage, retry/backoff, timeouts, 0600 token file checks, HTTPS/loopback/tailnet URL guard, JSON and Markdown output.
+- `SKILL.md` universal skill, role onboarding prompts in `agent/onboarding/`, and OpenAPI schema.
+- `watch` uses bounded polling of `/operations/changes`; it only prints notifications and never launches agents or executes returned instructions.
+- Exact owner provisioning and the Linux coordinator onboarding prompt are in `docs/operations-linux-pilot.md` and `agent/onboarding/linux-coordinator.md`.
+
+See `docs/operations-access-and-backup.md` for distributed connectivity options and `docs/operations-linux-pilot.md` for the shadow pilot.

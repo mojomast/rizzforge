@@ -1009,6 +1009,55 @@ export function detectD12(config, model, now) {
       }));
     }
   }
+  // Confirmed private-artifact product defects and independent package-version discrepancies.
+  for (const defect of model.productDefects || []) {
+    if (!defect.confirmed || !defect.blocking || defect.resolved === true) continue;
+    const revision = defect.revision || null;
+    const artifacts = (model.releaseArtifacts || []).filter((artifact) => artifact.revision === revision || (artifact.defects || []).includes(defect.id));
+    const artifact = artifacts[0] || null;
+    const evidence = [
+      { label: `Confirmed product defect (${defect.kind || 'defect'}): ${defect.summary?.slice(0, 240) || defect.title}`, url: defect.sourceUrl || null, sourceType: 'comment', sourceId: (defect.id || '').split(':').at(-1), revision, observedAt: defect.reportedAt },
+      ...(artifact ? [{ label: `Private artifact ${artifact.name || 'package'} SHA-256 ${artifact.sha256}`, url: artifact.sourceUrl || null, sourceType: 'comment', sourceId: (artifact.id || '').split(':').at(-1), revision: artifact.revision, observedAt: artifact.reportedAt }] : []),
+    ];
+    findings.push(makeFinding(model, now, {
+      category: 'D12', severity: 'high', productKey: 'rizzdaw-desktop',
+      subjectKey: `d12:product-defect:${revision || 'unknown'}:${defect.kind || 'defect'}`,
+      title: `Confirmed product defect blocks candidate ${revision ? revision.slice(0, 12) : ''}: ${defect.title}`,
+      summary: `A confirmed product defect was reported for ${revision ? `candidate ${revision.slice(0, 12)}` : 'the current candidate'}: ${defect.summary || defect.title}. ${artifact ? `A private artifact (${artifact.name}, SHA-256 ${artifact.sha256}) was packaged from source pin ${artifact.revision?.slice(0, 12) || 'unknown'}; its package manifest internal consistency was ${artifact.packageChecks?.manifestInternalConsistency ? `checked (${artifact.packageChecks.manifestEntries ?? 'all'} entries hash-match)` : 'not confirmed'}.` : ''} Full verification is ${defect.fullVerificationComplete ? 'reported complete' : 'incomplete/held pending respin'}; a replacement candidate is required and public release remains blocked. A private packaged artifact is not public-release or full-verification evidence.`,
+      responsibleRoleKey: defect.responsibleRoleKey || 'windows-integrator',
+      evidence,
+      revisions: [{ sha: revision, treeSha: defect.tree || null, role: 'defective_candidate' }, ...(artifact ? [{ sha: artifact.revision, treeSha: artifact.tree || null, role: 'private_artifact_source' }] : [])],
+      confidence: 'confirmed',
+      confidenceRationale: 'Confirmed by a verification report and/or explicit reproduction; private packaging evidence is tracked separately from verification applicability.',
+      suggestedResolution: 'Fix the product defect in a replacement candidate revision, rebuild/repackage, and rerun exact-candidate verification; keep public release blocked until the replacement candidate is verified.',
+      humanIntervention: false,
+      closureCondition: 'The defect is fixed in a new declared candidate and exact-candidate verification confirms the fix; replacement package and verification evidence are observed.',
+      raw: {
+        subtype: 'artifact_product_defect', defectId: defect.id, defectKind: defect.kind, candidateRevision: revision, candidateTree: defect.tree || null,
+        fullVerificationComplete: defect.fullVerificationComplete === true, replacementCandidateRequired: defect.replacementCandidateRequired === true,
+        publicReleaseBlocked: defect.publicReleaseBlocked === true, sourceUrl: defect.sourceUrl,
+        artifact: artifact ? { id: artifact.id, name: artifact.name, sha256: artifact.sha256, sourceRevision: artifact.revision, manifestChecked: artifact.packageChecks?.manifestInternalConsistency, manifestEntries: artifact.packageChecks?.manifestEntries, distribution: artifact.distribution, runtimeVerified: artifact.runtimeVerified } : null,
+      },
+    }));
+  }
+  for (const discrepancy of model.versionDiscrepancies || []) {
+    if (discrepancy.resolved === true) continue;
+    findings.push(makeFinding(model, now, {
+      category: 'D12', severity: 'medium', productKey: 'rizzdaw-desktop',
+      subjectKey: `d12:rune-version:${discrepancy.revision || 'current'}`,
+      title: `Independent Rune package version ${discrepancy.packageVersion} differs from root workspace ${discrepancy.workspaceVersion}`,
+      summary: `The independent ${discrepancy.component} package (${discrepancy.packageName}) still reports version ${discrepancy.packageVersion} while the root workspace reports ${discrepancy.workspaceVersion}. This is an independent package-version discrepancy, separate from the root workspace version bump; it requires a Windows integrator/source-assembly decision and does not by itself change the candidate's root version status.`,
+      responsibleRoleKey: 'windows-integrator',
+      evidence: [{ label: 'Version discrepancy report', url: discrepancy.sourceUrl || null, sourceType: 'comment', sourceId: (discrepancy.id || '').split(':').at(-1), revision: discrepancy.revision, observedAt: discrepancy.reportedAt }],
+      revisions: [{ sha: discrepancy.revision || null, role: 'candidate_with_independent_package_version' }],
+      confidence: 'confirmed',
+      confidenceRationale: 'Explicit observed version-check statement for the independent Rune package alongside the root workspace version.',
+      suggestedResolution: `Decide and record the intended ${discrepancy.packageName} package version policy, update the independent Rune package metadata in the next candidate if required, and keep this separate from root workspace version checks.`,
+      humanIntervention: false,
+      closureCondition: `${discrepancy.packageName} reports a version consistent with the chosen release policy, or the integrator explicitly records why ${discrepancy.packageVersion} is expected.`,
+      raw: { subtype: 'independent_package_version_discrepancy', component: discrepancy.component, packageName: discrepancy.packageName, packageVersion: discrepancy.packageVersion, workspaceVersion: discrepancy.workspaceVersion, candidateRevision: discrepancy.revision, sourceUrl: discrepancy.sourceUrl },
+    }));
+  }
   return findings;
 }
 

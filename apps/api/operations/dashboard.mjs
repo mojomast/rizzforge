@@ -88,7 +88,7 @@ function syncEfficiency(core, now) {
   };
 }
 
-async function loadCore(client, w, p, { now = Date.now(), rawCounts = false } = {}) {
+export async function loadCore(client, w, p, { now = Date.now(), rawCounts = false } = {}) {
   const config = await loadConfig(client, w, p);
   if (!config) return { configured: false, generatedAt: new Date(now).toISOString(), config: null };
   const repositories = await listRepositories(client, w, p);

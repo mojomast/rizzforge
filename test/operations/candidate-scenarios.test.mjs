@@ -365,3 +365,349 @@ test('synthetic 5x and 10x findings/gates remain accurately grouped and explicit
     assert.equal(expanded.aggregated.length, 0);
   }
 });
+
+import { extractCandidateSignals } from '../../apps/api/operations/candidates.mjs';
+import { extractArtifactSignals } from '../../apps/api/operations/artifacts.mjs';
+import {
+  buildEvidenceApplicability, buildBriefing, workEligibility, releaseReadinessResponse,
+} from '../../apps/api/operations/agent-intelligence.mjs';
+import { encodeChangeCursor, decodeChangeCursor } from '../../apps/api/operations/store.mjs';
+
+const LIVE_SHA = {
+  '3bfdf0a5': '3bfdf0a5126eb2ade5cf36888cf3bedef65ecf50',
+  'c02b61eb': 'c02b61ebfb429f2e4edcc5fa3dfc77a17da83b99',
+  'f539c377': 'f539c3775567bda360e7b4dc5efef6d81eb24258',
+  '15b7afc7': '15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc',
+  '8e4e63ce': '8e4e63ce42433211046d4a585ce3e4c88786308d',
+  '04789fa5': '04789fa5edc0793db71754f95deacb089f2ad306',
+  'da4e9cb5': 'da4e9cb55fce84495d6368c26ba60e3be81cc211',
+  '5a270386': '5a2703862722b6c16d24f8de51a92a6202cf2cc6',
+  '4a528778': '4a528778e865d418f4e693bc1a4eebf9eafbc04b',
+  'deac64e3': 'deac64e3a95f62839975484fa47ef36461a31001',
+  '2085d9b4': '2085d9b4b25cd91577457213501baaffb688c49e',
+  '58f087c9': '58f087c9b4a473ea9e6ac6775b7f7bd45b5a1f68',
+  '3056b1c0': '3056b1c0a3476fd06b3f3a05414a2932a895bbc1',
+};
+const liveResolver = { resolve: (value) => { const key = String(value || '').slice(0, 8).toLowerCase(); return LIVE_SHA[key] || (String(value || '').length === 40 ? String(value).toLowerCase() : null); } };
+const candidateComments = [
+  { commentKey: 'issue_comment:7818798878', createdAt: '2026-12-17T19:52:24Z', htmlUrl: 'https://example.invalid/3bfd', roleKey: 'windows-integrator', body: '## 0.9.1 integration candidate declared — `task/091-integration` @ `3bfdf0a5`\n**Candidate commit:** `3bfdf0a5126eb2ade5cf36888cf3bedef65ecf50`\n**Candidate tree:** `81b279686255a621d59cb804205cf56e682bab7b`\nBranch: `task/091-integration`.\nIntended version: **0.9.1**\nIntended shipping frontend: **Rune**\nWorkspace version bumped in-candidate.' },
+  { commentKey: 'issue_comment:7819518471', createdAt: '2026-12-17T20:20:00Z', htmlUrl: 'https://example.invalid/c02b', roleKey: 'release-engineering', body: 'Packaging review for `c02b61eb`: scripts/package.ps1 builds Studio without target flags.' },
+  { commentKey: 'issue_comment:7819802003', createdAt: '2026-12-17T20:25:29Z', htmlUrl: 'https://example.invalid/f539', roleKey: 'windows-integrator', body: '## 0.9.1 integration candidate — respin pin (supersedes `3bfdf0a5`)\n**Candidate commit:** `f539c3775567bda360e7b4dc5efef6d81eb24258`\n**Candidate tree:** `068bb5ab00f4d80a39f4a2d0ca483b1f0f9e2c79`\nBranch: `task/091-integration`.\nIntended frontend: Rune. 0.9.1 lockfiles refreshed.' },
+  { commentKey: 'issue_comment:7820171235', createdAt: '2026-12-17T21:05:00Z', htmlUrl: 'https://example.invalid/15b7', roleKey: 'linux-coordinator', body: '## Save-UX owner decision implemented — pin update `15b7afc7`\nImplemented on `task/091-integration` head `15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc`.' },
+  { commentKey: 'issue_comment:7821235106', createdAt: '2026-12-17T21:23:00Z', htmlUrl: 'https://example.invalid/8e4e', roleKey: 'windows-integrator', body: `## 0.9.1 candidate assembly — \`8e4e63ce\` — joint handbacks integrated
+**Pin:** commit \`8e4e63ce42433211046d4a585ce3e4c88786308d\` · tree \`5375c314b18f02d536ad0030a14d94ba27fc9d41\` on \`task/091-integration\`.
+### Included revisions
+| Input | Commit | Content |
+|---|---|---|
+| Base candidate | \`15b7afc7\` | Save-target adoption at open |
+| Linux \`task/091-rune-guard\` | \`5a270386\` | Exact decoded-byte binding |
+| Linux \`task/091-stream-identity\` | \`deac64e3\` | deterministic post-read stamps |
+| \`task/091-rune-entrypoints\` | \`a79b0245\` | startup/CLI adoption |
+| \`task/091-open-origin\` | \`4a528778\` | production open-origin correction |` },
+];
+const artifactComments = [
+  { commentKey: 'issue_comment:7821411810', createdAt: '2026-12-17T21:27:10Z', htmlUrl: 'https://example.invalid/rc2', roleKey: 'windows-integrator', body: `## rizzdaw-0.9.1-rc2-windows-x64.zip — private RC shipped to owner Desktop
+- **Zip SHA-256: \`2A4A463957286AB05E615BD9EFDBD245329863FA84BA4585E9C1577717E67DE0\`** · 84.0 MiB · 516 files
+- Source pin: commit \`8e4e63ce42433211046d4a585ce3e4c88786308d\` · tree \`5375c314b18f02d536ad0030a14d94ba27fc9d41\`
+- Includes in-package \`SHA256SUMS.txt\` (515 entries) covering every shipped file
+### Package verification completed here (headless)
+- Manifest internal consistency: all 515 entries hash-match, zero missing
+- \`rizzdaw-cli.exe --version\` → 0.9.1
+- Exe-relative demo resolution path verified present
+- Dev generators (\`generate.py\`/\`score.py\`/\`sound.py\`) confirmed absent; 39 guides + 6 schemas present
+- studio.exe is the exact locked \`--target x86_64-pc-windows-msvc\` output` },
+  { commentKey: 'issue_comment:7821332595', createdAt: '2026-12-17T21:24:00Z', htmlUrl: 'https://example.invalid/early', roleKey: 'windows-verification', body: 'Windows Verification early static finding on candidate `8e4e63ce`: the new positional-project parsing appears to misclassify verification flags as project paths. This is a product CLI-parsing defect in the positional-argument implementation, not a capture harness failure. Recommended next action: fix positional parsing before rc2 packaging/candidate respin. It will report this as an actionable failure if reproduced.' },
+  { commentKey: 'issue_comment:7821615136', createdAt: '2026-12-17T21:34:00Z', htmlUrl: 'https://example.invalid/defect', roleKey: 'windows-verification', body: `## Focused Defect & Reusable Core/Save Verification — \`task/091-integration\` @ \`8e4e63ce\`
+- **Exact Pin Verified:** \`8e4e63ce42433211046d4a585ce3e4c88786308d\`
+- **Git Tree:** \`5375c314b18f02d536ad0030a14d94ba27fc9d41\` (exact match)
+- **Verdict:** **CONFIRMED RESPIN-BLOCKING CLI DEFECT ON \`8e4e63ce\` — NOT READY FOR PACKAGING.** Full scripts/check.ps1 is held pending respin.
+### 1. Confirmed Actionable Defects / Release Blockers
+1. **Product Defect — Positional CLI Parsing Breaks \`--snap\` / \`capture.py\` (Responsible Agent: Windows Integrator / Rune Entrypoint Owner):**
+   - Observed: Exit \`1\`, \`repro-snap.png\` not created; stderr reading \`--snap\`.
+   - Classification: Definite product/CLI regression in \`8e4e63ce\` (treats \`--snap\` as a positional project file path).
+2. **Version / Packaging Blocker (tracked):** \`Cargo.toml:22\` declares \`version = "0.9.1"\`, while \`experimental/rune/Cargo.toml:6\` still declares \`version = "0.0.1"\`.
+### 5. Unexecuted Coverage (Held for Respin)
+- Full scripts/check.ps1 and full workspace test held pending respin.` },
+  { commentKey: 'issue_comment:7820971716', createdAt: '2026-12-17T21:17:00Z', htmlUrl: 'https://example.invalid/forgewin', roleKey: 'windows-verification', body: '## Independent Accepted Forge Joint Windows MSVC + Actual `Forge.vst3` DLL Verification\n- Host: `58f087c9b4a473ea9e6ac6775b7f7bd45b5a1f68`\n- Live clock: `3056b1c0a3476fd06b3f3a05414a2932a895bbc1`\n- Adapter: `2085d9b4b25cd91577457213501baaffb688c49e`\n- Resulting Disposable Joint Tree: `89f561df87e7bf064c450eb72e1b1d085834d6e0`\nPASS sample-accurate parity with actual Forge.vst3 DLL.' },
+  { commentKey: 'issue_comment:7820380464', createdAt: '2026-12-17T21:01:00Z', htmlUrl: 'https://example.invalid/forgelin', roleKey: 'linux-coordinator', body: '### Linux joint PASS | actual Forge.so · standalone verification\nAdapter `2085d9b4b25cd91577457213501baaffb688c49e`, host `58f087c9b4a473ea9e6ac6775b7f7bd45b5a1f68`, live clock `3056b1c0a3476fd06b3f3a05414a2932a895bbc1`. Disposable joint `c5a634280722fdd21fe7e9860b666aa81104d49d` tree `ac5e1a36c67aa0173f02068d531a4a4b68716d40`. Module SHA-256 `e82ea3e4297675d04c73f617a75a8a46ef18cd1d13845259a754484f87ee43bf`. PASS parity.' },
+];
+
+test('scenario A: candidate succession distinguishes formal declarations from intermediate integration pins', () => {
+  const signals = extractCandidateSignals({ comments: candidateComments, verifications: [], resolver: liveResolver, now: Date.parse('2026-12-17T21:40:00Z') });
+  const sequence = signals.candidateSequence;
+  const byPrefix = (prefix) => sequence.find((item) => item.revision.startsWith(prefix));
+  for (const prefix of ['3bfdf0a5', 'c02b61eb', 'f539c377', '15b7afc7', '8e4e63ce']) assert.ok(byPrefix(prefix), `sequence includes ${prefix}`);
+  assert.equal(byPrefix('3bfdf0a5').formal, true);
+  assert.equal(byPrefix('f539c377').formal, true);
+  assert.equal(byPrefix('8e4e63ce').formal, true);
+  assert.equal(byPrefix('8e4e63ce').status, 'declared_active');
+  assert.equal(byPrefix('8e4e63ce').tree, '5375c314b18f02d536ad0030a14d94ba27fc9d41');
+  assert.equal(byPrefix('15b7afc7').formal, false);
+  assert.equal(byPrefix('c02b61eb').formal, false);
+  assert.equal(byPrefix('f539c377').status, 'superseded');
+  assert.equal(byPrefix('f539c377').supersededBy.slice(0, 8), '8e4e63ce');
+  const latest = signals.latestCandidate;
+  assert.equal(latest.revision.slice(0, 8), '8e4e63ce');
+  assert.equal(latest.tree, '5375c314b18f02d536ad0030a14d94ba27fc9d41');
+  assert.equal(latest.frontend, 'Rune');
+  assert.equal(latest.versionBumped, true);
+  assert.ok(latest.includedRevisions.some((item) => String(item.revision).startsWith('5a270386')));
+  assert.ok(latest.includedRevisions.some((item) => String(item.revision).startsWith('4a528778')));
+});
+
+test('scenario B/C/D/E: private RC defect, package version discrepancy, revision states and Forge independent evidence', () => {
+  const comments = [...artifactComments, ...candidateComments];
+  const artifactSignals = extractArtifactSignals({ comments, resolver: liveResolver, now: Date.parse('2026-12-17T21:40:00Z') });
+  assert.equal(artifactSignals.releaseArtifacts.length, 1);
+  const artifact = artifactSignals.releaseArtifacts[0];
+  assert.equal(artifact.name, 'rizzdaw-0.9.1-rc2-windows-x64.zip');
+  assert.equal(artifact.sha256, '2a4a463957286ab05e615bd9efdbd245329863fa84ba4585e9c1577717e67de0');
+  assert.equal(artifact.revision.slice(0, 8), '8e4e63ce');
+  assert.equal(artifact.tree, '5375c314b18f02d536ad0030a14d94ba27fc9d41');
+  assert.equal(artifact.distribution, 'private_owner_delivery');
+  assert.equal(artifact.packageChecks.manifestInternalConsistency, true);
+  assert.equal(artifact.packageChecks.manifestEntries, 515);
+  assert.equal(artifact.releaseReady, false);
+  assert.equal(artifact.runtimeVerified, false);
+  assert.equal(artifactSignals.productDefects.length, 1);
+  const defect = artifactSignals.productDefects[0];
+  assert.equal(defect.kind, 'positional_cli_parsing');
+  assert.equal(defect.confirmed, true);
+  assert.equal(defect.blocking, true);
+  assert.equal(defect.replacementCandidateRequired, true);
+  assert.equal(defect.publicReleaseBlocked, true);
+  assert.equal(defect.fullVerificationComplete, false);
+  assert.deepEqual(artifact.defects, [defect.id]);
+  assert.equal(artifactSignals.versionDiscrepancies.length, 1);
+  const discrepancy = artifactSignals.versionDiscrepancies[0];
+  assert.equal(discrepancy.packageName, 'rizzdaw-rune');
+  assert.equal(discrepancy.packageVersion, '0.0.1');
+  assert.equal(discrepancy.workspaceVersion, '0.9.1');
+  assert.equal(discrepancy.independentWorkspace, true);
+  assert.equal(artifactSignals.forgeCombinations.length, 2);
+  const linux = artifactSignals.forgeCombinations.find((item) => item.platform === 'linux');
+  const windows = artifactSignals.forgeCombinations.find((item) => item.platform === 'windows');
+  for (const combo of [linux, windows]) {
+    assert.equal(combo.adapterRevision.slice(0, 8), '2085d9b4');
+    assert.equal(combo.hostRevision.slice(0, 8), '58f087c9');
+    assert.equal(combo.clockRevision.slice(0, 8), '3056b1c0');
+    assert.equal(combo.productKey, 'forge-vst3');
+    assert.equal(combo.independentProduct, true);
+    assert.equal(combo.scope, 'compiled_plugin_module');
+  }
+  assert.equal(linux.jointRevision.slice(0, 8), 'c5a63428');
+  assert.equal(windows.jointRevision.slice(0, 8), '89f561df');
+  // Revision-level applicability for save-integrity/recovery/guard/open-origin/stream anchors.
+  const base = projectionAt('2026-12-17T21:10:00Z');
+  const signals = extractCandidateSignals({ comments: candidateComments, verifications: [], resolver: liveResolver, now: Date.parse('2026-12-17T21:40:00Z') });
+  const entities = {
+    ...base.entities,
+    candidate_declaration: [...(base.entities.candidate_declaration || []), ...signals.candidates.filter((c) => c.revision.startsWith('8e4e63ce'))],
+    candidate_sequence: signals.candidateSequence,
+    release_artifact: artifactSignals.releaseArtifacts,
+    product_defect: artifactSignals.productDefects,
+    version_discrepancy: artifactSignals.versionDiscrepancies,
+    forge_verification_combination: artifactSignals.forgeCombinations,
+  };
+  const ctx = {
+    ...base, entities, candidate: candidateBasics(entities), commits: [],
+    verification: { ...base.verification, currentCandidateVerification: { status: 'not_verified', windows: { status: 'not_verified_current_candidate' }, historicalPasses: [] } },
+    productStates: base.products,
+    decisions: base.decisions,
+  };
+  ctx.roleByKey = new Map((entities.role || []).map((role) => [role.key, role]));
+  ctx.now = Date.parse('2026-12-17T21:40:00Z');
+  ctx.branchHeads = { ...(ctx.branchHeads || {}), 'task/091-integration': '8e4e63ce42433211046d4a585ce3e4c88786308d' };
+  const applicability = buildEvidenceApplicability(ctx);
+  assert.equal(applicability.activeCandidate.revision.slice(0, 8), '8e4e63ce');
+  assert.equal(applicability.activeCandidate.tree, '5375c314b18f02d536ad0030a14d94ba27fc9d41');
+  assert.equal(applicability.activeCandidate.packagedPrivately, true);
+  assert.equal(applicability.activeCandidate.confirmedBlockingDefect, true);
+  assert.equal(applicability.activeCandidate.publicReleaseReady, false);
+  const revision = (prefix) => applicability.revisionStates.find((item) => item.revision.startsWith(prefix));
+  for (const prefix of ['04789fa5', 'da4e9cb5', '5a270386', '4a528778', 'deac64e3']) assert.ok(revision(prefix), `revision state exists for ${prefix}`);
+  assert.equal(revision('04789fa5').state.independentlyVerified, true);
+  assert.equal(revision('04789fa5').integratedInActiveCandidate, true);
+  assert.equal(revision('5a270386').integratedInActiveCandidate, true);
+  assert.equal(revision('4a528778').integratedInActiveCandidate, true);
+  assert.equal(revision('deac64e3').integratedInActiveCandidate, true);
+  assert.equal(applicability.artifacts[0].releaseReady, false);
+  assert.equal(applicability.artifacts[0].state.packaged, true);
+  assert.equal(applicability.artifacts[0].state.released, false);
+  const readiness = releaseReadinessResponse(ctx);
+  assert.equal(readiness.rizzdawDesktop.releaseReady, false);
+  assert.equal(readiness.rizzdawDesktop.publicReleaseBlocked, true);
+  assert.ok(readiness.rizzdawDesktop.blockers.some((item) => item.code === 'confirmed_product_defect'));
+  assert.ok(readiness.rizzdawDesktop.blockers.some((item) => item.code === 'owner_decision_pending'));
+  assert.ok(readiness.rizzdawDesktop.blockers.some((item) => item.code === 'independent_package_version_discrepancy'));
+  assert.equal(readiness.rizzdawDesktop.artifacts[0].sha256, '2a4a463957286ab05e615bd9efdbd245329863fa84ba4585e9c1577717e67de0');
+  assert.equal(readiness.forgeVst3.independentProduct, true);
+  assert.equal(readiness.forgeVst3.desktopReleaseDependency, false);
+  assert.equal(readiness.forgeVst3.releaseReady, false);
+  assert.equal(readiness.forgeVst3.combinations.length, 2);
+});
+
+test('work eligibility returns explicit machine-readable states and never infers availability', () => {
+  const base = projectionAt('2026-12-17T21:10:00Z');
+  const workItems = [
+    { id: 'card:ready', cardId: 'READY-1', title: 'Ready task', state: 'planned', requires: ['DONE-1'], ownerRoleKey: 'linux-coordinator', productKey: 'rizzdaw-desktop', lastObservedAt: '2026-12-17T21:00:00Z' },
+    { id: 'card:done', cardId: 'DONE-1', title: 'Completed dependency', state: 'accepted', requires: [], ownerRoleKey: 'linux-coordinator', productKey: 'rizzdaw-desktop' },
+    { id: 'card:blocked', cardId: 'BLOCKED-1', title: 'Blocked task', state: 'planned', requires: ['MISSING-1'], ownerRoleKey: 'linux-coordinator' },
+    { id: 'card:review', cardId: 'REVIEW-1', title: 'Review task', state: 'review', requires: [], ownerRoleKey: 'linux-coordinator' },
+    { id: 'card:verify', cardId: 'VERIFY-1', title: 'Windows verify task', state: 'review', windowsVerification: true, requires: [], ownerRoleKey: 'linux-coordinator' },
+    { id: 'card:completed', cardId: 'COMP-1', title: 'Finished', state: 'accepted', requires: [], ownerRoleKey: 'linux-coordinator' },
+    { id: 'card:superseded', cardId: 'SUP-1', title: 'Old task', state: 'superseded', requires: [], ownerRoleKey: 'linux-coordinator' },
+    { id: 'card:owner', cardId: 'OWNER-1', title: 'Needs owner', state: 'planned', requires: [], ownerRoleKey: 'linux-coordinator' },
+    { id: 'card:conflict', cardId: 'CONFLICT-1', title: 'Conflict task', state: 'planned', requires: [], ownerRoleKey: 'linux-coordinator' },
+  ];
+  const ctx = {
+    ...base, entities: { ...base.entities, work_item: workItems, claim: [], ownership: [] },
+    findings: [
+      { id: 'F-conflict', category: 'D05', severity: 'high', state: 'open', title: 'Ownership conflict for CONFLICT-1', subjectKey: 'd05:CONFLICT-1', productKey: 'rizzdaw-desktop' },
+    ],
+    decisions: { pending: [{ id: 'dec-1', title: 'Owner decision for OWNER-1', text: 'Owner must choose option for OWNER-1', blocking: 'OWNER-1', derived: true }], derivedPending: [], explicitPending: [] },
+    verification: { ...base.verification, matrix: [] },
+  };
+  const result = workEligibility(ctx, { role: 'linux-coordinator' });
+  const state = (cardId) => result.find((item) => item.cardId === cardId);
+  assert.equal(state('READY-1').eligibility, 'READY');
+  assert.ok(state('READY-1').reasons.length > 0);
+  assert.equal(state('BLOCKED-1').eligibility, 'BLOCKED');
+  assert.ok(state('BLOCKED-1').reasons.some((reason) => reason.code === 'unmet_dependencies'));
+  assert.equal(state('REVIEW-1').eligibility, 'AWAITING_REVIEW');
+  assert.equal(state('VERIFY-1').eligibility, 'AWAITING_VERIFICATION');
+  assert.equal(state('COMP-1').eligibility, 'COMPLETED');
+  assert.equal(state('SUP-1').eligibility, 'SUPERSEDED');
+  assert.equal(state('OWNER-1').eligibility, 'AWAITING_OWNER');
+  assert.equal(state('CONFLICT-1').eligibility, 'POTENTIAL_CONFLICT');
+  for (const item of result) {
+    assert.equal(item.availability, 'unknown_not_confirmed');
+    assert.ok(Array.isArray(item.reasons) && item.reasons.length > 0, `${item.cardId} has reasons`);
+    assert.equal(item.assignedByAuthority.includes('not RizzForge'), true);
+  }
+});
+
+test('deterministic role briefings respect budgets without dropping critical obligations', async () => {
+  const base = projectionAt('2026-12-17T21:10:00Z');
+  const minimalEntities = {
+    ...base.entities,
+    work_item: [], handoff: [], verification_request: [], verification: [], product_defect: [], release_artifact: [], version_discrepancy: [], forge_verification_combination: [],
+    candidate_sequence: [], decision: [],
+  };
+  const roleByKey = new Map((minimalEntities.role || []).map((role) => [role.key, role]));
+  const emptyCtx = {
+    ...base, entities: minimalEntities, roleByKey, findings: [], incidents: [],
+    decisions: { pending: [], derivedPending: [], explicitPending: [], conflicts: [], all: [] },
+    verification: { matrix: [], requests: [], coverage: [], currentCandidate: null, currentCandidateVerification: { status: 'no_candidate', windows: null, historicalPasses: [] } },
+    candidate: candidateBasics(minimalEntities),
+    now: Date.parse('2026-12-17T21:40:00Z'), revision: 'briefing-rev', workspaceId: 'w', projectId: 'p', client: null,
+    changeLogOverride: { entries: [], cursor: encodeChangeCursor(9n), resyncRequired: false, latestSeq: '9', earliestSeq: '1', total: 0 },
+    sync: { intervalSeconds: 60, lastRun: null, explanation: {} },
+  };
+  const noChange = await buildBriefing(emptyCtx, 'forge-plugin', { since: encodeChangeCursor(9n) });
+  assert.equal(noChange.changes.entries.length, 0);
+  assert.ok(noChange.budget.estimatedTokens <= 150, `no-change briefing tokens=${noChange.budget.estimatedTokens}`);
+  assert.equal(noChange.budget.truncated, false);
+  assert.match(noChange.markdown, /No changes since cursor/);
+  assert.match(noChange.markdown, /read-only|No GitHub writes/i);
+
+  // Owner briefing must preserve pending owner decisions (critical) even under a small budget.
+  const decisions = base.decisions;
+  assert.ok(decisions.pending.length > 0);
+  const ownerCtx = {
+    ...base, entities: { ...minimalEntities, verification: [], verification_request: [], release_artifact: [], product_defect: [] },
+    roleByKey, findings: base.result.findings.filter((finding) => finding.state !== 'resolved' && finding.humanIntervention).slice(0, 12),
+    incidents: [], decisions, now: Date.parse('2026-12-17T21:40:00Z'), revision: 'briefing-rev', workspaceId: 'w', projectId: 'p', client: null,
+  };
+  const owner = await buildBriefing(ownerCtx, 'human-owner', { maxTokens: 200 });
+  assert.equal(owner.ownerDecisions.length, decisions.pending.length, 'critical owner decisions are never dropped');
+  assert.equal(owner.budget.criticalObligationsRetained, true);
+  assert.ok(owner.recommendedNextActions.length > 0);
+  assert.ok(owner.recommendedNextActions.every((action) => action.rationale));
+  assert.equal(owner.policyBoundary.includes('never imply approval'), true);
+  const windows = await buildBriefing(ownerCtx, 'windows-verification', { maxChars: 3000 });
+  assert.equal(windows.role.key, 'windows-verification');
+  assert.ok(windows.fullEvidencePaths.evidence);
+});
+
+test('change cursors are durable opaque values and invalid cursors request explicit resync', () => {
+  assert.equal(decodeChangeCursor('').valid, true);
+  assert.equal(decodeChangeCursor('').seq, 0n);
+  const encoded = encodeChangeCursor(123n);
+  const decoded = decodeChangeCursor(encoded);
+  assert.equal(decoded.valid, true);
+  assert.equal(decoded.seq, 123n);
+  assert.equal(decodeChangeCursor('not-a-cursor').valid, false);
+});
+
+test('newer authoritative evidence: ade89114 respin supersedes 8e4e63ce, resolves defect/version discrepancy and RC3 is private-only', () => {
+  const comments = [
+    ...artifactComments,
+    ...candidateComments,
+    { commentKey: 'issue_comment:7821762553', createdAt: '2026-12-17T21:34:00Z', htmlUrl: 'https://example.invalid/ade', roleKey: 'windows-integrator', body: `## 0.9.1 candidate respin — \`ade89114\` — QA-confirmed defects corrected
+**Pin:** commit \`ade891149c697030cdfde09803f814e01df3aea9\` · tree \`0791f229611c7080d7b42bb38e301d26bf5cb711\` on \`task/091-integration\`. Supersedes \`8e4e63ce\`.
+1. **Positional CLI parsing** (QA-confirmed product defect): flags can no longer be misclassified.
+2. **\`rizzdaw-rune\` version** aligned to \`0.9.1\` (lockfile refreshed).
+Please run the full authoritative gate on \`ade89114\`.` },
+    { commentKey: 'issue_comment:7821837062', createdAt: '2026-12-17T21:36:00Z', htmlUrl: 'https://example.invalid/rc3', roleKey: 'windows-integrator', body: `## rizzdaw-0.9.1-rc3-windows-x64.zip — corrective RC shipped to owner Desktop
+- **Zip SHA-256: \`A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3\`** · 84.0 MiB · 516 files
+- Source pin: commit \`ade891149c697030cdfde09803f814e01df3aea9\` · tree \`0791f229611c7080d7b42bb38e301d26bf5cb711\`
+- Package verification: manifest consistent (515 entries), CLI smoke green, exe-relative demo path present, dev generators absent
+rc3 supersedes rc2 (creation-version stamping + CLI parsing). QA full authoritative gate on \`ade89114\` is the remaining release evidence.` },
+    { commentKey: 'issue_comment:7821994259', createdAt: '2026-12-17T21:41:00Z', htmlUrl: 'https://example.invalid/ready', roleKey: 'release-engineering', body: 'Readiness updated to active candidate `ade891149c697030cdfde09803f814e01df3aea9` / tree `0791f229611c7080d7b42bb38e301d26bf5cb711`. Source version consistency now exits 0 with `rizzdaw-rune` 0.9.1; the Rune lock delta is only `rizzdaw-rune` 0.0.1 → 0.9.1. Source-version blocker is marked passed.' },
+    { commentKey: 'issue_comment:7821899816', createdAt: '2026-12-17T21:38:00Z', htmlUrl: 'https://example.invalid/claim3', roleKey: 'windows-verification', body: 'Windows Verification Claim (Authoritative 0.9.1 RC3 Respin): Starting full independent native Windows MSVC gate on exact commit `ade891149c697030cdfde09803f814e01df3aea9` (required tree `0791f229611c7080d7b42bb38e301d26bf5cb711`).' },
+  ];
+  const resolverWithAde = { resolve: (value) => { const k = String(value || '').slice(0, 8).toLowerCase(); if (k === 'ade89114') return 'ade891149c697030cdfde09803f814e01df3aea9'; return liveResolver.resolve(value); } };
+  const candidateSignals = extractCandidateSignals({ comments, verifications: [], resolver: resolverWithAde, now: Date.parse('2026-12-17T21:50:00Z') });
+  assert.equal(candidateSignals.latestCandidate.revision.slice(0, 8), 'ade89114');
+  assert.equal(candidateSignals.latestCandidate.tree, '0791f229611c7080d7b42bb38e301d26bf5cb711');
+  assert.equal(candidateSignals.latestCandidate.frontend, 'Rune');
+  const seq = candidateSignals.candidateSequence;
+  assert.equal(seq.find((x) => x.revision.startsWith('8e4e63ce')).status, 'superseded');
+  assert.equal(seq.find((x) => x.revision.startsWith('ade89114')).status, 'declared_active');
+  const arts = extractArtifactSignals({ comments, resolver: resolverWithAde, now: Date.parse('2026-12-17T21:50:00Z') });
+  assert.equal(arts.releaseArtifacts.length, 2);
+  const rc3 = arts.releaseArtifacts.find((a) => a.name.includes('rc3'));
+  assert.equal(rc3.sha256, 'a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3');
+  assert.equal(rc3.revision.slice(0, 8), 'ade89114');
+  assert.equal(rc3.distribution, 'private_owner_delivery');
+  assert.equal(rc3.packageChecks.manifestInternalConsistency, true);
+  assert.equal(rc3.packageChecks.manifestEntries, 515);
+  assert.equal(rc3.releaseReady, false);
+  const defect = arts.productDefects.find((d) => d.revision.startsWith('8e4e63ce'));
+  assert.equal(defect.confirmed, true);
+  assert.equal(defect.resolved, true);
+  assert.equal(defect.resolvedByRevision.slice(0, 8), 'ade89114');
+  assert.equal(defect.publicReleaseBlocked, false);
+  assert.equal(arts.versionDiscrepancies.every((d) => d.resolved === true), true);
+  assert.equal(arts.forgeCombinations.length, 2);
+});
+
+test('full candidate gate verification is distinguished from documentation-only and focused passes', () => {
+  const base = projectionAt('2026-12-17T21:10:00Z');
+  const candidate = {
+    revision: 'ade891149c697030cdfde09803f814e01df3aea9', tree: '0791f229611c7080d7b42bb38e301d26bf5cb711',
+    branch: 'task/091-integration', declaredAt: '2026-12-17T21:34:00Z', frontend: 'Rune', version: '0.9.1', versionBumped: true,
+  };
+  const baseVerification = {
+    id: 'verification:docs', title: 'Summary', productKey: 'rizzdaw-desktop', platform: 'docs', result: 'passed',
+    primaryRevision: candidate.revision, treeSha: candidate.tree, occurredAt: '2026-12-17T21:41:00Z', isDocOnly: true,
+    excerpt: 'Documentation-only verification; native build and test gates not run.',
+  };
+  const run = (extra) => {
+    const entities = { ...base.entities, product: (base.entities.product || []).map((p) => p.key === 'rizzdaw-desktop' ? { ...p, candidateRevision: candidate.revision, candidateTree: candidate.tree } : p) };
+    return buildVerificationData({
+      verifications: [baseVerification, ...extra], requests: [], products: entities.product,
+      branches: [], findings: [], candidate: { effective: candidate, manifest: { candidateRevision: candidate.revision } }, now: Date.parse('2026-12-17T21:50:00Z'),
+    });
+  };
+  const docsOnly = run([]);
+  assert.equal(docsOnly.currentCandidateVerification.status, 'not_verified');
+  assert.equal(docsOnly.currentCandidateVerification.fullGateVerified, false);
+  const focused = run([{ id: 'verification:focused', title: 'Focused Defect & Reusable Core/Save Verification — 8e4e63ce', productKey: 'rizzdaw-desktop', platform: 'windows', result: 'passed', primaryRevision: candidate.revision, treeSha: candidate.tree, occurredAt: '2026-12-17T21:45:00Z', isDocOnly: false, excerpt: 'Focused checks passed; full scripts/check.ps1 held pending respin.' }]);
+  assert.equal(focused.currentCandidateVerification.status, 'focused_only');
+  assert.equal(focused.currentCandidateVerification.fullGateVerified, false);
+  const full = run([{ id: 'verification:full', title: 'Windows full native gate — exact candidate ade89114', productKey: 'rizzdaw-desktop', platform: 'windows', result: 'passed', primaryRevision: candidate.revision, treeSha: candidate.tree, occurredAt: '2026-12-17T21:50:00Z', isDocOnly: false, excerpt: 'scripts/check.ps1 and full workspace tests passed.' }]);
+  assert.equal(full.currentCandidateVerification.status, 'verified');
+  assert.equal(full.currentCandidateVerification.fullGateVerified, true);
+});

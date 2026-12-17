@@ -101,6 +101,10 @@ export function buildProductStates({ entities, findings, candidate, verification
   const packagingInfo = packagingHighlights(packaging, findings);
   const ccv = currentCandidateVerificationDetail(verification);
   const roleNames = new Map((entities.role || []).map((role) => [role.key, role.name]));
+  const releaseArtifacts = entities.release_artifact || [];
+  const productDefects = entities.product_defect || [];
+  const versionDiscrepancies = entities.version_discrepancy || [];
+  const forgeCombinations = entities.forge_verification_combination || [];
 
   return products.map((product) => {
     const isDesktop = product.key === 'rizzdaw-desktop';
@@ -181,7 +185,7 @@ export function buildProductStates({ entities, findings, candidate, verification
         },
         verificationCoverage: productCoverage,
         driftFindingIds: unresolvedProductFindings.map((finding) => finding.id),
-        packagingReviews: [],
+        packagingReviews: [], releaseArtifacts: [], productDefects: [], versionDiscrepancies: [], forgeCombinations,
       };
     }
 
@@ -303,9 +307,22 @@ export function buildProductStates({ entities, findings, candidate, verification
       }
     }
     const currentOpenBlockers = (allGates.filter(isOpenGate)).length;
+    const currentRevision = obsRev || docRev || null;
+    const shortMatch = (left, right) => Boolean(left && right && (String(left).startsWith(String(right)) || String(right).startsWith(String(left))));
+    const artifact = releaseArtifacts.find((item) => shortMatch(item.revision, currentRevision)) || releaseArtifacts[releaseArtifacts.length - 1] || null;
+    const blockingDefect = productDefects.find((item) => item.confirmed && (shortMatch(item.revision, currentRevision) || !currentRevision));
+    if (artifact) {
+      notes.push(`Private artifact ${artifact.name || 'package'} exists (SHA-256 ${artifact.sha256 || 'unknown'}, distribution ${artifact.distribution || 'private'}, source pin ${String(artifact.revision || '').slice(0, 12) || 'unknown'}) with package manifest internal consistency ${artifact.packageChecks?.manifestInternalConsistency ? `checked (${artifact.packageChecks.manifestEntries ?? 'all'} entries hash-match)` : 'not confirmed'}. Private packaging is not public-release evidence.`);
+    }
+    if (blockingDefect) {
+      notes.push(`Confirmed product defect on ${String(blockingDefect.revision || currentRevision || '').slice(0, 12)}: ${blockingDefect.title || blockingDefect.summary}. Full verification is incomplete, a replacement candidate is required, and public release remains blocked.`);
+    }
+    for (const versionIssue of versionDiscrepancies) {
+      notes.push(`Independent package-version discrepancy: ${versionIssue.packageName || 'rizzdaw-rune'} reports ${versionIssue.packageVersion || '0.0.1'} while root workspace reports ${versionIssue.workspaceVersion || '0.9.1'}; separate from root workspace version checks.`);
+    }
     const candidateAligned = Boolean(obsRev && docRev && obsRev === docRev);
     const releaseReady = Boolean(candidateAligned && openGateCount === 0 && ccv.status === 'verified' &&
-      !(packagingInfo?.policyPending === true) && !(packagingInfo?.notices?.gapConfirmed && !packagingInfo?.notices?.resolvedByPolicy) &&
+      !blockingDefect && !(packagingInfo?.policyPending === true) && !(packagingInfo?.notices?.gapConfirmed && !packagingInfo?.notices?.resolvedByPolicy) &&
       !(packagingInfo?.studio && !packagingInfo.studio.fixedInSourceRevision && packagingInfo.studio.confirmed));
     const parts = [];
     if (obsRev) parts.push(`Candidate ${obsRev.slice(0, 12)} declared${latestObserved.branch ? ` on ${latestObserved.branch}` : ''}${latestObserved.intendedFrontend ? ` for ${latestObserved.intendedFrontend}` : ''}.`);
@@ -365,7 +382,7 @@ export function buildProductStates({ entities, findings, candidate, verification
       verificationCoverage: productCoverage,
       driftFindingIds: unresolvedProductFindings.map((finding) => finding.id),
       packagingReviews: packaging, candidateGateFindings: candidate.candidateGateFindings, integrationGaps: candidate.integrationGaps,
-      respinUpdates: candidate.respinUpdates,
+      respinUpdates: candidate.respinUpdates, releaseArtifacts, productDefects, versionDiscrepancies, forgeCombinations,
     };
   });
 }

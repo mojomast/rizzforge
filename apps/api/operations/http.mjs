@@ -19,9 +19,15 @@ import {
 import { extractModel } from './extract.mjs';
 import { reconcile } from './drift.mjs';
 import { validateConfig } from './config.mjs';
+import {
+  loadAgentContext, buildBriefing, changesResponse, readyWorkResponse, handoffsResponse, conflictsResponse,
+  verificationNeededResponse, ownerDecisionsResponse, releaseReadinessResponse, coordinationHealthResponse,
+  evidenceResponse, genericMarkdown, markdownForEndpoint, normalizeRole, roleAllowed, roleBindingForActor, briefingMarkdown,
+} from './agent-intelligence.mjs';
 
 const MUTATING = new Set(['operationsFindingAction', 'operationsIdentityCorrect', 'operationsIdentityRevoke', 'operationsSyncRequest', 'operationsVisit']);
 const responseCache = new Map();
+const textCache = new Map();
 const MAX_CACHE_ENTRIES = 96;
 
 function isEditor(actor) {
@@ -169,6 +175,72 @@ async function respondData(ctx, { key, cache = true, builder, instrument, etagSc
   };
 }
 
+async function respondText(ctx, { key, cache = true, builder, instrument }) {
+  const { client, actor } = ctx;
+  const w = actor.workspaceId; const p = actor.projectId;
+  const qstart = process.hrtime.bigint();
+  const revision = await currentSnapshotRevision(client, w, p);
+  const revKey = revision || 'unconfigured';
+  const etag = `"${createHash('sha256').update(`${revKey}|md|${key}`).digest('hex').slice(0, 28)}"`;
+  const acceptGzip = /\bgzip\b/i.test(String(ctx.req.headers['accept-encoding'] || ''));
+  const baseHeaders = { ETag: etag, 'X-Snapshot-Revision': revKey, 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  const ifNoneMatch = String(ctx.req.headers['if-none-match'] || '');
+  if (ifNoneMatch && (ifNoneMatch.split(',').map((item) => item.trim()).includes(etag) || ifNoneMatch.trim() === revKey)) {
+    return { __operationsResponse: true, status: 304, raw: null, headers: { ...baseHeaders, 'X-Rizzforge-Cache': 'not-modified', 'Server-Timing': timingHeader({ db: { ...instrument.metrics, ms: instrument.metrics.ms }, app: elapsedMs(qstart) }) } };
+  }
+  const fullKey = `${w}:${p}:md:${key}`;
+  const cached = cache ? textCache.get(fullKey) : null;
+  const makeHeaders = (entry, useGzip, cacheLabel, timing) => ({
+    ...baseHeaders, 'Content-Type': 'text/markdown; charset=utf-8',
+    'Content-Length': String(useGzip ? entry.gzipBytes : entry.bytes),
+    'X-Payload-Bytes': String(entry.bytes), 'X-Transfer-Bytes': String(useGzip ? entry.gzipBytes : entry.bytes),
+    'Content-Encoding': useGzip ? 'gzip' : 'identity', 'X-Rizzforge-Cache': cacheLabel, 'Server-Timing': timing,
+  });
+  if (cached && cached.revision === revKey) {
+    textCache.delete(fullKey); textCache.set(fullKey, cached);
+    const useGzip = Boolean(acceptGzip && cached.gzip);
+    return { __operationsResponse: true, status: 200, raw: useGzip ? cached.gzip : cached.raw, headers: makeHeaders(cached, useGzip, 'hit', timingHeader({ db: { ...instrument.metrics, ms: instrument.metrics.ms }, app: elapsedMs(qstart), serialize: 0 })) };
+  }
+  const appStart = process.hrtime.bigint();
+  const text = String(await builder());
+  const appMs = elapsedMs(appStart);
+  const raw = Buffer.from(text, 'utf8');
+  const gzStart = process.hrtime.bigint();
+  const gzip = raw.length > 2048 ? gzipSync(raw) : null;
+  const gzipMs = elapsedMs(gzStart);
+  const entry = { w, p, revision: revKey, raw, gzip, bytes: raw.length, gzipBytes: gzip ? gzip.length : raw.length };
+  if (cache) {
+    for (const [k, value] of textCache) if (value.w === w && value.p === p && value.revision !== revKey) textCache.delete(k);
+    textCache.set(fullKey, entry);
+    while (textCache.size > 64) textCache.delete(textCache.keys().next().value);
+  }
+  const useGzip = Boolean(acceptGzip && gzip);
+  return { __operationsResponse: true, status: 200, raw: useGzip ? gzip : raw, headers: makeHeaders(entry, useGzip, 'miss', timingHeader({ db: { ...instrument.metrics, ms: instrument.metrics.ms }, app: appMs, serialize: gzipMs })) };
+}
+
+function requestRole(ctx, config, requested, { strictAgent = true, required = false } = {}) {
+  const { actor } = ctx;
+  const normalized = requested ? normalizeRole(requested) : null;
+  if (requested && !normalized) fail(422, 'invalid_role');
+  if (actor?.actorType === 'agent') {
+    const bound = roleBindingForActor(config, actor);
+    if (!bound) { if (strictAgent) fail(403, 'role_binding_required'); return normalized; }
+    if (normalized && normalized !== bound) fail(403, 'role_forbidden');
+    return bound;
+  }
+  if (required && !normalized) fail(422, 'role_required');
+  return normalized;
+}
+
+function isMarkdown(ctx, query) {
+  return query.format === 'markdown' || /text\/markdown/i.test(String(ctx.req.headers.accept || ''));
+}
+
+async function respondAgent(ctx, { key, dataBuilder, markdownBuilder, markdown, instrument }) {
+  if (markdown) return await respondText(ctx, { key: `${key}:md`, builder: async () => await markdownBuilder(), instrument });
+  return await respondData(ctx, { key, cache: true, builder: dataBuilder, instrument });
+}
+
 async function reconcileInline(client, w, p, config, repoId, { now, corrections }) {
   const evidence = await loadEvidence(client, w, p, repoId, config);
   if (!evidence) return null;
@@ -234,6 +306,78 @@ export async function operationsHttp(ctx) {
     }
     if (op === 'operationsDecisions') {
       return await respondData(ctx, { key: 'decisions', cache: true, instrument, builder: () => buildDecisionsTab(client, w, p, { now }) });
+    }
+    if (op.startsWith('operations') && ['operationsBriefing', 'operationsChanges', 'operationsReadyWork', 'operationsHandoffs', 'operationsConflicts', 'operationsVerificationNeeded', 'operationsOwnerDecisions', 'operationsReleaseReadiness', 'operationsCoordinationHealth', 'operationsEvidence'].includes(op)) {
+      const config = await loadConfig(client, w, p);
+      if (!config) fail(409, 'operations_not_configured');
+      const markdown = isMarkdown(ctx, query);
+      const buildCtx = () => loadAgentContext(client, w, p, { now });
+      if (op === 'operationsBriefing') {
+        const role = normalizeRole(params.role);
+        if (!role) fail(404, 'unknown_role');
+        if (!roleAllowed(actor, config, role)) fail(403, actor?.actorType === 'agent' && !roleBindingForActor(config, actor) ? 'role_binding_required' : 'role_forbidden');
+        const key = `agent:briefing:${role}:${query.since || ''}:${query.maxTokens || ''}:${query.maxChars || ''}`;
+        return await respondAgent(ctx, {
+          key, markdown, instrument,
+          dataBuilder: async () => { const c = await buildCtx(); return await buildBriefing(c, role, { since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null }); },
+          markdownBuilder: async () => { const c = await buildCtx(); const data = await buildBriefing(c, role, { since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null }); return data.markdown || briefingMarkdown(data); },
+        });
+      }
+      if (op === 'operationsChanges') {
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: false });
+        const key = `agent:changes:${role || 'all'}:${query.since || ''}:${query.limit || ''}`;
+        return await respondAgent(ctx, {
+          key, markdown, instrument,
+          dataBuilder: async () => { const c = await buildCtx(); return await changesResponse(c, { since: query.since || null, role, limit: query.limit || 80 }); },
+          markdownBuilder: async () => { const c = await buildCtx(); const data = await changesResponse(c, { since: query.since || null, role, limit: query.limit || 80 }); return markdownForEndpoint('operationsChanges', data); },
+        });
+      }
+      if (op === 'operationsReadyWork') {
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: true, required: false });
+        return await respondAgent(ctx, { key: `agent:ready-work:${role || 'all'}`, markdown, instrument,
+          dataBuilder: async () => readyWorkResponse(await buildCtx(), { role }),
+          markdownBuilder: async () => markdownForEndpoint('operationsReadyWork', readyWorkResponse(await buildCtx(), { role })) });
+      }
+      if (op === 'operationsHandoffs') {
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: true });
+        return await respondAgent(ctx, { key: `agent:handoffs:${role || 'all'}`, markdown, instrument,
+          dataBuilder: async () => handoffsResponse(await buildCtx(), { role }),
+          markdownBuilder: async () => markdownForEndpoint('operationsHandoffs', handoffsResponse(await buildCtx(), { role })) });
+      }
+      if (op === 'operationsConflicts') {
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: false });
+        return await respondAgent(ctx, { key: `agent:conflicts:${role || 'all'}`, markdown, instrument,
+          dataBuilder: async () => conflictsResponse(await buildCtx(), { role }),
+          markdownBuilder: async () => markdownForEndpoint('operationsConflicts', conflictsResponse(await buildCtx(), { role })) });
+      }
+      if (op === 'operationsVerificationNeeded') {
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: true });
+        return await respondAgent(ctx, { key: `agent:verification-needed:${role || 'all'}`, markdown, instrument,
+          dataBuilder: async () => verificationNeededResponse(await buildCtx(), { role }),
+          markdownBuilder: async () => markdownForEndpoint('operationsVerificationNeeded', verificationNeededResponse(await buildCtx(), { role })) });
+      }
+      if (op === 'operationsOwnerDecisions') {
+        const role = requestRole(ctx, config, query.role || null, { strictAgent: true });
+        return await respondAgent(ctx, { key: `agent:owner-decisions:${role || 'all'}`, markdown, instrument,
+          dataBuilder: async () => ownerDecisionsResponse(await buildCtx(), { role }),
+          markdownBuilder: async () => markdownForEndpoint('operationsOwnerDecisions', ownerDecisionsResponse(await buildCtx(), { role })) });
+      }
+      if (op === 'operationsReleaseReadiness') {
+        return await respondAgent(ctx, { key: 'agent:release-readiness', markdown, instrument,
+          dataBuilder: async () => releaseReadinessResponse(await buildCtx()),
+          markdownBuilder: async () => markdownForEndpoint('operationsReleaseReadiness', releaseReadinessResponse(await buildCtx())) });
+      }
+      if (op === 'operationsCoordinationHealth') {
+        return await respondAgent(ctx, { key: 'agent:coordination-health', markdown, instrument,
+          dataBuilder: async () => coordinationHealthResponse(await buildCtx()),
+          markdownBuilder: async () => markdownForEndpoint('operationsCoordinationHealth', coordinationHealthResponse(await buildCtx())) });
+      }
+      if (op === 'operationsEvidence') {
+        const key = `agent:evidence:${params.evidenceId}`;
+        return await respondAgent(ctx, { key, markdown, instrument,
+          dataBuilder: async () => { const data = evidenceResponse(await buildCtx(), params.evidenceId); if (!data) fail(404, 'not_found'); return data; },
+          markdownBuilder: async () => { const data = evidenceResponse(await buildCtx(), params.evidenceId); if (!data) fail(404, 'not_found'); return markdownForEndpoint('operationsEvidence', data); } });
+      }
     }
     if (op === 'operationsVisit') {
       const config = await loadConfig(client, w, p);

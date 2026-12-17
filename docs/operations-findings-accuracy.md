@@ -51,3 +51,19 @@ Classes used:
 - Open findings: **26** — **Confirmed / actionable: 6** (D02 F-8d6d, D04 Forge F-7ddc, D10 F-db3f, D12 F-029b, F-232c, F-d94c); **Confirmed / informational: 8** (D02 F-e75d, D04 integrated/respin F-57ab/F-011d/F-566a, D06 F-0b2d, D09 F-6c6a/F-b56c, D13 F-5e9c); **Ambiguous: 12** (D02 F-a790/F-407b/F-ae8c, D04 eight branch-disposition rows, D13 F-916b).
 - Resolved findings in shadow store: **18** (including the corrected D08 false positive).
 - Counts are derived from the table classifications; the dashboard incident grouping keeps individual rule IDs and evidence intact.
+
+## Update at 2026-12-17 21:55 UTC — post-respin (candidate ade89114)
+
+Newer authoritative evidence superseded the reviewed snapshot above:
+
+- Candidate succession advanced to **`ade891149c697030cdfde09803f814e01df3aea9` / tree `0791f229611c7080d7b42bb38e301d26bf5cb711`** (`task/091-integration`, Rune), with readiness manifest `ae33b698` recognizing it. `8e4e63ce` and earlier formal candidates are marked superseded; `c02b61eb`/`15b7afc7` remain intermediate pins.
+- The confirmed positional-CLI product defect on `8e4e63ce` was corrected by the `ade89114` respin; the D12 artifact-defect finding resolved and is excluded from active blockers (historical RC2 remains recorded as superseded).
+- The independent `rizzdaw-rune` `0.0.1` → `0.9.1` package-version discrepancy resolved; the D12 version finding resolved and is excluded from active blockers.
+- Candidate/documentation drift findings for `8e4e63ce` and the earlier save-guard inclusion decision resolved as superseded/included.
+- RC3 (`rizzdaw-0.9.1-rc3-windows-x64.zip`, SHA-256 `A26624F1…AC20EF3`) is recorded as the current private package (manifest consistent, 515 entries); RC2 is marked superseded. Neither is release-ready evidence.
+- Gate precision fix: documentation-only/focused verification rows no longer count as an exact-candidate full gate pass; active candidate full gate is **not verified**.
+- Active findings snapshot: **24 open / 24 resolved** (of 48 total). Classification of the 24 open records using the earlier row analysis plus removals:
+  - **Confirmed / actionable: 4** — D04 Forge branch changes (F-7ddc, Forge independent track), D10 shared Forge interface drift (F-db3f), D12 Rune notice/licensing policy gap (F-029b, owner decision), D12 Studio packaging fix pending package verification (F-232c).
+  - **Confirmed / informational: 8** — D02 Forge known-defect history (F-e75d), D04 integrated/respin branch context (F-57ab/F-011d/F-566a), D06 orphaned PR #5 (F-0b2d), D09 documentation pins ×2 (F-6c6a/F-b56c), D13 PR #5 inactivity (F-5e9c).
+  - **Ambiguous: 12** — D02 stale readiness evidence partial closure and Forge requirement scope (F-a790/F-407b/F-ae8c), eight D04 branch-disposition findings (windows-nl1-verification, rune-forge-draft, rune-guard, open-origin, rune-entrypoints, stream-identity, windows-rune-nl1, paged-retry), D13 D2 inactivity (F-916b). Each ambiguous item needs the specific evidence/scope confirmation noted in its row above.
+- New evidence since this timestamp may resolve or reopen items; the briefing/API always follows the latest synchronized snapshot and marks stale/superseded evidence separately.

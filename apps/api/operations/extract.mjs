@@ -17,6 +17,7 @@ import {
 } from './parsing.mjs';
 import { finalizeModel } from './finalize.mjs';
 import { extractCandidateSignals } from './candidates.mjs';
+import { extractArtifactSignals } from './artifacts.mjs';
 import { extractPackagingSignals } from './packaging.mjs';
 
 export function normalizeRepository(config, raw, repoId) {
@@ -180,6 +181,7 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
 
   const candidateSignals = extractCandidateSignals({ comments, verifications, resolver, now });
   const packagingSignals = extractPackagingSignals({ config, repository, comments, documents, resolver, now });
+  const artifactSignals = extractArtifactSignals({ comments, resolver, now });
   const requestClaimResult = extractRequestsAndClaims(config, repository, comments, pulls, { resolver, verifications });
   const readinessRequests = docsResult.verificationRequests || [];
   const commentRequests = requestClaimResult.requests.map((request) => ({
@@ -270,6 +272,7 @@ export function extractModel(config, rawEvidence, { corrections = [], now = Date
     reportingResolutions: commentVerificationResult.reportingResolutions,
     candidateSignals,
     packagingSignals,
+    artifactSignals,
     dispatch: docsResult.fragments?.dispatch || null,
     ledger: docsResult.fragments?.ledger || null,
     forgeGate: docsResult.fragments?.forgeGate || null,

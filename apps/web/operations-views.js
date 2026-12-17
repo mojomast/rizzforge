@@ -1161,6 +1161,31 @@ function productReleaseDetail(tk, product, data, state, actions) {
   gatesSection.append(detailsBox(tk, state, `releases:${product.key}:manual`, `Manual / hardware / interactive work (${(product.manualWork || []).length})`, gateTable(tk, 'Manual work', product.manualWork || [], state, actions, { empty: 'No separate manual/hardware items extracted.' })));
   box.append(gatesSection);
 
+  if ((product.releaseArtifacts || []).length || (product.productDefects || []).length || (product.versionDiscrepancies || []).length || (product.forgeCombinations || []).length) {
+    const evSection = tk.el('section', 'ops-section');
+    evSection.append(tk.el('h2', '', 'Artifacts, defects and platform evidence'));
+    for (const artifact of product.releaseArtifacts || []) {
+      evSection.append(tk.el('div', 'ops-state ops-state-reconciled',
+        tk.el('span', 'ops-state-label', `Private artifact · ${txt(artifact.name)}`),
+        tk.el('div', 'ops-link-row', tk.badge(artifact.distribution || 'private', 'info'), artifact.state?.blocked ? tk.badge('blocked by confirmed defect', 'danger') : null, tk.badge('not public-release evidence', 'warn')),
+        kv(tk, [['SHA-256', artifact.sha256], ['Source pin', artifact.revision], ['Git tree', artifact.tree], ['Size / files', artifact.sizeMiB ? `${artifact.sizeMiB} MiB · ${artifact.fileCount ?? '?'} files` : null], ['Package manifest checked', artifact.packageChecks?.manifestInternalConsistency ? `yes (${artifact.packageChecks.manifestEntries ?? '?'} entries)` : 'not confirmed'], ['Runtime verified', artifact.runtimeVerified ? 'yes' : 'no'], ['Release ready', 'no']]),
+        artifact.sourceUrl ? evidenceInline(tk, [{ label: 'Artifact delivery report', url: artifact.sourceUrl }], 1) : null));
+    }
+    for (const defect of product.productDefects || []) {
+      evSection.append(tk.el('div', 'ops-state ops-state-reconciled',
+        tk.el('span', 'ops-state-label', `Confirmed product defect · ${txt(defect.kind)}`),
+        tk.el('div', 'ops-link-row', tk.badge(defect.confirmed ? 'confirmed' : 'unconfirmed', defect.confirmed ? 'danger' : 'warn'), defect.blocking ? tk.badge('respin-blocking', 'danger') : null, tk.badge(defect.fullVerificationComplete ? 'full verification complete' : 'full verification incomplete', 'warn'), defect.replacementCandidateRequired ? tk.badge('replacement candidate required', 'warn') : null),
+        tk.el('p', 'ops-item-summary', txt(defect.title)), kv(tk, [['Revision', defect.revision], ['Tree', defect.tree], ['Public release', defect.publicReleaseBlocked ? 'BLOCKED' : 'not blocked by this defect']]),
+        defect.sourceUrl ? evidenceInline(tk, [{ label: 'Defect report', url: defect.sourceUrl }], 1) : null));
+    }
+    for (const versionIssue of product.versionDiscrepancies || []) {
+      evSection.append(tk.el('div', 'ops-state ops-state-reconciled', tk.el('span', 'ops-state-label', 'Independent package-version discrepancy'), tk.el('p', 'ops-item-summary', `${txt(versionIssue.packageName)} reports ${txt(versionIssue.packageVersion)} while root workspace reports ${txt(versionIssue.workspaceVersion)} — separate from root workspace version checks.`), versionIssue.sourceUrl ? evidenceInline(tk, [{ label: 'Version report', url: versionIssue.sourceUrl }], 1) : null));
+    }
+    for (const combo of product.forgeCombinations || []) {
+      evSection.append(tk.el('div', 'ops-state ops-state-observed', tk.el('span', 'ops-state-label', `Forge ${txt(combo.platform)} combination`), tk.el('p', 'ops-item-summary', `Adapter ${short(combo.adapterRevision, 12)} · Host ${short(combo.hostRevision, 12)} · Clock ${short(combo.clockRevision, 12)} · ${txt(combo.scope)} · ${txt(combo.result)} (accepted exact-pin combination; independent of Desktop readiness).`), combo.sourceUrl ? evidenceInline(tk, [{ label: 'Combination evidence', url: combo.sourceUrl }], 1) : null));
+    }
+    box.append(evSection);
+  }
   if (!product.independent) {
     box.append(packagingPanel(tk, product, state, actions));
     const declarations = tk.el('section', 'ops-section');

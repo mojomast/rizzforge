@@ -384,6 +384,21 @@ CREATE INDEX IF NOT EXISTS ops_findings_state_idx ON ops_findings (w, p, state, 
 CREATE INDEX IF NOT EXISTS ops_entities_type_idx ON ops_entities (w, p, entity_type);
 CREATE INDEX IF NOT EXISTS ops_finding_events_finding_idx ON ops_finding_events (w, p, finding_id, at DESC);
 
+CREATE TABLE IF NOT EXISTS ops_change_log (
+  w text NOT NULL,
+  p text NOT NULL,
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  kind text NOT NULL,
+  subject_type text,
+  subject_id text,
+  role_keys text[] NOT NULL DEFAULT '{}'::text[],
+  at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revision text,
+  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+  PRIMARY KEY (w, p, seq)
+);
+CREATE INDEX IF NOT EXISTS ops_change_log_role_idx ON ops_change_log (w, p, seq) WHERE cardinality(role_keys) > 0;
+CREATE INDEX IF NOT EXISTS ops_change_log_rev_idx ON ops_change_log (w, p, revision);
 DO $$
 DECLARE
   t text;
@@ -393,7 +408,7 @@ BEGIN
     'ops_records','ops_documents','ops_branches','ops_commits','ops_pull_requests',
     'ops_comments','ops_releases','ops_tags','ops_checks','ops_entities','ops_events',
     'ops_findings','ops_finding_events','ops_identity_corrections',
-    'ops_snapshots','ops_sync_pages','ops_view_state'
+    'ops_snapshots','ops_sync_pages','ops_view_state','ops_change_log'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
