@@ -1620,7 +1620,7 @@ function islandContent(view){
   void mount(view,host);
   if(view==='chat'){
     const detail=el('details','sheet');const body=el('div','sheet-body');detail.append(el('summary','','Canvas commands (no model)'),body);section.append(detail);
-    let loaded;const load=()=>loaded??=mount('parity',body);
+    let loaded;const load=()=>loaded??=(async()=>{const tools=await mount('parity',body);if(!tools){loaded=undefined;return null;}return tools;})();
     detail.addEventListener('toggle',()=>{if(detail.open&&active())void load();});
     let canvasReview = Promise.resolve(), reviewId = 0;
     bridge.reviewCanvas=text=>{
