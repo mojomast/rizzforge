@@ -134,9 +134,17 @@ export function rolesMentioned(config, text) {
 
 export function productMentioned(config, text) {
   const value = String(text || '').toLowerCase();
+  const products = config?.products || [];
+  const explicit = [];
+  for (const product of products) {
+    const terms = unique([product.key, product.name, ...(product.aliases || [])].map(v => String(v || '').toLowerCase())).filter(t => t.length >= 4);
+    if (terms.some(term => value.includes(term))) explicit.push(product.key);
+  }
+  if (explicit.length === 1) return explicit[0];
+  if (explicit.length > 1) return null;
   const matches = [];
-  for (const product of config?.products || []) {
-    const terms = unique([product.key, product.name, ...(product.aliases || []), ...(product.matchTerms || [])].map(v => String(v || '').toLowerCase())).filter(t => t.length >= 4);
+  for (const product of products) {
+    const terms = unique([...(product.matchTerms || [])].map(v => String(v || '').toLowerCase())).filter(t => t.length >= 4);
     if (terms.some(term => value.includes(term))) matches.push(product.key);
   }
   return matches.length === 1 ? matches[0] : null;
@@ -156,6 +164,8 @@ function explicitRevisions(text, sourceComment, matched = {}) {
     [/\b(?:independent\s+replay\s+PASS|verified|re-?verified|pass(?:ed)?)\s+on\s+`?([0-9a-f]{7,40})`?/gi, 'verified_pin', 92],
     [/\b(?:amended\s+pin|respin\s+target|(?:target|pin)\s+(?:is\s+)?now|new\s+target|target\s+pin|current\s+pin|amend(?:ed|ment)?\s+pin)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'target', 95],
     [/\b(?:declared\s+(?:pin|revision|head|commit)|(?:pin|target|head|commit)\s+(?:is\s+|[:=]\s*))`?([0-9a-f]{7,40})`?/gi, 'pin_or_target', 94],
+    [/\bexact\s+source\s+identity\s*[:—-]?\s*(?:commit\s+)?`?([0-9a-f]{7,40})`?/gi, 'exact_head', 112],
+    [/\bexact\s+(?:source\s+)?(?:head|commit|revision)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'exact_head', 110],
     [/\b(?:[Ff]orge\s+)?[Pp]in\s+`?([0-9a-f]{7,40})`?/g, 'pin_or_target', 94],
     [/\b(?:coordination\s+)?target\s+`?([0-9a-f]{7,40})`?/gi, 'pin_or_target', 93],
     [/\b(?:over|previous|prior|supersedes?|replaces?)\s+`?([0-9a-f]{7,40})`?/gi, 'previous_revision', 15],
@@ -348,29 +358,30 @@ export function extractFailedScopesFromStatement(value) {
 }
 
 const RECEIPT_STAGE_PATTERNS = [
-  ['BUILD_COMPLETE', /\bBUILD_COMPLETE\b|\bbuild\s+(?:is\s+)?complete\b|\bbuild\s+completed\b/i],
-  ['ARTIFACT_HASHED', /\bARTIFACT_HASHED\b|\bartifact\s+(?:was\s+)?hashed\b|\bpackage\s+(?:was\s+)?hashed\b/i],
+  ['BUILD_COMPLETE', /\bBUILD_COMPLETE\b|\bbuild\s+(?:is\s+)?complete(?:d)?\b/i],
+  ['ARTIFACT_HASHED', /\bARTIFACT_HASHED\b|\b(?:artifact|package)\s+(?:was\s+)?hashed\b/i],
   ['TRANSFER_INITIATED', /\bTRANSFER_INITIATED\b|\btransfer\s+(?:was\s+)?initiated\b|\bdelivery\s+(?:started|initiated)\b/i],
   ['AVAILABLE_TO_RECEIVER', /\bAVAILABLE_TO_RECEIVER\b|\bavailable\s+to\s+(?:the\s+)?(?:receiver|recipient)\b|\battached\s+(?:the\s+)?(?:artifact|zip|package)\b/i],
   ['RECEIVER_HASH_VERIFIED', /\bRECEIVER_HASH_VERIFIED\b|\breceiver\s+(?:independently\s+)?(?:re-?hash(?:ed)?|hash\s+verified|verified\s+hash)\b|\b(?:receiver|recipient)\s+(?:confirmed|verified)\s+(?:sha-?256|hash)/i],
   ['VERIFICATION_CLAIMED', /\bVERIFICATION_CLAIMED\b|\b(?:claiming|claimed)\s+(?:native\s+)?(?:windows\s+)?(?:qa|verification|review)\b/i],
   ['VERIFICATION_COMPLETE', /\bVERIFICATION_COMPLETE\b|\bverification\s+(?:complete|completed|finished)\b/i],
-  ['ACCEPTED', /\bACCEPTED\b|\b(?:verdict|assessment|result)\s*[:—-]?\s*ACCEPTED\b|\bmarked\s+accepted\b/i],
-  ['REJECTED', /\bREJECTED\b|\b(?:verdict|assessment|result)\s*[:—-]?\s*REJECTED\b|\bmarked\s+rejected\b/i],
+  ['ACCEPTED', /\bACCEPTED\b|\b(?:verdict|assessment|result|status|state)\s*[:=—-]\s*\*{0,2}ACCEPTED\b/],
+  ['REJECTED', /\bREJECTED\b|\b(?:verdict|assessment|result|status|state)\s*[:=—-]\s*\*{0,2}REJECTED\b/],
 ];
 function extractReceiptSignals(text) {
   const value = String(text || '');
   const stages = [];
   for (const [stage, pattern] of RECEIPT_STAGE_PATTERNS) if (pattern.test(value)) stages.push(stage);
   if (!stages.length) return {stages: [], actors: null};
-  const actor = pattern => (pattern.exec(value)?.[1] || null);
+  const clean = raw => { const v = String(raw || '').trim().toLowerCase(); return v && /^[a-z][a-z0-9-]{1,39}$/.test(v) && !/^(the|a|an|receiver|recipient|artifact|package|build|test|this|that|its|for|out|then|morning|hashes|instructions|priority|replacement|scope|session|real|fix|fail|tal|olchain)$/.test(v) ? v : null; };
+  const actor = pattern => clean(pattern.exec(value)?.[1]);
   const actors = {
-    sender: actor(/\b(?:sender|sent\s+by|from)\s*[:=—-]?\s*([a-z][a-z0-9-]{2,40})\b/i),
-    intermediary: actor(/\b(?:intermediary|relayed\s+by|via|through)\s*[:=—-]?\s*([a-z][a-z0-9-]{2,40})\b/i),
-    intendedReceiver: actor(/\b(?:intended\s+receiver|receiver|recipient|to)\s*[:=—-]?\s*([a-z][a-z0-9-]{2,40})\b/i),
-    verifier: actor(/\b(?:independent\s+verifier|verifier|qa)\s*[:=—-]?\s*([a-z][a-z0-9-]{2,40})\b/i),
+    sender: actor(/\b(?:sender|sent\s+by)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    intermediary: actor(/\b(?:intermediary|relayed\s+by)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    intendedReceiver: actor(/\b(?:intended[- ]receiver|receiver|recipient)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    verifier: actor(/\b(?:independent[- ]verifier|verifier|qa)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
   };
-  const meaningfulActors = Object.fromEntries(Object.entries(actors).filter(([, v]) => v && !/^(the|a|an|receiver|recipient|artifact|package|build|test|this|that)$/i.test(v)));
+  const meaningfulActors = Object.fromEntries(Object.entries(actors).filter(([, v]) => v));
   return {stages: unique(stages), actors: Object.keys(meaningfulActors).length ? meaningfulActors : null};
 }
 
