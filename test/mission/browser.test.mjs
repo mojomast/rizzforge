@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { serveWebAsset } from '../ui/static-assets.mjs';
 import { body, resolve } from '../../apps/api/http.mjs';
 import { resolveWindowHttp } from '../../apps/api/windows/http.mjs';
 import { agent, fixture, headSha, owner, reviewer } from './fixture.mjs';
@@ -14,16 +15,11 @@ test('browser smoke: owner assigns; reviewer accepts exact local work; owner ins
 }, async () => {
   const { chromium } = await import(pathToFileURL(MISSION_PLAYWRIGHT));
   const f = await fixture();
-  const web = new URL('../../apps/web/', import.meta.url);
-  const staticFiles = { '/review.html': 'text/html', '/review.js': 'text/javascript', '/style.css': 'text/css' };
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
       res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-      if (Object.hasOwn(staticFiles, url.pathname)) {
-        res.setHeader('Content-Type', staticFiles[url.pathname]);
-        return res.end(await readFile(new URL(url.pathname.slice(1), web)));
-      }
+      if (await serveWebAsset(url.pathname, res)) return;
       // Synthetic sessions; no production credential/cookie or database in this harness.
       const actor = req.headers['x-smoke-role'] === 'reviewer' ? reviewer : owner;
       res.setHeader('Content-Type', 'application/json');

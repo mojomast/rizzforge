@@ -1,8 +1,64 @@
 import {readFile} from 'node:fs/promises';
 import {routes} from '../../packages/contracts/index.mjs';
 import {fail} from './store.mjs';
+function resolveOperationsRoute(req,url){
+  const project='([A-Za-z0-9][A-Za-z0-9_-]{0,95})';
+  const base=`/internal/projects/${project}/operations`;
+  const patterns=[
+    [new RegExp(`^${base}/snapshot$`),'GET','operationsSnapshot',()=>({}),true],
+    [new RegExp(`^${base}/overview$`),'GET','operationsOverview',()=>({}),true],
+    [new RegExp(`^${base}/agents$`),'GET','operationsAgents',()=>({}),true],
+    [new RegExp(`^${base}/timeline$`),'GET','operationsTimeline',()=>({}),true],
+    [new RegExp(`^${base}/findings$`),'GET','operationsFindings',()=>({}),true],
+    [new RegExp(`^${base}/verifications$`),'GET','operationsVerifications',()=>({}),true],
+    [new RegExp(`^${base}/releases$`),'GET','operationsReleases',()=>({}),true],
+    [new RegExp(`^${base}/graph$`),'GET','operationsGraph',()=>({}),true],
+    [new RegExp(`^${base}/decisions$`),'GET','operationsDecisions',()=>({}),true],
+    [new RegExp(`^${base}/agent-binding$`),'GET','operationsAgentBindingSelf',()=>({}),false],
+    [new RegExp(`^${base}/agent-bindings$`),'GET','operationsAgentBindings',()=>({}),false],
+    [new RegExp(`^${base}/agent-bindings$`),'POST','operationsAgentBindingAssign',()=>({}),false],
+    [new RegExp(`^${base}/agent-bindings/([A-Za-z0-9_-]{1,120})/revoke$`),'POST','operationsAgentBindingRevoke',m=>({deviceId:m[2]}),false],
+    [new RegExp(`^${base}/briefing/([a-z0-9-]{1,60})$`),'GET','operationsBriefing',m=>({role:m[2]}),true],
+    [new RegExp(`^${base}/changes$`),'GET','operationsChanges',()=>({}),true],
+    [new RegExp(`^${base}/ready-work$`),'GET','operationsReadyWork',()=>({}),true],
+    [new RegExp(`^${base}/handoffs$`),'GET','operationsHandoffs',()=>({}),true],
+    [new RegExp(`^${base}/conflicts$`),'GET','operationsConflicts',()=>({}),true],
+    [new RegExp(`^${base}/verification-needed$`),'GET','operationsVerificationNeeded',()=>({}),true],
+    [new RegExp(`^${base}/owner-decisions$`),'GET','operationsOwnerDecisions',()=>({}),true],
+    [new RegExp(`^${base}/release-readiness$`),'GET','operationsReleaseReadiness',()=>({}),true],
+    [new RegExp(`^${base}/coordination-health$`),'GET','operationsCoordinationHealth',()=>({}),true],
+    [new RegExp(`^${base}/evidence/([A-Za-z0-9_:.%-]{1,240})$`),'GET','operationsEvidence',m=>({evidenceId:m[2]}),true],
+    [new RegExp(`^${base}/visit$`),'POST','operationsVisit',()=>({}),false],
+    [new RegExp(`^${base}/dashboard$`),'GET','operationsDashboard',()=>({}),false],
+    [new RegExp(`^${base}/sync$`),'POST','operationsSyncRequest',()=>({}),false],
+    [new RegExp(`^${base}/identities/correct$`),'POST','operationsIdentityCorrect',()=>({}),false],
+    [new RegExp(`^${base}/identities/([A-Za-z0-9_-]{1,120})/revoke$`),'POST','operationsIdentityRevoke',m=>({correctionId:m[2]}),false],
+    [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})/(acknowledge|dismiss|reopen|resolve)$`),'POST','operationsFindingAction',m=>({findingId:m[2],action:m[3]}),false],
+    [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})$`),'GET','operationsFinding',m=>({findingId:m[2]}),true],
+    [new RegExp(`^${base}/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]}),false],
+  ];
+  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars']);
+  let methodMismatch=false;
+  for(const [regex,method,op,paramFn,allowQuery] of patterns){
+    const match=regex.exec(url.pathname);if(!match)continue;
+    if(req.method!==method){methodMismatch=true;continue;}
+    if(url.search){
+      if(!allowQuery)fail(400,'invalid_query');
+      if(url.searchParams.size>10)fail(400,'invalid_query');
+      const seen=new Set();
+      for(const [key,value] of url.searchParams.entries()){
+        if(!allowedQuery.has(key)||seen.has(key)||value.length>240)fail(400,'invalid_parameter');
+        seen.add(key);
+      }
+    }
+    return {params:{projectId:match[1],...paramFn(match)},op,route:{scope:'workspace:read',status:method==='POST'?201:200}};
+  }
+  if(methodMismatch)fail(405,'method_not_allowed');
+  return undefined;
+}
 export function resolve(req,url){
   if(url.searchParams.size>8)fail(400,'invalid_query');
+  const operations=resolveOperationsRoute(req,url);if(operations)return operations;
   for(const r of routes){
     if(req.method!==r.method)continue;
     const match=r.regex.exec(url.pathname);if(!match)continue;
@@ -97,7 +153,7 @@ export function rejectWorkflowInput(issue) {
 export function json(res,status,value,headers={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));}
 export async function staticPage(req,res,path){
   if(req.method!=='GET')return false;
-  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js','/review.html':'review.html','/review.js':'review.js'})[path];
+  const name=({'/':'index.html','/setup':'index.html','/app.js':'app.js','/operations.js':'operations.js','/operations-graph.js':'operations-graph.js','/operations-views.js':'operations-views.js','/operations.css':'operations.css','/style.css':'style.css','/connect.html':'connect.html','/connect.js':'connect.js','/graph.html':'graph.html','/graph.js':'graph.js','/draft':'draft.html','/draft.js':'draft.js','/review.html':'review.html','/review.js':'review.js'})[path];
   if(typeof name!=='string')return false;
   const file=await readFile(new URL(`../web/${name}`,import.meta.url));
   res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css'})[name.split('.').at(-1)]+'; charset=utf-8'});res.end(file);return true;

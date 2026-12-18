@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "projectKey": "example-project",
+  "displayName": "Example Project",
+  "description": "Minimal generic configuration for read-only observation of one repository and one product.",
+  "freshnessMinutes": 60,
+  "stallHours": 48,
+  "fullReconcileHours": 6,
+  "activeBranchHours": 72,
+  "repositories": [
+    {
+      "provider": "github",
+      "owner": "example-org",
+      "name": "example-repo",
+      "alias": "example",
+      "defaultBranch": "main",
+      "documents": [
+        { "path": "release/readiness.json", "kind": "readiness-json", "refs": ["main"], "required": true },
+        { "path": "release/ownership.md", "kind": "ownership-markdown", "refs": ["main"], "required": false }
+      ],
+      "trackedBranchPatterns": ["^main$", "^feature/"],
+      "requiredSources": ["repo", "branches", "pulls", "issues", "issue_comments", "reviews", "releases", "tags", "documents", "commits", "checks"]
+    }
+  ],
+  "roles": [
+    { "key": "owner", "name": "Project Owner", "kind": "human", "responsibilities": ["Decisions and release approval"], "authority": "Human owner authority.", "githubLogins": ["shared-identity"], "sharedLogin": true, "signatureRules": [{ "pattern": "^Owner decision", "weight": 12, "scope": "head" }], "briefing": { "maxTokens": 2400 }, "seesOwnerDecisions": true, "seesAllConflicts": true, "seesAllVerification": true, "canDecideIntegration": true },
+    { "key": "coordinator", "name": "Coordinator", "kind": "persistent", "responsibilities": ["Coordination", "Integration"], "authority": "Coordination and dispatch authority.", "githubLogins": ["shared-identity"], "sharedLogin": true, "branchPatterns": ["^main$", "^release/"], "signatureRules": [{ "pattern": "^Coordinator update", "weight": 10, "scope": "head" }], "components": [{ "key": "core", "name": "Core", "paths": ["src/"] }], "productKeys": ["example-app"], "dispatchAuthority": true, "seesAllWork": true, "seesAllVerification": true, "seesOwnerDecisions": true, "seesAllConflicts": true, "canActOnRelease": true, "canDecideIntegration": true, "relevantCategories": ["D01", "D02", "D03", "D04", "D05", "D10", "D11", "D12"], "briefing": { "maxTokens": 2500 } },
+    { "key": "verifier", "name": "Verifier", "kind": "persistent", "responsibilities": ["Independent verification"], "authority": "Read/build/test and report evidence.", "githubLogins": ["verifier-bot"], "sharedLogin": false, "signatureRules": [{ "pattern": "^Verifier report", "weight": 10, "scope": "head" }], "productKeys": ["example-app"], "workVisibility": { "products": ["example-app"] }, "canVerify": true, "canActOnRelease": true, "relevantCategories": ["D02", "D03", "D04", "D10", "D12"], "briefing": { "maxTokens": 800 } }
+  ],
+  "products": [
+    { "key": "example-app", "name": "Example App", "kind": "application", "repo": "example", "version": "1.0.0", "baselineVersion": "0.9.0", "independent": false, "summary": "Primary example product.", "branchPatterns": ["^main$", "^feature/", "^release/"], "productionPaths": ["src/"], "excludeProductionPaths": [], "platforms": ["linux"], "primaryPlatform": "linux", "aliases": ["Example App"], "matchTerms": ["example app", "example"] }
+  ],
+  "sharedSurfaces": [],
+  "release": { "version": "1.0.0", "baselineVersion": "0.9.0", "readinessDocument": "release/readiness.json", "ownershipDocument": "release/ownership.md", "integrationBranch": "release/next" },
+  "topics": [],
+  "milestones": [{ "key": "M1", "label": "Milestone 1", "patterns": ["M1"], "productKey": "example-app" }],
+  "briefing": { "targetCoordinatorTokens": 2500, "defaultWorkerTokens": 800, "defaultTokens": 1000, "noChangeTargetTokens": 150 },
+  "conventions": {
+    "workspaceManifestPath": "Cargo.toml",
+    "workspaceAboutPath": "about.toml",
+    "packageScriptPath": "scripts/package.ps1",
+    "independentWorkspaces": [],
+    "decisionBranchPatterns": ["^plan/"],
+    "decisionTopics": [],
+    "driftRules": { "enabled": ["D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08", "D09", "D10", "D11", "D12", "D13", "D14"], "criticalCategories": ["D03", "D05", "D08", "D10", "D11", "D12"] },
+    "driftHeuristics": { "ambiguousCategories": ["D13"] },
+    "verification": {
+      "coverageGroups": [
+        { "key": "unit_tests", "requirementPatterns": ["unit tests?"], "satisfiedPatterns": ["unit tests?[^\\n.]{0,100}(?:passed|green|ok)"] },
+        { "key": "full_gate", "requirementPatterns": ["full release gate"], "satisfiedPatterns": ["full release gate[^\\n.]{0,140}(?:passed|green)"], "negativePatterns": ["not run|held pending"] }
+      ],
+      "reportDetectors": ["Verifier report", "full release gate"],
+      "commandPatterns": ["\\bcargo\\b", "\\bnpm\\b"]
+    }
+  }
+}
