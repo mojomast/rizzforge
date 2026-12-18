@@ -63,6 +63,39 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
   const subjects = arr(ctx.entities?.actionable_subject).slice().sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')));
   const roleQuery = role ? `&role=${encodeURIComponent(role)}` : '';
   const completenessBase = `/operations/completeness?${role ? `role=${encodeURIComponent(role)}&` : ''}`;
+  const subjectByCommentId = new Map(subjects.filter(item => item.commentId).map(item => [String(item.commentId), item]));
+  const cleanExcerpt = value => clip(String(value || '').replace(/^\s*#{1,6}\s*/gm, '').replace(/[*_`>]+/g, '').replace(/\s+/g, ' ').trim(), 260);
+  const materialFromComments = arr(ctx.recentComments).map(row => {
+    const subject = subjectByCommentId.get(String(row.commentId || '')) || null;
+    const excerpt = cleanExcerpt(row.bodyExcerpt);
+    return {
+      commentId: row.commentId || null, pullNumber: row.pullNumber || null, authorLogin: row.authorLogin || null,
+      occurredAt: row.updatedAt || row.createdAt || null, sourceUrl: row.htmlUrl || null, excerpt,
+      action: subject?.action || 'comment_update',
+      evidenceAuthorRoleKey: subject?.evidenceAuthorRoleKey || subject?.authorRoleKey || null,
+      receiverRoleKey: subject?.requestedReceiverRoleKey || subject?.responsibleRoleKey || null,
+      lifecycleState: subject?.action === 'verification_claim' ? 'claimed' : (subject?.closedAssessment || subject?.doNotRepeat ? 'completed_or_closed' : (subject?.action === 'verification_assessment' ? 'completed_verification' : 'observed_update')),
+      targeted: Boolean(subject),
+    };
+  });
+  const materialFromSubjects = subjects.slice().reverse().map(subject => ({
+    commentId: subject.commentId || null, pullNumber: subject.pullNumber || null, authorLogin: subject.authorLogin || null,
+    occurredAt: subject.occurredAt || null, sourceUrl: subject.sourceUrl || null, excerpt: cleanExcerpt(subject.whatChanged || subject.requestedAction || ''),
+    action: subject.action || 'actionable_subject', evidenceAuthorRoleKey: subject.evidenceAuthorRoleKey || subject.authorRoleKey || null,
+    receiverRoleKey: subject.requestedReceiverRoleKey || subject.responsibleRoleKey || null,
+    lifecycleState: subject.action === 'verification_claim' ? 'claimed' : (subject.closedAssessment || subject.doNotRepeat ? 'completed_or_closed' : (subject.action === 'verification_assessment' ? 'completed_verification' : (subject.claimContext ? 'claimed' : 'observed_update'))),
+    targeted: true,
+  }));
+  const materialByKey = new Map();
+  for (const item of [...materialFromComments, ...materialFromSubjects]) {
+    if (!item.commentId && !item.sourceUrl) continue;
+    const key = item.commentId ? `comment:${item.commentId}` : `url:${item.sourceUrl}|${item.occurredAt || ''}`;
+    if (!materialByKey.has(key)) materialByKey.set(key, item);
+  }
+  const recentMaterialChanges = [...materialByKey.values()]
+    .sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(b.commentId || '').localeCompare(String(a.commentId || '')))
+    .slice(0, 10);
+  const latestMaterialAt = recentMaterialChanges[0]?.occurredAt || null;
 
   const canonicalPackages = summarizeObservedPackages(ctx.entities, active);
   const prioritization = buildOperationalPrioritization({config, role, now, revision: ctx.revision, subjects, completeness, freshness, applicability, canonicalPackages});
@@ -78,7 +111,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
       sourceEvidence: detail?.sourceEvidence || (pkg.sourceUrl ? [pkg.sourceUrl] : []),
     };
   });
-  const packageLimit = 8;
+  const packageLimit = 5;
   const packagePriority = pkg => {
     let score = 0;
     if (pkg.currentVerificationRun) score += 20;
@@ -274,11 +307,60 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     ],
   };
   const operationalState = buildOperationalStateSnapshot(ctx, {applicability, completeness, freshness});
+  const lifecycleByComment = new Map();
+  for (const item of [...prioritization.actionableObligations, ...prioritization.unresolvedObligations, ...prioritization.excludedObligations, ...prioritization.awaitingVerificationObligations]) if (item.commentId) lifecycleByComment.set(String(item.commentId), item.lifecycleState || null);
+  const materialChanges = recentMaterialChanges.map(item => ({...item, lifecycleState: lifecycleByComment.get(String(item.commentId || '')) || item.lifecycleState || null}));
+  const reconciledAt = freshness?.lastReconciledAt || freshness?.distinctions?.localSnapshot?.reconciledAt || null;
+  const snapshotLagSeconds = latestMaterialAt && reconciledAt ? Math.max(0, Math.round((Date.parse(latestMaterialAt) - Date.parse(reconciledAt)) / 1000)) : null;
+  const materialAfterReconciliation = reconciledAt ? materialChanges.filter(item => item.occurredAt && Date.parse(item.occurredAt) > Date.parse(reconciledAt)).map(item => ({commentId: item.commentId, occurredAt: item.occurredAt, sourceUrl: item.sourceUrl, pullNumber: item.pullNumber})).slice(0, 5) : [];
+  const snapshotLag = {
+    reconciledAt, latestMaterialAt, seconds: snapshotLagSeconds,
+    materialEvidenceAfterReconciliation: materialAfterReconciliation,
+    status: materialAfterReconciliation.length ? 'material_evidence_newer_than_reconciled_snapshot' : 'snapshot_current_for_material_evidence',
+    note: materialAfterReconciliation.length ? 'Material comments were observed after the last reconciled snapshot; verify exact GitHub thread(s) before acting or use a targeted read-only refresh.' : 'No material comment timestamp exceeds the reconciled snapshot timestamp in this collection; this is not a claim of global upstream quietness.',
+  };
+  const suggestedInvestigations = [];
+  const addInvestigation = target => {
+    if (!target || (!target.sourceUrl && !target.commentId)) return;
+    const key = `${target.commentId || ''}|${target.sourceUrl || ''}|${target.kind}`;
+    if (suggestedInvestigations.some(item => `${item.commentId || ''}|${item.sourceUrl || ''}|${item.kind}` === key)) return;
+    suggestedInvestigations.push({requestBudget: 1, readOnly: true, ...target, dedupeKey: key});
+  };
+  for (const action of prioritization.recommendedActions.slice(0, 3)) addInvestigation({
+    kind: 'verify_required_evidence', commentId: action.commentId || null, sourceUrl: action.sourceUrl || null,
+    why: clip(action.recommendation?.whyNow || action.rationale, 160), completion: clip(action.recommendation?.completionCriteria, 140),
+  });
+  for (const item of materialChanges.slice(0, 3)) addInvestigation({
+    kind: 'verify_latest_material_change', commentId: item.commentId || null, sourceUrl: item.sourceUrl || null, pullNumber: item.pullNumber || null,
+    why: item.occurredAt && reconciledAt && Date.parse(item.occurredAt) > Date.parse(reconciledAt)
+      ? 'material comment observed after reconciled snapshot; confirm exact GitHub comment/thread'
+      : 'latest material comment in this snapshot; confirm exact evidence before action',
+    completion: 'Record exact comment, author/role, pin/tree/artifact identity and applicability before changing any obligation.',
+  });
+  if (freshness?.requiredPendingReconciliation || freshness?.requiredUnprocessedEvidenceCount > 0) addInvestigation({
+    kind: 'refresh_required_source', sourceKey: freshness.staleOrUncheckedSources?.[0]?.name || 'required_sources', sourceUrl: null,
+    why: 'required evidence is stale or awaiting reconciliation; bounded read-only refresh is justified', completion: 'Required source returns fresh validated state.',
+  });
+  const investigationTargets = suggestedInvestigations.slice(0, 4);
+  const decisionBrief = {
+    materialChanges: materialChanges.slice(0, 6),
+    currentProductCandidate: baseline.currentCandidate,
+    immediateExecutableObligations: prioritization.recommendedActions.filter(action => action.actionType === 'executable_assignment').slice(0, 4),
+    releaseGates: prioritization.releaseGates.slice(0, 4),
+    confirmedBlockers: prioritization.confirmedBlockers.filter(blocker => blocker.classification === 'legitimately_unresolved').slice(0, 4),
+    criticalUncertainties: prioritization.uncertainties.slice(0, 5),
+    responsibleReceivers: whoOwesWhat.slice(0, 5),
+    targetedEvidenceReferences: materialChanges.slice(0, 5).map(item => ({commentId: item.commentId, sourceUrl: item.sourceUrl, occurredAt: item.occurredAt})),
+    suggestedMinimumInvestigations: investigationTargets,
+    evidenceAvailability: prioritization.evidenceAvailability,
+    snapshotLag,
+  };
   const response = {
     schemaVersion: 2, generatedAt: new Date(now).toISOString(), revision: ctx.revision || null,
     role: role || 'all', roleName: roleConfig?.name || role || 'all',
-    sourceFreshness: compactSourceFreshness(freshness),
+    sourceFreshness: {...compactSourceFreshness(freshness), snapshotLag},
     baseline, nextPin, recommendedActions: prioritization.recommendedActions, prioritization,
+    decisionBrief, materialChanges, suggestedInvestigations: investigationTargets, snapshotLag,
     packageAndReceipt, remainingProof, whoOwesWhat,
     changes,
     completedHandoffs,
@@ -324,17 +406,31 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
 
 function coordinationMarkdown(c) {
   const lines = [];
-  const mdCriticalLimit = 12;
-  const mdVerificationLimit = 8;
-  const mdCompletedEvidenceLimit = 8;
+  const mdCriticalLimit = 6;
+  const mdVerificationLimit = 4;
+  const mdCompletedEvidenceLimit = 4;
   lines.push(`# Coordination — ${c.roleName}${c.role && c.role !== 'all' ? ` (${c.role})` : ''}`);
   lines.push('');
-  lines.push(`**Baseline:** ${clip(c.baseline.statement, 240)}`);
-  lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 120)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'none pending for primary scope (completed independent-product verification and historical amendments are separated)'}`);
-  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 34)} [${String(p.sha256 || 'unknown').slice(0, 12)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 42)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
+  lines.push(`**Baseline:** ${clip(c.baseline.statement, 220)}`);
+  lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 100)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'none pending for primary scope'}`);
+  if (c.materialChanges?.length) {
+    lines.push(`**Material changes:** ${c.materialChanges.slice(0, 3).map(item => `${item.occurredAt ? String(item.occurredAt).slice(11, 19) + 'Z ' : ''}${item.lifecycleState || item.action} #${item.commentId || '?'} ${clip(item.excerpt, 88)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}${item.sourceUrl ? ` (${item.sourceUrl})` : ''}`).join(' | ')}`);
+  }
+  if (c.recommendedActions?.length) {
+    lines.push(`**Decision-first recommended actions:** ${c.recommendedActions.slice(0, 3).map(a => `#${a.rank} [${a.actionType || a.category}] ${clip(a.action, 72)} → ${a.receiverRoleKey || (a.receiverCandidates?.length ? `candidates:${a.receiverCandidates.join(',')}` : 'unassigned')} (receiver ${a.receiverConfidence}); why=${clip(a.recommendation?.whyNow, 62)}; evidence=${a.commentId ? `#${a.commentId}` : clip(a.sourceUrl || 'see structured evidence', 42)}; done=${clip(a.recommendation?.completionCriteria, 62)}; invalidatedBy=${clip((a.recommendation?.invalidators || []).join('; '), 50)}`).join(' | ')}`);
+  } else if (c.prioritization?.recommendation?.type === 'no_action') {
+    lines.push(`**Decision-first recommended actions:** none — ${c.prioritization.recommendation.justified ? 'abstention justified' : 'abstention not justified; unresolved evidence lacks safe assignment'}: ${clip(c.prioritization.recommendation.rationale, 180)}`);
+  }
+  if (c.prioritization?.confirmedBlockers?.filter(item => item.classification === 'legitimately_unresolved').length || c.prioritization?.releaseGates?.length) {
+    const blockers = c.prioritization.confirmedBlockers.filter(item => item.classification === 'legitimately_unresolved').slice(0, 3).map(item => `${clip(item.artifactName || item.id, 38)} failed=${clip((item.failedScopes || []).join(',') || 'see evidence', 50)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
+    const gates = c.prioritization.releaseGates.slice(0, 3).map(item => `${item.category}: ${clip(item.title, 56)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
+    lines.push(`**Blocking dependencies / release gates:** ${[...blockers, ...gates].join(' | ')}`);
+  }
+  if (c.prioritization?.uncertainties?.length) lines.push(`**Critical uncertainties:** ${c.prioritization.uncertainties.slice(0, 3).map(item => `${item.category || 'unresolved'} ${clip(item.title, 58)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`).join(' | ')}`);
+  if (c.suggestedInvestigations?.length) lines.push(`**Suggested minimum investigations:** ${c.suggestedInvestigations.slice(0, 3).map(item => `${item.kind} ${item.commentId ? `#${item.commentId}` : item.sourceKey || 'source'}${item.sourceUrl ? ` (${item.sourceUrl})` : ''} — ${clip(item.why, 64)}`).join(' | ')}`);
+  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 30)} [${String(p.sha256 || 'unknown').slice(0, 10)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 36)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
   const rc = c.remainingProof.classificationCounts || {};
   lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} prioritized (${c.remainingProof.immediate.length} listed; ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); raw=${c.remainingProof.rawObligationCandidates ?? c.remainingProof.immediateTotal}, filtered=${c.remainingProof.filteredOutCount ?? 0} [H${rc.historical || 0}/D${rc.duplicate || 0}/S${rc.superseded || 0}/A${rc.ambiguous || 0}/FP${rc.false_positive || 0}], action=${rc.actionable || 0}, unresolved=${rc.legitimately_unresolved || 0}; verification=${c.remainingProof.verificationCount}; unique omissions=${c.remainingProof.criticalOmissions} (raw ${c.remainingProof.rawCriticalOmissions ?? c.remainingProof.criticalOmissions}); dispatches acknowledged-not-completed=${c.remainingProof.acknowledgedRoleBoundaryDispatchesNotCompleted ?? 0}; completeness=${c.remainingProof.completenessStatus}.`);
-  if (c.recommendedActions?.length) lines.push(`**Recommended actions:** ${c.recommendedActions.slice(0, 3).map(a => `#${a.rank} [${a.category}] ${clip(a.action, 78)} → ${a.receiverRoleKey || (a.receiverCandidates?.length ? `candidates:${a.receiverCandidates.join(',')}` : 'unassigned')} (${a.receiverConfidence})`).join(' | ')}`);
   lines.push(`**Who owes what:** ${c.whoOwesWhat.length ? c.whoOwesWhat.slice(0, 4).map(w => `${w.role}: ${w.actions.slice(0, 2).map(a => clip(a, 64)).join('; ')}`).join(' | ') : 'no role-specific action established'}`);
   if (c.workCountReconciliation?.milestones?.length) {
     const rec = formatWorkCountReconciliation(c.workCountReconciliation);
@@ -352,9 +448,9 @@ function coordinationMarkdown(c) {
   lines.push('');
   if (c.completedHandoffs.length) {
     lines.push(`## Completed handoffs (${c.completedHandoffs.length} listed of ${c.overflow.completedHandoffs.total})`);
-    for (const h of c.completedHandoffs.slice(0, 3)) lines.push(`- CLOSED ${clip(h.title, 90)}${h.followUps?.length ? ` — follow-up: ${clip(h.followUps.map(f => f.obligation).join('; '), 80)}` : ''}${h.closure?.sourceUrl ? ` (${String(h.closure.sourceUrl).split('#').at(-1)})` : ''}`);
+    for (const h of c.completedHandoffs.slice(0, 2)) lines.push(`- CLOSED ${clip(h.title, 90)}${h.followUps?.length ? ` — follow-up: ${clip(h.followUps.map(f => f.obligation).join('; '), 80)}` : ''}${h.closure?.sourceUrl ? ` (${String(h.closure.sourceUrl).split('#').at(-1)})` : ''}`);
     if (c.overflow.completedHandoffs.truncated) lines.push(`- … ${c.overflow.completedHandoffs.total - c.overflow.completedHandoffs.returned} more completed handoff(s) not emitted in this page; continuation: ${c.overflow.completedHandoffs.continuation}`);
-    else if (c.completedHandoffs.length > 3) lines.push(`- … ${c.completedHandoffs.length - 3} more listed in structured JSON`);
+    else if (c.completedHandoffs.length > 2) lines.push(`- … ${c.completedHandoffs.length - 2} more listed in structured JSON`);
     lines.push('');
   }
   if (c.completedEvidence?.length) {
@@ -381,7 +477,7 @@ function coordinationMarkdown(c) {
   if (availability) {
     lines.push(`Evidence confidence: ${availability.confidence}; required=${availability.requiredEvidence.state} (unprocessed ${availability.requiredEvidence.requiredUnprocessed}, stale ${availability.requiredEvidence.staleSourceCount}, missing ${availability.requiredEvidence.missingSourceCount}); optional=${availability.optionalEnrichment.state} (${availability.optionalEnrichment.optionalUnprocessed} local-only observations; does not block required conclusions or justify remote refresh).`);
   }
-  lines.push(`Freshness: ${c.sourceFreshness.status}; upstream checked recently=${c.sourceFreshness.distinctions?.upstreamCheckedRecently}; required unprocessed=${c.sourceFreshness.requiredUnprocessedEvidenceCount ?? 0}; optional unprocessed=${c.sourceFreshness.optionalUnprocessedEvidenceCount ?? 'n/a'}; required pending reconciliation=${availability?.requiredPendingReconciliation ?? 'unknown'}; local snapshot unchanged does not imply upstream unchanged.`);
+  lines.push(`Freshness: ${c.sourceFreshness.status}; upstream checked recently=${c.sourceFreshness.distinctions?.upstreamCheckedRecently}; required unprocessed=${c.sourceFreshness.requiredUnprocessedEvidenceCount ?? 0}; optional unprocessed=${c.sourceFreshness.optionalUnprocessedEvidenceCount ?? 'n/a'}; required pending reconciliation=${availability?.requiredPendingReconciliation ?? 'unknown'}; snapshot lag=${c.snapshotLag?.seconds ?? 'unknown'}s (${c.snapshotLag?.status || 'unknown'}); a local snapshot or 304 does not imply upstream quietness.`);
   lines.push('Expand: full briefing, completeness sections, source freshness, evidence/investigate endpoints. Read-only advisory; no writes/merge/dispatch/assignment/approval authority.');
   return lines.join('\n');
 }

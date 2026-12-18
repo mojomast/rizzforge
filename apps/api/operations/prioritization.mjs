@@ -145,6 +145,9 @@ function subjectClosureEvidence(subject) {
   if (subject.action === 'handoff_acknowledgement' || subject.action === 'completion_or_closeout') {
     return {kind: 'acknowledgement_or_closeout', result: subject.result || 'observed', commentId: subject.commentId, sourceUrl: subject.sourceUrl, occurredAt: subject.occurredAt, closed: subject.closedAssessment === true || subject.doNotRepeat === true || arr(subject.closedScopes).length > 0};
   }
+  if (subject.action === 'artifact_transfer' && /\b(?:resolved|corrected|complete|completed|incorporated|fixed|published|audited)\b/i.test(`${subject.whatChanged || ''} ${subject.requestedAction || ''}`)) {
+    return {kind: 'correction_or_closeout', result: subject.result || 'corrected', commentId: subject.commentId, sourceUrl: subject.sourceUrl, occurredAt: subject.occurredAt};
+  }
   if (subject.closedAssessment || subject.doNotRepeat) {
     return {kind: 'closed_scope', result: subject.result || 'observed', commentId: subject.commentId, sourceUrl: subject.sourceUrl, occurredAt: subject.occurredAt, closed: true};
   }
@@ -174,6 +177,88 @@ function findClosureForRequest(request, subject, closureSubjects) {
   return sameScope.length ? {...sameScope.at(-1), match: 'same_revision_or_branch_verified_result'} : null;
 }
 
+function findClaimForRequest(request, subject, claimSubjects = []) {
+  if (!subject) return null;
+  const targetRev = subject.targetRevision || request.targetRevision || request.primaryRevision || null;
+  const targetBranch = subject.targetBranch || request.targetBranch || null;
+  if (!targetRev && !targetBranch) return null;
+  const receiver = subject.requestedReceiverRoleKey || subject.responsibleRoleKey || request.targetRoleKey || null;
+  const matches = claimSubjects.filter(item => {
+    const claim = item.subject;
+    const revMatch = targetRev && revisionRelated(claim.targetRevision, targetRev);
+    const branchMatch = targetBranch && claim.targetBranch && lower(claim.targetBranch) === lower(targetBranch);
+    if (!revMatch && !branchMatch) return false;
+    if (String(claim.commentId) === String(subject.commentId)) return false;
+    const claimReceiver = claim.requestedReceiverRoleKey || claim.responsibleRoleKey || null;
+    return !receiver || !claimReceiver || claimReceiver === receiver;
+  }).sort((a, b) => timeMs(a.subject.occurredAt) - timeMs(b.subject.occurredAt));
+  return matches.length ? {...matches.at(-1), match: 'same_scope_verification_claim'} : null;
+}
+
+function lifecycleForObligation(item) {
+  if (item.lifecycleState) return item.lifecycleState;
+  if (item.awaitingVerification) return item.category === 'claimed_awaiting_verification' ? 'claimed' : 'awaiting_verification';
+  if (item.classification === 'actionable') {
+    if (/\\bin[ -]?progress\\b|\\bworking\\b|\\brunning\\b/i.test(`${item.title || ''} ${item.requestedAction || ''}`)) return 'in_progress';
+    if (item.kind === 'handoff') return 'requested';
+    return 'requested';
+  }
+  if (item.classification === 'historical') {
+    if (/\\breject(?:ed|ion)\\b/i.test(`${item.title || ''} ${item.category || ''}`)) return 'rejected';
+    if (/\\bcancel(?:led|ed)?\\b/i.test(`${item.title || ''} ${item.category || ''}`)) return 'cancelled';
+    return 'completed';
+  }
+  if (item.classification === 'superseded' || item.classification === 'duplicate') return 'superseded';
+  if (item.classification === 'ambiguous') {
+    if (/\\bcancel(?:led|ed)?\\b/i.test(`${item.title || ''} ${item.category || ''}`)) return 'cancelled';
+    if (/\\breject(?:ed|ion)\\b/i.test(`${item.title || ''} ${item.category || ''}`)) return 'rejected';
+    return 'unknown';
+  }
+  if (item.classification === 'false_positive') return 'unknown';
+  if (item.classification === 'legitimately_unresolved') {
+    if (item.category === 'confirmed_blocker' || item.category === 'pending_hardware_checks' || item.category === 'missing_compliance_evidence') return 'awaiting_external_evidence';
+    if (['unverified_required_gate', 'missing_packaged_verification', 'structured_requirement_or_gate', 'candidate_confirmed_or_conflicting_evidence'].includes(item.category)) return 'awaiting_verification';
+    return 'requested';
+  }
+  return 'unknown';
+}
+
+function actionExplanation(item, receiver) {
+  const actionType = item.category === 'confirmed_blocker' ? 'confirmed_blocker_escalation'
+    : ['structured_requirement_or_gate', 'unverified_required_gate', 'missing_packaged_verification', 'pending_hardware_checks', 'candidate_confirmed_or_conflicting_evidence'].includes(item.category) ? 'release_gate'
+      : 'executable_assignment';
+  const supportingEvidence = [];
+  if (item.sourceUrl || item.commentId) supportingEvidence.push({commentId: item.commentId || null, sourceUrl: item.sourceUrl || null, title: item.title || item.whatChanged || null, provenance: item.recipientBasis || null});
+  if (item.confirmedBlocker) supportingEvidence.push({artifactSha256: item.confirmedBlocker.artifactSha256 || item.artifactSha256 || null, artifactName: item.confirmedBlocker.artifactName || item.artifactName || null, failedScopes: item.confirmedBlocker.failedScopes || item.failedScopes || []});
+  let completionCriteria, invalidators;
+  if (item.category === 'confirmed_blocker') {
+    completionCriteria = 'Replacement/corrected artifact with a distinct exact digest is verified across the failed scope(s), and compliance/identity evidence is observed for that exact digest.';
+    invalidators = ['same failed digest re-verified without new artifact identity', 'filename/revision-only match without digest', 'unresolved identity', 'scope rerun that does not cover the failed check'];
+  } else if (item.category === 'unverified_required_gate' || item.category === 'pending_hardware_checks' || item.category === 'candidate_confirmed_or_conflicting_evidence') {
+    completionCriteria = 'Positive exact-candidate verification evidence covers the required gate and applicable environment for the active revision/tree.';
+    invalidators = ['revision/tree mismatch', 'partial scope claimed as full gate', 'historical pass for another candidate', 'conflicting execution evidence'];
+  } else if (item.category === 'structured_requirement_or_gate' || item.category === 'missing_packaged_verification') {
+    completionCriteria = 'A linked result/closure satisfies the structured requirement for the exact final artifact/candidate scope.';
+    invalidators = ['requirement applies only to a different revision/artifact', 'source-only/probe result substituted for packaged result', 'unresolved artifact identity'];
+  } else if (item.kind === 'handoff') {
+    completionCriteria = 'Explicit handoff-scoped closure or acknowledgement from the intended receiving role, without inferring completion from unrelated activity.';
+    invalidators = ['unrelated activity by same recipient', 'closed scope narrower than handoff', 'reassigned recipient'];
+  } else {
+    completionCriteria = 'A later response/result explicitly references this request or exact scope and records completion/closure; reuse of existing closed-scope evidence is linked.';
+    invalidators = ['newer superseding instruction', 'cancelled/closed target', 'contradictory result', 'receiver or scope change', 'stale unconfirmed instruction'];
+  }
+  return {
+    actionType,
+    recommendation: {
+      whyNow: item.reason || 'Current evidence identifies this as the highest deterministic priority.',
+      whyRecipient: receiver || 'Receiver not uniquely resolved; candidate set requires dispatch review.',
+      supportingEvidence,
+      completionCriteria,
+      invalidators,
+    },
+  };
+}
+
 function concreteScope(request, subject) {
   if (!subject) return Boolean(request.id && request.targetRoleKey); // structured readiness requirement has explicit id/receiver
   const action = lower(subject.requestedAction || '');
@@ -198,6 +283,8 @@ export function buildOperationalPrioritization({
   const subjectList = arr(subjects).slice().sort((a, b) => timeMs(a.occurredAt) - timeMs(b.occurredAt) || String(a.commentId || '').localeCompare(String(b.commentId || '')));
   const subjectByComment = new Map(subjectList.filter(item => item.commentId).map(item => [String(item.commentId), item]));
   const closureSubjects = subjectList.map(subject => ({subject, commentId: subject.commentId, closure: subjectClosureEvidence(subject)})).filter(item => item.closure);
+  const claimSubjects = subjectList.filter(subject => subject.action === 'verification_claim' || subject.claimContext === true)
+    .map(subject => ({subject, commentId: subject.commentId, claim: true}));
   const obligations = [];
   const omissionsAudit = [];
   const informationalFindings = [];
@@ -243,6 +330,18 @@ export function buildOperationalPrioritization({
     const productKey = productKeyForRequest(config, {}, subject, primaryKey);
     const meta = productMeta(config, productKey);
     const independentProduct = meta?.independent === true;
+    if (subject.action === 'verification_claim' || subject.claimContext === true) {
+      informationalFindings.push({
+        id: `verification_claim:${subject.commentId || subject.id}`, kind: 'verification_claim',
+        title: subject.whatChanged || 'Claimed verification work', result: subject.result || 'claimed',
+        lifecycleState: 'claimed', productKey, independentProduct, primaryScope: !independentProduct && (!primaryKey || productKey === primaryKey),
+        receiverRoleKey: subject.requestedReceiverRoleKey || subject.responsibleRoleKey || null,
+        evidenceAuthorRoleKey: subject.evidenceAuthorRoleKey || subject.authorRoleKey || null,
+        targetRevision: subject.targetRevision || null, targetBranch: subject.targetBranch || null,
+        sourceUrl: subject.sourceUrl, commentId: subject.commentId, occurredAt: subject.occurredAt,
+        note: 'Verification work is claimed; await the claimed result rather than recommending duplicate execution.',
+      });
+    }
     if (completedVerification) {
       informationalFindings.push({
         id: `verification:${subject.commentId || subject.id}`, kind: 'completed_verification',
@@ -310,6 +409,7 @@ export function buildOperationalPrioritization({
     const independentProduct = meta?.independent === true;
     const primaryScope = !independentProduct && (!primaryKey || productKey === primaryKey);
     const closure = findClosureForRequest(request, subject, closureSubjects);
+    const claim = !closure ? findClaimForRequest(request, subject, claimSubjects) : null;
     const base = {
       id: `obligation:${rawId}`, rawSource: 'verification_request', rawId, requestId: request.id || null,
       kind: 'verification_request', title: clip(request.title || subject?.whatChanged || rawId, 220),
@@ -327,6 +427,9 @@ export function buildOperationalPrioritization({
     if (closure) {
       classification = 'historical'; category = 'completed_or_answered_request';
       reason = `Later ${closure.closure.kind}${closure.closure.result ? ` (${closure.closure.result})` : ''} resolves this request via ${closure.match}.`;
+    } else if (claim) {
+      classification = 'legitimately_unresolved'; category = 'claimed_awaiting_verification';
+      reason = `Later claim by ${claim.subject.evidenceAuthorRoleKey || claim.subject.authorRoleKey || 'an observed role'} at comment ${claim.subject.commentId} covers this scope; await the claimed verification result instead of recommending duplicate execution.`;
     } else if (request.matchedResult || request.duplicateAvoidance || status === 'matched_result_observed' || status === 'satisfied_by_closed_assessment') {
       classification = 'historical'; category = 'already_satisfied_or_matched';
       reason = 'Completeness already found a matched result or closed-scope duplicate.';
@@ -363,7 +466,7 @@ export function buildOperationalPrioritization({
       reason = 'Open request has concrete scope and receiver but no closure or supersession evidence.';
     }
     const age = ageHours(entryTime(request, subject), now);
-    const entry = {...base, classification, category, reason, stale: classification === 'ambiguous' && category === 'stale_unclosed_instruction' ? true : (age !== null && age > staleAfterHours && ['historical', 'superseded', 'duplicate', 'false_positive'].includes(classification))};
+    const entry = {...base, classification, category, reason, awaitingVerification: category === 'claimed_awaiting_verification', closureClaim: claim ? {commentId: claim.subject.commentId, sourceUrl: claim.subject.sourceUrl, claimedByRoleKey: claim.subject.evidenceAuthorRoleKey || claim.subject.authorRoleKey || null} : null, stale: classification === 'ambiguous' && category === 'stale_unclosed_instruction' ? true : (age !== null && age > staleAfterHours && ['historical', 'superseded', 'duplicate', 'false_positive'].includes(classification))};
     if (age !== null) entry.ageHours = Number(age.toFixed(2));
     // Semantic duplicate detection: same receiver + same concrete revision or
     // readiness id; keep the latest occurrence as canonical.
@@ -595,6 +698,7 @@ export function buildOperationalPrioritization({
 
   // Ensure raw audit includes each obligation source once. For a direct request
   // that also appears as a critical omission, both are represented above.
+  for (const item of obligations) item.lifecycleState = lifecycleForObligation(item);
   const byClassification = classification => obligations.filter(item => item.classification === classification);
   const auditOnly = obligations.filter(item => item.auditOnly);
   const liveObligations = obligations.filter(item => !item.auditOnly);
@@ -629,15 +733,17 @@ export function buildOperationalPrioritization({
     if (item.kind === 'candidate_gate' || item.category === 'confirmed_blocker') score += 10;
     item.priorityScore = score;
   }
-  const eligible = liveObligations.filter(item => ['actionable', 'legitimately_unresolved'].includes(item.classification) && (item.receiverRoleKey || arr(item.receiverCandidates).length));
+  const eligible = liveObligations.filter(item => ['actionable', 'legitimately_unresolved'].includes(item.classification) && item.awaitingVerification !== true && (item.receiverRoleKey || arr(item.receiverCandidates).length));
   const recommended = eligible.slice().sort((a, b) => b.priorityScore - a.priorityScore
     || timeMs(b.occurredAt) - timeMs(a.occurredAt) || String(a.id).localeCompare(String(b.id))).slice(0, 8);
   const recommendedActions = recommended.map((item, index) => {
     const receiverRoleKey = item.receiverRoleKey || null;
     const receiverCandidates = item.receiverCandidates || (receiverRoleKey ? [receiverRoleKey] : []);
+    const explanation = actionExplanation(item, receiverRoleKey || (receiverCandidates.length ? `candidate set: ${receiverCandidates.join(', ')}` : null));
     return {
       rank: index + 1,
       priority: item.classification === 'actionable' || item.category === 'confirmed_blocker' ? 1 : (item.category === 'unverified_required_gate' ? 2 : 3),
+      ...explanation,
       action: item.kind === 'package_gap' && item.category === 'confirmed_blocker'
         ? `Resolve confirmed artifact blocker for ${item.artifactName || item.artifactSha256?.slice(0, 12)} (${item.gapKey})`
         : item.kind === 'candidate_gate' && item.category === 'unverified_required_gate'
@@ -645,6 +751,7 @@ export function buildOperationalPrioritization({
           : item.requestedAction || item.title,
       category: item.category,
       classification: item.classification,
+      lifecycleState: item.lifecycleState,
       receiverRoleKey,
       receiverCandidates,
       receiverConfidence: receiverRoleKey ? 'resolved' : (receiverCandidates.length ? 'candidate_set' : 'unresolved'),
@@ -667,15 +774,40 @@ export function buildOperationalPrioritization({
     failedScopes: arr(item.confirmedBlocker?.failedScopes), replacement: item.replacement || null,
     sourceUrl: item.sourceUrl || null, reason: item.reason,
   }));
-  const uncertainties = liveObligations.filter(item => item.classification === 'legitimately_unresolved' && item.category !== 'confirmed_blocker').map(item => ({
+  const gateCategories = ['structured_requirement_or_gate', 'unverified_required_gate', 'missing_packaged_verification', 'pending_hardware_checks', 'candidate_confirmed_or_conflicting_evidence'];
+  const uncertainties = liveObligations.filter(item => item.classification === 'legitimately_unresolved' && item.category !== 'confirmed_blocker' && !gateCategories.includes(item.category)).map(item => ({
     id: item.id, title: item.title, category: item.category, kind: item.kind,
     receiverRoleKey: item.receiverRoleKey || null, sourceUrl: item.sourceUrl || null, reason: item.reason,
   }));
+  const releaseGates = liveObligations.filter(item => gateCategories.includes(item.category)).map(item => ({
+    id: item.id, title: item.title, category: item.category, lifecycleState: item.lifecycleState,
+    receiverRoleKey: item.receiverRoleKey || null, receiverCandidates: item.receiverCandidates || [],
+    sourceUrl: item.sourceUrl || null, completionCriteria: actionExplanation(item, item.receiverRoleKey).recommendation.completionCriteria,
+    invalidators: actionExplanation(item, item.receiverRoleKey).recommendation.invalidators, reason: item.reason,
+  }));
+  const awaitingVerificationObligations = liveObligations.filter(item => item.awaitingVerification === true).map(item => ({
+    id: item.id, title: item.title, lifecycleState: item.lifecycleState, category: item.category,
+    claimedByRoleKey: item.closureClaim?.claimedByRoleKey || null, claimCommentId: item.closureClaim?.commentId || null,
+    claimSourceUrl: item.closureClaim?.sourceUrl || null, receiverRoleKey: item.receiverRoleKey || null,
+    sourceUrl: item.sourceUrl || null, reason: item.reason,
+  }));
+  const recommendation = recommendedActions.length ? {
+    type: 'action', count: recommendedActions.length,
+    note: 'Actions are deterministic advisory proposals with explicit recipient, evidence, completion criteria and invalidators; no assignment authority.',
+  } : {
+    type: 'no_action',
+    justified: liveObligations.length === 0 && confirmedBlockers.length === 0 && uncertainties.length === 0,
+    unresolvedCounts: {liveObligations: liveObligations.length, confirmedBlockers: confirmedBlockers.length, uncertainties: uncertainties.length},
+    rationale: liveObligations.length || confirmedBlockers.length || uncertainties.length
+      ? 'No safe executable recommendation can be issued: unresolved obligations lack a uniquely resolved receiver/scope or remain awaiting external evidence.'
+      : 'No current executable obligation, confirmed blocker or unresolved uncertainty is observed in this evidence scope; abstention is justified by the current snapshot only and does not imply global quietness.',
+  };
   const excluded = [...auditOnly, ...liveObligations.filter(item => ['historical', 'duplicate', 'superseded', 'ambiguous', 'false_positive'].includes(item.classification))];
   const classificationCounts = Object.fromEntries(['actionable', 'legitimately_unresolved', 'historical', 'duplicate', 'superseded', 'ambiguous', 'false_positive'].map(key => [key, obligations.filter(item => item.classification === key).length]));
   const rawCandidateCount = obligations.length;
   const liveObligationCount = classificationCounts.actionable + classificationCounts.legitimately_unresolved;
   const excludedObligationCount = rawCandidateCount - liveObligationCount;
+  const lifecycleCounts = obligations.reduce((acc, item) => { const state = item.lifecycleState || 'unknown'; acc[state] = (acc[state] || 0) + 1; return acc; }, {});
 
   const nextPin = selectedAmendment ? {
     nextExpectedRevision: selectedAmendment.revision || null,
@@ -700,6 +832,10 @@ export function buildOperationalPrioritization({
     primaryProductKey: primaryKey,
     nextPin,
     recommendedActions,
+    recommendation,
+    releaseGates,
+    awaitingVerificationObligations,
+    lifecycleCounts,
     actionableObligations: liveObligations.filter(item => item.classification === 'actionable'),
     unresolvedObligations: liveObligations.filter(item => item.classification === 'legitimately_unresolved'),
     confirmedBlockers,
@@ -728,6 +864,9 @@ export function buildOperationalPrioritization({
       uncertainties: uncertainties.length,
       informationalFindings: informationalFindings.length,
       recommendedActions: recommendedActions.length,
+      releaseGates: releaseGates.length,
+      awaitingVerification: awaitingVerificationObligations.length,
+      lifecycleCounts,
       classifications: classificationCounts,
     },
     policy: 'Deterministic prioritization separates evidence author from requested receiver, completed verification from target amendments, primary release scope from independent products, historical/duplicate/superseded instructions from current obligations, confirmed blockers from missing-evidence uncertainty, and available required evidence from optional local enrichment. Read-only advisory only; no assignment, dispatch, release or approval authority.',
@@ -749,11 +888,19 @@ export function evaluatePrioritization(output, gold = {}) {
     if (expected.category && action.category === expected.category && (!expected.receiverRoleKey || action.receiverRoleKey === expected.receiverRoleKey)) return true;
     return false;
   };
-  const top1Correct = Boolean(goldTop[0] && output?.recommendedActions?.[0] && matchAction(output.recommendedActions[0], goldTop[0]));
-  const topWindow = Math.min(3, Math.max(1, goldTop.length));
-  const top3Matches = goldTop.slice(0, 3).filter(expected => arr(output?.recommendedActions).slice(0, 3).some(action => matchAction(action, expected))).length;
-  const top3Correct = goldTop.length > 0 && top3Matches === topWindow;
-  const top3HitRate = goldTop.length ? Number((top3Matches / Math.min(3, goldTop.length)).toFixed(4)) : null;
+  const abstentionJustified = output?.recommendation?.type === 'no_action' && output.recommendation.justified === true;
+  let top1Correct, top3Correct, top3HitRate;
+  if (gold.expectedNoAction === true) {
+    top1Correct = abstentionJustified;
+    top3Correct = abstentionJustified;
+    top3HitRate = abstentionJustified ? 1 : 0;
+  } else {
+    top1Correct = Boolean(goldTop[0] && output?.recommendedActions?.[0] && matchAction(output.recommendedActions[0], goldTop[0]));
+    const topWindow = Math.min(3, Math.max(1, goldTop.length));
+    const top3Matches = goldTop.slice(0, 3).filter(expected => arr(output?.recommendedActions).slice(0, 3).some(action => matchAction(action, expected))).length;
+    top3Correct = goldTop.length > 0 && top3Matches === topWindow;
+    top3HitRate = goldTop.length ? Number((top3Matches / Math.min(3, goldTop.length)).toFixed(4)) : null;
+  }
   const goldValid = new Set(arr(gold.validObligationIds || gold.actionableIds));
   const validSurfaced = surfaced.filter(item => goldValid.size ? (goldValid.has(item.id) || goldValid.has(item.rawId) || (item.commentId && goldValid.has(String(item.commentId)))) : true).length;
   const obligationPrecision = surfaced.length ? Number((validSurfaced / surfaced.length).toFixed(4)) : (goldValid.size ? 0 : 1);
@@ -769,7 +916,7 @@ export function evaluatePrioritization(output, gold = {}) {
   })).length / recipientChecked.length).toFixed(4)) : null;
   const unnecessaryInvestigations = arr(output?.unnecessaryInvestigationTargets).length;
   return {
-    top1Correct, top3Correct, top3HitRate,
+    top1Correct, top3Correct, top3HitRate, abstentionJustified,
     actionableObligationPrecision: obligationPrecision,
     staleObligationRate,
     recipientAccuracy: recipientAccuracy === null ? null : Number(recipientAccuracy),

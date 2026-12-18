@@ -337,7 +337,11 @@
       "workVisibility": {
         "all": true
       },
-      "reportsProgress": true
+      "reportsProgress": true,
+      "aliases": [
+        "Linux",
+        "Linux Coordinator"
+      ]
     },
     {
       "key": "windows-integrator",
@@ -471,7 +475,10 @@
         "windowsVerification": true
       },
       "reportsProgress": true,
-      "releaseAssemblyAuthority": true
+      "releaseAssemblyAuthority": true,
+      "aliases": [
+        "Windows Integrator"
+      ]
     },
     {
       "key": "forge-plugin",
@@ -561,7 +568,11 @@
         "products": [
           "forge-vst3"
         ]
-      }
+      },
+      "aliases": [
+        "Plugin",
+        "Forge Plugin"
+      ]
     },
     {
       "key": "windows-verification",
@@ -673,7 +684,11 @@
       ],
       "workVisibility": {
         "windowsVerification": true
-      }
+      },
+      "aliases": [
+        "Windows QA",
+        "QA"
+      ]
     },
     {
       "key": "release-engineering",
@@ -752,7 +767,11 @@
         "ownerOnly": true
       },
       "requestTriage": true,
-      "manifestReconciliation": true
+      "manifestReconciliation": true,
+      "aliases": [
+        "RE",
+        "Release Engineering"
+      ]
     },
     {
       "key": "forge-shared-interface",
@@ -827,7 +846,11 @@
         "products": [
           "forge-vst3"
         ]
-      }
+      },
+      "aliases": [
+        "Interface",
+        "Shared Interface"
+      ]
     },
     {
       "key": "human-owner",

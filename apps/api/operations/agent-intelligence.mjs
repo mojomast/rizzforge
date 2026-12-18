@@ -135,6 +135,11 @@ export async function loadAgentContext(client, w, p, { now = Date.now() } = {}) 
   const branches = core.repository ? (await client.query('SELECT name, head_sha, protected FROM ops_branches WHERE w=$1 AND p=$2 AND repo_id=$3 ORDER BY name', [w, p, core.repository.id])).rows
     .map((row) => ({ name: row.name, headSha: row.head_sha, protected: row.protected })) : [];
   const commits = (await client.query('SELECT sha, tree_sha, parents, message, authored_at, committed_at FROM ops_commits WHERE w=$1 AND p=$2 ORDER BY committed_at DESC NULLS LAST LIMIT 1200', [w, p])).rows;
+  const recentComments = (await client.query(`SELECT comment_key, pull_number, author_login, created_at, updated_at, html_url, left(body, 1200) AS body_excerpt
+    FROM ops_comments WHERE w=$1 AND p=$2 AND deleted_at IS NULL
+    ORDER BY COALESCE(updated_at, created_at) DESC NULLS LAST, comment_key DESC LIMIT 40`, [w, p])).rows
+    .map(row => ({commentKey: row.comment_key, commentId: String(row.comment_key || '').split(':').at(-1) || null, pullNumber: row.pull_number, authorLogin: row.author_login,
+      createdAt: iso(row.created_at), updatedAt: iso(row.updated_at || row.created_at), htmlUrl: row.html_url, bodyExcerpt: row.body_excerpt || ''}));
   const verification = buildVerificationData({
     verifications: core.entities.verification || [], requests: core.entities.verification_request || [],
     products: core.entities.product || [], branches, findings: core.findings, candidate: core.candidate, now,
@@ -144,7 +149,7 @@ export async function loadAgentContext(client, w, p, { now = Date.now() } = {}) 
   const roleByKey = new Map((core.entities.role || []).map((role) => [role.key, role]));
   const productByKey = new Map((core.entities.product || []).map((product) => [product.key, product]));
   const incidents = groupIncidents(core.findings, { roleByKey, productByKey });
-  return { ...core, client, workspaceId: w, projectId: p, branches, commits, verification, productStates, decisions, roleByKey, productByKey, incidents };
+  return { ...core, client, workspaceId: w, projectId: p, branches, commits, recentComments, verification, productStates, decisions, roleByKey, productByKey, incidents };
 }
 
 function candidateRecords(ctx) {

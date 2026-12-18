@@ -382,9 +382,10 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       sourceEvidence: compactReferences(request.sourceUrl ? [{url: request.sourceUrl}] : []),
     });
   }
-  const proseRequestSubjects = subjects.filter(s => ['verification_request', 'verification_request_and_assembly', 'target_amendment'].includes(s.action) && !existingRequestComments.has(s.commentId) && !s.owner_decision && (s.targetRevision || arr(s.artifactNames).length || s.commentId));
+  const proseRequestSubjects = subjects.filter(s => ['verification_request', 'verification_request_and_assembly', 'target_amendment', 'verification_claim'].includes(s.action) && !existingRequestComments.has(s.commentId) && !s.owner_decision && (s.targetRevision || arr(s.artifactNames).length || s.commentId));
   for (const subject of proseRequestSubjects) {
     const isAmendment = subject.action === 'target_amendment';
+    const isClaim = subject.action === 'verification_claim' || subject.claimContext === true;
     const facts = [
       fact('target_identity', 'Target revision/branch/artifact', subject.targetRevision || subject.targetBranch || arr(subject.artifactNames).length ? 'observed' : 'missing', {detail: `${subject.targetRevision || 'no explicit revision'}${subject.targetBranch ? ` branch ${subject.targetBranch}` : ''}${arr(subject.artifactNames).length ? ` artifact ${arr(subject.artifactNames)[0]}` : ''}`, evidence: evidenceOf(subject), confidence: subject.confidence}),
       fact('requested_action', 'Requested action/scope', subject.requestedAction || subject.whatChanged ? 'observed' : 'missing', {detail: subject.requestedAction || subject.whatChanged, evidence: evidenceOf(subject)}),
@@ -394,8 +395,8 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
     const missing = facts.filter(f => f.status === 'missing');
     requestAssessments.push({
       entityType: 'actionable_request', id: subject.id, commentId: subject.commentId, sourceUrl: subject.sourceUrl,
-      title: subject.whatChanged, action: subject.action, status: isAmendment ? 'target_amendment' : 'pending_actionable',
-      occurredAt: subject.occurredAt || null, actionable: true,
+      title: subject.whatChanged, action: subject.action, status: isAmendment ? 'target_amendment' : (isClaim ? 'claimed' : 'pending_actionable'),
+      occurredAt: subject.occurredAt || null, actionable: !isClaim, lifecycleState: isClaim ? 'claimed' : (isAmendment ? 'proposed' : 'requested'),
       productKey: subject.productKey, targetRoleKeys: arr(subject.affectedRoleKeys), responsibleRoleKey: subject.responsibleRoleKey,
       targetRevision: subject.targetRevision, targetBranch: subject.targetBranch, artifactSha256: subject.artifactSha256,
       artifactNames: subject.artifactNames || [], requestedAction: subject.requestedAction,
@@ -406,7 +407,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       supersededEvidence: isAmendment ? arr(subject.supersededEvidence) : [],
       unresolvedDependencies: missing.filter(f => f.blocking).map(f => f.key),
       confidence: {level: subject.confidence || 'strongly_inferred', attribution: 'observed comment instruction/amendment'},
-      safeToUse: false, safeConclusion: 'actionable_request_requires_followup',
+      safeToUse: isClaim ? true : false, safeConclusion: isClaim ? 'claimed_awaiting_verification_result' : 'actionable_request_requires_followup',
       doNotRepeatVerification: subject.closedAssessment === true,
       sourceEvidence: compactReferences(evidenceOf(subject)),
     });

@@ -6,56 +6,133 @@ import {classifyReleaseBlocker} from './operational-entities.mjs';
 const arr = value => Array.isArray(value) ? value : [];
 const uniq = values => [...new Set(values.filter(Boolean))];
 
+const ARTIFACT_RELATIONSHIPS = new Set(['supersedes', 'replacement_for', 'rebuilt_from', 'transferred_copy_of', 'payload_equivalent_to']);
+const normalizeCheckToken = value => String(value || '').trim().toLowerCase().replace(/\s+/g, '-').slice(0, 100);
+const normalizeDigest = value => { const text = String(value || '').trim().toLowerCase(); return /^[0-9a-f]{16,128}$/.test(text) ? text : null; };
+const digestAlgorithmOf = value => String(value || 'sha256').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'sha256';
+
+// Pure typed artifact/verification reducer. The independent offline regression
+// replay evaluates this function in isolation, so keep it self-contained.
 export function summarizeObservedPackages(entities = {}, activeCandidate = null) {
   const map = new Map();
-  const keyFor = (name, sha) => sha ? `sha:${String(sha).toLowerCase()}` : `name:${String(name || '').toLowerCase()}`;
-  const baseEntry = (name, sha) => ({
-    name, sha256: sha || null, sourceRevision: null,
-    artifactKind: 'observed_artifact',
-    nonFinal: /eval|input|non[- ]final|rebuild/i.test(`${name || ''}`),
+  const unresolvedObservations = [];
+  let unresolvedSequence = 0;
+  const makeEntry = ({name = null, sha256 = null, digestAlgorithm = null, sourceRevision = null, artifactType = null, variant = null, productKey = null, repository = null, sourceUrl = null, nonFinal = false}) => ({
+    name: name || null, names: name ? [name] : [], sha256: sha256 || null,
+    digestAlgorithm: sha256 ? (digestAlgorithm || 'sha256') : null,
+    sourceRevision: sourceRevision || null, sourceTree: null,
+    productKey: productKey || null, repository: repository || null,
+    artifactKind: artifactType || 'observed_artifact', artifactType: artifactType || 'observed_artifact', packageVariant: variant || null,
+    nonFinal: nonFinal === true || /eval|input|non[- ]final|rebuild/i.test(`${name || ''}`),
+    identityResolution: sha256 ? (name ? 'exact_digest_and_filename' : 'exact_digest_filename_absent') : (name ? 'unresolved_missing_digest' : 'unresolved_missing_identity'),
+    filename: name || null, filenameIsDescriptiveOnly: true,
+    relationships: [], unresolvedEvidence: [],
     transferExactMatch: false, transferMismatch: false, complianceOutcome: null, scopedComplianceOutcome: null,
     executionResult: null, packageFullyCompliant: null, sourceRevisionSource: null,
-    closedForFurtherExecution: false, closedScopes: [], sourceUrl: null, sourceCommentIds: [], verificationRuns: [],
+    closedForFurtherExecution: false, closedScopes: [], sourceUrl: sourceUrl || null, sourceCommentIds: [], verificationRuns: [],
   });
+  const addName = (entry, name) => {
+    if (!name) return;
+    const clean = String(name).trim();
+    if (!clean) return;
+    if (!entry.name) { entry.name = clean; entry.filename = clean; }
+    if (!entry.names.some(existing => existing.toLowerCase() === clean.toLowerCase())) entry.names.push(clean);
+  };
+  const exactKey = (digest, algorithm) => `digest:${algorithm || 'sha256'}:${digest}`;
+  const addRelationships = (entry, raw = []) => {
+    const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+    for (const item of list) {
+      if (!item) continue;
+      const type = typeof item === 'string' ? item : (item.type || item.relationship || item.kind || null);
+      if (!type || !ARTIFACT_RELATIONSHIPS.has(String(type).toLowerCase())) continue;
+      const normalized = typeof item === 'string' ? {type: String(item).toLowerCase()} : {
+        type: String(type).toLowerCase(),
+        targetSha256: normalizeDigest(item.targetSha256 || item.sha256 || item.targetDigest || null),
+        targetDigestAlgorithm: item.targetDigestAlgorithm || item.digestAlgorithm || null,
+        targetName: item.targetName || item.filename || null,
+        targetRevision: item.targetRevision || item.revision || null,
+        targetCommentId: item.targetCommentId || item.commentId || null,
+        source: item.source || 'recorded_relationship',
+        transfersVerification: false,
+      };
+      const key = `${normalized.type}|${normalized.targetSha256 || ''}|${normalized.targetName || ''}|${normalized.targetRevision || ''}`;
+      if (!entry.relationships.some(existing => `${existing.type}|${existing.targetSha256 || ''}|${existing.targetName || ''}|${existing.targetRevision || ''}` === key)) entry.relationships.push(normalized);
+    }
+  };
+  // 1. Declared release artifacts: exact digest entries or explicitly unresolved
+  // name-only entries. A name is never used to merge two known digests.
   for (const artifact of arr(entities.release_artifact)) {
-    const name = artifact.name || artifact.id || null;
-    const sha = artifact.sha256 || null;
-    const key = keyFor(name, sha);
+    const name = artifact.name || null;
+    const sha = normalizeDigest(artifact.sha256 || null);
     if (!name && !sha) continue;
-    map.set(key, {...baseEntry(name, sha), sourceRevision: artifact.revision || null, sourceRevisionSource: artifact.revision ? 'artifact' : null, artifactKind: artifact.kind || (artifact.distribution ? `private_${artifact.distribution}` : 'observed_artifact'), nonFinal: /eval|input|non[- ]final|rebuild/i.test(`${name || ''} ${artifact.kind || ''}`), sourceUrl: artifact.sourceUrl || null});
+    const algorithm = digestAlgorithmOf(artifact.digestAlgorithm || artifact.sha256Algorithm);
+    const key = sha ? exactKey(sha, algorithm) : `unresolved-release:${artifact.id || name}:${++unresolvedSequence}`;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = makeEntry({name, sha256: sha, digestAlgorithm: algorithm, sourceRevision: artifact.revision || null, artifactType: artifact.kind || (artifact.distribution ? `private_${artifact.distribution}` : 'observed_artifact'), variant: artifact.variant || null, productKey: artifact.productKey || null, repository: artifact.repository || null, sourceUrl: artifact.sourceUrl || null, nonFinal: artifact.nonFinal === true || /eval|input|non[- ]final|rebuild/i.test(`${name || ''} ${artifact.kind || ''}`)});
+      entry.sourceRevisionSource = artifact.revision ? 'artifact' : null;
+      addRelationships(entry, artifact.relationships || []);
+      map.set(key, entry);
+    } else addName(entry, name);
   }
   const subjects = arr(entities.actionable_subject).slice().sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')) || String(a.commentId || '').localeCompare(String(b.commentId || '')));
   for (const subject of subjects) {
     if (!['artifact_transfer', 'verification_assessment', 'verification_request_and_assembly'].includes(subject.action)) continue;
-    const zipNames = arr(subject.artifactNames).filter(name => /\.(?:zip|tar\.gz|tgz|7z)$/i.test(String(name)));
-    const sha = subject.artifactSha256 || null;
-    const primaryName = zipNames[0] || null;
+    const names = arr(subject.artifactNames).map(name => String(name || '').trim()).filter(Boolean);
+    const primaryName = names[0] || null;
+    const sha = normalizeDigest(subject.artifactSha256 || null);
+    const algorithm = digestAlgorithmOf(subject.digestAlgorithm || subject.artifactDigestAlgorithm || 'sha256');
     const artifactRevision = subject.artifactRevision || null;
     let entry = null;
-    if (sha) entry = map.get(keyFor(null, sha)) || null;
-    if (!entry && primaryName) entry = [...map.values()].find(item => String(item.name || '').toLowerCase() === String(primaryName).toLowerCase()) || null;
-    if (!entry && !sha && !primaryName && artifactRevision) entry = [...map.values()].find(item => item.sourceRevision && (String(item.sourceRevision).startsWith(String(artifactRevision).slice(0, 8)) || String(artifactRevision).startsWith(String(item.sourceRevision).slice(0, 8)))) || null;
-    // A package row requires an observed package/artifact name. A bare digest
-    // in triage prose (for example a debug executable hash) is preserved on the
-    // actionable subject as evidence, but must not fabricate an unnamed package.
+    if (sha) entry = map.get(exactKey(sha, algorithm)) || null;
+    else if (primaryName) {
+      // Missing digest cannot prove identity. Keep as a separate unresolved
+      // observation instead of merging into a named verified artifact.
+      const key = `unresolved-subject:${subject.commentId || subject.id || ++unresolvedSequence}:${unresolvedSequence++}`;
+      entry = makeEntry({name: primaryName, sha256: null, digestAlgorithm: null, sourceRevision: artifactRevision || subject.targetRevision || null, artifactType: subject.artifactType || null, variant: subject.variant || null, productKey: subject.productKey || null, repository: subject.repository || null, sourceUrl: subject.sourceUrl || null, nonFinal: subject.nonFinal === true || /eval|input|non[- ]final/i.test(primaryName)});
+      entry.sourceRevisionSource = artifactRevision ? 'artifactRevision' : (subject.targetRevision ? 'targetRevision' : null);
+      map.set(key, entry);
+    } else if (!entry) {
+      // Hash-only/missing-name evidence is preserved on the raw subject but
+      // never fabricates an unnamed package row.
+      continue;
+    }
     if (!entry && !primaryName) continue;
     if (!entry) {
-      const key = keyFor(primaryName, sha);
-      entry = {
-        ...baseEntry(primaryName, sha),
-        sourceRevision: artifactRevision || subject.targetRevision || null,
-        sourceRevisionSource: artifactRevision ? 'artifactRevision' : (subject.targetRevision ? 'targetRevision' : null),
-        artifactKind: subject.nonFinal ? 'evaluation_or_input_package' : 'reported_transfer_package',
-        nonFinal: subject.nonFinal === true || /eval|input|non[- ]final/i.test(primaryName || ''),
-        sourceUrl: subject.sourceUrl || null,
-      };
-      map.set(key, entry);
+      entry = makeEntry({name: primaryName, sha256: sha, digestAlgorithm: algorithm, sourceRevision: artifactRevision || subject.targetRevision || null, artifactType: subject.artifactType || null, variant: subject.variant || null, productKey: subject.productKey || null, repository: subject.repository || null, sourceUrl: subject.sourceUrl || null, nonFinal: subject.nonFinal === true || /eval|input|non[- ]final/i.test(primaryName || '')});
+      entry.sourceRevisionSource = artifactRevision ? 'artifactRevision' : (subject.targetRevision ? 'targetRevision' : null);
+      map.set(exactKey(sha, algorithm), entry);
     }
+    for (const name of names) addName(entry, name);
     if (subject.commentId) entry.sourceCommentIds = uniq([...entry.sourceCommentIds, subject.commentId]);
-    if (!entry.sha256 && sha) entry.sha256 = sha;
-    if (!entry.name && primaryName) entry.name = primaryName;
+    if (!entry.sha256 && sha) { entry.sha256 = sha; entry.digestAlgorithm = algorithm; }
+    if (!entry.productKey && subject.productKey) entry.productKey = subject.productKey;
+    if (!entry.repository && subject.repository) entry.repository = subject.repository;
+    if (subject.sourceTree || subject.treeSha) entry.sourceTree = entry.sourceTree || subject.sourceTree || subject.treeSha;
+    if (subject.variant && !entry.packageVariant) entry.packageVariant = subject.variant;
+    if (subject.artifactType && !entry.artifactType) { entry.artifactType = subject.artifactType; entry.artifactKind = subject.artifactType; }
+    addRelationships(entry, subject.relationships || []);
+    for (const field of ['supersedes', 'replacementFor', 'rebuiltFrom', 'transferredCopyOf', 'payloadEquivalentTo']) {
+      const value = subject[field];
+      if (!value) continue;
+      const type = field === 'supersedes' ? 'supersedes' : field === 'replacementFor' ? 'replacement_for' : field === 'rebuiltFrom' ? 'rebuilt_from' : field === 'transferredCopyOf' ? 'transferred_copy_of' : 'payload_equivalent_to';
+      addRelationships(entry, [{type, ...(typeof value === 'object' ? value : {targetSha256: normalizeDigest(value) || null, targetName: normalizeDigest(value) ? null : value})}]);
+    }
+    // Unresolved identity observations are retained, but cannot receive a
+    // verification/compliance verdict simply by filename.
+    if (!sha || entry.identityResolution === 'unresolved_missing_digest') {
+      const observation = {
+        commentId: subject.commentId || null, action: subject.action || null, occurredAt: subject.occurredAt || null,
+        sourceUrl: subject.sourceUrl || null, verificationRun: subject.verificationRun || null,
+        result: subject.result || null, complianceOutcome: subject.complianceOutcome || null,
+        names, targetRevision: subject.targetRevision || artifactRevision || null,
+      };
+      entry.unresolvedEvidence.push(observation);
+      unresolvedObservations.push({entry, observation});
+      continue;
+    }
     const directArtifactObservation = subject.action === 'artifact_transfer' || subject.action === 'verification_assessment';
-    if (directArtifactObservation && artifactRevision && (primaryName || sha)) {
+    if (directArtifactObservation && artifactRevision) {
       const existing = entry.sourceRevision || '';
       const incoming = artifactRevision;
       const related = existing && incoming && (String(existing).startsWith(String(incoming)) || String(incoming).startsWith(String(existing)));
@@ -63,7 +140,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
         entry.sourceRevision = related ? (String(incoming).length > String(existing).length ? incoming : existing) : (String(incoming).length === 40 || !existing ? incoming : existing);
       }
       entry.sourceRevisionSource = 'artifactRevision';
-    } else if (directArtifactObservation && !entry.sourceRevision && subject.targetRevision && (primaryName || sha)) {
+    } else if (directArtifactObservation && !entry.sourceRevision && subject.targetRevision) {
       entry.sourceRevision = subject.targetRevision;
       entry.sourceRevisionSource = 'targetRevision';
     }
@@ -85,13 +162,10 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       entry.closedScopes = uniq([...entry.closedScopes, ...arr(subject.closedScopes)]);
     }
     if (!entry.sourceUrl && subject.sourceUrl) entry.sourceUrl = subject.sourceUrl;
-    entry.artifactKind = entry.nonFinal ? 'evaluation_or_input_package'
-      : entry.closedForFurtherExecution ? 'private_or_reported_transfer_package'
-        : entry.artifactKind;
     const run = subject.verificationRun;
     const hasRunSignal = Boolean(run && directArtifactObservation && (
       run.verifierRevision || arr(run.failedChecks).length || arr(run.passedChecks).length ||
-      run.rawCentralDirectoryCheck || run.containerDefect ||
+      run.rawCentralDirectoryCheck || run.containerDefect || run.scope || run.platform || run.environment ||
       arr(run.testOutcomes).length || arr(subject.testOutcomes).length ||
       (subject.action === 'verification_assessment' && ['passed', 'failed', 'partial', 'blocked'].includes(String(run.result || subject.result || '').toLowerCase()))
     ));
@@ -99,30 +173,57 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       entry.verificationRuns.push({
         commentId: subject.commentId || null, occurredAt: subject.occurredAt || null,
         verifierRevision: run.verifierRevision || null,
+        platform: run.platform || subject.platform || null,
+        environment: run.environment || subject.environment || null,
+        requestedChecks: uniq(arr(run.requestedChecks || subject.requestedChecks).map(normalizeCheckToken)),
+        unavailableChecks: uniq(arr(run.unavailableChecks || subject.unavailableChecks).map(normalizeCheckToken)),
+        hardwareRequirements: arr(run.hardwareRequirements || subject.hardwareRequirements),
+        sourceTimestamp: subject.occurredAt || run.sourceTimestamp || null,
+        provenance: {commentId: subject.commentId || null, sourceUrl: subject.sourceUrl || null, runProvenance: run.provenance || null},
         result: run.result || subject.result || 'observed',
         counts: run.counts || arr(run.testOutcomes).at(-1) || arr(subject.testOutcomes).at(-1) || null,
         testOutcomes: arr(run.testOutcomes || subject.testOutcomes),
-        passedChecks: arr(run.passedChecks), failedChecks: arr(run.failedChecks),
+        passedChecks: uniq(arr(run.passedChecks).map(normalizeCheckToken)),
+        failedChecks: uniq(arr(run.failedChecks).map(normalizeCheckToken)),
         failedScopeDetail: run.failedScopeDetail || null,
         containerDefect: run.containerDefect || null,
         rawCentralDirectoryCheck: run.rawCentralDirectoryCheck === true,
         supersedesPriorVerifiedResults: run.supersedesPriorVerifiedResults === true,
+        scopeComplete: run.scopeComplete === true || run.applicableScope === 'all',
         limitations: arr(run.limitations), sourceUrl: subject.sourceUrl || null,
       });
     }
   }
-  // Propagate explicit QA closeout/no-repeat scopes to exact packages by
-  // referenced source comment or artifact hash. Closeout does not imply release
-  // eligibility or suppress residual follow-ups.
+  // Unresolved-identity evidence cannot grant a verdict, but conflicting
+  // failure/blocked evidence with the same descriptive label must not allow a
+  // named exact-digest package to become more permissive.
+  for (const {observation} of unresolvedObservations) {
+    const observationNames = arr(observation.names).map(name => String(name).toLowerCase());
+    if (!observationNames.length) continue;
+    const run = observation.verificationRun || {};
+    const failedScopes = uniq(arr(run.failedChecks).map(normalizeCheckToken));
+    const observationFailed = failedScopes.length > 0 || ['failed', 'partial', 'blocked'].includes(String(run.result || observation.result || '').toLowerCase());
+    const observationBlockedCompliance = /failed|blocker/i.test(String(observation.complianceOutcome || ''));
+    if (!observationFailed && !observationBlockedCompliance) continue;
+    for (const candidate of map.values()) {
+      if (!candidate.sha256 || candidate.identityResolution !== 'exact_digest_and_filename') continue;
+      const candidateNames = uniq([candidate.name, ...(candidate.names || [])].filter(Boolean).map(name => String(name).toLowerCase()));
+      if (!candidateNames.some(name => observationNames.includes(name))) continue;
+      candidate.identityUnresolvedEvidence = true;
+      candidate.unresolvedFailureScopes = uniq([...(candidate.unresolvedFailureScopes || []), ...failedScopes]);
+      candidate.unresolvedEvidence.push(observation);
+    }
+  }
+  // Explicit closeout/no-repeat scope propagation. Name matching is allowed only
+  // when no conflicting known digest shares that name.
   const closureSubjects = subjects.filter(subject => (subject.closedAssessment === true || subject.doNotRepeat === true) && (arr(subject.referencedCommentIds).length || subject.artifactSha256 || arr(subject.closedScopes).length));
   for (const entry of map.values()) {
     for (const closure of closureSubjects) {
       const byComment = arr(closure.referencedCommentIds).some(id => entry.sourceCommentIds.includes(String(id)));
-      const bySha = Boolean(closure.artifactSha256 && entry.sha256 && String(closure.artifactSha256).toLowerCase() === String(entry.sha256).toLowerCase());
-      const byScope = arr(closure.closedScopes).some(scope => {
-        const text = String(scope).toLowerCase();
-        return entry.name && text.includes(String(entry.name).toLowerCase());
-      });
+      const closureSha = normalizeDigest(closure.artifactSha256 || null);
+      const bySha = Boolean(closureSha && entry.sha256 && closureSha === String(entry.sha256).toLowerCase());
+      const sameNameEntries = entry.name ? [...map.values()].filter(item => item.name && item.name.toLowerCase() === entry.name.toLowerCase()) : [];
+      const byScope = !closureSha && sameNameEntries.length === 1 && arr(closure.closedScopes).some(scope => String(scope).toLowerCase().includes(String(entry.name || '').toLowerCase()));
       if (byComment || bySha || byScope) {
         entry.closedForFurtherExecution = true;
         entry.closedScopes = uniq([...entry.closedScopes, ...arr(closure.closedScopes)]);
@@ -130,48 +231,93 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       }
     }
   }
-  // Reconcile multiple verifier runs for the same exact artifact. The newest
-  // run supersedes earlier overall passes while preserving unaffected scoped
-  // checks and all historical evidence.
+  // 2. Scoped verification reconciliation: scope answers persist until a later
+  // applicable run explicitly covers the same scope. A narrow rerun cannot clear
+  // an unrelated failure; a new capability failure invalidates earlier overall acceptance.
   for (const entry of map.values()) {
+    if (!entry.sha256 || entry.identityResolution === 'unresolved_missing_digest') continue;
     const runs = uniqByRuns(entry.verificationRuns);
     delete entry.verificationRuns;
-    if (!runs.length) continue;
+    if (!runs.length) { entry.artifactKind = entry.nonFinal ? 'evaluation_or_input_package' : entry.closedForFurtherExecution ? 'private_or_reported_transfer_package' : entry.artifactKind; continue; }
     const latest = runs[runs.length - 1];
     const historical = runs.slice(0, -1).map(run => ({
       ...run, superseded: true,
-      status: 'historical_superseded_by_newer_verifier_capability', supersededByCommentId: latest.commentId,
+      status: latest.verifierRevision && run.verifierRevision && latest.verifierRevision !== run.verifierRevision ? 'historical_superseded_by_newer_verifier_capability' : 'historical_prior_verifier_run',
+      supersededByCommentId: latest.commentId,
     }));
-    const failedScopes = uniq(latest.failedChecks);
-    const unaffected = uniq([...latest.passedChecks, ...historical.flatMap(run => run.passedChecks)]).filter(check => !failedScopes.includes(check));
-    const latestFailed = failedScopes.length > 0 || ['failed', 'partial', 'blocked'].includes(String(latest.result).toLowerCase());
+    const scopeState = new Map();
+    let unscopedFailure = null;
+    for (const run of runs) {
+      const passed = arr(run.passedChecks);
+      const failed = arr(run.failedChecks);
+      for (const check of failed) scopeState.set(check, {status: 'failed', run, updatedAt: run.occurredAt || null});
+      for (const check of passed) if (!failed.includes(check)) scopeState.set(check, {status: 'passed', run, updatedAt: run.occurredAt || null});
+      if (!passed.length && !failed.length) {
+        const result = String(run.result || '').toLowerCase();
+        if (['failed', 'partial', 'blocked'].includes(result)) unscopedFailure = {run, result};
+        else if (result === 'passed' && !unscopedFailure && ![...scopeState.values()].some(item => item.status === 'failed')) unscopedFailure = null;
+      }
+    }
+    const failedScopes = [...scopeState.entries()].filter(([, value]) => value.status === 'failed').map(([scope]) => scope).sort();
+    const passedScopes = [...scopeState.entries()].filter(([, value]) => value.status === 'passed').map(([scope]) => scope).sort();
+    const activeFailure = failedScopes.length > 0 || Boolean(unscopedFailure);
+    const latestResult = String(latest.result || 'observed').toLowerCase();
+    const effectiveResult = activeFailure || ['failed', 'partial', 'blocked'].includes(latestResult)
+      ? 'failed_or_partial'
+      : (latestResult === 'passed' ? 'passed' : (entry.executionResult || 'observed'));
+    const overallPass = latestResult === 'passed' && !activeFailure;
     entry.currentVerificationRun = {
       commentId: latest.commentId, occurredAt: latest.occurredAt, verifierRevision: latest.verifierRevision,
-      result: latest.result, overallPass: latest.result === 'passed' && failedScopes.length === 0,
-      counts: latest.counts, testOutcomes: latest.testOutcomes, failedChecks: latest.failedChecks,
+      platform: latest.platform || null, environment: latest.environment || null,
+      result: latest.result,
+      effectiveResult,
+      overallPass,
+      counts: latest.counts, testOutcomes: latest.testOutcomes,
+      failedChecks: failedScopes,
+      reportedFailedChecks: latest.failedChecks,
+      passedChecks: passedScopes,
       failedScopeDetail: latest.failedScopeDetail, containerDefect: latest.containerDefect,
       rawCentralDirectoryCheck: latest.rawCentralDirectoryCheck, limitations: latest.limitations,
+      sourceTimestamp: latest.sourceTimestamp || latest.occurredAt || null,
+      provenance: latest.provenance || null,
       sourceUrl: latest.sourceUrl,
     };
     entry.historicalVerificationRuns = historical;
     entry.failedScopes = failedScopes;
-    entry.unaffectedScopedChecks = unaffected;
-    entry.supersededOverallPass = historical.some(run => run.result === 'passed') && latestFailed;
+    entry.unscopedFailure = Boolean(unscopedFailure);
+    entry.unaffectedScopedChecks = passedScopes;
+    entry.verificationScopes = Object.fromEntries([...scopeState.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([scope, value]) => [scope, {status: value.status, commentId: value.run.commentId || null, verifierRevision: value.run.verifierRevision || null, occurredAt: value.run.occurredAt || null}]));
+    entry.supersededOverallPass = historical.some(run => String(run.result || '').toLowerCase() === 'passed') && activeFailure;
     entry.verifierRevision = latest.verifierRevision || null;
     if (latest.sourceUrl) entry.sourceUrl = latest.sourceUrl;
-    if (latestFailed) {
-      entry.executionResult = 'failed_or_partial';
-      if (failedScopes.some(check => /archive|notice|compliance|audit|pack|integrity|license/i.test(check))) entry.complianceOutcome = 'failed_or_blocker';
+    entry.executionResult = effectiveResult;
+    if (activeFailure) {
+      if (failedScopes.some(check => /archive|notice|compliance|audit|pack|integrity|license|mutate/i.test(check))) entry.complianceOutcome = 'failed_or_blocker';
       entry.packageFullyCompliant = false;
-    } else if (latest.result === 'passed' || unaffected.length) {
-      entry.executionResult = entry.executionResult === 'failed_or_partial' && latest.result === 'passed' && !failedScopes.length ? 'passed' : (latest.result === 'passed' ? 'passed' : entry.executionResult);
-      entry.packageFullyCompliant = entry.complianceOutcome === 'failed_or_blocker' ? false : (latest.result === 'passed' ? true : entry.packageFullyCompliant);
+    } else if (latestResult === 'passed') {
+      entry.packageFullyCompliant = entry.complianceOutcome === 'failed_or_blocker' ? false : true;
+    } else if (latestResult === 'observed') {
+      entry.packageFullyCompliant = entry.complianceOutcome === 'failed_or_blocker' ? false : null;
+    } else if (entry.complianceOutcome === 'failed_or_blocker') entry.packageFullyCompliant = false;
+    entry.artifactKind = entry.nonFinal ? 'evaluation_or_input_package' : entry.closedForFurtherExecution ? 'private_or_reported_transfer_package' : entry.artifactKind;
+  }
+  for (const entry of map.values()) {
+    if (entry.identityUnresolvedEvidence === true) {
+      entry.packageFullyCompliant = false;
+      if (!entry.failedScopes?.length) {
+        entry.executionResult = entry.executionResult === 'passed' || !entry.executionResult ? 'failed_or_partial' : entry.executionResult;
+        entry.complianceOutcome = entry.complianceOutcome || 'failed_or_blocker';
+      }
     }
   }
   return [...map.values()]
     .map(item => ({
-      name: item.name || null, sha256: item.sha256 || null, sourceRevision: item.sourceRevision || null,
-      artifactKind: item.artifactKind || null, nonFinal: item.nonFinal === true,
+      name: item.name || null, names: item.names || [], sha256: item.sha256 || null, digestAlgorithm: item.digestAlgorithm || null,
+      identityResolution: item.identityResolution || null, filenameIsDescriptiveOnly: true,
+      sourceRevision: item.sourceRevision || null, sourceTree: item.sourceTree || null,
+      productKey: item.productKey || null, repository: item.repository || null,
+      artifactKind: item.artifactKind || null, artifactType: item.artifactType || item.artifactKind || null, packageVariant: item.packageVariant || null,
+      nonFinal: item.nonFinal === true,
       transferExactMatch: item.transferExactMatch === true,
       transferMismatch: item.transferMismatch === true,
       transferState: item.transferExactMatch ? 'exact_match' : (item.transferMismatch ? 'mismatch' : 'not_confirmed'),
@@ -183,18 +329,26 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       currentVerificationRun: item.currentVerificationRun || null,
       historicalVerificationRuns: item.historicalVerificationRuns || [],
       failedScopes: item.failedScopes || [],
+      unscopedFailure: item.unscopedFailure === true,
       unaffectedScopedChecks: item.unaffectedScopedChecks || [],
+      verificationScopes: item.verificationScopes || {},
       supersededOverallPass: item.supersededOverallPass === true,
+      relationships: item.relationships || [],
+      unresolvedEvidence: item.unresolvedEvidence || [],
+      identityUnresolvedEvidence: item.identityUnresolvedEvidence === true,
+      unresolvedFailureScopes: item.unresolvedFailureScopes || [],
       closedForFurtherExecution: item.closedForFurtherExecution === true,
       closedScopes: item.closedScopes.slice(0, 4), sourceUrl: item.sourceUrl || null,
       sourceCommentIds: item.sourceCommentIds,
     }))
-    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || '')));
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || '')) || String(a.identityResolution || '').localeCompare(String(b.identityResolution || '')));
 }
 function uniqByRuns(runs = []) {
   const byKey = new Map();
-  for (const run of runs) {
-    const key = `${run.commentId || ''}|${run.verifierRevision || ''}|${run.occurredAt || ''}`;
+  for (const run of runs || []) {
+    // Deduplicate only identical observations; conflicting observations with
+    // the same comment/verifier/time remain separate evidence.
+    const key = JSON.stringify([run.commentId || '', run.verifierRevision || '', run.occurredAt || '', run.result || '', run.failedChecks || [], run.passedChecks || []]);
     if (!byKey.has(key)) byKey.set(key, run);
   }
   return [...byKey.values()].sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')) || String(a.commentId || '').localeCompare(String(b.commentId || '')));
