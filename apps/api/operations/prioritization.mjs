@@ -759,7 +759,8 @@ export function buildOperationalPrioritization({
   const monitoringCategories = new Set(['missing_transfer_receipt','conflicting_evidence_requires_review','missing_compliance_evidence','missing_or_conflicting_evidence']);
   const monitoringObligations = liveObligations.filter(item => monitoringCategories.has(item.category)).map(item => ({id: item.id, title: item.title, category: item.category, classification: item.classification, lifecycleState: item.lifecycleState, receiverRoleKey: item.receiverRoleKey || null, receiverCandidates: item.receiverCandidates || [], sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, reason: item.reason, executable: false}));
   const blockedObligations = liveObligations.filter(item => ['unverified_required_gate','structured_requirement_or_gate','missing_packaged_verification','pending_hardware_checks','candidate_confirmed_or_conflicting_evidence'].includes(item.category)).map(item => ({id: item.id, title: item.title, category: item.category, classification: item.classification, lifecycleState: item.lifecycleState, receiverRoleKey: item.receiverRoleKey || null, sourceUrl: item.sourceUrl || null, reason: item.reason, executable: false}));
-  const eligible = liveObligations.filter(item => ['actionable', 'legitimately_unresolved'].includes(item.classification) && item.awaitingVerification !== true && !monitoringCategories.has(item.category) && (item.receiverRoleKey || arr(item.receiverCandidates).length));
+  const gateCategories = ['unverified_required_gate','structured_requirement_or_gate','missing_packaged_verification','pending_hardware_checks','candidate_confirmed_or_conflicting_evidence'];
+  const eligible = liveObligations.filter(item => ['actionable', 'legitimately_unresolved'].includes(item.classification) && item.awaitingVerification !== true && !monitoringCategories.has(item.category) && !gateCategories.includes(item.category) && (item.receiverRoleKey || arr(item.receiverCandidates).length));
   const recommended = eligible.slice().sort((a, b) => b.priorityScore - a.priorityScore
     || timeMs(b.occurredAt) - timeMs(a.occurredAt) || String(a.id).localeCompare(String(b.id))).slice(0, 8);
   const recommendedActions = recommended.map((item, index) => {
@@ -800,7 +801,6 @@ export function buildOperationalPrioritization({
     failedScopes: arr(item.confirmedBlocker?.failedScopes), replacement: item.replacement || null,
     sourceUrl: item.sourceUrl || null, reason: item.reason,
   }));
-  const gateCategories = ['structured_requirement_or_gate', 'unverified_required_gate', 'missing_packaged_verification', 'pending_hardware_checks', 'candidate_confirmed_or_conflicting_evidence'];
   const uncertainties = liveObligations.filter(item => item.classification === 'legitimately_unresolved' && item.category !== 'confirmed_blocker' && !gateCategories.includes(item.category)).map(item => ({
     id: item.id, title: item.title, category: item.category, kind: item.kind,
     receiverRoleKey: item.receiverRoleKey || null, sourceUrl: item.sourceUrl || null, reason: item.reason,

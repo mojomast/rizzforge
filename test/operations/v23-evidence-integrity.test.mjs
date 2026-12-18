@@ -218,7 +218,8 @@ test('obligation lifecycle, corrected-blocker retirement, explicit no-action jus
   // Every recommended action explains why now, recipient, evidence, completion and invalidators.
   const baseline = JSON.parse(readFileSync(join(here, '../fixtures/operations-intelligence/prioritization-development-v2.2.json'), 'utf8'));
   const baselineOut = buildOperationalPrioritization({config, now: Date.parse(baseline.generatedAt), revision: baseline.revision, role: baseline.role, subjects: baseline.subjects, completeness: {verificationRequests: baseline.requests, packages: baseline.packages, decisions: baseline.decisions, candidates: baseline.candidatesAssessed, handoffs: baseline.handoffs, criticalOmissions: baseline.criticalOmissions, counts: {}}, freshness: baseline.freshness, applicability: {activeCandidate: baseline.activeCandidate, candidates: baseline.candidates}, canonicalPackages: baseline.canonicalPackages});
-  assert.ok(baselineOut.recommendedActions.length > 0);
+  assert.ok(baselineOut.recommendedActions.length > 0 || baselineOut.releaseGates.length > 0);
+  if (!baselineOut.recommendedActions.length) assert.equal(baselineOut.recommendation.type, 'no_action');
   for (const action of baselineOut.recommendedActions.slice(0, 3)) {
     assert.ok(action.recommendation.whyNow);
     assert.ok(action.recommendation.whyRecipient);

@@ -447,7 +447,7 @@ function coordinationMarkdown(c) {
   }
   if (c.prioritization?.confirmedBlockers?.filter(item => item.classification === 'legitimately_unresolved').length || c.prioritization?.releaseGates?.length) {
     const blockers = c.prioritization.confirmedBlockers.filter(item => item.classification === 'legitimately_unresolved').slice(0, 2).map(item => `${clip(item.artifactName || item.id, 30)} failed=${clip((item.failedScopes || []).join(',') || 'see evidence', 34)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
-    const gates = c.prioritization.releaseGates.slice(0, 2).map(item => `${item.category}: ${clip(item.title, 40)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
+    const gates = c.prioritization.releaseGates.slice(0, 1).map(item => `${item.category}: ${clip(item.title, 34)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
     lines.push(`**Blocking dependencies / release gates:** ${[...blockers, ...gates].join(' | ')}`);
   }
   if (c.prioritization?.uncertainties?.length) lines.push(`**Critical uncertainties:** ${c.prioritization.uncertainties.slice(0, 1).map(item => `${item.category || 'unresolved'} ${clip(item.title, 40)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`).join(' | ')}`);
