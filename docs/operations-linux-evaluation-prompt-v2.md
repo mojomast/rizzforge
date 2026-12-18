@@ -13,8 +13,8 @@ Do not edit `/home/mojo/rizzdaw-pilot/`, the repository baseline fixture, existi
 ## Deployment under evaluation
 
 - Source branch: `feat/operations-intelligence-hardening` (stacked on `feat/project-hydration`, PR #20; follow-up PR not merged).
-- Source commit: `{{SOURCE_COMMIT}}` (final follow-up branch HEAD at evaluation deployment).
-- Deployed image: `{{DEPLOYED_IMAGE}}` (image ID `{{DEPLOYED_IMAGE_ID}}`) on private origin `http://127.0.0.1:18080`; project `0b3182d2-7da8-4f96-aaaf-34f6b01a91a7`, workspace `9d4a74f6-a6f3-48f5-9ef1-b60a49793dd2`; tailnet proxy unchanged at `http://100.72.41.9:18084` / `http://mail.tailec998.ts.net:18084`.
+- Source commit: `bf1da0de2d4f9fe4ead3d0a40252516ad0aa0fb7` (final follow-up branch HEAD at evaluation deployment).
+- Deployed image: `rizzforge:operations-intelligence-v2` (image ID `sha256:f8db25d3b252c5a40bd8591569535453899b02e17af608ce86daafc5c184c7e9`) on private origin `http://127.0.0.1:18080`; project `0b3182d2-7da8-4f96-aaaf-34f6b01a91a7`, workspace `9d4a74f6-a6f3-48f5-9ef1-b60a49793dd2`; tailnet proxy unchanged at `http://100.72.41.9:18084` / `http://mail.tailec998.ts.net:18084`.
 - Live state remains read-only observed views; live managed state was preserved (no live adoption/promotion). Existing Linux coordinator role binding (`linux-coordinator`) and coordinator cursor are preserved; do not reset them unless you need an explicit recovery test, and if you do, record before/after cursor values in your private results.
 
 ## Evaluation tasks

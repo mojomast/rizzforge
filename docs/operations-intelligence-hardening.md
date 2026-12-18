@@ -89,14 +89,14 @@ Added `completeness.mjs` and `GET /operations/completeness` (CLI `complete`) wit
 
 | Command (default compact Markdown, `--role linux-coordinator`) | Status | Stdout bytes | Gzip bytes | Byte/4 token proxy | Local HTTP requests | Local HTTP response bytes | Duration |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `coordinate` (primary decision response) | 0 | 8,759 | 2,952 | 2,190 | 1 | 79,109 | 223 ms |
-| `complete` | 0 | 4,654 | 1,289 | 1,164 | 1 | 791,692 | 267 ms |
-| `sources` | 0 | 2,547 | 478 | 637 | 1 | 105,779 | 94 ms |
-| `investigate` | 0 | 4,453 | 1,515 | 1,114 | 1 | 30,779 | 162 ms |
-| All four new commands | 0 | 20,413 | 6,234 | 5,105 | 4 | 1,007,359 | 746 ms |
-| Legacy `brief --no-cursor` (for comparison) | 0 | 16,131 | 4,659 | 4,033 | 1 | 68,478 | 184 ms |
+| `coordinate` (primary decision response) | 0 | 8,747 | 2,943 | 2,187 | 1 | 78,915 | 192 ms |
+| `complete` | 0 | 4,654 | 1,289 | 1,164 | 1 | 795,440 | 209 ms |
+| `sources` | 0 | 2,572 | 491 | 643 | 1 | 105,916 | 126 ms |
+| `investigate` | 0 | 4,453 | 1,514 | 1,114 | 1 | 30,778 | 174 ms |
+| All four new commands | 0 | 20,426 | 6,237 | 5,108 | 4 | 1,011,049 | 701 ms |
+| Legacy `brief --no-cursor` (for comparison) | 0 | 16,024 | 4,696 | 4,006 | 1 | 68,507 | 186 ms |
 
-- Primary `coordinate` response: **8,759 stdout bytes**, 1 local HTTP request, **0 direct GitHub calls** — below the direct-GitHub median collector output (11,787 bytes) and far below pilot B (305,885) and hybrid (105,930). Full four-command diagnostic expansion is 20,413 bytes/4 requests/0 GitHub calls and is intended only on demand; it is larger than the single direct-GitHub median but 15× smaller than pilot B and ~5× smaller than hybrid. Honest limitation: the full diagnostic suite does not beat the direct-GitHub median; the single-response decision path does.
+- Primary `coordinate` response: **8,747 stdout bytes**, 1 local HTTP request, **0 direct GitHub calls** — below the direct-GitHub median collector output (11,787 bytes) and far below pilot B (305,885) and hybrid (105,930). Full four-command diagnostic expansion is 20,426 bytes/4 requests/0 GitHub calls and is intended only on demand; it is larger than the single direct-GitHub median but 15× smaller than pilot B and ~5× smaller than hybrid. Honest limitation: the full diagnostic suite does not beat the direct-GitHub median; the single-response decision path does.
 - Structured full JSON remains larger (`coordinate` ~79 KB HTTP including structured fields; `complete` ~0.8–1 MB with all work-package assessments) and is available on demand; the compact Markdown path is the collector-facing payload. This is a known remaining limitation for large JSON consumers.
 - Targeted-expansion synthetic scenario (stale required source + 5 gaps, budgets `maxTargets=2`, `maxRequests=4`, `maxSeconds=10`): plan JSON 3,449 bytes (~863 token proxy), 2 targets emitted, 4 omitted by budget with explicit overflow; queueing would consume 1 local POST + at most 4 bounded GitHub GETs. Live sources were `fresh_verified`, so no live remote targeted refresh was justified; planner and request-cap enforcement are covered by tests.
 
@@ -143,7 +143,8 @@ Live verification: `test/operations/verify-state-consistency.mjs` invoked agains
 - `test/operations/intelligence-hardening.test.mjs`: 12 tests covering shared classifiers, direct/relayed owner decision provenance, actionable subjects/transfer/closeout/amendments, completeness gaps/no false release-ready/duplicate request avoidance, bounded investigation, change projection, completion-evidence reconciliation, cross-surface canonical state, package hash grouping, targeted request-cap enforcement.
 - `test/operations/linux-pilot-baseline.test.mjs`: immutable baseline hashes and scorecard integrity.
 - Disposable acceptance suite preserved as repository executable tests: `test/operations/hydration-acceptance/{run.sh,run.mjs,seed.mjs,api.mjs,browser.mjs}`. Re-run on final branch image: **API 51/51 checks passed**, **browser 30/30 checks passed** (managed-state isolation, explicit adoption, lineage, zero cards/plans, stale/duplicate conflicts, managed/observed divergence, annotation/copy/freeze/reset persistence, Map drag persistence, Operations controls, zero page errors/failed requests). Results at `/home/mojo/rizz-operations/hydration-acceptance-results.json`.
-- Live private deployment target: see `docs/operations-linux-evaluation-prompt-v2.md` / final PR for exact source commit and deployed image ID.
+- Exact runtime source/deployed revision at evaluation deployment: commit `bf1da0de2d4f9fe4ead3d0a40252516ad0aa0fb7` (branch `feat/operations-intelligence-hardening`; subsequent docs-only commits do not change runtime code). Private image `rizzforge:operations-intelligence-v2`, image ID `sha256:f8db25d3b252c5a40bd8591569535453899b02e17af608ce86daafc5c184c7e9`, label `org.opencontainers.image.revision=bf1da0de2d4f9fe4ead3d0a40252516ad0aa0fb7`, running on `http://127.0.0.1:18080`. Live consistency after deployment: **59/59** (`/home/mojo/rizz-operations/state-consistency.json`); payload/request measurement: `/home/mojo/rizz-operations/investigation-measurement.json`; acceptance: `/home/mojo/rizz-operations/hydration-acceptance-results.json` (51/51 API, 30/30 browser). Coordinator sample: `docs/operations-linux-coordination-sample.md`.
+- Post-hardening backup: `/home/mojo/rizz-operations/backups/post-intelligence-hardening-20261218T024845Z.dump` (5,535,722 bytes, mode 0600).
 
 ## 6. Honest remaining limitations / unmet targets
 

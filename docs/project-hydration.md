@@ -219,7 +219,7 @@ Automated coverage added in `test/operations/hydration.test.mjs`:
 
 Additional local/private verification (2026-12-18):
 
-- `npm run check`: **260 passed / 1 skipped / 0 failed** at hydration delivery (**272 passed / 1 skipped** after follow-up intelligence hardening; see `docs/operations-intelligence-hardening.md`)
+- `npm run check`: **260 passed / 1 skipped / 0 failed** at hydration delivery (**273 passed / 1 skipped** after follow-up intelligence hardening; see `docs/operations-intelligence-hardening.md`)
 - `test/graph-authoring/manual.sh` Chromium proof: **5/5 passed** after CI flake fix
 - Disposable production-container API E2E: **51/51 checks passed** (populate/no-op, board lanes/hidden categories, all perspectives/canvases, state/reset/freeze/duplicate, adoption preview/stage/apply, stale/duplicate rejection, lineage, unapproved draft, zero managed cards, managed divergence, observed change, mapping)
 - Disposable production-container UI E2E: **30/30 checks passed** (map filters/inspector/drag persistence, Sketch annotations/copy/freeze/live/reset/managed switch, board hidden toggles/search/managed board, spec edit/preview/stage/apply, Operations hydration actions, zero page errors/failed requests)
