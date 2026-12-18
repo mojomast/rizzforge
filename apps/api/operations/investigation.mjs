@@ -83,17 +83,27 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
   }
   const localEvidence = matches.slice(pageOffset, pageOffset + pageLimit);
   const prioritizedGaps = prioritization ? [
-    ...arr(prioritization.confirmedBlockers).map(item => ({
-      code: 'confirmed_blocker', severity: 'critical', subjectType: 'package', subjectId: item.id, title: item.title,
-      whatMissing: item.reason, why: 'confirmed artifact/blocker evidence', roleKeys: [],
-      sourceUrl: item.sourceUrl || null, status: item.status, classification: item.classification,
+    ...arr(prioritization.confirmedBlockers).filter(item => item.classification === 'legitimately_unresolved').map(item => ({
+      code: item.category || 'confirmed_blocker', severity: 'critical', subjectType: 'package', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: 'confirmed artifact/blocker evidence', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, status: item.status, classification: item.classification,
+    })),
+    ...arr(prioritization.monitoringObligations).map(item => ({
+      code: item.category || 'monitoring_obligation', severity: 'high', subjectType: 'evidence', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: item.category || 'monitoring obligation', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
+    })),
+    ...arr(prioritization.blockedObligations).map(item => ({
+      code: item.category || 'blocked_obligation', severity: 'high', subjectType: 'evidence', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: item.category || 'blocked/release gate', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
     })),
     ...arr(prioritization.uncertainties).map(item => ({
       code: item.category || 'unresolved_uncertainty', severity: 'high', subjectType: item.kind === 'package_gap' ? 'package' : 'evidence', subjectId: item.id,
       title: item.title, whatMissing: item.reason, why: item.category || 'unresolved uncertainty', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
-      sourceUrl: item.sourceUrl || null, classification: item.classification,
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
     })),
-  ] : null;
+  ].slice(0, 80) : null;
   const gaps = (prioritizedGaps || arr(completeness?.criticalOmissions)).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
   const relevantSources = new Map();
   for (const row of arr(freshness?.sources)) if (row.required) relevantSources.set(row.sourceName || row.sourceType || row.sourceKey, row);
