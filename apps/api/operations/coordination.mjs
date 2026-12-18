@@ -111,7 +111,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
       sourceEvidence: detail?.sourceEvidence || (pkg.sourceUrl ? [pkg.sourceUrl] : []),
     };
   });
-  const packageLimit = 5;
+  const packageLimit = 3;
   const packagePriority = pkg => {
     let score = 0;
     if (pkg.currentVerificationRun) score += 20;
@@ -406,32 +406,32 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
 
 function coordinationMarkdown(c) {
   const lines = [];
-  const mdCriticalLimit = 6;
-  const mdVerificationLimit = 4;
-  const mdCompletedEvidenceLimit = 4;
+  const mdCriticalLimit = 4;
+  const mdVerificationLimit = 2;
+  const mdCompletedEvidenceLimit = 2;
   lines.push(`# Coordination — ${c.roleName}${c.role && c.role !== 'all' ? ` (${c.role})` : ''}`);
   lines.push('');
   lines.push(`**Baseline:** ${clip(c.baseline.statement, 220)}`);
   lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 100)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'none pending for primary scope'}`);
   if (c.materialChanges?.length) {
-    lines.push(`**Material changes:** ${c.materialChanges.slice(0, 3).map(item => `${item.occurredAt ? String(item.occurredAt).slice(11, 19) + 'Z ' : ''}${item.lifecycleState || item.action} #${item.commentId || '?'} ${clip(item.excerpt, 88)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}${item.sourceUrl ? ` (${item.sourceUrl})` : ''}`).join(' | ')}`);
+    lines.push(`**Material changes:** ${c.materialChanges.slice(0, 3).map(item => `${item.occurredAt ? String(item.occurredAt).slice(11, 19) + 'Z ' : ''}${item.lifecycleState || item.action} #${item.commentId || '?'} ${clip(item.excerpt, 72)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}${item.sourceUrl ? ` (${item.sourceUrl})` : ''}`).join(' | ')}`);
   }
   if (c.recommendedActions?.length) {
-    lines.push(`**Decision-first recommended actions:** ${c.recommendedActions.slice(0, 3).map(a => `#${a.rank} [${a.actionType || a.category}] ${clip(a.action, 72)} → ${a.receiverRoleKey || (a.receiverCandidates?.length ? `candidates:${a.receiverCandidates.join(',')}` : 'unassigned')} (receiver ${a.receiverConfidence}); why=${clip(a.recommendation?.whyNow, 62)}; evidence=${a.commentId ? `#${a.commentId}` : clip(a.sourceUrl || 'see structured evidence', 42)}; done=${clip(a.recommendation?.completionCriteria, 62)}; invalidatedBy=${clip((a.recommendation?.invalidators || []).join('; '), 50)}`).join(' | ')}`);
+    lines.push(`**Decision-first recommended actions:** ${c.recommendedActions.slice(0, 3).map(a => `#${a.rank} [${a.actionType || a.category}] ${clip(a.action, 56)} → ${a.receiverRoleKey || (a.receiverCandidates?.length ? `candidates:${a.receiverCandidates.join(',')}` : 'unassigned')} (receiver ${a.receiverConfidence}); why=${clip(a.recommendation?.whyNow, 42)}; evidence=${a.commentId ? `#${a.commentId}` : clip(a.sourceUrl || 'see structured evidence', 42)}; done=${clip(a.recommendation?.completionCriteria, 42)}; invalidatedBy=${clip((a.recommendation?.invalidators || []).join('; '), 32)}`).join(' | ')}`);
   } else if (c.prioritization?.recommendation?.type === 'no_action') {
     lines.push(`**Decision-first recommended actions:** none — ${c.prioritization.recommendation.justified ? 'abstention justified' : 'abstention not justified; unresolved evidence lacks safe assignment'}: ${clip(c.prioritization.recommendation.rationale, 180)}`);
   }
   if (c.prioritization?.confirmedBlockers?.filter(item => item.classification === 'legitimately_unresolved').length || c.prioritization?.releaseGates?.length) {
-    const blockers = c.prioritization.confirmedBlockers.filter(item => item.classification === 'legitimately_unresolved').slice(0, 3).map(item => `${clip(item.artifactName || item.id, 38)} failed=${clip((item.failedScopes || []).join(',') || 'see evidence', 50)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
-    const gates = c.prioritization.releaseGates.slice(0, 3).map(item => `${item.category}: ${clip(item.title, 56)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
+    const blockers = c.prioritization.confirmedBlockers.filter(item => item.classification === 'legitimately_unresolved').slice(0, 2).map(item => `${clip(item.artifactName || item.id, 30)} failed=${clip((item.failedScopes || []).join(',') || 'see evidence', 34)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
+    const gates = c.prioritization.releaseGates.slice(0, 2).map(item => `${item.category}: ${clip(item.title, 40)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`);
     lines.push(`**Blocking dependencies / release gates:** ${[...blockers, ...gates].join(' | ')}`);
   }
-  if (c.prioritization?.uncertainties?.length) lines.push(`**Critical uncertainties:** ${c.prioritization.uncertainties.slice(0, 3).map(item => `${item.category || 'unresolved'} ${clip(item.title, 58)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`).join(' | ')}`);
-  if (c.suggestedInvestigations?.length) lines.push(`**Suggested minimum investigations:** ${c.suggestedInvestigations.slice(0, 3).map(item => `${item.kind} ${item.commentId ? `#${item.commentId}` : item.sourceKey || 'source'}${item.sourceUrl ? ` (${item.sourceUrl})` : ''} — ${clip(item.why, 64)}`).join(' | ')}`);
-  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 30)} [${String(p.sha256 || 'unknown').slice(0, 10)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 36)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
+  if (c.prioritization?.uncertainties?.length) lines.push(`**Critical uncertainties:** ${c.prioritization.uncertainties.slice(0, 2).map(item => `${item.category || 'unresolved'} ${clip(item.title, 40)}${item.receiverRoleKey ? ` → ${item.receiverRoleKey}` : ''}`).join(' | ')}`);
+  if (c.suggestedInvestigations?.length) lines.push(`**Suggested minimum investigations:** ${c.suggestedInvestigations.slice(0, 2).map(item => `${item.kind} ${item.commentId ? `#${item.commentId}` : item.sourceKey || 'source'}${item.sourceUrl ? ` (${item.sourceUrl})` : ''} — ${clip(item.why, 42)}`).join(' | ')}`);
+  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 24)} [${String(p.sha256 || 'unknown').slice(0, 8)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 24)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
   const rc = c.remainingProof.classificationCounts || {};
   lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} prioritized (${c.remainingProof.immediate.length} listed; ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); raw=${c.remainingProof.rawObligationCandidates ?? c.remainingProof.immediateTotal}, filtered=${c.remainingProof.filteredOutCount ?? 0} [H${rc.historical || 0}/D${rc.duplicate || 0}/S${rc.superseded || 0}/A${rc.ambiguous || 0}/FP${rc.false_positive || 0}], action=${rc.actionable || 0}, unresolved=${rc.legitimately_unresolved || 0}; verification=${c.remainingProof.verificationCount}; unique omissions=${c.remainingProof.criticalOmissions} (raw ${c.remainingProof.rawCriticalOmissions ?? c.remainingProof.criticalOmissions}); dispatches acknowledged-not-completed=${c.remainingProof.acknowledgedRoleBoundaryDispatchesNotCompleted ?? 0}; completeness=${c.remainingProof.completenessStatus}.`);
-  lines.push(`**Who owes what:** ${c.whoOwesWhat.length ? c.whoOwesWhat.slice(0, 4).map(w => `${w.role}: ${w.actions.slice(0, 2).map(a => clip(a, 64)).join('; ')}`).join(' | ') : 'no role-specific action established'}`);
+  lines.push(`**Who owes what:** ${c.whoOwesWhat.length ? c.whoOwesWhat.slice(0, 3).map(w => `${w.role}: ${w.actions.slice(0, 1).map(a => clip(a, 50)).join('; ')}`).join(' | ') : 'no role-specific action established'}`);
   if (c.workCountReconciliation?.milestones?.length) {
     const rec = formatWorkCountReconciliation(c.workCountReconciliation);
     if (rec) lines.push(`**Work-count reconciliation:** ${rec}`);
@@ -455,20 +455,20 @@ function coordinationMarkdown(c) {
   }
   if (c.completedEvidence?.length) {
     lines.push(`## Completed evidence and assessments (${c.completedEvidence.length})`);
-    for (const ev of c.completedEvidence.slice(0, mdCompletedEvidenceLimit)) lines.push(`- [${ev.action}] ${clip(ev.whatChanged, 78)}${ev.targetRevision ? ` @ ${String(ev.targetRevision).slice(0, 12)}` : ''}${ev.result ? ` result=${ev.result}` : ''}${ev.complianceOutcome ? ` compliance=${ev.complianceOutcome}` : ''}${ev.closedAssessment ? ' — closed/no-repeat' : ''}${ev.nonFinal ? ' — non-final/input' : ''}${ev.commentId ? ` (#${ev.commentId})` : ''}`);
+    for (const ev of c.completedEvidence.slice(0, mdCompletedEvidenceLimit)) lines.push(`- [${ev.action}] ${clip(ev.whatChanged, 62)}${ev.targetRevision ? ` @ ${String(ev.targetRevision).slice(0, 12)}` : ''}${ev.result ? ` result=${ev.result}` : ''}${ev.complianceOutcome ? ` compliance=${ev.complianceOutcome}` : ''}${ev.closedAssessment ? ' — closed/no-repeat' : ''}${ev.nonFinal ? ' — non-final/input' : ''}${ev.commentId ? ` (#${ev.commentId})` : ''}`);
     if (c.completedEvidence.length > mdCompletedEvidenceLimit) lines.push(`- … ${c.completedEvidence.length - mdCompletedEvidenceLimit} more in structured completedEvidence; continuation: ${c.overflow.completedEvidence.continuation || c.expand.completeness}`);
-    if (c.overflow.completedEvidence.truncated) lines.push(`- … ${c.overflow.completedEvidence.total - c.overflow.completedEvidence.returned} additional completed evidence item(s) beyond structured page; continuation: ${c.overflow.completedEvidence.continuation}`);
+    if (c.overflow.completedEvidence.truncated) lines.push(`- … structured page truncated (${c.overflow.completedEvidence.returned}/${c.overflow.completedEvidence.total}); continuation: ${c.overflow.completedEvidence.continuation}`);
     lines.push('');
   }
   if (c.verificationRequired.length) {
     lines.push(`## Verification still required / requests and amendments (${c.verificationRequired.length})`);
-    for (const r of c.verificationRequired.slice(0, mdVerificationLimit)) lines.push(`- ${clip(r.title, 72)}${r.status ? ` [${r.status}]` : ''}${r.targetRevision ? ` @ ${String(r.targetRevision).slice(0, 10)}` : ''}${r.targetRoleKey ? ` → ${r.targetRoleKey}` : ''}${r.requestedAction ? ` — ${clip(r.requestedAction, 58)}` : ''}${r.commentId ? ` (#${r.commentId})` : ''}`);
+    for (const r of c.verificationRequired.slice(0, mdVerificationLimit)) lines.push(`- ${clip(r.title, 54)}${r.status ? ` [${r.status}]` : ''}${r.targetRevision ? ` @ ${String(r.targetRevision).slice(0, 10)}` : ''}${r.targetRoleKey ? ` → ${r.targetRoleKey}` : ''}${r.requestedAction ? ` — ${clip(r.requestedAction, 42)}` : ''}${r.commentId ? ` (#${r.commentId})` : ''}`);
     if (c.verificationRequired.length > mdVerificationLimit) lines.push(`- … ${c.verificationRequired.length - mdVerificationLimit} more verification obligations are in structured verificationRequired; deterministic continuation: ${c.overflow.verificationRequired.continuation}`);
     lines.push('');
   }
   if (c.criticalOmissions.length) {
     lines.push(`## Conflicts and unresolved uncertainty (${c.criticalOmissions.length} unique unresolved omissions; raw=${c.remainingProof.rawCriticalOmissions ?? c.criticalOmissions.length})`);
-    for (const gap of c.criticalOmissions.slice(0, mdCriticalLimit)) lines.push(`- [${gap.severity}] ${gap.subjectType} ${clip(gap.title, 48)}: ${clip(gap.whatMissing || gap.why, 72)}${gap.commentId ? ` (#${gap.commentId})` : (gap.sourceUrl ? ` (${String(gap.sourceUrl).split('/').slice(-1)[0]})` : '')}`);
+    for (const gap of c.criticalOmissions.slice(0, mdCriticalLimit)) lines.push(`- [${gap.severity}] ${gap.subjectType} ${clip(gap.title, 38)}: ${clip(gap.whatMissing || gap.why, 54)}${gap.commentId ? ` (#${gap.commentId})` : (gap.sourceUrl ? ` (${String(gap.sourceUrl).split('/').slice(-1)[0]})` : '')}`);
     if (c.criticalOmissions.length > mdCriticalLimit) lines.push(`- … ${c.criticalOmissions.length - mdCriticalLimit} more are present in structured criticalOmissions; deterministic continuation: ${c.overflow.criticalOmissions.continuation || `${c.expand.completeness}&section=criticalOmissions&offset=${mdCriticalLimit}&limit=40`}`);
     if (c.overflow.criticalOmissions.truncated) lines.push(`- … structured criticalOmissions itself is truncated (${c.overflow.criticalOmissions.returned}/${c.overflow.criticalOmissions.total}); continuation: ${c.overflow.criticalOmissions.continuation}`);
     lines.push('');

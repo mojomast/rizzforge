@@ -11,6 +11,125 @@ const normalizeCheckToken = value => String(value || '').trim().toLowerCase().re
 const normalizeDigest = value => { const text = String(value || '').trim().toLowerCase(); return /^[0-9a-f]{16,128}$/.test(text) ? text : null; };
 const digestAlgorithmOf = value => String(value || 'sha256').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'sha256';
 
+const WILDCARD_SCOPE = new Set(['', 'any', '*', 'all', 'platform-independent', 'environment-independent', 'unknown-unspecified']);
+const scopeToken = value => String(value || '').trim().toLowerCase().replace(/[\s_/]+/g, '-').replace(/[^a-z0-9.+-]/g, '');
+const scopeList = value => {
+  if (Array.isArray(value)) return uniq(value.flatMap(scopeList));
+  if (value && typeof value === 'object') return uniq(Object.entries(value).filter(([, v]) => v === true || typeof v === 'string' || typeof v === 'number').map(([k, v]) => scopeToken(v === true ? k : `${k}-${v}`)));
+  return uniq(String(value || '').split(/[;,|]+/).map(scopeToken));
+};
+function inferDimensionTokens(text) {
+  const raw = String(text || '').toLowerCase();
+  const out = [];
+  const add = (pattern, token) => { if (pattern.test(raw)) out.push(token); };
+  add(/\bwindows\b|\bwin64\b|\bmsvc\b|\bwin32\b/, 'platform:windows');
+  add(/\blinux\b|\bubuntu\b|\bdebian\b|\bposix\b/, 'platform:linux');
+  add(/\bmacos\b|\bdarwin\b|\bosx\b/, 'platform:macos');
+  add(/\bwarp\b|\bsoftware-rasterizer\b|\bsoftware-renderer\b/, 'hardware:warp');
+  add(/\bphysical[- ]gpu\b|\breal[- ]gpu\b|\bdiscrete[- ]gpu\b/, 'hardware:physical-gpu');
+  add(/\bphysical[- ]audio\b|\breal[- ]speaker\b|\breal[- ]audio\b|\bwasapi\b|\basio\b/, 'hardware:physical-audio');
+  add(/\bnull[- ]backend\b|\bno[- ]audio[- ]backend\b|\bnull[- ]audio\b/, 'hardware:null-backend');
+  add(/\bcommercial[- ]daw\b|\bdaw[- ]host\b|\breaper\b|\bcubase\b|\bableton\b|\bstudio-one\b|\bfl-studio\b/, 'execution:commercial-daw');
+  add(/\bstandalone[- ]harness\b|\bstandalone\b|\bcli[- ]harness\b|\bheadless[- ]harness\b/, 'execution:standalone-harness');
+  add(/\brelease[- ]profile\b|\brelease[- ]build\b|\boptimized[- ]build\b/, 'profile:release');
+  add(/\bdebug[- ]profile\b|\bdebug[- ]build\b/, 'profile:debug');
+  return out;
+}
+function applicabilityOf(run, subject = {}, productKey = null) {
+  const app = (run && typeof run.evidenceApplicability === 'object' && run.evidenceApplicability) || (run && typeof run.applicability === 'object' && run.applicability) || {};
+  const scopeObj = run && run.scope && typeof run.scope === 'object' ? run.scope : {};
+  const envObj = run && run.environment && typeof run.environment === 'object' ? run.environment : {};
+  const combos = [];
+  const collect = (candidate) => { if (candidate) combos.push(...inferDimensionTokens(candidate)); };
+  for (const v of [run?.platform, app.platform, app.platforms, scopeObj.platform, envObj.platform, envObj.os]) { for (const t of scopeList(v)) { if (WILDCARD_SCOPE.has(t)) combos.push(`platform:${t}`); else combos.push(`platform:${t}`); } }
+  for (const v of [run?.hardwareRequirements, app.hardware, app.hardwareRequirements, scopeObj.hardware, scopeObj.hardwareRequirements, envObj.hardwareRequirements, envObj.hardware, run?.backend, app.backend, scopeObj.backend, envObj.backend]) { for (const t of scopeList(v)) combos.push(`hardware:${t}`); }
+  for (const v of [run?.executionScope, app.executionScope, app.host, scopeObj.executionScope, scopeObj.host, scopeObj.integration, envObj.executionScope, envObj.host, run?.integration, run?.harness]) { for (const t of scopeList(v)) combos.push(`execution:${t}`); }
+  for (const v of [run?.profile, app.profile, run?.buildProfile, app.buildProfile, scopeObj.profile, envObj.profile, envObj.buildProfile]) { for (const t of scopeList(v)) combos.push(`profile:${t}`); }
+  for (const v of [run?.environment, app.environment, run?.context, app.context, run?.scope, app.scope]) { if (typeof v === 'string') collect(v); else collect(JSON.stringify(v || '')); }
+  for (const v of [run?.checkScope, app.checkScope, scopeObj.checkScope]) collect(v);
+  const explicitProduct = run?.productKey || app.productKey || subject.productKey || productKey || null;
+  const dimensions = {platform: [], hardware: [], execution: [], profile: [], capability: [], product: []};
+  for (const token of combos) {
+    const idx = token.indexOf(':');
+    if (idx < 0) continue;
+    const dim = token.slice(0, idx);
+    const val = token.slice(idx + 1);
+    if (dimensions[dim] && !dimensions[dim].includes(val)) dimensions[dim].push(val);
+  }
+  // Normalize hardware alternatives: WARP is a software backend, not physical GPU.
+  if (dimensions.hardware.includes('software-rasterizer')) dimensions.hardware.push('warp');
+  if (explicitProduct) dimensions.product = [scopeToken(explicitProduct)];
+  // Material verifier capability: structural capabilities are sticky and must be
+  // covered by any later evidence that would clear a failure produced by them.
+  const caps = new Set(['standard']);
+  if (run?.rawCentralDirectoryCheck === true) caps.add('raw-cd');
+  if (run?.containerDefect === true) caps.add('container-defect');
+  if (run?.scopeComplete === true || run?.applicableScope === 'all') caps.add('scope-complete');
+  for (const v of [run?.capability, app.capability, run?.capabilities, app.capabilities, scopeObj.capability]) for (const t of scopeList(v)) if (t) caps.add(t);
+  if (typeof run?.capability === 'string') for (const t of scopeList(run.capability)) if (t) caps.add(t);
+  dimensions.capability = [...caps];
+  for (const key of Object.keys(dimensions)) dimensions[key] = uniq(dimensions[key]).sort();
+  return dimensions;
+}
+function scopeLabel(scope) {
+  const parts = [];
+  for (const dim of ['product', 'platform', 'hardware', 'execution', 'profile', 'capability']) {
+    const values = arr(scope?.[dim]).filter(v => v && v !== 'standard');
+    if (values.length) parts.push(`${dim}=${values.join('+')}`);
+  }
+  return parts.join(';') || 'generic';
+}
+function checkNameEnvSpecific(check) {
+  const raw = String(check || '').toLowerCase();
+  return /windows|win64|msvc|linux|posix|macos|gpu|warp|audio|wasapi|asio|null-backend|commercial-daw|daw-|reaper|cubase|ableton|studio-one|standalone|harness|release|debug|profile/.test(raw);
+}
+function dimensionCompatible(failureValues, passValues, {allowUnspecifiedFailure = false} = {}) {
+  const f = uniq(arr(failureValues).filter(v => v && !WILDCARD_SCOPE.has(v)));
+  const p = uniq(arr(passValues).filter(v => v && !WILDCARD_SCOPE.has(v)));
+  const fWild = arr(failureValues).some(v => ['any', '*', 'all', 'platform-independent', 'environment-independent'].includes(v));
+  const pWild = arr(passValues).some(v => ['any', '*', 'all', 'platform-independent', 'environment-independent'].includes(v));
+  if (pWild || fWild) return true;
+  if (!f.length && !p.length) return true; // genuinely unspecified/platform-independent evidence
+  if (!f.length) return allowUnspecifiedFailure; // generic failure may be cleared by evidence in a concrete environment
+  if (!p.length) return false; // pass with missing scope metadata cannot silently clear scoped evidence
+  return p.some(value => f.includes(value));
+}
+function applicabilityCompatible(failureScope, passScope, check = null) {
+  const allowGenericFailure = !checkNameEnvSpecific(check);
+  for (const dim of ['product', 'platform', 'hardware', 'execution', 'profile']) {
+    if (!dimensionCompatible(failureScope?.[dim], passScope?.[dim], {allowUnspecifiedFailure: dim !== 'product' && allowGenericFailure})) return false;
+  }
+  // Capability is monotonic: a pass must cover every capability that produced the failure.
+  const failureCaps = uniq(arr(failureScope?.capability).filter(v => v && v !== 'standard'));
+  const passCaps = uniq(arr(passScope?.capability));
+  const passWild = passCaps.some(v => ['any', '*', 'all'].includes(v));
+  if (!passWild && failureCaps.some(cap => !passCaps.includes(cap))) return false;
+  return true;
+}
+function runIsCompleteReplacement(run) {
+  if (String(run?.result || '').toLowerCase() !== 'passed') return false;
+  if (arr(run.failedChecks).length) return false;
+  if (run.scopeComplete === true || run.applicableScope === 'all') return true;
+  const requested = uniq(arr(run.requestedChecks));
+  const passed = uniq(arr(run.passedChecks));
+  const unavailable = uniq([...arr(run.unavailableChecks), ...arr(run.skippedChecks)]);
+  if (run.complete === true) return true;
+  if (requested.length && requested.every(check => passed.includes(check)) && !unavailable.length) return true;
+  // A narrow pass with only a subset of checks does not establish completeness
+  // for an unscoped historical failure; completeness must be explicit or cover
+  // the requested scope.
+  return false;
+}
+function dedupeRuns(runs) {
+  const seen = new Set(); const out = [];
+  for (const run of runs) {
+    const key = [run.commentId, run.occurredAt, run.verifierRevision, run.result, arr(run.failedChecks).join(','), arr(run.passedChecks).join(','), scopeLabel(run.applicability)].join('|');
+    if (seen.has(key)) continue; seen.add(key); out.push(run);
+  }
+  return out;
+}
+
+
 // Pure typed artifact/verification reducer. The independent offline regression
 // replay evaluates this function in isolation, so keep it self-contained.
 export function summarizeObservedPackages(entities = {}, activeCandidate = null) {
@@ -29,7 +148,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
     relationships: [], unresolvedEvidence: [],
     transferExactMatch: false, transferMismatch: false, complianceOutcome: null, scopedComplianceOutcome: null,
     executionResult: null, packageFullyCompliant: null, sourceRevisionSource: null,
-    closedForFurtherExecution: false, closedScopes: [], sourceUrl: sourceUrl || null, sourceCommentIds: [], verificationRuns: [],
+    closedForFurtherExecution: false, closedScopes: [], sourceUrl: sourceUrl || null, sourceCommentIds: [], verificationRuns: [], firstObservedAt: null,
   });
   const addName = (entry, name) => {
     if (!name) return;
@@ -93,8 +212,19 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       entry.sourceRevisionSource = artifactRevision ? 'artifactRevision' : (subject.targetRevision ? 'targetRevision' : null);
       map.set(key, entry);
     } else if (!entry) {
-      // Hash-only/missing-name evidence is preserved on the raw subject but
-      // never fabricates an unnamed package row.
+      // Missing-name/digest evidence never fabricates an unnamed package row,
+      // but failure evidence is retained as an unresolved observation so it can
+      // fail-close matching exact artifacts without granting any verdict.
+      if (subject.verificationRun || subject.result) {
+        unresolvedObservations.push({entry: null, observation: {
+          commentId: subject.commentId || null, action: subject.action || null, occurredAt: subject.occurredAt || null,
+          sourceUrl: subject.sourceUrl || null, verificationRun: subject.verificationRun || null,
+          result: subject.result || null, complianceOutcome: subject.complianceOutcome || null,
+          names: [], targetRevision: subject.targetRevision || artifactRevision || null,
+          productKey: subject.productKey || null,
+          text: `${subject.whatChanged || ''} ${arr(subject.sourceEvidence).map(item => item.excerpt || '').join(' ')}`.slice(0, 1200),
+        }});
+      }
       continue;
     }
     if (!entry && !primaryName) continue;
@@ -104,6 +234,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       map.set(exactKey(sha, algorithm), entry);
     }
     for (const name of names) addName(entry, name);
+    if (subject.occurredAt && (!entry.firstObservedAt || String(subject.occurredAt) < String(entry.firstObservedAt))) entry.firstObservedAt = subject.occurredAt;
     if (subject.commentId) entry.sourceCommentIds = uniq([...entry.sourceCommentIds, subject.commentId]);
     if (!entry.sha256 && sha) { entry.sha256 = sha; entry.digestAlgorithm = algorithm; }
     if (!entry.productKey && subject.productKey) entry.productKey = subject.productKey;
@@ -126,6 +257,8 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
         sourceUrl: subject.sourceUrl || null, verificationRun: subject.verificationRun || null,
         result: subject.result || null, complianceOutcome: subject.complianceOutcome || null,
         names, targetRevision: subject.targetRevision || artifactRevision || null,
+        productKey: subject.productKey || entry.productKey || null,
+        text: `${subject.whatChanged || ''} ${arr(subject.sourceEvidence).map(item => item.excerpt || '').join(' ')}`.slice(0, 1200),
       };
       entry.unresolvedEvidence.push(observation);
       unresolvedObservations.push({entry, observation});
@@ -170,7 +303,10 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       (subject.action === 'verification_assessment' && ['passed', 'failed', 'partial', 'blocked'].includes(String(run.result || subject.result || '').toLowerCase()))
     ));
     if (hasRunSignal) {
+      const runApplicability = applicabilityOf(run, subject, entry.productKey || subject.productKey || null);
       entry.verificationRuns.push({
+        applicability: runApplicability,
+        capability: runApplicability.capability,
         commentId: subject.commentId || null, occurredAt: subject.occurredAt || null,
         verifierRevision: run.verifierRevision || null,
         platform: run.platform || subject.platform || null,
@@ -197,9 +333,9 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
   // Unresolved-identity evidence cannot grant a verdict, but conflicting
   // failure/blocked evidence with the same descriptive label must not allow a
   // named exact-digest package to become more permissive.
+  const revisionsRelated = (a, b) => { const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase(); return Boolean(x && y && (x.startsWith(y) || y.startsWith(x))); };
   for (const {observation} of unresolvedObservations) {
     const observationNames = arr(observation.names).map(name => String(name).toLowerCase());
-    if (!observationNames.length) continue;
     const run = observation.verificationRun || {};
     const failedScopes = uniq(arr(run.failedChecks).map(normalizeCheckToken));
     const observationFailed = failedScopes.length > 0 || ['failed', 'partial', 'blocked'].includes(String(run.result || observation.result || '').toLowerCase());
@@ -208,7 +344,15 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
     for (const candidate of map.values()) {
       if (!candidate.sha256 || candidate.identityResolution !== 'exact_digest_and_filename') continue;
       const candidateNames = uniq([candidate.name, ...(candidate.names || [])].filter(Boolean).map(name => String(name).toLowerCase()));
-      if (!candidateNames.some(name => observationNames.includes(name))) continue;
+      const byName = observationNames.length && candidateNames.some(name => observationNames.includes(name));
+      const productCompatible = !observation.productKey || !candidate.productKey || String(observation.productKey) === String(candidate.productKey);
+      // Fail-closed: a failure with missing artifact identity must not allow an
+      // already-observed exact artifact for the same revision/product to become
+      // more permissive. Evidence observed later (replacement artifact) is not
+      // retroactively tainted by an earlier unresolved observation.
+      const byAmbiguousRevision = !observationNames.length && productCompatible && revisionsRelated(observation.targetRevision, candidate.sourceRevision)
+        && candidate.firstObservedAt && observation.occurredAt && String(candidate.firstObservedAt) <= String(observation.occurredAt);
+      if (!byName && !byAmbiguousRevision) continue;
       candidate.identityUnresolvedEvidence = true;
       candidate.unresolvedFailureScopes = uniq([...(candidate.unresolvedFailureScopes || []), ...failedScopes]);
       candidate.unresolvedEvidence.push(observation);
@@ -236,7 +380,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
   // an unrelated failure; a new capability failure invalidates earlier overall acceptance.
   for (const entry of map.values()) {
     if (!entry.sha256 || entry.identityResolution === 'unresolved_missing_digest') continue;
-    const runs = uniqByRuns(entry.verificationRuns);
+    const runs = dedupeRuns(entry.verificationRuns.slice().sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')) || String(a.commentId || '').localeCompare(String(b.commentId || ''))));
     delete entry.verificationRuns;
     if (!runs.length) { entry.artifactKind = entry.nonFinal ? 'evaluation_or_input_package' : entry.closedForFurtherExecution ? 'private_or_reported_transfer_package' : entry.artifactKind; continue; }
     const latest = runs[runs.length - 1];
@@ -245,22 +389,68 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       status: latest.verifierRevision && run.verifierRevision && latest.verifierRevision !== run.verifierRevision ? 'historical_superseded_by_newer_verifier_capability' : 'historical_prior_verifier_run',
       supersededByCommentId: latest.commentId,
     }));
-    const scopeState = new Map();
+    const scopeResults = new Map(); // check|scopeLabel -> latest result state
+    const activeFailures = []; // {check, scope, run}
+    const resolvedFailures = [];
     let unscopedFailure = null;
+    const scopeResultKey = (check, scope) => { const label = scopeLabel(scope); return label === 'generic' && !arr(scope.product).length && !arr(scope.platform).length && !arr(scope.hardware).length && !arr(scope.execution).length && !arr(scope.profile).length ? check : `${check}@${label}`; };
+    const recordResult = (check, status, run, extra = {}) => {
+      const key = scopeResultKey(check, run.applicability || {});
+      scopeResults.set(key, {check, status, scope: run.applicability || {}, scopeLabel: scopeLabel(run.applicability || {}), run, ...extra});
+    };
     for (const run of runs) {
       const passed = arr(run.passedChecks);
       const failed = arr(run.failedChecks);
-      for (const check of failed) scopeState.set(check, {status: 'failed', run, updatedAt: run.occurredAt || null});
-      for (const check of passed) if (!failed.includes(check)) scopeState.set(check, {status: 'passed', run, updatedAt: run.occurredAt || null});
+      const runScope = run.applicability || applicabilityOf(run, {}, entry.productKey || null);
+      for (const check of failed) {
+        // Replace an earlier failure for the exact same check+applicability;
+        // failures on other platforms/environments/products remain active.
+        for (let i = activeFailures.length - 1; i >= 0; i -= 1) {
+          const existing = activeFailures[i];
+          if (existing.check === check && scopeLabel(existing.scope) === scopeLabel(runScope)) activeFailures.splice(i, 1);
+        }
+        activeFailures.push({check, scope: runScope, run});
+        recordResult(check, 'failed', run);
+      }
+      for (const check of passed) {
+        if (failed.includes(check)) continue;
+        let cleared = false;
+        for (let i = activeFailures.length - 1; i >= 0; i -= 1) {
+          const failure = activeFailures[i];
+          if (failure.check !== check) continue;
+          if (!applicabilityCompatible(failure.scope, runScope, check)) continue;
+          activeFailures.splice(i, 1);
+          resolvedFailures.push({check, failedRun: {commentId: failure.run.commentId || null, occurredAt: failure.run.occurredAt || null, verifierRevision: failure.run.verifierRevision || null, scope: failure.scope}, resolvedBy: {commentId: run.commentId || null, occurredAt: run.occurredAt || null, verifierRevision: run.verifierRevision || null, scope: runScope}});
+          cleared = true;
+        }
+        recordResult(check, 'passed', run, {clearedPriorFailure: cleared});
+      }
       if (!passed.length && !failed.length) {
         const result = String(run.result || '').toLowerCase();
-        if (['failed', 'partial', 'blocked'].includes(result)) unscopedFailure = {run, result};
-        else if (result === 'passed' && !unscopedFailure && ![...scopeState.values()].some(item => item.status === 'failed')) unscopedFailure = null;
+        if (['failed', 'partial', 'blocked'].includes(result)) {
+          // Replace an earlier unscoped failure only for the identical scope.
+          if (unscopedFailure && scopeLabel(unscopedFailure.scope) === scopeLabel(runScope)) {
+            unscopedFailure = {scope: runScope, run, result};
+          } else if (!unscopedFailure || applicabilityCompatible(unscopedFailure.scope, runScope)) {
+            // Preserve multiple scopes if incompatible; a generic replacement must cover them all.
+            unscopedFailure = unscopedFailure ? {scope: {...Object.fromEntries(Object.keys(unscopedFailure.scope).map(k => [k, uniq([...arr(unscopedFailure.scope[k]), ...arr(runScope[k])])]))}, run, result} : {scope: runScope, run, result};
+          } else {
+            unscopedFailure = {scope: runScope, run, result};
+          }
+        }
+      }
+      if (!failed.length && String(run.result || '').toLowerCase() === 'passed' && unscopedFailure) {
+        if (runIsCompleteReplacement(run) && applicabilityCompatible(unscopedFailure.scope, runScope, '__unscoped__')) {
+          resolvedFailures.push({check: '__unscoped__', failedRun: {commentId: unscopedFailure.run.commentId || null, occurredAt: unscopedFailure.run.occurredAt || null, verifierRevision: unscopedFailure.run.verifierRevision || null, scope: unscopedFailure.scope}, resolvedBy: {commentId: run.commentId || null, occurredAt: run.occurredAt || null, verifierRevision: run.verifierRevision || null, scope: runScope}});
+          unscopedFailure = null;
+        }
       }
     }
-    const failedScopes = [...scopeState.entries()].filter(([, value]) => value.status === 'failed').map(([scope]) => scope).sort();
-    const passedScopes = [...scopeState.entries()].filter(([, value]) => value.status === 'passed').map(([scope]) => scope).sort();
-    const activeFailure = failedScopes.length > 0 || Boolean(unscopedFailure);
+    const activeChecks = uniq(activeFailures.map(item => item.check)).sort();
+    const passedCheckNames = uniq([...scopeResults.values()].filter(item => item.status === 'passed' && !activeChecks.includes(item.check)).map(item => item.check)).sort();
+    const failedScopes = activeChecks;
+    const passedScopes = passedCheckNames;
+    const activeFailure = activeFailures.length > 0 || Boolean(unscopedFailure);
     const latestResult = String(latest.result || 'observed').toLowerCase();
     const effectiveResult = activeFailure || ['failed', 'partial', 'blocked'].includes(latestResult)
       ? 'failed_or_partial'
@@ -269,6 +459,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
     entry.currentVerificationRun = {
       commentId: latest.commentId, occurredAt: latest.occurredAt, verifierRevision: latest.verifierRevision,
       platform: latest.platform || null, environment: latest.environment || null,
+      applicability: latest.applicability || null,
       result: latest.result,
       effectiveResult,
       overallPass,
@@ -286,13 +477,26 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
     entry.failedScopes = failedScopes;
     entry.unscopedFailure = Boolean(unscopedFailure);
     entry.unaffectedScopedChecks = passedScopes;
-    entry.verificationScopes = Object.fromEntries([...scopeState.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([scope, value]) => [scope, {status: value.status, commentId: value.run.commentId || null, verifierRevision: value.run.verifierRevision || null, occurredAt: value.run.occurredAt || null}]));
+    const scopesOut = {};
+    for (const [key, value] of [...scopeResults.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      scopesOut[key] = {status: value.status, check: value.check, scope: value.scope, scopeLabel: value.scopeLabel, commentId: value.run.commentId || null, verifierRevision: value.run.verifierRevision || null, occurredAt: value.run.occurredAt || null, clearedPriorFailure: value.clearedPriorFailure === true};
+    }
+    for (const check of uniq([...scopeResults.values()].map(item => item.check))) {
+      const entries = [...scopeResults.values()].filter(item => item.check === check);
+      const status = activeFailures.some(item => item.check === check) ? 'failed' : (entries.some(item => item.status === 'failed') ? 'failed' : (entries.every(item => item.status === 'passed') ? 'passed' : entries.at(-1)?.status || 'unknown'));
+      const representative = entries.at(-1) || null;
+      scopesOut[check] = {status, check, scope: representative?.scope || {}, scopeLabel: representative ? scopeLabel(representative.scope) : 'generic', commentId: representative?.run.commentId || null, verifierRevision: representative?.run.verifierRevision || null, occurredAt: representative?.run.occurredAt || null, scopedEntries: entries.length, activeFailureScopes: activeFailures.filter(item => item.check === check).length};
+    }
+    entry.verificationScopes = scopesOut;
+    entry.verificationScopeDetails = [...scopeResults.values()].map(value => ({check: value.check, status: value.status, scope: value.scope, commentId: value.run.commentId || null, verifierRevision: value.run.verifierRevision || null, occurredAt: value.run.occurredAt || null}));
+    entry.activeFailureScopes = activeFailures.map(item => ({check: item.check, scope: item.scope, commentId: item.run.commentId || null, verifierRevision: item.run.verifierRevision || null, occurredAt: item.run.occurredAt || null}));
+    entry.resolvedFailureHistory = resolvedFailures;
     entry.supersededOverallPass = historical.some(run => String(run.result || '').toLowerCase() === 'passed') && activeFailure;
     entry.verifierRevision = latest.verifierRevision || null;
     if (latest.sourceUrl) entry.sourceUrl = latest.sourceUrl;
     entry.executionResult = effectiveResult;
     if (activeFailure) {
-      if (failedScopes.some(check => /archive|notice|compliance|audit|pack|integrity|license|mutate/i.test(check))) entry.complianceOutcome = 'failed_or_blocker';
+      if (failedScopes.some(check => /archive|notice|compliance|audit|pack|integrity|license|mutate|audio|gpu|render/i.test(check)) || unscopedFailure) entry.complianceOutcome = 'failed_or_blocker';
       entry.packageFullyCompliant = false;
     } else if (latestResult === 'passed') {
       entry.packageFullyCompliant = entry.complianceOutcome === 'failed_or_blocker' ? false : true;
@@ -303,11 +507,13 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
   }
   for (const entry of map.values()) {
     if (entry.identityUnresolvedEvidence === true) {
+      const unresolvedScopes = uniq(arr(entry.unresolvedFailureScopes));
+      entry.failedScopes = uniq([...(entry.failedScopes || []), ...unresolvedScopes]).sort();
+      entry.unaffectedScopedChecks = arr(entry.unaffectedScopedChecks).filter(check => !unresolvedScopes.includes(check));
       entry.packageFullyCompliant = false;
-      if (!entry.failedScopes?.length) {
-        entry.executionResult = entry.executionResult === 'passed' || !entry.executionResult ? 'failed_or_partial' : entry.executionResult;
-        entry.complianceOutcome = entry.complianceOutcome || 'failed_or_blocker';
-      }
+      entry.executionResult = entry.executionResult === 'passed' || !entry.executionResult ? 'failed_or_partial' : entry.executionResult;
+      entry.complianceOutcome = entry.complianceOutcome || 'failed_or_blocker';
+      entry.supersededOverallPass = true;
     }
   }
   return [...map.values()]
@@ -333,10 +539,13 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       unaffectedScopedChecks: item.unaffectedScopedChecks || [],
       verificationScopes: item.verificationScopes || {},
       supersededOverallPass: item.supersededOverallPass === true,
+      activeFailureScopes: item.activeFailureScopes || [],
+      resolvedFailureHistory: item.resolvedFailureHistory || [],
       relationships: item.relationships || [],
       unresolvedEvidence: item.unresolvedEvidence || [],
       identityUnresolvedEvidence: item.identityUnresolvedEvidence === true,
       unresolvedFailureScopes: item.unresolvedFailureScopes || [],
+      failedScopeProvenance: item.identityUnresolvedEvidence === true ? 'unresolved_identity_conflict_fail_closed' : 'exact_scoped_verification',
       closedForFurtherExecution: item.closedForFurtherExecution === true,
       closedScopes: item.closedScopes.slice(0, 4), sourceUrl: item.sourceUrl || null,
       sourceCommentIds: item.sourceCommentIds,

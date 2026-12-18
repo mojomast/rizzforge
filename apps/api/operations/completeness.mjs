@@ -256,7 +256,10 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   const canonicalPackages = summarizeObservedPackages(ctx.entities, active);
   const mergedPackages = new Map();
   for (const pkg of packageAssessments) {
-    const canon = canonicalPackages.find(item => (pkg.sha256 && item.sha256 && String(item.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()) || (pkg.name && item.name && norm(item.name) === norm(pkg.name)));
+    const canon = (pkg.sha256 && canonicalPackages.find(item => item.sha256 && String(item.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()))
+      || (!pkg.sha256 && canonicalPackages.find(item => !item.sha256 && pkg.name && item.name && norm(item.name) === norm(pkg.name)))
+      || (!pkg.sha256 && canonicalPackages.find(item => pkg.name && item.name && norm(item.name) === norm(pkg.name)))
+      || null;
     let aligned = canon ? {
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,

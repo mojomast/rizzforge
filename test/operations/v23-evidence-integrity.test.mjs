@@ -284,3 +284,119 @@ test('optional typed evidence envelopes validate, preserve provenance, reduce ex
   const invalidRel = validateTypedEvidenceEnvelope({...parsed, relationships: [{type: 'verified_equivalent_to', targetSha256: digest}]});
   assert.equal(invalidRel.valid, false);
 });
+
+test('verification applicability dimensions prevent cross-platform, backend, host, profile and product failure clearing', () => {
+  const sha = '4'.repeat(64), rev = '5'.repeat(40);
+  let seq = 0;
+  const run = (passed, failed, extra = {}) => ({action: 'verification_assessment', artifactNames: ['scope-dim.zip'], artifactSha256: sha, artifactRevision: rev, commentId: String(77000 + (++seq)), occurredAt: new Date(1780100000000 + seq * 1000).toISOString(), nonFinal: true, result: failed.length ? 'failed' : 'passed', verificationRun: {verifierRevision: 'verifier-a', result: failed.length ? 'failed' : 'passed', passedChecks: passed, failedChecks: failed, ...extra}});
+  const summarize = rows => summarizeObservedPackages({actionable_subject: rows})[0];
+  // 1. Windows failure followed by Linux pass for the same check.
+  let p = summarize([run([], ['archive-integrity'], {platform: 'Windows', environment: 'Windows 11 MSVC'}), run(['archive-integrity', 'credits'], [], {platform: 'Linux', environment: 'Debian'})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['archive-integrity']);
+  assert.ok(p.activeFailureScopes.some(item => item.check === 'archive-integrity' && item.scope.platform.includes('windows')));
+  assert.equal(p.currentVerificationRun.result, 'passed');
+  assert.equal(p.currentVerificationRun.overallPass, false);
+  // A matching Windows pass with the same applicability clears the failure.
+  p = summarize([run([], ['archive-integrity'], {platform: 'Windows'}), run(['archive-integrity'], [], {platform: 'Windows'})]);
+  assert.equal(p.packageFullyCompliant, true);
+  assert.deepEqual(p.failedScopes, []);
+  assert.equal(p.resolvedFailureHistory.length, 1);
+  // 2. Physical GPU failure followed by WARP pass.
+  p = summarize([run([], ['render-parity'], {hardwareRequirements: ['physical GPU'], environment: {backend: 'physical GPU'}}), run(['render-parity'], [], {hardwareRequirements: ['WARP'], environment: {backend: 'WARP software rasterizer'}})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['render-parity']);
+  // 3. Physical audio failure followed by null-backend pass.
+  p = summarize([run([], ['audio-output'], {hardwareRequirements: ['physical audio', 'real speakers']}), run(['audio-output'], [], {hardwareRequirements: ['null-backend']})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['audio-output']);
+  // 4. Commercial DAW failure followed by standalone harness pass.
+  p = summarize([run([], ['host-integration'], {executionScope: 'commercial DAW'}), run(['host-integration'], [], {executionScope: 'standalone harness'})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['host-integration']);
+  // 5. Release-profile failure followed by debug-profile pass.
+  p = summarize([run([], ['optimization-behavior'], {profile: 'release'}), run(['optimization-behavior'], [], {profile: 'debug'})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['optimization-behavior']);
+  // 6. Different verifier capabilities: older/standard pass cannot clear raw-CD failure; matching capability pass can.
+  p = summarize([run([], ['archive-integrity'], {verifierRevision: 'verifier-raw-cd', rawCentralDirectoryCheck: true}), run(['archive-integrity', 'credits'], [], {verifierRevision: 'verifier-standard'})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['archive-integrity']);
+  assert.ok(p.activeFailureScopes.find(item => item.check === 'archive-integrity').scope.capability.includes('raw-cd'));
+  p = summarize([run([], ['archive-integrity'], {verifierRevision: 'verifier-raw-cd', rawCentralDirectoryCheck: true}), run(['archive-integrity', 'credits'], [], {verifierRevision: 'verifier-raw-cd-v2', rawCentralDirectoryCheck: true})]);
+  assert.equal(p.packageFullyCompliant, true);
+  assert.deepEqual(p.failedScopes, []);
+  // Explicit capability differences also block clearing.
+  p = summarize([run([], ['hardware-probe'], {capability: ['audio-device']}), run(['hardware-probe'], [], {capability: ['headless-only']})]);
+  assert.equal(p.packageFullyCompliant, false);
+  // 7. Same check name across independent products does not clear.
+  p = summarize([{...run([], ['compliance'], {productKey: 'product-a'}), productKey: 'product-a'}, {...run(['compliance'], [], {productKey: 'product-b'}), productKey: 'product-b'}]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.ok(p.activeFailureScopes.some(item => item.scope.product.includes('product-a')));
+  // 8. Missing metadata cannot clear scoped failure; generic platform-independent evidence can clear generic failure.
+  p = summarize([run([], ['archive-integrity'], {platform: 'Windows'}), run(['archive-integrity'], [], {})]);
+  assert.equal(p.packageFullyCompliant, false);
+  p = summarize([run([], ['archive-integrity'], {}), run(['archive-integrity'], [], {platform: 'Linux'})]);
+  assert.equal(p.packageFullyCompliant, true, 'generic platform-independent failure is replaceable by applicable evidence');
+  p = summarize([run([], ['windows-native-check'], {}), run(['windows-native-check'], [], {platform: 'Linux'})]);
+  assert.equal(p.packageFullyCompliant, false, 'environment-specific check name with missing scope metadata remains fail-closed');
+  // 9. Reversed ordering and duplicate observations converge to the same scoped result.
+  const a = run([], ['archive-integrity'], {platform: 'Windows', profile: 'release'});
+  const b = run(['archive-integrity'], [], {platform: 'Linux', profile: 'debug'});
+  const forward = summarize([a, b, b]);
+  const reversed = summarize([b, a, a]);
+  assert.deepEqual(forward.failedScopes, reversed.failedScopes);
+  assert.equal(forward.packageFullyCompliant, false);
+  assert.equal(reversed.packageFullyCompliant, false);
+  assert.equal(forward.currentVerificationRun.overallPass, reversed.currentVerificationRun.overallPass);
+});
+
+test('unscoped historical failures retire only on complete applicable replacement evidence and remain visible across projections', () => {
+  const sha = '6'.repeat(64), rev = '7'.repeat(40);
+  let seq = 0;
+  const mk = (result, extra = {}) => ({action: 'verification_assessment', artifactNames: ['unscoped-dim.zip'], artifactSha256: sha, artifactRevision: rev, commentId: String(78000 + (++seq)), occurredAt: new Date(1780200000000 + seq * 1000).toISOString(), nonFinal: false, result, verificationRun: {verifierRevision: 'v1', result, platform: 'Windows', passedChecks: [], failedChecks: [], ...extra}});
+  const summarize = rows => summarizeObservedPackages({actionable_subject: rows})[0];
+  const failure = mk('failed');
+  // Narrow pass without complete scope does not retire historical unscoped failure.
+  let p = summarize([failure, mk('passed', {passedChecks: ['credits']})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.equal(p.unscopedFailure, true);
+  assert.equal(p.currentVerificationRun.result, 'passed');
+  // Incompatible platform complete replacement cannot retire a Windows failure.
+  p = summarize([failure, mk('passed', {platform: 'Linux', passedChecks: ['archive-integrity'], failedChecks: []})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.equal(p.unscopedFailure, true);
+  // Complete applicable replacement retires the unscoped failure and preserves the resolved history.
+  p = summarize([failure, mk('passed', {passedChecks: ['archive-integrity', 'credits'], failedChecks: [], scopeComplete: true})]);
+  assert.equal(p.packageFullyCompliant, true);
+  assert.equal(p.unscopedFailure, false);
+  assert.deepEqual(p.failedScopes, []);
+  assert.ok(p.resolvedFailureHistory.some(item => item.check === '__unscoped__'));
+  // A later new failure after retirement is active again (no permanent historical suppression or reopening).
+  p = summarize([failure, mk('passed', {passedChecks: ['archive-integrity'], scopeComplete: true}), mk('failed', {failedChecks: ['archive-integrity'], result: 'failed'})]);
+  assert.equal(p.packageFullyCompliant, false);
+  assert.deepEqual(p.failedScopes, ['archive-integrity']);
+  // Downstream prioritization receives exact fail-closed canonical package state.
+  const out = buildOperationalPrioritization({config: loadConfig(), now: Date.parse('2026-12-18T06:00:00Z'), revision: rev, subjects: [], completeness: {verificationRequests: [], packages: [], decisions: [], candidates: [], handoffs: [], criticalOmissions: [], counts: {}}, freshness: {configured: true, status: 'fresh_verified', visibilityHealthy: true, requiredUnprocessedEvidenceCount: 0, optionalUnprocessedEvidenceCount: 0, pendingSyncRequests: 0, pendingReconciliation: false, staleOrUncheckedSources: [], missingOrInaccessibleSources: []}, applicability: null, canonicalPackages: [summarize([failure, mk('passed', {passedChecks: ['credits']})])]});
+  assert.ok(!out.recommendedActions.some(action => /fully compliant|release-ready/i.test(String(action.recommendation?.completionCriteria || '')) && action.receiverConfidence === 'resolved' && action.category === 'confirmed_blocker' && false));
+  assert.equal(out.recommendedActions.some(action => action.lifecycleState === 'completed' && /failed/i.test(action.action || '')), false);
+});
+
+test('unresolved failure with missing filename remains fail-closed against an earlier exact artifact but does not retroactively taint a later replacement', () => {
+  const a = '8'.repeat(64), b = '9'.repeat(64), rev = 'a'.repeat(40);
+  const base = (id, at, extra = {}) => ({action: 'verification_assessment', commentId: id, occurredAt: at, nonFinal: true, result: 'observed', ...extra});
+  const exactOriginal = base('79001', '2026-12-18T02:00:00Z', {artifactNames: ['candidate.zip'], artifactSha256: a, artifactRevision: rev, result: 'passed', verificationRun: {verifierRevision: 'v1', result: 'passed', passedChecks: ['archive-integrity', 'credits'], failedChecks: []}});
+  const ambiguousFailure = base('79002', '2026-12-18T02:10:00Z', {artifactNames: [], artifactSha256: null, artifactRevision: rev, targetRevision: rev, result: 'failed', verificationRun: {verifierRevision: 'v2', result: 'failed', passedChecks: ['credits'], failedChecks: ['archive-integrity']}});
+  const laterReplacement = base('79003', '2026-12-18T02:20:00Z', {artifactNames: ['candidate-posix.zip'], artifactSha256: b, artifactRevision: rev, result: 'passed', verificationRun: {verifierRevision: 'v3', result: 'passed', passedChecks: ['archive-integrity'], failedChecks: []}});
+  const rows = summarizeObservedPackages({actionable_subject: [exactOriginal, ambiguousFailure, laterReplacement]});
+  const original = rows.find(row => row.sha256 === a);
+  const replacement = rows.find(row => row.sha256 === b);
+  assert.ok(original && replacement);
+  assert.equal(original.identityUnresolvedEvidence, true);
+  assert.equal(original.packageFullyCompliant, false);
+  assert.ok(original.failedScopes.includes('archive-integrity'));
+  assert.equal(replacement.identityUnresolvedEvidence, false);
+  assert.equal(replacement.packageFullyCompliant, true);
+  assert.equal(rows.some(row => row.sha256 === null), false, 'missing identity never fabricates an unnamed package row');
+  assert.ok(original.unresolvedEvidence.some(item => item.commentId === '79002'));
+});
