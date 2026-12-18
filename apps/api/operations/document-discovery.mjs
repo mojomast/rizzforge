@@ -53,7 +53,7 @@ export function extractCommitDocumentReferences(commits = [], repository = null,
   return found;
 }
 
-export function extractDocumentAcceptanceClaims(documents = [], {config = null, repository = null} = {}) {
+export function extractDocumentAcceptanceClaims(documents = [], {config = null, repository = null, identifierPatterns = null} = {}) {
   const claims = [];
   const milestoneTokens = (config?.milestones || []).flatMap(item => [item.key, ...(item.patterns || [])]).filter(token => typeof token === 'string' && /^[A-Za-z0-9_-]+$/.test(token));
   for (const doc of documents || []) {
@@ -77,24 +77,34 @@ export function extractDocumentAcceptanceClaims(documents = [], {config = null, 
     }
     const referencedLedgers = [];
     const flat = norm(content);
-    for (const match of flat.matchAll(/\b(working|published|current|engineering|earlier|old|newer)\s+ledger\b[^`\n]{0,80}`?([0-9a-f]{7,40})`?/gi)) {
-      const revision = match[2].toLowerCase();
-      const qualifier = match[1].toLowerCase();
-      const rest = flat.slice(match.index, match.index + 420);
-      const sentence = (rest.split(/(?<=[.!?])\s+/)[0] || rest).trim();
-      const treeSha = /tree\s*`?([0-9a-f]{7,40})`?/i.exec(sentence)?.[1]?.toLowerCase() || null;
-      const stateBreakdown = {};
-      for (const state of sentence.matchAll(/\b(\d+)\s+(accepted|review|active|planned|blocked|deferred|completed|integrated|superseded)\b/gi)) stateBreakdown[state[2].toLowerCase()] = Number(state[1]);
-      const rowsMatch = /\bamong\s+(\d+)\s+rows\b/i.exec(sentence);
-      const rowCount = rowsMatch ? Number(rowsMatch[1]) : (Object.keys(stateBreakdown).length ? Object.values(stateBreakdown).reduce((sum, value) => sum + value, 0) : null);
-      referencedLedgers.push({revision, qualifier, treeSha, rowCount, stateBreakdown, acceptedFromSummary: stateBreakdown.accepted ?? null, text: trim(sentence, 420)});
+    const sentences = flat.split(/(?<=[.!?])\s+/).map(norm).filter(Boolean);
+    for (const sentence of sentences) {
+      for (const match of sentence.matchAll(/\b(working|published|current|engineering|earlier|old|newer)\s+ledger\b[^`\n]{0,80}`?([0-9a-f]{7,40})`?/gi)) {
+        const revision = match[2].toLowerCase();
+        const qualifier = match[1].toLowerCase();
+        const treeSha = /tree\s*`?([0-9a-f]{7,40})`?/i.exec(sentence)?.[1]?.toLowerCase() || null;
+        const stateBreakdown = {};
+        for (const state of sentence.matchAll(/\b(\d+)\s+(accepted|review|active|planned|blocked|deferred|completed|integrated|superseded)\b/gi)) stateBreakdown[state[2].toLowerCase()] = Number(state[1]);
+        const rowsMatch = /\bamong\s+(\d+)\s+rows\b/i.exec(sentence);
+        const rowCount = rowsMatch ? Number(rowsMatch[1]) : (Object.keys(stateBreakdown).length ? Object.values(stateBreakdown).reduce((sum, value) => sum + value, 0) : null);
+        referencedLedgers.push({revision, qualifier, treeSha, rowCount, stateBreakdown, acceptedFromSummary: stateBreakdown.accepted ?? null, text: trim(sentence, 420)});
+      }
     }
     const additionalAcceptanceMentions = [];
     const predatesIdentifiers = [];
-    const sentences = flat.split(/(?<=[.!?])\s+/).map(norm).filter(Boolean);
+    const configuredPatterns = identifierPatterns || config?.documentClaims?.identifierPatterns || config?.documentDiscovery?.identifierPatterns || null;
     for (const sentence of sentences) {
       if (!/\b(?:predates|precedes|before|prior to)\b[^.\n]{0,100}\bacceptance\b/i.test(sentence) && !/\bacceptance\b[^.\n]{0,80}\b(?:working\s+ledger|newer\s+ledger|after|subsequent|predates?)\b/i.test(sentence)) continue;
-      const identifiers = [...new Set([...sentence.matchAll(/\b(?:[A-Z]{1,3}\d{1,4}|T-\d{1,4})\b/g)].map(item => item[0]))];
+      let identifiers = [...sentence.matchAll(/\b(?:[A-Z]{1,4}\d{1,4}|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[A-Z0-9]+)\b/g)].map(item => item[0]);
+      if (Array.isArray(configuredPatterns) && configuredPatterns.length) {
+        for (const pattern of configuredPatterns) {
+          try {
+            const regex = pattern instanceof RegExp ? new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`) : new RegExp(String(pattern), 'g');
+            identifiers.push(...[...sentence.matchAll(regex)].map(item => item[0]));
+          } catch { /* ignore invalid configured pattern */ }
+        }
+      }
+      identifiers = [...new Set(identifiers.filter(Boolean))];
       if (identifiers.length) {
         additionalAcceptanceMentions.push({text: trim(sentence, 360), identifiers});
         predatesIdentifiers.push(...identifiers);

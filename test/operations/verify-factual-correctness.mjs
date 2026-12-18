@@ -59,7 +59,7 @@ function matchesExpectation(actual, expectedValue) {
 }
 for (const [surfaceName, state] of Object.entries(states)) {
   for (const expected of expectations.packages || []) {
-    const pkg = (state.packages || []).find(item => (expected.sha256 && item.sha256 === expected.sha256) || (expected.name && item.name === expected.name));
+    const pkg = (state.packages || []).find(item => expected.sha256 ? item.sha256 === expected.sha256 : (expected.name && item.name === expected.name));
     check(`${surfaceName}: package ${expected.name} exists`, Boolean(pkg), {expected, available: (state.packages || []).map(p => [p.name, p.sha256])});
     if (!pkg) continue;
     for (const [field, expectedValue] of Object.entries(expected.expect || {})) {

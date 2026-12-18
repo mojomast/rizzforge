@@ -11,6 +11,116 @@ const unique = values => [...new Set(values.filter(Boolean))];
 const roleNamePattern = role => norm(role?.name || '').replace(/\s+agent$/i, '').toLowerCase();
 const roleKeyPattern = role => String(role?.key || '').replace(/[-_]+/g, ' ').toLowerCase();
 
+// Generic role addressing: distinguishes evidence authorship from the receiver
+// a request/instruction is addressed to. Roles and aliases come from config;
+// no repository-specific role keys, identities or historical answers are stored.
+
+const escapeRegExp = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const genericTokens = new Set(['agent', 'team', 'shared', 'owner', 'role', 'worker', 'desktop', 'application', 'app', 'project']);
+const tokenPattern = /^[a-z][a-z0-9]*$/;
+
+function rolePhrases(role) {
+  const name = norm(role?.name || '').replace(/\s+agent$/i, '').toLowerCase();
+  return unique([
+    name,
+    String(role?.key || '').replace(/[-_]+/g, ' ').toLowerCase(),
+    ...(Array.isArray(role?.aliases) ? role.aliases.map(alias => norm(alias).toLowerCase()) : []),
+  ]).filter(phrase => phrase.length >= 4);
+}
+
+export function roleAliases(config = null) {
+  const roles = Array.isArray(config?.roles) ? config.roles.filter(role => role?.key && role.kind !== 'advisory') : [];
+  const entries = [];
+  const add = (roleKey, alias, kind) => {
+    const normalized = norm(alias).toLowerCase();
+    if (!normalized || normalized.length < 3) return;
+    if (entries.some(item => item.roleKey === roleKey && item.alias === normalized)) return;
+    entries.push({roleKey, alias: normalized, kind, length: normalized.length});
+  };
+  for (const role of roles) {
+    for (const phrase of rolePhrases(role)) add(role.key, phrase, 'phrase');
+  }
+  // A short token may be used as an addressee only when it uniquely identifies
+  // one configured role across role keys/names (e.g. a distinctive key token).
+  const tokenOwners = new Map();
+  for (const role of roles) {
+    const tokens = unique([
+      ...String(role.key || '').toLowerCase().split(/[-_]+/),
+      ...String(role.name || '').toLowerCase().replace(/\s+agent$/i, '').split(/\s+/),
+    ]).filter(token => tokenPattern.test(token) && token.length >= 4 && !genericTokens.has(token));
+    for (const token of tokens) {
+      if (!tokenOwners.has(token)) tokenOwners.set(token, new Set());
+      tokenOwners.get(token).add(role.key);
+    }
+  }
+  for (const [token, owners] of tokenOwners) {
+    if (owners.size === 1) add([...owners][0], token, 'distinctive_token');
+  }
+  return entries.sort((a, b) => b.length - a.length || a.roleKey.localeCompare(b.roleKey) || a.alias.localeCompare(b.alias));
+}
+
+export function mentionsRoleAliases(config, text) {
+  const value = String(text || '').toLowerCase();
+  const out = [];
+  for (const entry of roleAliases(config)) {
+    // Broad mentions use full role phrases or explicit configured aliases, not
+    // single generic-looking tokens such as "release" or "verification".
+    if (entry.kind !== 'phrase') continue;
+    const pattern = new RegExp(`(?<![a-z0-9_-])${escapeRegExp(entry.alias)}(?![a-z0-9_-])`, 'i');
+    if (pattern.test(value) && !out.includes(entry.roleKey)) out.push(entry.roleKey);
+  }
+  return out;
+}
+
+export function extractRequestedReceivers(config, text, {authorRoleKey = null} = {}) {
+  const value = String(text || '');
+  const aliases = roleAliases(config);
+  const matches = [];
+  for (const entry of aliases) {
+    const escaped = escapeRegExp(entry.alias).replace(/\\ /g, '\\s+');
+    const boundaryBefore = '(?<![A-Za-z0-9_-])';
+    const boundaryAfter = '(?![A-Za-z0-9_-])';
+    const patterns = [
+      // "Plugin please run ...", "Windows Verification please mirror ...",
+      // "Plugin: please carry ..." / "Plugin, please ..."
+      [new RegExp(`${boundaryBefore}${escaped}\\s*(?:\\*\\*|\\*)?\\s*(?:,?\\s+please\\b|:\\s*please\\b)`, 'gi'), 'direct_please', 100],
+      // "For Windows integrator — ..." / "**For Plugin — ...**"
+      [new RegExp(`\\bfor\\s+${escaped}\\s*(?:\\*\\*|\\*)?\\s*[—–:-]`, 'gi'), 'for_recipient_prefix', 96],
+      // Line/sentence-leading "Plugin: carry ..." / "Windows Verification — ..."
+      [new RegExp(`(?:^|[\\n.!?]\\s+(?:[-*]\\s*)?)(?:\\*\\*|\\*)?${escaped}(?:\\*\\*|\\*)?\\s*[—–:-]\\s*(?:please|run|review|verify|mirror|check|prepare|carry|report|return|confirm|fix|complete|provide|continue|land|update|ensure|resolve|retest|re-?run)\\b`, 'gi'), 'addressed_heading', 92],
+      // "please ask/route/send to Plugin", "requesting Plugin to ..."
+      [new RegExp(`\\b(?:please\\s+(?:ask|notify|route|send|assign|request|contact)|(?:request(?:ing)?|ask(?:ing)?|assign(?:ing)?|rout(?:e|ing)|send(?:ing)?)\\s+(?:to\\s+)?)${escaped}${boundaryAfter}`, 'gi'), 'explicit_routing_verb', 90],
+      [new RegExp(`@${escaped}${boundaryAfter}`, 'gi'), 'explicit_mention', 88],
+    ];
+    for (const [regex, method, score] of patterns) {
+      for (const match of value.matchAll(regex)) {
+        const full = match[0];
+        const aliasOffset = full.toLowerCase().lastIndexOf(entry.alias);
+        const index = (match.index || 0) + Math.max(0, aliasOffset);
+        matches.push({
+          roleKey: entry.roleKey, alias: entry.alias, method, score,
+          index, end: index + entry.alias.length,
+          excerpt: norm(value.slice(Math.max(0, index - 35), Math.min(value.length, index + entry.alias.length + 55))).slice(0, 150),
+        });
+      }
+    }
+  }
+  // Prefer longer, more specific aliases when spans overlap; keep distinct roles.
+  matches.sort((a, b) => b.score - a.score || (b.end - b.index) - (a.end - a.index) || a.index - b.index || a.roleKey.localeCompare(b.roleKey));
+  const selected = [];
+  for (const match of matches) {
+    if (selected.some(item => match.index < item.end && match.end > item.index)) continue;
+    if (selected.some(item => item.roleKey === match.roleKey)) continue;
+    selected.push(match);
+  }
+  selected.sort((a, b) => a.index - b.index || a.roleKey.localeCompare(b.roleKey));
+  return selected.map(item => ({
+    roleKey: item.roleKey, alias: item.alias, method: item.method,
+    isAuthorRole: Boolean(authorRoleKey && item.roleKey === authorRoleKey),
+    excerpt: item.excerpt,
+  }));
+}
+
 export function rolesMentioned(config, text) {
   const value = String(text || '').toLowerCase();
   const out = [];
@@ -95,17 +205,141 @@ function extractArtifacts(text) {
   return {hashes: unique(hashes.map(h => h.sha256)).map(sha => hashes.find(h => h.sha256 === sha)), names, artifacts: reportHashes};
 }
 
+// Context-aware statement semantics shared by extraction and verification
+// scoring. Clauses are classified before failure vocabulary is interpreted;
+// negated controls, requirements, hypotheses, quoted instructions, and
+// historical/corrected failures are never promoted into active failures.
+const STATEMENT_CHECK_STOP = new Set([
+  'all', 'passed', 'passed-checks', 'failed', 'failure', 'failures', 'checks', 'check', 'other', 'exit', 'zip', 'raw',
+  'entries', 'pass', 'fail', 'skip', 'skipped', 'status', 'result', 'results', 'test', 'tests', 'verification', 'release',
+  'package', 'notes', 'readme', 'verifier', 'rerun', 'bin', 'raw-cd', 'evidence', 'reused', 'rc3', 'rc4',
+  'nothing', 'unchanged', 'state', 'history', 'recents', 'compliance', 'blocker', 'blockers', 'remains', 'open',
+  'verified', 'saves', 'save', 'invalid', 'input', 'previously', 'earlier', 'unexpected', 'zero', 'no', 'not',
+  'with', 'without', 'when', 'if', 'should', 'must', 'expected', 'negative', 'control', 'controls', 'successfully',
+  'mutate', 'mutates', 'mutated', 'mutation', 'change', 'changes', 'changed', 'error', 'errors', 'probe', 'evidence', 'only', 'first', 'primary', 'secondary', 'final', 'the', 'and', 'or', 'is', 'are', 'was', 'were',
+]);
+
+export function statementClauses(value) {
+  const clauses = [];
+  for (const rawLine of String(value || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.includes('|') && line.split('|').length >= 3) { clauses.push(line); continue; }
+    const parts = line.split(/(?<=[.!?])\s+|;\s+/).map(norm).filter(Boolean);
+    clauses.push(...parts);
+  }
+  return clauses;
+}
+
+export function classifyStatementClause(clause) {
+  const text = norm(clause);
+  const lower = text.toLowerCase();
+  const tableResultRow = /\|\s*\*{0,2}`?[a-z][a-z0-9-]{2,50}`?\*{0,2}\s*\|\s*\*{0,2}(?:FAILED|FAIL|failed)\b/i.test(text);
+  const negativeControl = /\b(?:negative\s*controls?|negative\s+tests?|expected\s+(?:failure|rejection|to\s+(?:fail|reject|stay|leave|remain|not)))\b/i.test(text)
+    || /\b(?:cancel(?:led|ing|s)?|fail(?:ed|ing|ure|ures)?|invalid\s+input|reject(?:ed|ing|s)?|deletion|error)\b[^.;]{0,90}\b(?:nothing|unchanged|intact|no\s+(?:change|mutation|state|history)|does\s+not|do\s+not|never|leaves?\s+(?:state|history|recents?)?\s*unchanged|rejected\s+successfully)\b/i.test(text)
+    || /\b(?:does|do|did|is|are|will|would|should|must|can)\s+not\s+(?:fail|mutate|change|modify|alter|clear|affect|suppress|remove|reset|write)\b/i.test(text)
+    || /\b(?:doesn't|don't|didn't|isn't|aren't|won't|wouldn't|shouldn't|mustn't|can't|cannot|never)\b[^.;]{0,60}\b(?:fail|mutate|change|modify|alter|clear|affect|remove|reset|write)\b/i.test(text)
+    || /\b(?:no\s+(?:unexpected\s+)?failures?|zero\s+(?:failures?|failed)|0\s+(?:failed|failures?)|no\s+failed\s+checks?)\b/i.test(text)
+    || /\bleaves?\s+(?:[^.;]{0,60}\s+)?unchanged\b/i.test(text)
+    || /\b(?:mutate|change|modify|alter)\s+nothing\b/i.test(text)
+    || /\bnothing\s+(?:is\s+)?(?:changed|mutated|modified|written)\b/i.test(text)
+    || /\bwithout\s+(?:mutating|changing|modifying|altering|clearing|affecting)\b/i.test(text);
+  const historical = /\b(?:previously|formerly|earlier|prior|historically|initial(?:ly)?|old|former)\b[^.;]{0,90}\b(?:fail(?:ed|ure|ing|s)?|defect|blocker|error|issue)\b/i.test(text)
+    || /\b(?:previously\s+failed|earlier\s+failure|old\s+failure|historical\s+failure)\b/i.test(text)
+    || /\b(?:was|were|had\s+been)\s+(?:failed|broken|failing|blocked)\b/i.test(text)
+    || /\b(?:corrected|fixed|resolved|remediated|now\s+passes?|now\s+passing|passes?\s+now|no\s+longer\s+fails?|no\s+longer\s+failed)\b/i.test(text);
+  const conditional = /^\s*(?:if|when|unless|given|for\s+an?\s+invalid)\b/i.test(text)
+    || /\b(?:if|when)\b[^.;]{0,80}\b(?:cancel|fail|invalid|reject|error)\b/i.test(text);
+  const expected = Boolean(conditional)
+    || /\b(?:should|must|expected(?:\s+outcome)?|expects?|requirement|required|test\s+that|verify\s+that|ensure\s+that|hypothesis|assum(?:e|ption)|supposed\s+to|needs?\s+to|negative\s+controls?|rejected\s+successfully|expected\s+to\s+(?:fail|reject|stay|leave|remain))\b/i.test(text);
+  const quoted = /\b(?:expected|prints?|says?|states?|message|example|test\s+(?:name|description)|asserts?|quoted)\b[^.;]{0,80}["“][^"“]{0,180}["”]/i.test(text)
+    || /^\s*["“][^"”]{1,200}["”]\s*$/.test(text);
+  let kind = 'observed';
+  if (negativeControl) kind = 'negative_control';
+  else if (historical) kind = 'historical_or_corrected';
+  else if (quoted) kind = 'quoted_or_test_instruction';
+  else if (expected) kind = 'requirement_or_expectation';
+  else if (tableResultRow) kind = 'observed';
+  return {text, kind, activeFailure: kind === 'observed', flags: {negativeControl, historical, expected, quoted, conditional, tableResultRow}};
+}
+
+export function extractStatementClaims(value) {
+  return statementClauses(value).map(clause => {
+    const classified = classifyStatementClause(clause);
+    const failedScopes = classified.activeFailure ? extractFailedScopesFromActiveClause(clause) : [];
+    return {...classified, failedScopes};
+  });
+}
+
+function validCheckToken(token) {
+  const normalized = String(token || '').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(normalized)) return null;
+  if (normalized.length < 3 || STATEMENT_CHECK_STOP.has(normalized)) return null;
+  return normalized;
+}
+
+function parseCheckList(fragment) {
+  const text = String(fragment || '');
+  const out = [];
+  const backticked = [...text.matchAll(/`([^`]{2,80})`/g)].map(match => validCheckToken(match[1])).filter(Boolean);
+  if (backticked.length) return unique(backticked);
+  const pieces = text.split(/[,;|\u2192]|\s+(?:and|or)\s+/).map(piece => piece.trim()).filter(Boolean);
+  for (const piece of pieces) {
+    const first = piece.split(/\s+/)[0].replace(/^[*_`"']+|[*_`"'.]+$/g, '').toLowerCase();
+    const token = validCheckToken(first);
+    if (token) out.push(token);
+  }
+  if (!out.length) {
+    const first = text.trim().split(/\s+/)[0]?.replace(/^[*_`"']+|[*_`"'.]+$/g, '').toLowerCase();
+    const token = validCheckToken(first);
+    if (token) out.push(token);
+  }
+  return unique(out);
+}
+
+function extractFailedScopesFromActiveClause(clause) {
+  const value = String(clause || '');
+  const found = [];
+  const push = token => { const clean = validCheckToken(token); if (clean && !found.includes(clean)) found.push(clean); };
+  // Table rows: | check | FAILED | ...
+  for (const match of value.matchAll(/\|\s*\*{0,2}`?([a-z][a-z0-9]*(?:-[a-z0-9]+)*)`?\*{0,2}\s*\|\s*\*{0,2}(?:FAILED|FAIL|failed)\b/gi)) push(match[1]);
+  // Explicit result/failure label followed by a check list.
+  for (const match of value.matchAll(/\b(?:failed\s+checks?|checks?\s+failed|first\s*(?:&\s*only)?\s*failure|only\s+failure|first\s+failure|failure|failed)\s*\*{0,2}\s*:\s*\*{0,2}\s*([^.;\n|]+)/gi)) {
+    for (const token of parseCheckList(match[1])) push(token);
+  }
+  // `<check> failure:` / `<check> failed` / backticked check followed by failed.
+  for (const match of value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*(?:check\s+)?failure\s*:/gi)) push(match[1]);
+  for (const match of value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*(?:\||—|:)\s*\*{0,2}(?:FAILED|failed|FAIL)\b/gi)) push(match[1]);
+  for (const match of value.matchAll(/`([a-z][a-z0-9-]{2,50})`\s*(?:\([^)]*\)\s*)?(?:FAILED|failed|fails?)\b/gi)) push(match[1]);
+  for (const match of value.matchAll(/\b([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\s+(?:FAILED|failed|fails?)\b/gi)) push(match[1]);
+  for (const match of value.matchAll(/(?:→|->)\s*`?([a-z][a-z0-9-]{2,50})`?\s+(?:FAILED|failed)\b/gi)) push(match[1]);
+  for (const match of value.matchAll(/\bcheck\s+`?([a-z][a-z0-9-]{2,50})`?\s+(?:FAILED|failed)\b/gi)) push(match[1]);
+  for (const match of value.matchAll(/\bfailed\s+`?([a-z][a-z0-9-]{2,50})`?\s+checks?\b/gi)) push(match[1]);
+  for (const match of value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*\(\s*exit\s*=?\s*1\s*\)/gi)) push(match[1]);
+  return unique(found).sort();
+}
+
+export function extractFailedScopesFromStatement(value) {
+  const found = [];
+  for (const claim of extractStatementClaims(value)) {
+    if (!claim.activeFailure) continue;
+    for (const scope of claim.failedScopes) if (!found.includes(scope)) found.push(scope);
+  }
+  return found.sort();
+}
+
 function extractOutcome(text) {
   const value = String(text || '');
   const counts = [];
-  for (const match of value.matchAll(/\b([\d,]+)\s+passed\s*[,;]\s*([\d,]+)\s+failed(?:\s*[,;]\s*([\d,]+)\s+(?:skipped|ignored))?/gi)) {
+  for (const match of value.matchAll(/\b([\d,]+)\s+passed\s*(?:[,;\/]|\band\b)\s*([\d,]+)\s+failed(?:\s*(?:[,;\/]|\band\b)\s*([\d,]+)\s+(?:skipped|ignored))?/gi)) {
     counts.push({passed: Number(match[1].replaceAll(',', '')), failed: Number(match[2].replaceAll(',', '')), skipped: match[3] === undefined ? null : Number(match[3].replaceAll(',', ''))});
   }
   const exitCodes = [...value.matchAll(/\bexit\s+code\s*[:=]?\s*(\d+)/gi)].map(m => Number(m[1]));
   const hasResult = counts.length > 0 || exitCodes.length > 0 || /\b(?:verification|gate|assessment|replay)\b/i.test(value);
-  const failedChecks = unique([...value.matchAll(/\b([a-z][a-z0-9-]+)\b(?=\s+(?:FAILED|failed)\b)/g)].map(m => m[1]));
-  const explicitPassVerdict = /\b(?:independent\s+replay\s+PASS|all\s+[^.\n]{0,50}\bpassed\b|overall\s+verdict\s*[:—-]?\s*(?:\*\*)?\s*PASS|verification\s+(?:complete|passed)\b)/i.test(value);
-  const explicitFailVerdict = /\boverall\s+verdict\s*[:—-]?\s*(?:\*\*)?\s*FAIL|verification\s+(?:failed|blocked)\b/i.test(value);
+  const failedChecks = extractFailedScopesFromStatement(value);
+  const activeStatementText = extractStatementClaims(value).filter(claim => claim.activeFailure).map(claim => claim.text).join(' ');
+  const explicitPassVerdict = /\b(?:independent\s+replay\s+PASS|all\s+[^.\n]{0,50}\bpassed\b|overall\s+verdict\s*[:—-]?\s*(?:\*\*)?\s*PASS|verification\s+(?:complete|passed)\b|now\s+pass(?:es|ing)\b)/i.test(activeStatementText || value);
+  const explicitFailVerdict = /\boverall\s+verdict\s*[:—-]?\s*(?:\*\*)?\s*FAIL|verification\s+(?:failed|blocked)\b/i.test(activeStatementText);
   const priorProbeFailures = /\b(?:first|earlier|prior|initial)\b[^.\n]{0,80}\bfailed\b/i.test(value) && explicitPassVerdict;
   const failed = counts.some(c => c.failed > 0) || (!priorProbeFailures && (exitCodes.some(c => c !== 0) || failedChecks.length > 0 || explicitFailVerdict));
   const passed = !failed && (counts.some(c => c.passed > 0 && c.failed === 0) || explicitPassVerdict);
@@ -163,12 +397,7 @@ function extractVerificationRunDetails(text, outcome = {}) {
     const normalized = String(token || '');
     return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(normalized) && (allowSingle || normalized.includes('-')) && !stop.has(normalized);
   };
-  const failedChecks = unique([
-    ...[...value.matchAll(/(?:First\s*(?:&\s*Only)?\s*Failure|Only\s+Failure|First\s+Failure|Failure|Failed\s+check(?:s)?)\s*\*{0,2}\s*:?\s*\*{0,2}\s*`?([a-z][a-z0-9-]{2,50})`?/gi)].map(m => m[1]),
-    ...[...value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*(?:\||—|:)\s*(?:FAILED|failed\b)/g)].map(m => m[1]),
-    ...[...value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*\(exit\s*=?\s*1\)/g)].map(m => m[1]),
-    ...[...value.matchAll(/(?:→|->)\s*`?([a-z][a-z0-9-]{2,50})`?\s+(?:FAILED|failed\b)/gi)].map(m => m[1]),
-  ]).filter(token => checkToken(token, true));
+  const failedChecks = extractFailedScopesFromStatement(value);
   const passedSet = new Set();
   for (const line of value.split(/\n+/)) {
     if (/All\s+\d+\s+other\s+checks?\s+passed/i.test(line)) {
@@ -230,12 +459,20 @@ function extractionContext(comment, matched, artifacts = {names: []}) {
     closedScopes: unique(closedScopes), closedAssessment, doNotRepeat, nonFinal, supersededEvidence: unique(superseded),
     handoffClosure: /\b(?:agreed|acknowledg(?:e|ed|ement)|no further[^.\n]{0,60}(?:needed|useful)|hold for the corrected|closing|closed)\b/i.test(text),
     ownerDecisionContext: /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Owner\s+decisions?|Owner\s+decision\s+received|Decision)\b/im.test(text),
-    requestContext: /\b(?:requesting\b[^.\n]{0,80}\b(?:re-?verification|verification|re-?run|review|run|check)|request(?:ed|s)?\s+(?:re-?verification|verification|review|re-?run|run|check)|ready\s+for\s+re-?verification|respin\s+ready\s+for\s+re-?verification|re-?verification\s+requested|please\s+(?:verify|review|run|check)|awaiting\s+(?:your\s+)?(?:re-?verification|verification|review)|re-?run\s+(?:requested|on)|requesting\s+[A-Z][^.\n]{0,60}(?:re-run|re-verification|verification)|requesting\s+[A-Za-z ]{2,40}\s+re-?run)\b/i.test(text),
-    amendmentContext: /\b(?:pin\s+amendment|amended\s+(?:pin|target)|target\s+is\s+now|respin\s+target|supersedes?\s+(?:the\s+)?(?:prior|previous|earlier|declared))\b/i.test(text),
+    claimContext: /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*Claiming\b|\b(?:i\s+am|we\s+are)\s+claiming\b|\bclaiming\s+(?:native\s+)?(?:windows\s+)?(?:qa|verification|review|execution)\b/i.test(text),
+    requestContext: /\b(?:requesting\b[^.\n]{0,80}\b(?:re-?verification|verification|re-?run|review|run|check)|request(?:ed|s)?\s+(?:re-?verification|verification|review|re-?run|run|check)|ready\s+for\s+re-?verification|respin\s+ready\s+for\s+re-?verification|re-?verification\s+requested|please\s+(?:verify|review|run|check|carry|continue|keep|prepare|record|confirm|coordinate|handle|land|update|ensure|complete|provide|return|report|resolve|fix|retest|re-?run|mirror|inventory|bring)|awaiting\s+(?:your\s+)?(?:re-?verification|verification|review)|re-?run\s+(?:requested|on)|requesting\s+[A-Z][^.\n]{0,60}(?:re-run|re-verification|verification)|requesting\s+[A-Za-z ]{2,40}\s+re-?run)\b/i.test(text),
+    amendmentContext: /\b(?:pin\s+amendment|amended\s+(?:pin|target)|(?:target|pin)\s+is\s+now|respin\s+target|new\s+target\s*(?:pin)?|amendment\s+pin)\b/i.test(text),
     transferContext: /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|artifact\s+transfer)\b/i.test(text) && /\.zip\b|\barchive\b|\bSHA-?256\b/i.test(text),
     assemblyContext: /\b(?:assembly|evaluation package|notice[- ]only|notices? branch|cut\s+RC\d|transfer complete|requesting[^.\n]{0,40}(?:re-run|verification))\b/i.test(text),
-    acknowledgementContext: /\b(?:acknowledg(?:e|es|ed|ement|ing)|agreed\.?|release engineering acknowledgement)\b/i.test(text),
-    assessmentContext: /\b(?:QA\s*[—–:-]|(?:package\s+verification|QA assessment|artifact assessment|independent replay|tooling verification|release candidate gate|verification report|respin gate|assessment|verifier\s+rerun|raw[- ]cd\s+verifier|verifier\s+confirms?|addendum\s+\d*\s*[—-]?[^\n]{0,100}verifier)\b)/i.test(text),
+    acknowledgementContext: /\b(?:acknowledg(?:e|es|ed|ement|ing)|agreed?\.?|release engineering acknowledgement)\b/i.test(text),
+    directReplyContext: /\b(?:reply to|response to|re:)\b[^\n]{0,200}(?:comment|#issuecomment-|\b(?:blocker|request|finding)\b|\(`?\d{4,}`?\))/i.test(text),
+    assessmentContext: (() => {
+      const direct = /\b(?:QA\s*[—–:-]|(?:package\s+verification|QA assessment|artifact assessment|independent replay|tooling verification|release candidate gate|verification report|respin gate|assessment|verifier\s+rerun|raw[- ]cd\s+verifier|verifier\s+confirms?|addendum\s+\d*\s*[—-]?[^\n]{0,100}verifier)\b)/i.test(text);
+      if (direct) return true;
+      const domain = 'verification|verifier|probe|replay|gate|assessment|check|test(?:s|ing)?';
+      const result = 'PASS|FAIL|passed|failed|executed|result';
+      return new RegExp(`(?:\\b(?:${domain})\\b[\\s\\S]{0,220}\\b(?:${result})\\b|\\b(?:${result})\\b[\\s\\S]{0,220}\\b(?:${domain})\\b)`, 'i').test(text);
+    })(),
   };
 }
 
@@ -257,21 +494,31 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     return after.includes(targetRevision);
   }) || null) : null;
   const targetBranch = matched.request?.primaryBranch || matched.handoff?.branch || matched.verification?.branch || requestedBranch || branchNearTarget || branches[0] || null;
+  const authorRole = comment.roleKey || null;
+  const requestedReceivers = extractRequestedReceivers(config, text, {authorRoleKey: authorRole});
+  const requestedReceiverRoleKeys = unique(requestedReceivers.map(item => item.roleKey));
+  const requestedReceiverRoleKey = requestedReceiverRoleKeys[0] || null;
   const mentionedRoles = unique([...rolesMentioned(config, text), ...(matched.request?.targetRoleKey ? [matched.request.targetRoleKey] : []), ...(matched.handoff?.toRoleKey ? [matched.handoff.toRoleKey] : []), ...(matched.verification?.roleKey ? [matched.verification.roleKey] : [])]);
   const productKey = matched.request?.productKey || matched.handoff?.productKey || matched.verification?.productKey || matched.decision?.productKey || productMentioned(config, text) || null;
-  const authorRole = comment.roleKey || null;
-  const responsibleRoleKey = mentionedRoles.find(r => r !== authorRole) || matched.request?.targetRoleKey || matched.handoff?.toRoleKey || authorRole || null;
-  const roleKeys = unique([...mentionedRoles, authorRole]);
+  const fallbackReceiver = requestedReceiverRoleKey || matched.request?.targetRoleKey || matched.handoff?.toRoleKey || mentionedRoles.find(r => r !== authorRole) || null;
+  const responsibleRoleKey = fallbackReceiver;
+  const roleKeys = unique([...mentionedRoles, ...requestedReceiverRoleKeys, authorRole]);
   const lines = text.split(/\r?\n/).map(l => norm(l).replace(/^#+\s*/, '').replace(/^\*\*/, '').replace(/\*\*$/, '')).filter(Boolean);
   const heading = lines.slice(0, 5).find(l => /(?:^|\s)(?:Owner decisions?|verification|gate|assessment|replay|transfer|package|amendment|request|respin|release|notice|forge|respin|decision)/i.test(l)) || lines[0] || '';
   const requestSentence = (text.match(/\b(?:requesting|please|requires?|must|should|awaiting|re-run|re-verification|hold|supersedes?|target is now|pin amendment)[^.\n]{0,160}/i) || [null])[0];
+  const completedAssessmentEvidence = Boolean(context.assessmentContext && (outcome.executionCompleted || outcome.result || outcome.testOutcomes.length > 0));
+  const explicitAmendment = Boolean(context.amendmentContext && !(completedAssessmentEvidence && !/\b(?:pin\s+amendment|amended\s+(?:pin|target)|(?:target|pin)\s+is\s+now|respin\s+target|new\s+target\s*(?:pin)?)\b/i.test(text)));
+  const leadingReport = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?[^\n]{0,140}\b(?:PASS|FAIL|verdict|assessment|QA\s*[—–:-]|result)\b/i.test(text.slice(0, 360));
+  const requestPrimary = Boolean(context.requestContext && !leadingReport);
   let action = 'comment';
   if (context.ownerDecisionContext) action = 'owner_decision';
-  else if ((matched.response || matched.acknowledgement) || (context.acknowledgementContext && context.handoffClosure && !context.requestContext)) action = 'handoff_acknowledgement';
-  else if (context.amendmentContext) action = 'target_amendment';
+  else if ((matched.response || matched.acknowledgement) || (context.acknowledgementContext && context.handoffClosure && !context.requestContext) || (context.directReplyContext && /\b(?:matches?|agree[sd]?|confirmed|acknowledged|resolved|closed|accepted)\b/i.test(text))) action = 'handoff_acknowledgement';
+  else if (explicitAmendment) action = 'target_amendment';
+  else if (context.claimContext) action = 'verification_claim';
   else if (context.assemblyContext && context.requestContext) action = 'verification_request_and_assembly';
   else if (context.transferContext && (outcome.transfer?.observed || artifacts.hashes.length) && !context.requestContext) action = 'artifact_transfer';
-  else if (context.assessmentContext && (outcome.executionCompleted || outcome.result)) action = 'verification_assessment';
+  else if (requestPrimary) action = 'verification_request';
+  else if (completedAssessmentEvidence) action = 'verification_assessment';
   else if (context.requestContext) action = 'verification_request';
   else if (matched.request) action = 'verification_request';
   else if (matched.handoff) action = 'handoff_request';
@@ -283,6 +530,7 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
   const genericHeading = /^(?:what this is|overview|summary|context|update|comment|response|details?)$/i.test(norm(heading));
   const whatChanged = norm((!genericHeading && heading) || matched.request?.title || matched.handoff?.title || matched.verification?.title || matched.decision?.title || heading || text.slice(0, 220)).slice(0, 260);
   const requestedAction = action === 'owner_decision' ? 'record owner decision evidence; do not infer authenticated authorization'
+    : action === 'verification_claim' ? 'await claimed verification result; avoid duplicate execution and link results to this claim'
     : action.includes('verification_request') ? (requestSentence || 'act on requested verification scope')
       : action === 'target_amendment' ? 're-target outstanding requests to the amended pin/branch; supersede earlier target'
         : action === 'artifact_transfer' ? 'record transfer/receipt identity; verify exact artifact if not already closed'
@@ -293,11 +541,12 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
   const scopeText = norm(text.slice(0, 800));
   const referencedCommentIds = unique([
     ...[...text.matchAll(/(?:#issuecomment-|comments?\s+`?)(\d{4,})/gi)].map(m => m[1]),
+    ...[...text.matchAll(/\b(?:blocker|request|finding|assessment|probe)\b[^\d\n]{0,20}(\d{4,12})\b/gi)].map(m => m[1]),
     ...[...text.matchAll(/\b(\d{8,12})\b/g)].map(m => m[1]),
   ]).filter(id => id !== commentId).sort();
   const linkedArtifactHash = artifacts.artifacts.find(item => item.name === artifacts.names[0])?.sha256 || null;
   const transferredHash = artifacts.hashes.find(h => /transferred|re-hashed|local/i.test(h.context))?.sha256 || null;
-  const artifactSha256 = ['artifact_transfer', 'verification_assessment', 'verification_request_and_assembly', 'assessment_or_report', 'handoff_acknowledgement'].includes(action)
+  const artifactSha256 = ['artifact_transfer', 'verification_assessment', 'verification_request_and_assembly', 'verification_claim', 'assessment_or_report', 'handoff_acknowledgement'].includes(action)
     ? (artifacts.names.length ? (linkedArtifactHash || (context.transferContext ? transferredHash : null)) : (context.transferContext ? transferredHash : null))
     : null;
   return {
@@ -306,9 +555,14 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     commentId, sourceUrl: comment.htmlUrl || null, pullNumber: comment.pullNumber || null,
     occurredAt: comment.createdAt || null, observedAt: new Date(now).toISOString(),
     authorLogin: comment.authorLogin || null, authorRoleKey: authorRole,
+    evidenceAuthorRoleKey: authorRole,
+    requestedReceiverRoleKeys, requestedReceiverRoleKey,
+    recipientAttribution: requestedReceiverRoleKey ? {
+      basis: requestedReceivers[0].method, alias: requestedReceivers[0].alias, matches: requestedReceivers,
+    } : {basis: fallbackReceiver ? (matched.request?.targetRoleKey === fallbackReceiver ? 'matched_request_target' : matched.handoff?.toRoleKey === fallbackReceiver ? 'matched_handoff_recipient' : 'mentioned_non_author_role') : 'unresolved', alias: null, matches: []},
     attributionConfidence: comment.attribution?.confidence || null, attributionRationale: comment.attribution?.rationale || null,
-    action, actionable, whatChanged, requestedAction,
-    productKey, affectedRoleKeys: roleKeys, responsibleRoleKey, targetRoleKeys: mentionedRoles,
+    action, actionable, whatChanged, requestedAction, claimContext: context.claimContext === true,
+    productKey, affectedRoleKeys: roleKeys, responsibleRoleKey, targetRoleKeys: requestedReceiverRoleKeys.length ? requestedReceiverRoleKeys : mentionedRoles.filter(r => r !== authorRole),
     previousRevision: revisions.find(r => /previous|earlier|parent/i.test(r.label + ' ' + (r.excerpt || '')) && r.score < 80)?.sha || null,
     currentRevision: targetRevision?.sha || null, targetRevision: targetRevision?.sha || null, targetRevisionBasis: targetRevision?.label || null,
     artifactRevision: artifactRevision || null,

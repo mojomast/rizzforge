@@ -17,7 +17,7 @@ export function investigationBudgets(input = {}, config = null) {
   return {maxTargets, maxSeconds, maxRequests, maxDepth: 1, recursive: false, allowWrites: false};
 }
 
-export function planInvestigation(ctx, {role = null, question = null, anchor = null, freshness = null, completeness = null, budgets = {}, offset = 0, limit = 30} = {}) {
+export function planInvestigation(ctx, {role = null, question = null, anchor = null, freshness = null, completeness = null, prioritization = null, budgets = {}, offset = 0, limit = 30} = {}) {
   const limits = investigationBudgets(budgets, ctx.config);
   const pageOffset = Math.max(0, Math.floor(Number(offset) || 0));
   const pageLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 30)));
@@ -64,8 +64,37 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
   for (const request of requests) {
     if (matchesText(`${request.id} ${request.title} ${request.summary || ''} ${request.primaryRevision || ''} ${request.source?.url || ''}`)) matches.push({kind: 'verification_request', id: request.id, title: request.title, status: request.status, isClaim: request.isClaim === true, sourceUrl: request.source?.url || null, occurredAt: request.requestedAt || request.claimedAt, targetRoleKey: request.targetRoleKey || request.ownerRoleKey || null});
   }
+  if (prioritization && !anchorText && !queryTokens.length) {
+    const prioritizedEvidence = [
+      ...arr(prioritization.recommendedActions).map(action => ({
+        kind: 'prioritized_action', id: action.obligationId, rank: action.rank, title: action.action,
+        summary: [action.category, action.receiverRoleKey ? `receiver=${action.receiverRoleKey}` : (action.receiverCandidates?.length ? `receiverCandidates=${action.receiverCandidates.join(',')}` : 'receiver=unresolved'), action.rationale].filter(Boolean).join('; '),
+        sourceUrl: action.sourceUrl, commentId: action.commentId, occurredAt: action.sourceOccurredAt || null,
+        classification: action.classification, receiverRoleKey: action.receiverRoleKey || null, receiverCandidates: action.receiverCandidates || [],
+        receiverConfidence: action.receiverConfidence, primaryScope: action.primaryScope === true, independentProduct: action.independentProduct === true,
+      })),
+      ...arr(prioritization.confirmedBlockers).map(blocker => ({
+        kind: 'confirmed_blocker', id: blocker.id, title: blocker.title, summary: [blocker.status, blocker.reason].filter(Boolean).join('; '),
+        sourceUrl: blocker.sourceUrl, classification: blocker.classification, status: blocker.status,
+      })),
+    ];
+    matches.length = 0;
+    matches.push(...prioritizedEvidence);
+  }
   const localEvidence = matches.slice(pageOffset, pageOffset + pageLimit);
-  const gaps = arr(completeness?.criticalOmissions).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
+  const prioritizedGaps = prioritization ? [
+    ...arr(prioritization.confirmedBlockers).map(item => ({
+      code: 'confirmed_blocker', severity: 'critical', subjectType: 'package', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: 'confirmed artifact/blocker evidence', roleKeys: [],
+      sourceUrl: item.sourceUrl || null, status: item.status, classification: item.classification,
+    })),
+    ...arr(prioritization.uncertainties).map(item => ({
+      code: item.category || 'unresolved_uncertainty', severity: 'high', subjectType: item.kind === 'package_gap' ? 'package' : 'evidence', subjectId: item.id,
+      title: item.title, whatMissing: item.reason, why: item.category || 'unresolved uncertainty', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, classification: item.classification,
+    })),
+  ] : null;
+  const gaps = (prioritizedGaps || arr(completeness?.criticalOmissions)).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
   const relevantSources = new Map();
   for (const row of arr(freshness?.sources)) if (row.required) relevantSources.set(row.sourceName || row.sourceType || row.sourceKey, row);
   const targets = [];
@@ -146,6 +175,19 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
       ...(!limitedTargets.length && gaps.length ? ['No bounded read-only request can resolve the remaining gaps from the currently validated sources; do not assume missing facts are false.'] : []),
       ...(limitedTargets.length ? ['Targeted refresh results are not yet materialized until the existing read-only worker processes the request; re-run coordination/completeness afterwards.'] : []),
     ],
+    ...(prioritization ? {
+      prioritization: {
+        counts: prioritization.counts,
+        evidenceAvailability: prioritization.evidenceAvailability,
+        topActions: arr(prioritization.recommendedActions).slice(0, 3),
+        awaitingProcessing: prioritization.evidenceAvailability.optionalEnrichment.optionalUnprocessed > 0 ? {
+          observations: prioritization.evidenceAvailability.optionalEnrichment.optionalUnprocessed,
+          localOnly: true, remoteRefreshRequired: false,
+          note: 'Optional enrichment is awaiting local reconciliation; it is not counted as unavailable evidence or as a reason to query remote GitHub.',
+        } : null,
+      },
+      unnecessaryInvestigationTargets: [],
+    } : {}),
     readOnly: true, noLlm: true, noRecursiveRequests: true,
     policy: 'Investigation expands local cached evidence first. Any remote expansion is a bounded, targeted, GET-only observation enqueued for the existing worker; nothing here mutates GitHub, assignments, cards or approvals.',
   };

@@ -1,0 +1,55 @@
+{
+  "source": {
+    "url": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828631420",
+    "commentId": "7828631420"
+  },
+  "githubExtract": [
+    "## Native Windows MSVC Verification \u2014 `task/forge-plugin` @ `e4f7189b`",
+    "- **Exact Source Identity:** commit `e4f7189bc09c6ccdb17b4a27e3407f569c19b53e`, actual tree `080f6357d1c965c41488bcea7ae731e0f8eb9ba5` *(note: fresh worktree `forge-e4f7189b`, separate target dirs; supersedes prior `37346fa5` and `6fe97113` evidence)*.",
+    "### Overall Verdict: **NATIVE WINDOWS MSVC PASS** (all Windows-executable gates green; 7 Linux-only `#[cfg]` tests & Steinberg external validator noted below)",
+    "| **Plugin crate tests** | `cargo test --locked` (in `plugins/forge-vst3`) | `0` | **`60 passed; 0 failed; 0 ignored`** (incl. `portable_state_fixture_matrix_matches_live_behavior`, duplicate-key rejection, byte-exact restore, negative-rejection state preservation) |",
+    "| **Release parity report** | `cargo test --locked --release machine_readable_parity_report -- --nocapture` | `0` | `forge-parity-report.json` (`216,694` B, SHA-256 `8dcb0d52f1edad511ffdfdb723d825f5817bcbc3f9cf515a96ae518fcc495b56`): `source_commit = e4f7189b...`, `working_tree_dirty = false`, **`196/196`** audio comparisons passed, `performance_polyphony_ma"
+  ],
+  "expected": "finished scoped native Windows verification; wait for changed consumer pin, prioritize the actual R3 QA claim",
+  "actual": {
+    "next": "e4f7189b",
+    "firstRequest": {
+      "id": "actionable:comment:7828631420",
+      "title": "Native Windows MSVC Verification \u2014 `task/forge-plugin` @ `e4f7189b`",
+      "action": "target_amendment",
+      "status": "target_amendment",
+      "entityType": "actionable_request",
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "targetRevision": "e4f7189b",
+      "targetBranch": "task/forge-plugin",
+      "requestedAction": "re-target outstanding requests to the amended pin/branch; supersede earlier target",
+      "occurredAt": "2026-12-18T02:59:25.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828631420",
+      "commentId": "7828631420"
+    },
+    "completed": [
+      {
+        "id": "actionable:comment:7828631420",
+        "commentId": "7828631420",
+        "action": "target_amendment",
+        "whatChanged": "Native Windows MSVC Verification \u2014 `task/forge-plugin` @ `e4f7189b`",
+        "result": "passed",
+        "executionStatus": "completed_passed",
+        "executionCompleted": true,
+        "complianceOutcome": null,
+        "nonFinal": false,
+        "closedAssessment": false,
+        "closedScopes": [],
+        "targetRevision": "e4f7189b",
+        "artifactSha256": null,
+        "artifactNames": [
+          "Forge-vst3.zip"
+        ],
+        "authorizationBoundary": null,
+        "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828631420",
+        "occurredAt": "2026-12-18T02:59:25.000Z"
+      }
+    ]
+  }
+}

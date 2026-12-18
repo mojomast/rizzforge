@@ -1,0 +1,45 @@
+{
+  "source": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945",
+  "text": "- *Save As recents*: regression test `journey::save_as_records_the_new_project_in_recents` drives File \u2192 Save As through the real menu path and asserts the new `.rizz` is in recents. Recording happens only inside the verified-save success arm in both flows \u2014 cancel/failure mutate nothing.",
+  "expected": "no failed check; transfer declaration, QA pending",
+  "actual": {
+    "name": "rizzdaw-0.9.1-eval-usability-r3.zip",
+    "sha256": "9b90ffc4d4952d197866fc377c2f82c91ec21e38f545656c952c28a0f019f446",
+    "sourceRevision": "344b566b6339cfd0cbb62a1b6538f52cf0aca3e4",
+    "artifactKind": "evaluation_or_input_package",
+    "nonFinal": true,
+    "transferExactMatch": false,
+    "transferMismatch": false,
+    "transferState": "not_confirmed",
+    "complianceOutcome": null,
+    "scopedComplianceOutcome": null,
+    "executionResult": "failed_or_partial",
+    "packageFullyCompliant": false,
+    "verifierRevision": null,
+    "currentVerificationRun": {
+      "commentId": "7829285945",
+      "occurredAt": "2026-12-18T03:35:40.000Z",
+      "verifierRevision": null,
+      "result": "observed",
+      "overallPass": false,
+      "counts": null,
+      "testOutcomes": [],
+      "failedChecks": [
+        "mutate"
+      ],
+      "failedScopeDetail": "appens only inside the verified-save success arm in both flows \u2014 cancel/failure mutate nothing. - Gates at the exact pin: **191/191 studio tests pass, strict clippy zero errors, fmt clean.** **Exact ZIP** - File: `rizzdaw-0.9.1-eval-usability-r3.zip` \u2014 88,131,446 bytes - SHA-256: `9B90FFC4D4952D197866FC377C2F82C91EC21E38F545656C952C28A0F019F446` - Created w",
+      "containerDefect": null,
+      "rawCentralDirectoryCheck": true,
+      "limitations": [],
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945"
+    },
+    "historicalVerificationRuns": [],
+    "failedScopes": [
+      "mutate"
+    ],
+    "unaffectedScopedChecks": [],
+    "supersededOverallPass": false,
+    "closedForFurtherExecution": false,
+    "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829285945"
+  }
+}

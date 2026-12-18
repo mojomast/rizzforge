@@ -1,0 +1,359 @@
+{
+  "runtime": "d22bb872cf4a90f7c731cf3b19e0fd6be20f318c",
+  "archives": [
+    {
+      "name": "original-abstract-holdout",
+      "files": [],
+      "evidence": [
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "1cb795cb114d71b5f8b21d03434c9ca2854702f124e9e68b26c8f1dbea60df46",
+          "artifactRevision": "3175a42576c307bdfdf1b7690f6dff52ed38e3c2",
+          "commentId": "88003",
+          "occurredAt": "2027-05-11T01:47:22.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "4e07408562bedb8b60ce05c1decfe3ad16b72230",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "credits",
+              "archive-integrity"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "9e4b5f54238d38ab98f116588b1c40ae5414ee75c276ce6d918ee2c2d9687096",
+          "artifactRevision": "dca68cee27ab73cd15cf88d0d008cfd0879e311a",
+          "commentId": "88001",
+          "occurredAt": "2027-05-11T01:46:54.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "6b86b273ff34fce19d6b804eff5a3f5747ada4ea",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "archive-integrity",
+              "credits"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "9e4b5f54238d38ab98f116588b1c40ae5414ee75c276ce6d918ee2c2d9687096",
+          "artifactRevision": "dca68cee27ab73cd15cf88d0d008cfd0879e311a",
+          "commentId": "88002",
+          "occurredAt": "2027-05-11T01:47:08.000Z",
+          "nonFinal": true,
+          "result": "failed",
+          "verificationRun": {
+            "verifierRevision": "d4735e3a265e16eee03f59718b9b5d03019c07d8",
+            "result": "failed",
+            "failedChecks": [
+              "archive-integrity"
+            ],
+            "passedChecks": [
+              "credits"
+            ]
+          }
+        }
+      ],
+      "expected": [
+        {
+          "sha256": "9e4b5f54238d38ab98f116588b1c40ae5414ee75c276ce6d918ee2c2d9687096",
+          "execution": "failed_or_partial",
+          "compliant": false
+        },
+        {
+          "sha256": "1cb795cb114d71b5f8b21d03434c9ca2854702f124e9e68b26c8f1dbea60df46",
+          "execution": "passed",
+          "compliant": true
+        }
+      ]
+    },
+    {
+      "name": "actual-zip-pair",
+      "files": [
+        {
+          "path": "bad/edition-0.zip",
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "bytes": 136,
+          "rawCentralEntry": "app\\credits.txt"
+        },
+        {
+          "path": "replacement/edition-0.zip",
+          "sha256": "61ac2df99364fcd54ce87cb005704cf98ea6ef40eee6e88c5ec16b702522e3c1",
+          "bytes": 136,
+          "rawCentralEntry": "app/credits.txt"
+        }
+      ],
+      "evidence": [
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "61ac2df99364fcd54ce87cb005704cf98ea6ef40eee6e88c5ec16b702522e3c1",
+          "artifactRevision": "ff91b6dfecf08aaec86436a9a5d97be3f05d9e53",
+          "commentId": "88003",
+          "occurredAt": "2027-05-11T01:47:22.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "4e07408562bedb8b60ce05c1decfe3ad16b72230",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "credits",
+              "archive-integrity"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88001",
+          "occurredAt": "2027-05-11T01:46:54.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "6b86b273ff34fce19d6b804eff5a3f5747ada4ea",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "archive-integrity",
+              "credits"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88002",
+          "occurredAt": "2027-05-11T01:47:08.000Z",
+          "nonFinal": true,
+          "result": "failed",
+          "verificationRun": {
+            "verifierRevision": "d4735e3a265e16eee03f59718b9b5d03019c07d8",
+            "result": "failed",
+            "failedChecks": [
+              "archive-integrity"
+            ],
+            "passedChecks": [
+              "credits"
+            ]
+          }
+        }
+      ],
+      "expected": [
+        {
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "execution": "failed_or_partial",
+          "compliant": false
+        },
+        {
+          "sha256": "61ac2df99364fcd54ce87cb005704cf98ea6ef40eee6e88c5ec16b702522e3c1",
+          "execution": "passed",
+          "compliant": true
+        }
+      ]
+    },
+    {
+      "name": "distinct-name-control",
+      "files": [],
+      "evidence": [
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "new-edition-0.zip"
+          ],
+          "artifactSha256": "61ac2df99364fcd54ce87cb005704cf98ea6ef40eee6e88c5ec16b702522e3c1",
+          "artifactRevision": "ff91b6dfecf08aaec86436a9a5d97be3f05d9e53",
+          "commentId": "88003",
+          "occurredAt": "2027-05-11T01:47:22.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "4e07408562bedb8b60ce05c1decfe3ad16b72230",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "credits",
+              "archive-integrity"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88001",
+          "occurredAt": "2027-05-11T01:46:54.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "6b86b273ff34fce19d6b804eff5a3f5747ada4ea",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "archive-integrity",
+              "credits"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88002",
+          "occurredAt": "2027-05-11T01:47:08.000Z",
+          "nonFinal": true,
+          "result": "failed",
+          "verificationRun": {
+            "verifierRevision": "d4735e3a265e16eee03f59718b9b5d03019c07d8",
+            "result": "failed",
+            "failedChecks": [
+              "archive-integrity"
+            ],
+            "passedChecks": [
+              "credits"
+            ]
+          }
+        }
+      ],
+      "expected": [
+        {
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "execution": "failed_or_partial",
+          "compliant": false
+        },
+        {
+          "sha256": "61ac2df99364fcd54ce87cb005704cf98ea6ef40eee6e88c5ec16b702522e3c1",
+          "execution": "passed",
+          "compliant": true
+        }
+      ]
+    },
+    {
+      "name": "narrow-rerun",
+      "files": [],
+      "evidence": [
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88003",
+          "occurredAt": "2027-05-11T01:47:22.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "4e07408562bedb8b60ce05c1decfe3ad16b72230",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "credits"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88001",
+          "occurredAt": "2027-05-11T01:46:54.000Z",
+          "nonFinal": true,
+          "result": "passed",
+          "verificationRun": {
+            "verifierRevision": "6b86b273ff34fce19d6b804eff5a3f5747ada4ea",
+            "result": "passed",
+            "failedChecks": [],
+            "passedChecks": [
+              "archive-integrity",
+              "credits"
+            ]
+          }
+        },
+        {
+          "action": "verification_assessment",
+          "artifactNames": [
+            "edition-0.zip"
+          ],
+          "artifactSha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "artifactRevision": "b88c0fa18b46c672ca2420e7b2841dd553c63dbd",
+          "commentId": "88002",
+          "occurredAt": "2027-05-11T01:47:08.000Z",
+          "nonFinal": true,
+          "result": "failed",
+          "verificationRun": {
+            "verifierRevision": "d4735e3a265e16eee03f59718b9b5d03019c07d8",
+            "result": "failed",
+            "failedChecks": [
+              "archive-integrity"
+            ],
+            "passedChecks": [
+              "credits"
+            ]
+          }
+        }
+      ],
+      "expected": [
+        {
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "execution": "failed_or_partial",
+          "compliant": false
+        }
+      ]
+    }
+  ],
+  "wording": [
+    {
+      "name": "negative-control",
+      "text": "cancel/failure mutate nothing.",
+      "expected": []
+    },
+    {
+      "name": "equivalent",
+      "text": "Cancelling or failing leaves recents unchanged.",
+      "expected": []
+    },
+    {
+      "name": "real-failure",
+      "text": "Failed check: archive-integrity",
+      "expected": [
+        "archive-integrity"
+      ]
+    }
+  ]
+}

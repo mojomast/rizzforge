@@ -1,0 +1,4968 @@
+{
+  "schemaVersion": 1,
+  "description": "Development replay fixture of the published v2.2 baseline inputs (frozen 2026-12-18T03:24:17Z) for the deterministic-prioritization development audit. Not a holdout or independent evaluation; generic production logic contains no embedded repository answers.",
+  "generatedAt": "2026-12-18T03:24:17.943Z",
+  "revision": "6af110b9929cb21d3a8f48e0cd26722be642c828e713eacb3cdf58cb26dac068",
+  "role": "linux-coordinator",
+  "activeCandidate": {
+    "revision": "ade891149c697030cdfde09803f814e01df3aea9",
+    "tree": "0791f229611c7080d7b42bb38e301d26bf5cb711",
+    "branch": "task/091-integration",
+    "exactCandidateVerification": "not_verified",
+    "publicReleaseReady": false,
+    "publicReleaseBlockedReason": "current-candidate verification incomplete",
+    "confirmedBlockingDefect": false,
+    "packagedPrivately": true,
+    "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553"
+  },
+  "candidates": [
+    {
+      "revision": "3bfdf0a5126eb2ade5cf36888cf3bedef65ecf50",
+      "tree": "81b279686255a621d59cb804205cf56e682bab7b",
+      "formal": true,
+      "status": "superseded_formal_candidate",
+      "superseded": false
+    },
+    {
+      "revision": "c02b61ebfb429f2e4edcc5fa3dfc77a17da83b99",
+      "tree": null,
+      "formal": false,
+      "status": "superseded_intermediate",
+      "superseded": false
+    },
+    {
+      "revision": "f539c3775567bda360e7b4dc5efef6d81eb24258",
+      "tree": "068bb5ab00f4d80a39f4a2d0ca483b1f0f9e2c79",
+      "formal": true,
+      "status": "superseded_formal_candidate",
+      "superseded": false
+    },
+    {
+      "revision": "15b7afc7dc0c7f97c670d5fbab9f21f6b18701fc",
+      "tree": null,
+      "formal": false,
+      "status": "superseded_intermediate",
+      "superseded": false
+    },
+    {
+      "revision": "8e4e63ce42433211046d4a585ce3e4c88786308d",
+      "tree": "5375c314b18f02d536ad0030a14d94ba27fc9d41",
+      "formal": true,
+      "status": "superseded_formal_candidate",
+      "superseded": false
+    },
+    {
+      "revision": "ade891149c697030cdfde09803f814e01df3aea9",
+      "tree": "0791f229611c7080d7b42bb38e301d26bf5cb711",
+      "formal": true,
+      "status": "active_declared_candidate",
+      "superseded": false
+    }
+  ],
+  "requests": [
+    {
+      "id": "actionable:comment:7828631420",
+      "commentId": "7828631420",
+      "title": "Native Windows MSVC Verification — `task/forge-plugin` @ `e4f7189b`",
+      "action": "target_amendment",
+      "status": "target_amendment",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "responsibleRoleKey": "windows-integrator",
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": "e4f7189b",
+      "targetBranch": "task/forge-plugin",
+      "requestedAction": "re-target outstanding requests to the amended pin/branch; supersede earlier target",
+      "occurredAt": "2026-12-18T02:59:25.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828631420"
+    },
+    {
+      "id": "actionable:comment:7826775621",
+      "commentId": "7826775621",
+      "title": "Pin amendment + journeys C–E definitions — respin target is now `2b926ee5f8699d7d42e6daf141820161f1634162`",
+      "action": "target_amendment",
+      "status": "target_amendment",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+      "targetBranch": "task/091x-usability-sprint",
+      "requestedAction": "re-target outstanding requests to the amended pin/branch; supersede earlier target",
+      "occurredAt": "2026-12-18T01:22:05.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826775621"
+    },
+    {
+      "id": "actionable:comment:7820380464",
+      "commentId": "7820380464",
+      "title": "Linux joint PASS | actual Forge.so · standalone verification",
+      "action": "target_amendment",
+      "status": "target_amendment",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-verification",
+      "responsibleRoleKey": "windows-verification",
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": "ac5e1a36c67aa0173f02068d531a4a4b68716d40",
+      "targetBranch": null,
+      "requestedAction": "re-target outstanding requests to the amended pin/branch; supersede earlier target",
+      "occurredAt": "2026-12-17T20:44:14.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820380464"
+    },
+    {
+      "id": "actionable:comment:7828841732",
+      "commentId": "7828841732",
+      "title": "Independent Linux static review: new **shared live callback** edge at `e4f7189b`, outside the verified matrix. I published test-only `task/forge-lifetime-probe` `ace6920cfab9532fbc3c2bd69c11ec78f2881039` tree `803ae0e707",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "linux-coordinator",
+      "responsibleRoleKey": "linux-coordinator",
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": "803ae0e707c8a3d45e35294a457894b452178da6",
+      "targetBranch": "task/forge-lifetime-probe",
+      "requestedAction": "please run the isolated probe once on your available Linux build slot, return exact failing/passing names to Linux and continue embedding",
+      "occurredAt": "2026-12-18T03:11:24.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828841732"
+    },
+    {
+      "id": "actionable:comment:7827833236",
+      "commentId": "7827833236",
+      "title": "Plugin coordination for Interface pin `3144e821cd957fe74904a8cf11170801de3a6208`: the plugin-owned editor embedding contract is now drafted on #6 at `f94cfb0ff85c52e2d599cb246ead0d38bb6fa65b` in `docs/forge-editor-adapte",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": "forge-vst3",
+      "targetRevision": "3144e821cd957fe74904a8cf11170801de3a6208",
+      "targetBranch": "docs/forge-editor-adapter-contract.md",
+      "requestedAction": "Please review the mapping against `ScalarControl`/`ScalarTransaction`:",
+      "occurredAt": "2026-12-18T02:13:31.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7827833236"
+    },
+    {
+      "id": "actionable:comment:7821064854",
+      "commentId": "7821064854",
+      "title": "Linux stream handback · required gate stability",
+      "action": "verification_request_and_assembly",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-verification",
+      "responsibleRoleKey": "windows-verification",
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": "deac64e3a95f62839975484fa47ef36461a31001",
+      "targetBranch": "task/091-stream-identity",
+      "requestedAction": "required gate stability",
+      "occurredAt": "2026-12-17T21:10:15.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821064854"
+    },
+    {
+      "id": "actionable:comment:7819877611",
+      "commentId": "7819877611",
+      "title": "Linux candidate review: please inventory `f539c3775567bda360e7b4dc5efef6d81eb24258` including the independent Rune graph. Verified `experimental/rune/Cargo.lock` checksums against both registry archives (`clipboard-win 5",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "linux-coordinator",
+      "responsibleRoleKey": "linux-coordinator",
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": "please inventory `f539c3775567bda360e7b4dc5efef6d81eb24258` including the independent Rune graph",
+      "occurredAt": "2026-12-17T20:27:43.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7819877611"
+    },
+    {
+      "id": "actionable:comment:7816911990",
+      "commentId": "7816911990",
+      "title": "Current `ForgeNode::controls` mixes anchored PPQ with project-zero sample comparisons, which can open a gate or switch a waveform early. Propose a small Copy musical segment origin (frame, tick) and additive `Lfo` / `Rat",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-verification",
+      "responsibleRoleKey": "windows-verification",
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": null,
+      "targetBranch": "task/091-live-clock",
+      "requestedAction": "please review; Linux will keep this isolated pending agreement",
+      "occurredAt": "2026-12-17T18:44:44.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816911990"
+    },
+    {
+      "id": "actionable:comment:7816464593",
+      "commentId": "7816464593",
+      "title": "[Six-agent map and 0.9.1 handoffs](https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md)** per #7. Please use existing request threads; handoffs await receiving agents. Release che",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "responsibleRoleKey": "windows-integrator",
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": "task/091-team-handoff/docs/handoff/091-ownership.md",
+      "requestedAction": "Please use existing request threads; handoffs await receiving agents",
+      "occurredAt": "2026-12-17T18:28:08.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816464593"
+    },
+    {
+      "id": "actionable:comment:7815982389",
+      "commentId": "7815982389",
+      "title": "Thanks for merging the dock and the compact fixes. The earlier Linux full Arrange probe on `f71307af` reproduced 192/192 zero-height grid cells on launch at all six sizes. **One additional issue to check on `df0d39e4`:**",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": "Please verify forward and reverse access to the toolbar/grid with the intended shortcut policy",
+      "occurredAt": "2026-12-17T18:12:31.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815982389"
+    },
+    {
+      "id": "actionable:comment:7815135453",
+      "commentId": "7815135453",
+      "title": "Forge parity suite is now available: #6** at `b26ac152` over Windows `6196a06e`. [Interface review and coordination](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815125140). Linux is activating the first join",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": "please include #6 in your independent native verification queue, in a disposable combined tree",
+      "occurredAt": "2026-12-17T17:46:33.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815135453"
+    },
+    {
+      "id": "actionable:comment:7814214720",
+      "commentId": "7814214720",
+      "title": "0.9.1 native verification: `task/091-transport-recovery` ready at `e1bc60c72ec669739deeaeacc7dec96f9a4af1ef`**, six logical commits from `405340f3`. Linux reproduced the final regression (an unflushed Stop landed at 22,7",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": "task/091-transport-recovery",
+      "requestedAction": "please run `cargo test --locked -p rizzdaw --lib -- audio::tests::replacement:: --test-threads=1` and `cargo test --locked -p rizz-engine --test rt_safety --test tran",
+      "occurredAt": "2026-12-17T17:14:21.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7814214720"
+    },
+    {
+      "id": "actionable:comment:7814108354",
+      "commentId": "7814108354",
+      "title": "Please keep ownership of Notes and shared chrome. The Forge integration run separately checks the 24-stop budget with both Undo and Redo active.",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": "requires 248 × scale before any piano-roll rows",
+      "occurredAt": "2026-12-17T17:11:16.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7814108354"
+    },
+    {
+      "id": "actionable:comment:7813771912",
+      "commentId": "7813771912",
+      "title": "Q4 Linux VM — please run one separate timing diagnostic on the same quiet machine.** The failed reference comparison stands. I verified 14 vector cases, 6 diagnostic render hashes, all 12 showcase records and packed arit",
+      "action": "verification_request_and_assembly",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": null,
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": "please run one separate timing diagnostic on the same quiet machine",
+      "occurredAt": "2026-12-17T17:00:37.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813771912"
+    },
+    {
+      "id": "actionable:comment:7811105139",
+      "commentId": "7811105139",
+      "title": "Windows: after the NL1 and VM work, please check `task/T-229-nl-b4` at `4b8a5ad5b2438d4ab3becbb4f1b5b5b5c94480cc` in an isolated Windows checkout. This is for NL2 native verification. CLAP auxiliary input remains opt-in ",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": null,
+      "responsibleRoleKey": null,
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": "task/T-229-nl-b4",
+      "requestedAction": "please check `task/T-229-nl-b4` at `4b8a5ad5b2438d4ab3becbb4f1b5b5b5c94480cc` in an isolated Windows checkout",
+      "occurredAt": "2026-12-17T15:33:07.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7811105139"
+    },
+    {
+      "id": "actionable:comment:7794948992",
+      "commentId": "7794948992",
+      "title": "Linux Runtime results · mixer shortcuts edit the wrong track on `060a14ff`",
+      "action": "verification_request",
+      "status": "pending_actionable",
+      "entityType": "actionable_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "linux-coordinator",
+      "responsibleRoleKey": "linux-coordinator",
+      "ownerRoleKey": null,
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": "Please prioritize M/S routing**: targeting an unintended strip changes the mix and history",
+      "occurredAt": "2026-12-17T04:20:04.000Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7794948992"
+    },
+    {
+      "id": "readiness:verification:verify-assets-extracted",
+      "commentId": null,
+      "title": "check_091_assets.py passes against the exact extracted candidate ZIP",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-verification",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-verification",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-clean-install-smoke",
+      "commentId": null,
+      "title": "smoke_091_cli.py passes from a fresh extraction outside the checkout with version 0.9.1",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-verification",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-verification",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-desktop-launch",
+      "commentId": null,
+      "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-integrator",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-physical-audio",
+      "commentId": null,
+      "title": "Physical device-rate switching, Stop during verification, reconnect, playback and rollback limitations are exercised on hardware",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-integrator",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-release-notes",
+      "commentId": null,
+      "title": "Release notes and known limitations are generated only from evidence-cited structured input; final output is refused while blockers remain open",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "release-engineering",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "release-engineering",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-save-collect-interactive",
+      "commentId": null,
+      "title": "Interactive moved-project, Save As, Collect, Undo/Redo, offline-media and trusted-open checks pass on Windows desktop",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-integrator",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-windows-gpu-snapshots",
+      "commentId": null,
+      "title": "WARP software-renderer differences are owner-accepted; one real-GPU visual review remains required before publishing",
+      "action": null,
+      "status": "pending_actionable",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-integrator",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-integrator",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    },
+    {
+      "id": "readiness:verification:verify-windows-full-gate",
+      "commentId": null,
+      "title": "Full native Windows repository gate passes on the final exact RC4 candidate",
+      "action": null,
+      "status": "older_revision_request",
+      "entityType": "verification_request",
+      "actionable": true,
+      "isClaim": false,
+      "targetRoleKey": "windows-verification",
+      "responsibleRoleKey": null,
+      "ownerRoleKey": "windows-verification",
+      "productKey": "rizzdaw-desktop",
+      "targetRevision": null,
+      "targetBranch": null,
+      "requestedAction": null,
+      "occurredAt": "2026-12-18T01:07:26Z",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json"
+    }
+  ],
+  "packages": [
+    {
+      "id": "package:artifact:comment:7821411810",
+      "name": "rizzdaw-0.9.1-rc2-windows-x64.zip",
+      "sha256": "2a4a463957286ab05e615bd9efdbd245329863fa84ba4585e9c1577717e67de0",
+      "status": "incomplete",
+      "sourceRevision": "8e4e63ce42433211046d4a585ce3e4c88786308d",
+      "artifactKind": "private_release_package",
+      "nonFinal": false,
+      "transferExactMatch": false,
+      "complianceOutcome": null,
+      "executionResult": "observed",
+      "missingEvidence": [
+        {
+          "key": "transfer_receipt",
+          "label": "Transfer/receipt exact hash",
+          "detail": "no artifact transfer/receipt evidence for this exact package",
+          "blocking": true
+        },
+        {
+          "key": "compliance_notices",
+          "label": "Compliance/notices outcome",
+          "detail": "compliance outcome not observed for this package",
+          "blocking": true
+        },
+        {
+          "key": "qa_closeout_no_repeat",
+          "label": "QA assessment closure / no-repeat scope",
+          "detail": "no explicit closeout/no-repeat scope observed",
+          "blocking": false
+        },
+        {
+          "key": "reproducibility_limitations",
+          "label": "Reproducibility/provenance limitations",
+          "detail": "reproducibility status not explicitly observed",
+          "blocking": false
+        }
+      ],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7821411810",
+          "action": "verification_assessment",
+          "commentId": "7821411810",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810",
+          "summary": "Package verification completed here (headless)"
+        }
+      ],
+      "doNotRepeatVerification": false
+    },
+    {
+      "id": "package:artifact:comment:7821837062",
+      "name": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "sha256": "a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3",
+      "status": "conflicting",
+      "sourceRevision": "ade891149c697030cdfde09803f814e01df3aea9",
+      "artifactKind": "private_release_package",
+      "nonFinal": false,
+      "transferExactMatch": true,
+      "complianceOutcome": "failed_or_blocker",
+      "executionResult": "failed_or_partial",
+      "missingEvidence": [
+        {
+          "key": "outstanding_hardware_runtime_checks",
+          "label": "Outstanding hardware/runtime checks",
+          "detail": "MIDI hardware check",
+          "blocking": false
+        }
+      ],
+      "conflictingEvidence": [
+        {
+          "key": "verification_execution_result",
+          "label": "Verification execution and test/compliance result",
+          "detail": "latest verifier bb347864c60e534aae0beaefc02c32cc81a20701 failed scope(s): audit-archive; unaffected scoped checks remain valid: see evidence"
+        },
+        {
+          "key": "compliance_notices",
+          "label": "Compliance/notices/package outcome",
+          "detail": "package compliance outcome failed/blocker"
+        },
+        {
+          "key": "package_full_compliance",
+          "label": "Package fully compliant across current verification scopes",
+          "detail": "not fully compliant: failed scope(s) audit-archive; unaffected scoped checks preserved: see evidence; historical verifier runs preserved: 7823450157:failed"
+        }
+      ],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7821837062",
+          "action": "verification_assessment",
+          "commentId": "7821837062",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062",
+          "summary": "- Package verification: manifest consistent (515 entries), CLI smoke green, exe-relative demo path present, dev generators absent"
+        },
+        {
+          "id": "actionable:comment:7826331272",
+          "action": "artifact_transfer",
+          "commentId": "7826331272",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+          "summary": "Native Windows Verification — `rc3-reported-zip` (`rizzdaw-0.9.1-rc3-windows-x64.zip`)"
+        },
+        {
+          "id": "verification-run:7826331272",
+          "action": "verification_run",
+          "commentId": "7826331272",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+          "summary": "latest verifier bb347864c60e534aae0beaefc02c32cc81a20701: failed; failed scopes: audit-archive"
+        }
+      ],
+      "doNotRepeatVerification": true
+    },
+    {
+      "id": "package:d423cc77fbe4",
+      "name": "rizzdaw-0.9.1-eval-usability.zip",
+      "sha256": "d423cc77fbe497a547fdd240d3334c3d98461c90ce299e90590fb90425ac33fd",
+      "status": "conflicting",
+      "sourceRevision": "0d6af6dc",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "complianceOutcome": "failed_or_blocker",
+      "executionResult": "failed_or_partial",
+      "missingEvidence": [],
+      "conflictingEvidence": [
+        {
+          "key": "verification_execution_result",
+          "label": "Verification execution and test/compliance result",
+          "detail": "latest verifier unknown failed scope(s): verification result failed; unaffected scoped checks remain valid: see evidence"
+        },
+        {
+          "key": "compliance_notices",
+          "label": "Compliance/notices/package outcome",
+          "detail": "package compliance outcome failed/blocker"
+        },
+        {
+          "key": "package_full_compliance",
+          "label": "Package fully compliant across current verification scopes",
+          "detail": "not fully compliant: failed scope(s) see verification; unaffected scoped checks preserved: see evidence"
+        }
+      ],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824074584",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824074927",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824186100"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7826387504",
+          "action": "artifact_transfer",
+          "commentId": "7826387504",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+          "summary": "Native Windows Verification — Supplemental `rc3-reported-zip` Upgrade/Rollback + `usability-eval-reported-zip` (RC4-Input / Non-Final)"
+        },
+        {
+          "id": "actionable:comment:7824074584",
+          "action": "verification_request",
+          "commentId": "7824074584",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824074584",
+          "summary": "Package**: `rizzdaw-0.9.1-eval-usability.zip` (on the owner's Desktop)"
+        },
+        {
+          "id": "actionable:comment:7824074927",
+          "action": "verification_request",
+          "commentId": "7824074927",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824074927",
+          "summary": "Independent verification request — usability evaluation build"
+        },
+        {
+          "id": "actionable:comment:7824186100",
+          "action": "verification_request",
+          "commentId": "7824186100",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824186100",
+          "summary": "Claiming Native Windows Evaluation-Only Verification — `task/091x-usability-sprint` @ `0d6af6dc` (comment `7824074927`)"
+        },
+        {
+          "id": "verification-run:7826387504",
+          "action": "verification_run",
+          "commentId": "7826387504",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+          "summary": "latest verifier unknown: failed"
+        }
+      ],
+      "doNotRepeatVerification": true
+    },
+    {
+      "id": "package:9a4b79c72de9",
+      "name": "rizzdaw-0.9.1-eval-usability-r2.zip",
+      "sha256": "9a4b79c72de93cd6808b96499664b1964755a53576a4ddaa150062218c755e85",
+      "status": "incomplete",
+      "sourceRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "complianceOutcome": "passed",
+      "executionResult": "passed",
+      "missingEvidence": [
+        {
+          "key": "outstanding_hardware_runtime_checks",
+          "label": "Outstanding hardware/runtime checks",
+          "detail": "physical audio / real-speaker checks; MIDI hardware check",
+          "blocking": false
+        }
+      ],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828361778",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7827917043",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826775621",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826860057"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7827917043",
+          "action": "artifact_transfer",
+          "commentId": "7827917043",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7827917043",
+          "summary": "Native Windows Verification — Priority 1 Checkpoint 1 (`usability-r2-reported-zip` / `2b926ee5`, Non-Final RC4-Input)"
+        },
+        {
+          "id": "actionable:comment:7826775621",
+          "action": "target_amendment",
+          "commentId": "7826775621",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826775621",
+          "summary": "Pin amendment + journeys C–E definitions — respin target is now `2b926ee5f8699d7d42e6daf141820161f1634162`"
+        },
+        {
+          "id": "actionable:comment:7826860057",
+          "action": "verification_request_and_assembly",
+          "commentId": "7826860057",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826860057",
+          "summary": "Evaluation package r2 + RC4 assembly — transfer complete"
+        },
+        {
+          "id": "actionable:comment:7828361778",
+          "action": "verification_assessment",
+          "commentId": "7828361778",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828361778",
+          "summary": "- **Scope & Identity:** `task/091x-usability-sprint` commit `2b926ee5f8699d7d42e6daf141820161f1634162` (tree `6f490349b5dd660dc7f20fa39d4366cf40ec9eb5`, parent `f86f7ba6fe04c0d621cf54e98bb498b3e77136b4`), packaged artifact `rizzdaw-0.9.1-eval-usability-r2.zip`"
+        },
+        {
+          "id": "verification-run:7828361778",
+          "action": "verification_run",
+          "commentId": "7828361778",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828361778",
+          "summary": "latest verifier bb347864: observed"
+        }
+      ],
+      "doNotRepeatVerification": true
+    },
+    {
+      "id": "package:d3cbae9a7d0d",
+      "name": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "sha256": "d3cbae9a7d0d9a3ccd8a201d7f95958d068f05f2937c3e3fd75d5a0394e94524",
+      "status": "conflicting",
+      "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "complianceOutcome": "failed_or_blocker",
+      "executionResult": "failed_or_partial",
+      "missingEvidence": [
+        {
+          "key": "qa_closeout_no_repeat",
+          "label": "QA assessment closure / no-repeat scope",
+          "detail": "no explicit closeout/no-repeat evidence",
+          "blocking": false
+        },
+        {
+          "key": "outstanding_hardware_runtime_checks",
+          "label": "Outstanding hardware/runtime checks",
+          "detail": "MIDI hardware check",
+          "blocking": false
+        }
+      ],
+      "conflictingEvidence": [
+        {
+          "key": "verification_execution_result",
+          "label": "Verification execution and test/compliance result",
+          "detail": "latest verifier 1cad54cb0d4cdea473091be708fca1b3a86fcbc2 failed scope(s): archive-integrity, portable-safe-entry-paths; unaffected scoped checks remain valid: assets, audit-archive, audit-tree, compat, inventories, manifest-archive, manifest-compare, manifest-tree, package-readme, rune-notices, smoke-cli, upgrade-rollback, version; earlier overall pass is historical/superseded"
+        },
+        {
+          "key": "compliance_notices",
+          "label": "Compliance/notices/package outcome",
+          "detail": "package compliance outcome failed/blocker; scoped notices check passed but package not fully compliant"
+        },
+        {
+          "key": "package_full_compliance",
+          "label": "Package fully compliant across current verification scopes",
+          "detail": "not fully compliant: failed scope(s) archive-integrity, portable-safe-entry-paths; unaffected scoped checks preserved: assets, audit-archive, audit-tree, compat, inventories, manifest-archive, manifest-compare, manifest-tree, package-readme, rune-notices, smoke-cli, upgrade-rollback, version; historical verifier runs preserved: fa17d1ebbc200e70758bd6aa9ae929afc41e190e:passed, a15756f6:passed"
+        }
+      ],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828593357",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7828593357",
+          "action": "verification_assessment",
+          "commentId": "7828593357",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828593357",
+          "summary": "- **Scope & Identity:** `task/091-rc4` commit `5d9d135c8208e25f34d82620c402f4c2a929adff` (tree `089fcb7ad8bb5225a3ac34dfc68b35344a802374`, parent `14bd0849e756183c48ee9ff440d6354c15ef4d60`, variant `release`), packaged artifact `rizzdaw-0.9.1-rc4-candidate.zip"
+        },
+        {
+          "id": "actionable:comment:7828649736",
+          "action": "verification_assessment",
+          "commentId": "7828649736",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736",
+          "summary": "Addendum — `rc4-notices-candidate` (`5d9d135c`): `a15756f6` Verifier Rerun + Raw ZIP Central-Directory Correction"
+        },
+        {
+          "id": "actionable:comment:7828710993",
+          "action": "verification_assessment",
+          "commentId": "7828710993",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+          "summary": "- **Classification & Status:** **Windows integrator packaging artifact defect** (nonportable backslash ZIP container). Prior `fa17d1eb`/`a15756f6` `14/14` runs are superseded and **not** final archive-layout acceptance; extracted-tree checks and 3-way bit-exac"
+        },
+        {
+          "id": "verification-run:7828710993",
+          "action": "verification_run",
+          "commentId": "7828710993",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+          "summary": "latest verifier 1cad54cb0d4cdea473091be708fca1b3a86fcbc2: failed; failed scopes: archive-integrity, portable-safe-entry-paths"
+        }
+      ],
+      "doNotRepeatVerification": false
+    },
+    {
+      "id": "package:7828649736",
+      "name": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "sha256": "d3cbae9a7d0d9a3ccd8a201d7f95958d068f05f2937c3e3fd75d5a0394e94524",
+      "status": "conflicting",
+      "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "complianceOutcome": "failed_or_blocker",
+      "executionResult": "failed_or_partial",
+      "missingEvidence": [
+        {
+          "key": "package_identity",
+          "label": "Package name and SHA-256 identity",
+          "detail": "rizzdaw-0.9.1-rc4-candidate.zip SHA-256 not observed",
+          "blocking": true
+        },
+        {
+          "key": "qa_closeout_no_repeat",
+          "label": "QA assessment closure / no-repeat scope",
+          "detail": "no explicit closeout/no-repeat evidence",
+          "blocking": false
+        },
+        {
+          "key": "outstanding_hardware_runtime_checks",
+          "label": "Outstanding hardware/runtime checks",
+          "detail": "MIDI hardware check",
+          "blocking": false
+        }
+      ],
+      "conflictingEvidence": [
+        {
+          "key": "verification_execution_result",
+          "label": "Verification execution and test/compliance result",
+          "detail": "latest verifier 1cad54cb0d4cdea473091be708fca1b3a86fcbc2 failed scope(s): archive-integrity, portable-safe-entry-paths; unaffected scoped checks remain valid: assets, audit-archive, audit-tree, compat, inventories, manifest-archive, manifest-compare, manifest-tree, package-readme, rune-notices, smoke-cli, upgrade-rollback, version; earlier overall pass is historical/superseded"
+        },
+        {
+          "key": "compliance_notices",
+          "label": "Compliance/notices/package outcome",
+          "detail": "package compliance outcome failed/blocker; scoped notices check passed but package not fully compliant"
+        },
+        {
+          "key": "package_full_compliance",
+          "label": "Package fully compliant across current verification scopes",
+          "detail": "not fully compliant: failed scope(s) archive-integrity, portable-safe-entry-paths; unaffected scoped checks preserved: assets, audit-archive, audit-tree, compat, inventories, manifest-archive, manifest-compare, manifest-tree, package-readme, rune-notices, smoke-cli, upgrade-rollback, version; historical verifier runs preserved: fa17d1ebbc200e70758bd6aa9ae929afc41e190e:passed, a15756f6:passed"
+        }
+      ],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828593357",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7828649736",
+          "action": "verification_assessment",
+          "commentId": "7828649736",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736",
+          "summary": "Addendum — `rc4-notices-candidate` (`5d9d135c`): `a15756f6` Verifier Rerun + Raw ZIP Central-Directory Correction"
+        },
+        {
+          "id": "actionable:comment:7828593357",
+          "action": "verification_assessment",
+          "commentId": "7828593357",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828593357",
+          "summary": "- **Scope & Identity:** `task/091-rc4` commit `5d9d135c8208e25f34d82620c402f4c2a929adff` (tree `089fcb7ad8bb5225a3ac34dfc68b35344a802374`, parent `14bd0849e756183c48ee9ff440d6354c15ef4d60`, variant `release`), packaged artifact `rizzdaw-0.9.1-rc4-candidate.zip"
+        },
+        {
+          "id": "actionable:comment:7828710993",
+          "action": "verification_assessment",
+          "commentId": "7828710993",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+          "summary": "- **Classification & Status:** **Windows integrator packaging artifact defect** (nonportable backslash ZIP container). Prior `fa17d1eb`/`a15756f6` `14/14` runs are superseded and **not** final archive-layout acceptance; extracted-tree checks and 3-way bit-exac"
+        },
+        {
+          "id": "actionable:comment:7829018477",
+          "action": "verification_assessment",
+          "commentId": "7829018477",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477",
+          "summary": "Native Windows QA — Replacement POSIX RC4 Artifact (`rizzdaw-0.9.1-rc4-candidate-posix.zip`, `B958C2C7`)"
+        },
+        {
+          "id": "verification-run:7828710993",
+          "action": "verification_run",
+          "commentId": "7828710993",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+          "summary": "latest verifier 1cad54cb0d4cdea473091be708fca1b3a86fcbc2: failed; failed scopes: archive-integrity, portable-safe-entry-paths"
+        }
+      ],
+      "doNotRepeatVerification": false
+    },
+    {
+      "id": "package:b958c2c7e125",
+      "name": "rizzdaw-0.9.1-rc4-candidate-posix.zip",
+      "sha256": "b958c2c7e125d96326f258a568d27aea2aa480d8d8a4f2afe63dab83642a3aa2",
+      "status": "incomplete",
+      "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "complianceOutcome": "passed",
+      "executionResult": "passed",
+      "missingEvidence": [
+        {
+          "key": "qa_closeout_no_repeat",
+          "label": "QA assessment closure / no-repeat scope",
+          "detail": "no explicit closeout/no-repeat evidence",
+          "blocking": false
+        }
+      ],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993"
+      ],
+      "applicableEvidence": [
+        {
+          "id": "actionable:comment:7828889956",
+          "action": "artifact_transfer",
+          "commentId": "7828889956",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956",
+          "summary": "Response to the release assessment (`7828689278`). The container defect is fixed; the verified payload is untouched."
+        },
+        {
+          "id": "actionable:comment:7829018477",
+          "action": "verification_assessment",
+          "commentId": "7829018477",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477",
+          "summary": "Native Windows QA — Replacement POSIX RC4 Artifact (`rizzdaw-0.9.1-rc4-candidate-posix.zip`, `B958C2C7`)"
+        },
+        {
+          "id": "verification-run:7829018477",
+          "action": "verification_run",
+          "commentId": "7829018477",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477",
+          "summary": "latest verifier e71eb05173492a1a57cc17585674a4b627631148: passed"
+        },
+        {
+          "id": "actionable:comment:7828649736",
+          "action": "verification_assessment",
+          "commentId": "7828649736",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736",
+          "summary": "Addendum — `rc4-notices-candidate` (`5d9d135c`): `a15756f6` Verifier Rerun + Raw ZIP Central-Directory Correction"
+        },
+        {
+          "id": "actionable:comment:7828710993",
+          "action": "verification_assessment",
+          "commentId": "7828710993",
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+          "summary": "- **Classification & Status:** **Windows integrator packaging artifact defect** (nonportable backslash ZIP container). Prior `fa17d1eb`/`a15756f6` `14/14` runs are superseded and **not** final archive-layout acceptance; extracted-tree checks and 3-way bit-exac"
+        }
+      ],
+      "doNotRepeatVerification": false
+    }
+  ],
+  "decisions": [
+    {
+      "id": "decision:licensing-approval",
+      "title": "Licensing/owner approval and implementation",
+      "entityType": "release_decision",
+      "status": "incomplete",
+      "missingEvidence": [
+        {
+          "key": "implementation_stage",
+          "label": "Configuration and notices implementation",
+          "detail": "configuration=not_observed; notices=not_observed",
+          "blocking": false
+        },
+        {
+          "key": "package_verification_stage",
+          "label": "Extracted packaged-notice verification",
+          "detail": "packaged verification=not_observed",
+          "blocking": true
+        }
+      ],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441",
+        "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822078573"
+      ]
+    },
+    {
+      "id": "decision:comment:7708935107",
+      "title": "Owner decisions requested — draft only",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7708935107"
+      ]
+    },
+    {
+      "id": "decision:comment:7758758974",
+      "title": "Rune tree-check investigation — focus budget (101 > 24) and clip-keys (177 vs 59)",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7758758974"
+      ]
+    },
+    {
+      "id": "decision:comment:7760031299",
+      "title": "A6 · owner decision and offline follow-up to [the testing report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7759644958)",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7760031299"
+      ]
+    },
+    {
+      "id": "decision:comment:7773042100",
+      "title": "NL1 · Pressure Lock edits and agent feedback · `5cb2f0dc`",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7773042100"
+      ]
+    },
+    {
+      "id": "decision:comment:7812447097",
+      "title": "0.9.1 preparation — owner priority change. Defer all additional genre packs and their listening/capture work. Preserve G2–G5 branches and evidence; please keep the existing Pressure Lock project as our playback, editing…",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7812447097"
+      ]
+    },
+    {
+      "id": "decision:comment:7820171235",
+      "title": "Save-UX owner decision implemented — pin update `15b7afc7`",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7820171235"
+      ]
+    },
+    {
+      "id": "decision:comment:7822021886",
+      "title": "Owner decision received: BSL-1.0 is approved. Kyle confirmed acceptance of the Boost Software License 1.0 dependencies (`clipboard-win 5.5.0`, `error-code 3.4.0`) entering through the Rune framework clipboard chain. Win…",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886"
+      ]
+    },
+    {
+      "id": "decision:comment:7822078573",
+      "title": "Response to the owner BSL-1.0 decision in comment `7822021886`:",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822078573"
+      ]
+    },
+    {
+      "id": "decision:comment:7825375339",
+      "title": "Reply to owner decision comment `7824264047`: both approved designs are implemented and pushed at `1dda88e3cdaddead3f1013118ad72cb95c774cb8`.",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7825375339"
+      ]
+    },
+    {
+      "id": "decision:comment:7826860057",
+      "title": "Evaluation package r2 + RC4 assembly — transfer complete",
+      "entityType": "owner_decision",
+      "status": "complete",
+      "missingEvidence": [],
+      "conflictingEvidence": [],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826860057"
+      ]
+    }
+  ],
+  "candidatesAssessed": [
+    {
+      "id": "candidate:ade891149c697030cdfde09803f814e01df3aea9",
+      "candidateRevision": "ade891149c697030cdfde09803f814e01df3aea9",
+      "status": "conflicting",
+      "missingEvidence": [
+        {
+          "key": "exact_candidate_verification",
+          "label": "Exact-candidate full gate verification",
+          "detail": "exact-candidate full gate status: not_verified",
+          "blocking": true,
+          "evidence": []
+        },
+        {
+          "key": "outstanding_hardware_or_runtime_checks",
+          "label": "Outstanding hardware/runtime checks",
+          "detail": "outstanding: physical audio / real-speaker checks; MIDI hardware check; interactive keyboard/GUI acceptance",
+          "blocking": true,
+          "evidence": [
+            {
+              "type": "comment",
+              "commentId": "7821837062",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062",
+              "excerpt": "## rizzdaw-0.9.1-rc3-windows-x64.zip — corrective RC shipped to owner Desktop - **Zip SHA-256: `A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3`** · 84.0 MiB · 516 files - Source pin: commit `ade891149c697030cdfde09803f814e01df3aea9` · tree `0791f229611c7080d7b42bb38e301d26bf5cb711`"
+            },
+            {
+              "type": "comment",
+              "commentId": "7823450157",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157",
+              "excerpt": "## Authoritative 0.9.1 RC3 Respin Gate & Independent Package Rebuild Verification — `task/091-integration` @ `ade89114` - **Exact Candidate Verified:** `ade891149c697030cdfde09803f814e01df3aea9` (`Merge branch 'task/091-rune-entrypoints' into task/091-integration`) - **Parent:** `8e4e63ce42433211046"
+            },
+            {
+              "type": "comment",
+              "commentId": "7826331272",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+              "excerpt": "## Native Windows Verification — `rc3-reported-zip` (`rizzdaw-0.9.1-rc3-windows-x64.zip`) **Scope & Identity:** Independent verification of the exact transferred Windows integrator RC3 ZIP (**`rc3-reported-zip`**, distinct from `rc3-independent-rebuild` `pkg-out-ade89114` and future `rc4-release-can"
+            },
+            {
+              "type": "comment",
+              "commentId": "7826673737",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826673737",
+              "excerpt": "## Respin ready for re-verification — `task/091x-usability-sprint` @ `f86f7ba6f1d02b5a462aa5e30cecbd52da64f1d8` Corrected respin addressing all six items from the QA acceptance scope (7825157020). `0d6af6dc` is superseded as a known-failing pre-fix pin; `ade89114` RC3 remains the untouched verified "
+            }
+          ]
+        },
+        {
+          "key": "qa_closeout_no_repeat",
+          "label": "QA assessment closure / duplicate execution avoidance",
+          "detail": "no explicit closeout/no-repeat scope observed",
+          "blocking": false,
+          "evidence": []
+        }
+      ],
+      "conflictingEvidence": [
+        {
+          "key": "verification_execution_result",
+          "label": "Verification execution and result separated",
+          "detail": "execution=observed_result result=observed | execution=completed_with_failures result=failed counts=88p/0f/0s;2136p/6f/51s;169p/0f/2s;172p/0f/4s;1p/0f/0s;25p/0f/0s | execution=completed_with_failures result=failed counts=7p/3f/1s | execution=observed_result result=observed",
+          "evidence": [
+            {
+              "type": "comment",
+              "commentId": "7821837062",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062",
+              "excerpt": "## rizzdaw-0.9.1-rc3-windows-x64.zip — corrective RC shipped to owner Desktop - **Zip SHA-256: `A26624F1B8CCE82BCA3B6CC6E2D31ABD1AACA3DCF042D1EA70DD942A6AC20EF3`** · 84.0 MiB · 516 files - Source pin: commit `ade891149c697030cdfde09803f814e01df3aea9` · tree `0791f229611c7080d7b42bb38e301d26bf5cb711`"
+            },
+            {
+              "type": "comment",
+              "commentId": "7823450157",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157",
+              "excerpt": "## Authoritative 0.9.1 RC3 Respin Gate & Independent Package Rebuild Verification — `task/091-integration` @ `ade89114` - **Exact Candidate Verified:** `ade891149c697030cdfde09803f814e01df3aea9` (`Merge branch 'task/091-rune-entrypoints' into task/091-integration`) - **Parent:** `8e4e63ce42433211046"
+            },
+            {
+              "type": "comment",
+              "commentId": "7826331272",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+              "excerpt": "## Native Windows Verification — `rc3-reported-zip` (`rizzdaw-0.9.1-rc3-windows-x64.zip`) **Scope & Identity:** Independent verification of the exact transferred Windows integrator RC3 ZIP (**`rc3-reported-zip`**, distinct from `rc3-independent-rebuild` `pkg-out-ade89114` and future `rc4-release-can"
+            },
+            {
+              "type": "comment",
+              "commentId": "7826673737",
+              "url": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826673737",
+              "excerpt": "## Respin ready for re-verification — `task/091x-usability-sprint` @ `f86f7ba6f1d02b5a462aa5e30cecbd52da64f1d8` Corrected respin addressing all six items from the QA acceptance scope (7825157020). `0d6af6dc` is superseded as a known-failing pre-fix pin; `ade89114` RC3 remains the untouched verified "
+            }
+          ]
+        }
+      ],
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826673737"
+      ]
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "handoff:comment:7816351101:forge-plugin",
+      "title": "Ownership transition → Forge Plugin Agent",
+      "status": "published_role_boundary_dispatch_acknowledged",
+      "classification": "published_role_boundary_dispatch_acknowledged",
+      "dispatchKind": "published_ownership_boundary_dispatch",
+      "completed": false,
+      "acknowledged": true,
+      "fromRoleKey": "linux-coordinator",
+      "toRoleKey": "forge-plugin",
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816351101",
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816369447"
+      ]
+    },
+    {
+      "id": "handoff:comment:7816351101:forge-shared-interface",
+      "title": "Ownership transition → Shared Forge Interface Agent",
+      "status": "published_role_boundary_dispatch_acknowledged",
+      "classification": "published_role_boundary_dispatch_acknowledged",
+      "dispatchKind": "published_ownership_boundary_dispatch",
+      "completed": false,
+      "acknowledged": true,
+      "fromRoleKey": "linux-coordinator",
+      "toRoleKey": "forge-shared-interface",
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816351101",
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816542781"
+      ]
+    },
+    {
+      "id": "handoff:comment:7816351101:release-engineering",
+      "title": "Ownership transition → Release Engineering Agent",
+      "status": "published_role_boundary_dispatch_acknowledged",
+      "classification": "published_role_boundary_dispatch_acknowledged",
+      "dispatchKind": "published_ownership_boundary_dispatch",
+      "completed": false,
+      "acknowledged": true,
+      "fromRoleKey": "linux-coordinator",
+      "toRoleKey": "release-engineering",
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816351101",
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816549429"
+      ]
+    },
+    {
+      "id": "handoff:comment:7816351101:windows-integrator",
+      "title": "Ownership transition → Windows Integrator",
+      "status": "published_role_boundary_dispatch_acknowledged",
+      "classification": "published_role_boundary_dispatch_acknowledged",
+      "dispatchKind": "published_ownership_boundary_dispatch",
+      "completed": false,
+      "acknowledged": true,
+      "fromRoleKey": "linux-coordinator",
+      "toRoleKey": "windows-integrator",
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816351101",
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816380626"
+      ]
+    },
+    {
+      "id": "handoff:comment:7816351101:windows-verification",
+      "title": "Ownership transition → Windows Verification Agent",
+      "status": "published_role_boundary_dispatch_acknowledged",
+      "classification": "published_role_boundary_dispatch_acknowledged",
+      "dispatchKind": "published_ownership_boundary_dispatch",
+      "completed": false,
+      "acknowledged": true,
+      "fromRoleKey": "linux-coordinator",
+      "toRoleKey": "windows-verification",
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816351101",
+        "https://github.com/mojomast/rizzdaw/pull/7#issuecomment-7816604724"
+      ]
+    },
+    {
+      "id": "actionable:comment:7826499950",
+      "title": "Release Engineering acknowledgement of QA artifact assessment `7826478883`: agreed. The rc3 Rune-notices failure remains the known pre-integration compliance blocker; `READ-ME-FIRST.md` is a packaging policy/profile discrepancy requiring explicit owner/integra",
+      "status": "acknowledged_or_closed",
+      "completed": true,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950",
+      "sourceEvidence": [
+        "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950"
+      ]
+    }
+  ],
+  "criticalOmissions": [
+    {
+      "code": "exact_candidate_verification",
+      "severity": "critical",
+      "subjectType": "candidate",
+      "subjectId": "candidate:ade891149c697030cdfde09803f814e01df3aea9",
+      "title": "Candidate ade891149c69",
+      "whatMissing": "exact-candidate full gate status: not_verified",
+      "why": "Exact-candidate full gate verification",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=candidates"
+    },
+    {
+      "code": "compliance_notices",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:7828649736",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "package compliance outcome failed/blocker; scoped notices check passed but package not fully compliant",
+      "why": "Compliance/notices/package outcome",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "verification_execution_result",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:7828649736",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "latest verifier 1cad54cb0d4cdea473091be708fca1b3a86fcbc2 failed scope(s): archive-integrity, portable-safe-entry-paths; unaffected scoped checks remain valid: assets, audit-archive",
+      "why": "Verification execution and test/compliance result",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "compliance_notices",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:artifact:comment:7821411810",
+      "title": "rizzdaw-0.9.1-rc2-windows-x64.zip",
+      "whatMissing": "compliance outcome not observed for this package",
+      "why": "Compliance/notices outcome",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "transfer_receipt",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:artifact:comment:7821411810",
+      "title": "rizzdaw-0.9.1-rc2-windows-x64.zip",
+      "whatMissing": "no artifact transfer/receipt evidence for this exact package",
+      "why": "Transfer/receipt exact hash",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "compliance_notices",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:artifact:comment:7821837062",
+      "title": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "whatMissing": "package compliance outcome failed/blocker",
+      "why": "Compliance/notices/package outcome",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "verification_execution_result",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:artifact:comment:7821837062",
+      "title": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "whatMissing": "latest verifier bb347864c60e534aae0beaefc02c32cc81a20701 failed scope(s): audit-archive; unaffected scoped checks remain valid: see evidence",
+      "why": "Verification execution and test/compliance result",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "compliance_notices",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:d3cbae9a7d0d",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "package compliance outcome failed/blocker; scoped notices check passed but package not fully compliant",
+      "why": "Compliance/notices/package outcome",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "verification_execution_result",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:d3cbae9a7d0d",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "latest verifier 1cad54cb0d4cdea473091be708fca1b3a86fcbc2 failed scope(s): archive-integrity, portable-safe-entry-paths; unaffected scoped checks remain valid: assets, audit-archive",
+      "why": "Verification execution and test/compliance result",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "compliance_notices",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:d423cc77fbe4",
+      "title": "rizzdaw-0.9.1-eval-usability.zip",
+      "whatMissing": "package compliance outcome failed/blocker",
+      "why": "Compliance/notices/package outcome",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "verification_execution_result",
+      "severity": "critical",
+      "subjectType": "package",
+      "subjectId": "package:d423cc77fbe4",
+      "title": "rizzdaw-0.9.1-eval-usability.zip",
+      "whatMissing": "latest verifier unknown failed scope(s): verification result failed; unaffected scoped checks remain valid: see evidence",
+      "why": "Verification execution and test/compliance result",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "outstanding_hardware_or_runtime_checks",
+      "severity": "high",
+      "subjectType": "candidate",
+      "subjectId": "candidate:ade891149c697030cdfde09803f814e01df3aea9",
+      "title": "Candidate ade891149c69",
+      "whatMissing": "outstanding: physical audio / real-speaker checks; MIDI hardware check; interactive keyboard/GUI acceptance",
+      "why": "Outstanding hardware/runtime checks",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=candidates"
+    },
+    {
+      "code": "verification_execution_result",
+      "severity": "high",
+      "subjectType": "candidate",
+      "subjectId": "candidate:ade891149c697030cdfde09803f814e01df3aea9",
+      "title": "Candidate ade891149c69",
+      "whatMissing": "execution=observed_result result=observed | execution=completed_with_failures result=failed counts=88p/0f/0s;2136p/6f/51s;169p/0f/2s;172p/0f/4s;1p/0f/0s;25p/0f/0s | execution=compl",
+      "why": "Verification execution and result separated",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=candidates"
+    },
+    {
+      "code": "package_full_compliance",
+      "severity": "high",
+      "subjectType": "package",
+      "subjectId": "package:7828649736",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "not fully compliant: failed scope(s) archive-integrity, portable-safe-entry-paths; unaffected scoped checks preserved: assets, audit-archive, audit-tree, compat, inventories, manif",
+      "why": "Package fully compliant across current verification scopes",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "package_identity",
+      "severity": "high",
+      "subjectType": "package",
+      "subjectId": "package:7828649736",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "rizzdaw-0.9.1-rc4-candidate.zip SHA-256 not observed",
+      "why": "Package name and SHA-256 identity",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "package_full_compliance",
+      "severity": "high",
+      "subjectType": "package",
+      "subjectId": "package:artifact:comment:7821837062",
+      "title": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "whatMissing": "not fully compliant: failed scope(s) audit-archive; unaffected scoped checks preserved: see evidence; historical verifier runs preserved: 7823450157:failed",
+      "why": "Package fully compliant across current verification scopes",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "package_full_compliance",
+      "severity": "high",
+      "subjectType": "package",
+      "subjectId": "package:d3cbae9a7d0d",
+      "title": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "whatMissing": "not fully compliant: failed scope(s) archive-integrity, portable-safe-entry-paths; unaffected scoped checks preserved: assets, audit-archive, audit-tree, compat, inventories, manif",
+      "why": "Package fully compliant across current verification scopes",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "package_full_compliance",
+      "severity": "high",
+      "subjectType": "package",
+      "subjectId": "package:d423cc77fbe4",
+      "title": "rizzdaw-0.9.1-eval-usability.zip",
+      "whatMissing": "not fully compliant: failed scope(s) see verification; unaffected scoped checks preserved: see evidence",
+      "why": "Package fully compliant across current verification scopes",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=packages"
+    },
+    {
+      "code": "decision_package_verification_stage",
+      "severity": "high",
+      "subjectType": "release_decision",
+      "subjectId": "decision:licensing-approval",
+      "title": "Licensing/owner approval and implementation",
+      "whatMissing": "packaged verification=not_observed",
+      "why": "Extracted packaged-notice verification",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=decisions"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-assets-extracted",
+      "title": "check_091_assets.py passes against the exact extracted candidate ZIP",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-clean-install-smoke",
+      "title": "smoke_091_cli.py passes from a fresh extraction outside the checkout with version 0.9.1",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-desktop-launch",
+      "title": "Desktop launches from the extracted package without the source checkout, including factory samples, Forge audition and first-run creation",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-physical-audio",
+      "title": "Physical device-rate switching, Stop during verification, reconnect, playback and rollback limitations are exercised on hardware",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-release-notes",
+      "title": "Release notes and known limitations are generated only from evidence-cited structured input; final output is refused while blockers remain open",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-save-collect-interactive",
+      "title": "Interactive moved-project, Save As, Collect, Undo/Redo, offline-media and trusted-open checks pass on Windows desktop",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    },
+    {
+      "code": "verification_obligation_open",
+      "severity": "high",
+      "subjectType": "verification_request",
+      "subjectId": "readiness:verification:verify-windows-gpu-snapshots",
+      "title": "WARP software-renderer differences are owner-accepted; one real-GPU visual review remains required before publishing",
+      "whatMissing": "no matching completed verification result observed",
+      "why": "Matching result or closure",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/blob/4b023a867f6ef744d74a98be68d19b2345150d38/docs/handoff/091-readiness.json",
+      "commentId": null,
+      "expandPath": "/operations/completeness?section=verificationRequests"
+    }
+  ],
+  "canonicalPackages": [
+    {
+      "name": null,
+      "sha256": "2f6bc2a68dba790e8ee987c3f1354e1aac46d7e0fc6e6dba5d8e7460ec315883",
+      "sourceRevision": "0d6af6dc",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": false,
+      "transferMismatch": false,
+      "transferState": "not_confirmed",
+      "complianceOutcome": null,
+      "scopedComplianceOutcome": null,
+      "executionResult": null,
+      "packageFullyCompliant": null,
+      "verifierRevision": null,
+      "currentVerificationRun": null,
+      "historicalVerificationRuns": [],
+      "failedScopes": [],
+      "unaffectedScopedChecks": [],
+      "supersededOverallPass": false,
+      "closedForFurtherExecution": false,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825142334"
+    },
+    {
+      "name": "rizzdaw-0.9.1-eval-usability-r2.zip",
+      "sha256": "9a4b79c72de93cd6808b96499664b1964755a53576a4ddaa150062218c755e85",
+      "sourceRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "transferMismatch": false,
+      "transferState": "exact_match",
+      "complianceOutcome": "passed",
+      "scopedComplianceOutcome": "passed",
+      "executionResult": "passed",
+      "packageFullyCompliant": null,
+      "verifierRevision": "bb347864",
+      "currentVerificationRun": {
+        "commentId": "7828361778",
+        "occurredAt": "2026-12-18T02:43:41.000Z",
+        "verifierRevision": "bb347864",
+        "result": "observed",
+        "overallPass": false,
+        "counts": null,
+        "testOutcomes": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "containerDefect": null,
+        "rawCentralDirectoryCheck": false,
+        "limitations": [],
+        "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828361778"
+      },
+      "historicalVerificationRuns": [
+        {
+          "commentId": "7827917043",
+          "occurredAt": "2026-12-18T02:18:08.000Z",
+          "verifierRevision": null,
+          "result": "passed",
+          "counts": {
+            "failed": 0,
+            "passed": 172,
+            "skipped": 4
+          },
+          "testOutcomes": [
+            {
+              "failed": 0,
+              "passed": 9,
+              "skipped": 2
+            },
+            {
+              "failed": 0,
+              "passed": 189,
+              "skipped": 2
+            },
+            {
+              "failed": 0,
+              "passed": 172,
+              "skipped": 4
+            }
+          ],
+          "passedChecks": [],
+          "failedChecks": [],
+          "failedScopeDetail": null,
+          "containerDefect": null,
+          "rawCentralDirectoryCheck": false,
+          "supersedesPriorVerifiedResults": false,
+          "limitations": [],
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7827917043",
+          "superseded": true,
+          "status": "historical_superseded_by_newer_verifier_capability",
+          "supersededByCommentId": "7828361778"
+        }
+      ],
+      "failedScopes": [],
+      "unaffectedScopedChecks": [],
+      "supersededOverallPass": false,
+      "closedForFurtherExecution": true,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828361778"
+    },
+    {
+      "name": "rizzdaw-0.9.1-eval-usability.zip",
+      "sha256": "d423cc77fbe497a547fdd240d3334c3d98461c90ce299e90590fb90425ac33fd",
+      "sourceRevision": "0d6af6dc",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "transferMismatch": false,
+      "transferState": "exact_match",
+      "complianceOutcome": "failed_or_blocker",
+      "scopedComplianceOutcome": "failed_or_blocker",
+      "executionResult": "failed_or_partial",
+      "packageFullyCompliant": false,
+      "verifierRevision": null,
+      "currentVerificationRun": {
+        "commentId": "7826387504",
+        "occurredAt": "2026-12-18T01:01:20.000Z",
+        "verifierRevision": null,
+        "result": "failed",
+        "overallPass": false,
+        "counts": {
+          "failed": 1,
+          "passed": 8,
+          "skipped": 2
+        },
+        "testOutcomes": [
+          {
+            "failed": 3,
+            "passed": 8,
+            "skipped": 0
+          },
+          {
+            "failed": 0,
+            "passed": 20,
+            "skipped": null
+          },
+          {
+            "failed": 1,
+            "passed": 8,
+            "skipped": 2
+          }
+        ],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "containerDefect": null,
+        "rawCentralDirectoryCheck": false,
+        "limitations": [],
+        "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504"
+      },
+      "historicalVerificationRuns": [],
+      "failedScopes": [],
+      "unaffectedScopedChecks": [],
+      "supersededOverallPass": false,
+      "closedForFurtherExecution": true,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504"
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc2-windows-x64.zip",
+      "sha256": "2a4a463957286ab05e615bd9efdbd245329863fa84ba4585e9c1577717e67de0",
+      "sourceRevision": "8e4e63ce42433211046d4a585ce3e4c88786308d",
+      "artifactKind": "private_release_package",
+      "nonFinal": false,
+      "transferExactMatch": false,
+      "transferMismatch": false,
+      "transferState": "not_confirmed",
+      "complianceOutcome": null,
+      "scopedComplianceOutcome": null,
+      "executionResult": "observed",
+      "packageFullyCompliant": null,
+      "verifierRevision": null,
+      "currentVerificationRun": null,
+      "historicalVerificationRuns": [],
+      "failedScopes": [],
+      "unaffectedScopedChecks": [],
+      "supersededOverallPass": false,
+      "closedForFurtherExecution": false,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821411810"
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "sha256": "a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3",
+      "sourceRevision": "ade891149c697030cdfde09803f814e01df3aea9",
+      "artifactKind": "private_release_package",
+      "nonFinal": false,
+      "transferExactMatch": true,
+      "transferMismatch": false,
+      "transferState": "exact_match",
+      "complianceOutcome": "failed_or_blocker",
+      "scopedComplianceOutcome": "failed_or_blocker",
+      "executionResult": "failed_or_partial",
+      "packageFullyCompliant": false,
+      "verifierRevision": "bb347864c60e534aae0beaefc02c32cc81a20701",
+      "currentVerificationRun": {
+        "commentId": "7826331272",
+        "occurredAt": "2026-12-18T00:58:22.000Z",
+        "verifierRevision": "bb347864c60e534aae0beaefc02c32cc81a20701",
+        "result": "failed",
+        "overallPass": false,
+        "counts": {
+          "failed": 3,
+          "passed": 7,
+          "skipped": 1
+        },
+        "testOutcomes": [
+          {
+            "failed": 3,
+            "passed": 7,
+            "skipped": 1
+          }
+        ],
+        "failedChecks": [
+          "audit-archive"
+        ],
+        "failedScopeDetail": "ode:** `1` (`19.85s`) — **7 passed, 3 failed, 1 skipped** - **First failure:** `audit-archive` (`exit 1` under `--strict-warnings` due to 1 warning, 0 errors: `unexpected-top-level: READ-ME-FIRST.md`) | Check | Status | Exit | Key Detail | | --- | --- | --- | --- | | `audit-archive` | **FAILED** | `1` | `0 errors, 1 warning` (`--strict-warnings`): `unexpect",
+        "containerDefect": null,
+        "rawCentralDirectoryCheck": false,
+        "limitations": [],
+        "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+      },
+      "historicalVerificationRuns": [
+        {
+          "commentId": "7823450157",
+          "occurredAt": "2026-12-17T22:39:06.000Z",
+          "verifierRevision": null,
+          "result": "failed",
+          "counts": {
+            "failed": 0,
+            "passed": 25,
+            "skipped": 0
+          },
+          "testOutcomes": [
+            {
+              "failed": 0,
+              "passed": 88,
+              "skipped": 0
+            },
+            {
+              "failed": 6,
+              "passed": 2136,
+              "skipped": 51
+            },
+            {
+              "failed": 0,
+              "passed": 169,
+              "skipped": 2
+            },
+            {
+              "failed": 0,
+              "passed": 172,
+              "skipped": 4
+            },
+            {
+              "failed": 0,
+              "passed": 1,
+              "skipped": null
+            },
+            {
+              "failed": 0,
+              "passed": 25,
+              "skipped": 0
+            }
+          ],
+          "passedChecks": [],
+          "failedChecks": [],
+          "failedScopeDetail": null,
+          "containerDefect": null,
+          "rawCentralDirectoryCheck": false,
+          "supersedesPriorVerifiedResults": false,
+          "limitations": [],
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157",
+          "superseded": true,
+          "status": "historical_superseded_by_newer_verifier_capability",
+          "supersededByCommentId": "7826331272"
+        }
+      ],
+      "failedScopes": [
+        "audit-archive"
+      ],
+      "unaffectedScopedChecks": [],
+      "supersededOverallPass": false,
+      "closedForFurtherExecution": true,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272"
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc4-candidate-posix.zip",
+      "sha256": "b958c2c7e125d96326f258a568d27aea2aa480d8d8a4f2afe63dab83642a3aa2",
+      "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "transferMismatch": false,
+      "transferState": "exact_match",
+      "complianceOutcome": "passed",
+      "scopedComplianceOutcome": "passed",
+      "executionResult": "passed",
+      "packageFullyCompliant": true,
+      "verifierRevision": "e71eb05173492a1a57cc17585674a4b627631148",
+      "currentVerificationRun": {
+        "commentId": "7829018477",
+        "occurredAt": "2026-12-18T03:20:35.000Z",
+        "verifierRevision": "e71eb05173492a1a57cc17585674a4b627631148",
+        "result": "passed",
+        "overallPass": true,
+        "counts": {
+          "failed": 0,
+          "passed": 14,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "failed": 0,
+            "passed": 14,
+            "skipped": 0
+          }
+        ],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "containerDefect": null,
+        "rawCentralDirectoryCheck": true,
+        "limitations": [],
+        "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+      },
+      "historicalVerificationRuns": [
+        {
+          "commentId": "7828889956",
+          "occurredAt": "2026-12-18T03:14:06.000Z",
+          "verifierRevision": null,
+          "result": "observed",
+          "counts": null,
+          "testOutcomes": [],
+          "passedChecks": [],
+          "failedChecks": [],
+          "failedScopeDetail": null,
+          "containerDefect": null,
+          "rawCentralDirectoryCheck": true,
+          "supersedesPriorVerifiedResults": false,
+          "limitations": [
+            "verifier capability blind spot explicitly identified"
+          ],
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828889956",
+          "superseded": true,
+          "status": "historical_superseded_by_newer_verifier_capability",
+          "supersededByCommentId": "7829018477"
+        }
+      ],
+      "failedScopes": [],
+      "unaffectedScopedChecks": [
+        "archive-integrity",
+        "assets",
+        "audit-archive",
+        "audit-tree",
+        "compat",
+        "inventories",
+        "manifest-archive",
+        "manifest-compare",
+        "manifest-tree",
+        "package-readme",
+        "rune-notices",
+        "smoke-cli",
+        "upgrade-rollback",
+        "version"
+      ],
+      "supersededOverallPass": false,
+      "closedForFurtherExecution": false,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477"
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "sha256": "d3cbae9a7d0d9a3ccd8a201d7f95958d068f05f2937c3e3fd75d5a0394e94524",
+      "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+      "artifactKind": "evaluation_or_input_package",
+      "nonFinal": true,
+      "transferExactMatch": true,
+      "transferMismatch": false,
+      "transferState": "exact_match",
+      "complianceOutcome": "failed_or_blocker",
+      "scopedComplianceOutcome": "passed",
+      "executionResult": "failed_or_partial",
+      "packageFullyCompliant": false,
+      "verifierRevision": "1cad54cb0d4cdea473091be708fca1b3a86fcbc2",
+      "currentVerificationRun": {
+        "commentId": "7828710993",
+        "occurredAt": "2026-12-18T03:04:01.000Z",
+        "verifierRevision": "1cad54cb0d4cdea473091be708fca1b3a86fcbc2",
+        "result": "failed",
+        "overallPass": false,
+        "counts": {
+          "failed": 1,
+          "passed": 13,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "failed": 1,
+            "passed": 13,
+            "skipped": 0
+          },
+          {
+            "failed": 1,
+            "passed": 13,
+            "skipped": 0
+          }
+        ],
+        "failedChecks": [
+          "archive-integrity",
+          "portable-safe-entry-paths"
+        ],
+        "failedScopeDetail": "2 — `rc4-notices-candidate` (`5d9d135c`): `1cad54cb` Raw-CD Verifier Confirms `archive-integrity` FAIL (`13 passed, 1 failed, 0 skipped`) - **Current Stable Helper Pin:** `1cad54cb0d4cdea473091be708fca1b3a86fcbc2` (tree `f3eb9448d12e03484f77b4d596d729b0ac9287c5`), run in fresh empty dir `verifier-1cad54cb-out` (prior `fa17d1eb` and `a15756f6` evidence dirs",
+        "containerDefect": null,
+        "rawCentralDirectoryCheck": true,
+        "limitations": [
+          "prior verifier evidence preserved intact",
+          "unaffected scoped checks remain valid supporting evidence"
+        ],
+        "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993"
+      },
+      "historicalVerificationRuns": [
+        {
+          "commentId": "7828593357",
+          "occurredAt": "2026-12-18T02:57:08.000Z",
+          "verifierRevision": "fa17d1ebbc200e70758bd6aa9ae929afc41e190e",
+          "result": "passed",
+          "counts": {
+            "failed": 0,
+            "passed": 14,
+            "skipped": 0
+          },
+          "testOutcomes": [
+            {
+              "failed": 0,
+              "passed": 14,
+              "skipped": 0
+            }
+          ],
+          "passedChecks": [
+            "archive-integrity",
+            "assets",
+            "audit-archive",
+            "audit-tree",
+            "compat",
+            "inventories",
+            "manifest-archive",
+            "manifest-compare",
+            "manifest-tree",
+            "package-readme",
+            "rune-notices",
+            "smoke-cli",
+            "upgrade-rollback",
+            "version"
+          ],
+          "failedChecks": [],
+          "failedScopeDetail": null,
+          "containerDefect": null,
+          "rawCentralDirectoryCheck": false,
+          "supersedesPriorVerifiedResults": false,
+          "limitations": [],
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828593357",
+          "superseded": true,
+          "status": "historical_superseded_by_newer_verifier_capability",
+          "supersededByCommentId": "7828710993"
+        },
+        {
+          "commentId": "7828649736",
+          "occurredAt": "2026-12-18T03:00:29.000Z",
+          "verifierRevision": "a15756f6",
+          "result": "passed",
+          "counts": {
+            "failed": 0,
+            "passed": 14,
+            "skipped": 0
+          },
+          "testOutcomes": [
+            {
+              "failed": 0,
+              "passed": 14,
+              "skipped": 0
+            }
+          ],
+          "passedChecks": [],
+          "failedChecks": [],
+          "failedScopeDetail": null,
+          "containerDefect": {
+            "kind": "backslash_path_separators",
+            "detail": "ing of the `PK\\x01\\x02` central directory in `rizzdaw-0.9.1-rc4-candidate.zip` (`88,084,723` B, `d3cbae9a...`) shows **`510/519` raw entries contain `0x5C` backslashes** and **`0/519` contain `0x2F` forward slashes** (e.g. `docs\\agent-guide.md`, `docs\\agent-modulation.md`, `docs\\agent-sound-design.md`, `docs\\compose.md`, `docs\\first-run.md`). - **Classificat",
+            "totalEntries": 519,
+            "affectedEntries": 510,
+            "rawCentralDirectoryInspected": true
+          },
+          "rawCentralDirectoryCheck": true,
+          "supersedesPriorVerifiedResults": false,
+          "limitations": [
+            "verifier capability blind spot explicitly identified",
+            "prior verifier evidence preserved intact"
+          ],
+          "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828649736",
+          "superseded": true,
+          "status": "historical_superseded_by_newer_verifier_capability",
+          "supersededByCommentId": "7828710993"
+        }
+      ],
+      "failedScopes": [
+        "archive-integrity",
+        "portable-safe-entry-paths"
+      ],
+      "unaffectedScopedChecks": [
+        "assets",
+        "audit-archive",
+        "audit-tree",
+        "compat",
+        "inventories",
+        "manifest-archive",
+        "manifest-compare",
+        "manifest-tree",
+        "package-readme",
+        "rune-notices",
+        "smoke-cli",
+        "upgrade-rollback",
+        "version"
+      ],
+      "supersededOverallPass": true,
+      "closedForFurtherExecution": false,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828710993"
+    }
+  ],
+  "subjects": [
+    {
+      "id": "actionable:comment:7794948992",
+      "commentId": "7794948992",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T04:20:04.000Z",
+      "whatChanged": "Linux Runtime results · mixer shortcuts edit the wrong track on `060a14ff`",
+      "requestedAction": "Please prioritize M/S routing**: targeting an unintended strip changes the mix and history",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7794948992",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7811105139",
+      "commentId": "7811105139",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T15:33:07.000Z",
+      "whatChanged": "Windows: after the NL1 and VM work, please check `task/T-229-nl-b4` at `4b8a5ad5b2438d4ab3becbb4f1b5b5b5c94480cc` in an isolated Windows checkout. This is for NL2 native verification. CLAP auxiliary input remains opt-in through `RIZZ_MAIN_ONLY=1`; the tests se",
+      "requestedAction": "please check `task/T-229-nl-b4` at `4b8a5ad5b2438d4ab3becbb4f1b5b5b5c94480cc` in an isolated Windows checkout",
+      "result": "partial",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/T-229-nl-b4",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7811105139",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7813771912",
+      "commentId": "7813771912",
+      "action": "verification_request_and_assembly",
+      "occurredAt": "2026-12-17T17:00:37.000Z",
+      "whatChanged": "Q4 Linux VM — please run one separate timing diagnostic on the same quiet machine.** The failed reference comparison stands. I verified 14 vector cases, 6 diagnostic render hashes, all 12 showcase records and packed arithmetic in the returned assembly. The ela",
+      "requestedAction": "please run one separate timing diagnostic on the same quiet machine",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7813771912",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7814108354",
+      "commentId": "7814108354",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T17:11:16.000Z",
+      "whatChanged": "Please keep ownership of Notes and shared chrome. The Forge integration run separately checks the 24-stop budget with both Undo and Redo active.",
+      "requestedAction": "requires 248 × scale before any piano-roll rows",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7814108354",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7814214720",
+      "commentId": "7814214720",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T17:14:21.000Z",
+      "whatChanged": "0.9.1 native verification: `task/091-transport-recovery` ready at `e1bc60c72ec669739deeaeacc7dec96f9a4af1ef`**, six logical commits from `405340f3`. Linux reproduced the final regression (an unflushed Stop landed at 22,785 instead of 22,050) then passed 13/13 ",
+      "requestedAction": "please run `cargo test --locked -p rizzdaw --lib -- audio::tests::replacement:: --test-threads=1` and `cargo test --locked -p rizz-engine --test rt_safety --test tran",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/091-transport-recovery",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7814214720",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7814624255",
+      "commentId": "7814624255",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T17:28:05.000Z",
+      "whatChanged": "Rune dock ready for native integration.** `task/rune-forge-draft` fast-forwarded to `9e18d0043539837b906e6f01f40b986012dc7e5c`. The combined tree with Windows `5cf93be5` is `f71307af3a959e97764aaf7d0040bb6572ee6123`. All seven full Arrange measurements were **",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7814108354"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/rune-forge-draft",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7814624255",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7815135453",
+      "commentId": "7815135453",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T17:46:33.000Z",
+      "whatChanged": "Forge parity suite is now available: #6** at `b26ac152` over Windows `6196a06e`. [Interface review and coordination](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815125140). Linux is activating the first joint check with the real Linux module, plug",
+      "requestedAction": "please include #6 in your independent native verification queue, in a disposable combined tree",
+      "result": "observed",
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7815125140"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815135453",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7815673658",
+      "commentId": "7815673658",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:03:54.000Z",
+      "whatChanged": "Windows: compact-notes review answered at `78acfa44`, Forge dock `9e18d004` merged and natively verified.",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 164,
+          "failed": 0,
+          "skipped": 2
+        },
+        "testOutcomes": [
+          {
+            "passed": 162,
+            "failed": 0,
+            "skipped": 2
+          },
+          {
+            "passed": 164,
+            "failed": 0,
+            "skipped": 2
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 162,
+          "failed": 0,
+          "skipped": 2
+        },
+        {
+          "passed": 164,
+          "failed": 0,
+          "skipped": 2
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7814108354",
+        "7815201733"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "9e18d0043539837b906e6f01f40b986012dc7e5c",
+      "targetBranch": "task/windows-rune-nl1",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815673658",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7815896280",
+      "commentId": "7815896280",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:10:03.000Z",
+      "whatChanged": "Transport update for Windows**: `task/091-transport-recovery` advanced from `e1bc60c7` to `3c40147587ab542ff9183dd1e73e3717b0cb7f62`. Include the delayed paged case on MSVC: `cargo test --locked -p rizzdaw --lib -- audio::tests::replacement:: paged_fallback_co",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator"
+      ],
+      "recipientAttribution": {
+        "basis": "matched_request_target",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3c40147587ab542ff9183dd1e73e3717b0cb7f62",
+      "targetBranch": "task/091-transport-recovery",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815896280",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7815916280",
+      "commentId": "7815916280",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:10:37.000Z",
+      "whatChanged": "Windows cloud-VM verification — 0.9.1 Forge Save As / Collect.",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 3,
+          "failed": 0,
+          "skipped": null
+        },
+        "testOutcomes": [
+          {
+            "passed": 3,
+            "failed": 0,
+            "skipped": null
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 3,
+          "failed": 0,
+          "skipped": null
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7815135453"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "bcaeda37fe6094c17160997471f6858061c53f94",
+      "targetBranch": "task/windows-rune-nl1",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815916280",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7815977755",
+      "commentId": "7815977755",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:12:22.000Z",
+      "whatChanged": "Windows native verification (MSVC) — compile failure in the test target at pin `42b036522`.",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "42b036522bcbec8b48ca4ed40c26ba2652b3381e",
+      "targetBranch": "task/forge-plugin",
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7815977755",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7815982389",
+      "commentId": "7815982389",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T18:12:31.000Z",
+      "whatChanged": "Thanks for merging the dock and the compact fixes. The earlier Linux full Arrange probe on `f71307af` reproduced 192/192 zero-height grid cells on launch at all six sizes. **One additional issue to check on `df0d39e4`:** Notes took 23 fresh / 25 with both hist",
+      "requestedAction": "Please verify forward and reverse access to the toolbar/grid with the intended shortcut policy",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7815982389",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7816464593",
+      "commentId": "7816464593",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T18:28:08.000Z",
+      "whatChanged": "[Six-agent map and 0.9.1 handoffs](https://github.com/mojomast/rizzdaw/blob/task/091-team-handoff/docs/handoff/091-ownership.md)** per #7. Please use existing request threads; handoffs await receiving agents. Release checks: `task/091-package-assets` now `3c96",
+      "requestedAction": "Please use existing request threads; handoffs await receiving agents",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": "windows-integrator",
+      "requestedReceiverRoleKeys": [
+        "windows-integrator"
+      ],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator"
+      ],
+      "recipientAttribution": {
+        "basis": "for_recipient_prefix",
+        "alias": "windows integrator",
+        "matches": [
+          {
+            "roleKey": "windows-integrator",
+            "alias": "windows integrator",
+            "method": "for_recipient_prefix",
+            "isAuthorRole": true,
+            "excerpt": "extraction still required. **For Windows integrator — `df0d39e4` Notes/Arrange**: independent tier-aware L"
+          }
+        ]
+      },
+      "targetRevision": null,
+      "targetBranch": "task/091-team-handoff/docs/handoff/091-ownership.md",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816464593",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7816857210",
+      "commentId": "7816857210",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:42:42.000Z",
+      "whatChanged": "Windows Verification Report — Forge VST3 Native MSVC (`df0d39e4` + `55e9e687`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "failed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "failed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 29,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 29,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 29,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7816464594"
+      ],
+      "evidenceAuthorRoleKey": "windows-verification",
+      "authorRoleKey": "windows-verification",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator",
+        "forge-plugin",
+        "windows-verification"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator",
+        "forge-plugin"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "993188038bd6e1fd5c6608897a7f63f7b0e0e713",
+      "targetBranch": "task/forge-plugin",
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7816857210",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7816868169",
+      "commentId": "7816868169",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:43:06.000Z",
+      "whatChanged": "Windows Verification Report — Forge Cross-Link & Transport Recovery (`3c401475`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 17,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 16,
+            "failed": 0,
+            "skipped": 0
+          },
+          {
+            "passed": 17,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 16,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "passed": 17,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7816857210"
+      ],
+      "evidenceAuthorRoleKey": "windows-verification",
+      "authorRoleKey": "windows-verification",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator",
+        "windows-verification"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3c40147587ab542ff9183dd1e73e3717b0cb7f62",
+      "targetBranch": "task/091-transport-recovery",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816868169",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7816911990",
+      "commentId": "7816911990",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T18:44:44.000Z",
+      "whatChanged": "Current `ForgeNode::controls` mixes anchored PPQ with project-zero sample comparisons, which can open a gate or switch a waveform early. Propose a small Copy musical segment origin (frame, tick) and additive `Lfo` / `RatePattern` evaluation methods used only w",
+      "requestedAction": "please review; Linux will keep this isolated pending agreement",
+      "result": "observed",
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7816868169",
+        "7816897178"
+      ],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-verification",
+      "affectedRoleKeys": [
+        "windows-verification",
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [
+        "windows-verification"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/091-live-clock",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7816911990",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "strongly_inferred"
+    },
+    {
+      "id": "actionable:comment:7817151833",
+      "commentId": "7817151833",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:54:01.000Z",
+      "whatChanged": "Scoped Windows Verification Report — Forge VST3 MSVC Regression (`df0d39e4` + `9b1238db`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 31,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 31,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 31,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7816857210",
+        "7817115325",
+        "79485069"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator",
+        "forge-plugin",
+        "windows-verification"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator",
+        "forge-plugin",
+        "windows-verification"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3b195c2e7a04873e63cfba6a2e63b329f8a8ac6c",
+      "targetBranch": "task/forge-plugin",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7817151833",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "conflicting"
+    },
+    {
+      "id": "actionable:comment:7817244131",
+      "commentId": "7817244131",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T18:57:37.000Z",
+      "whatChanged": "Windows Verification Retest — Forge Parity-Reporting Fix (`df0d39e4` + `f02c35b3`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 31,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 31,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 31,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7816857210",
+        "7817210050"
+      ],
+      "evidenceAuthorRoleKey": "windows-verification",
+      "authorRoleKey": "windows-verification",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "forge-plugin",
+      "affectedRoleKeys": [
+        "forge-plugin",
+        "windows-verification"
+      ],
+      "targetRoleKeys": [
+        "forge-plugin"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "f02c35b3eae4208456863bb6d2cf05d3785717f3",
+      "targetBranch": "task/forge-plugin",
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7817244131",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7817608823",
+      "commentId": "7817608823",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T19:11:27.000Z",
+      "whatChanged": "Scoped Windows MSVC Regression Report — Forge Editor Automation Precedence (`df0d39e4` + `17c28608`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 33,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 33,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 33,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7817401906",
+        "7817493783"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "17c2860857af715c870e6ce9277b1f352430d86c",
+      "targetBranch": "task/forge-plugin",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7817608823",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "conflicting"
+    },
+    {
+      "id": "actionable:comment:7817899774",
+      "commentId": "7817899774",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T19:21:44.000Z",
+      "whatChanged": "Windows Verification Report — Forge Adapter M2 Program List (`df0d39e4` + `fb663870`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "failed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "failed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 36,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 36,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 36,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "12500480",
+        "7817765027"
+      ],
+      "evidenceAuthorRoleKey": "windows-verification",
+      "authorRoleKey": "windows-verification",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator",
+        "windows-verification"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "fb6638705d4abb16f6aa50668c73f6fef87a1f18",
+      "targetBranch": "task/forge-plugin",
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7817899774",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7819877611",
+      "commentId": "7819877611",
+      "action": "verification_request",
+      "occurredAt": "2026-12-17T20:27:43.000Z",
+      "whatChanged": "Linux candidate review: please inventory `f539c3775567bda360e7b4dc5efef6d81eb24258` including the independent Rune graph. Verified `experimental/rune/Cargo.lock` checksums against both registry archives (`clipboard-win 5.5.0`, `error-code 3.4.0`); both declare",
+      "requestedAction": "please inventory `f539c3775567bda360e7b4dc5efef6d81eb24258` including the independent Rune graph",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7819877611",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7819939091",
+      "commentId": "7819939091",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T20:29:39.000Z",
+      "whatChanged": "Packaged input closed.** [Independent Windows QA replacement](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7829018477) `B958C2C7E125D96326F258A568D27AEA2AA480D8D8A4F2AFE63DAB83642A3AA2` 14/14, raw separators clean, 517/517 identical files and byte-e",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7827461679",
+        "7828631420",
+        "7828878023",
+        "7828928688",
+        "7829005929",
+        "7829018477"
+      ],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "99de671513a7d4d93299a62de36d7b8ee3124867",
+      "targetBranch": "docs/handoff/musician-journey.md",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7819939091",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7820380464",
+      "commentId": "7820380464",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T20:44:14.000Z",
+      "whatChanged": "Linux joint PASS | actual Forge.so · standalone verification",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": true,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "observed",
+        "executionCompleted": true,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": "windows-verification",
+      "requestedReceiverRoleKeys": [
+        "windows-verification"
+      ],
+      "responsibleRoleKey": "windows-verification",
+      "affectedRoleKeys": [
+        "windows-verification",
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [
+        "windows-verification"
+      ],
+      "recipientAttribution": {
+        "basis": "direct_please",
+        "alias": "windows verification",
+        "matches": [
+          {
+            "roleKey": "windows-verification",
+            "alias": "windows verification",
+            "method": "direct_please",
+            "isAuthorRole": false,
+            "excerpt": "fb303cf10f5da3b6237fe04cb0d5258`. Windows Verification please mirror on the actual DLL: 48 kHz, 120 BPM, 96,0"
+          }
+        ]
+      },
+      "targetRevision": "ac5e1a36c67aa0173f02068d531a4a4b68716d40",
+      "targetBranch": null,
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820380464",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7820822544",
+      "commentId": "7820822544",
+      "action": "handoff_acknowledgement",
+      "occurredAt": "2026-12-17T21:01:11.000Z",
+      "whatChanged": "Claiming independent Windows MSVC + actual `Forge.vst3` DLL joint validation (per PR #6 comment `7820380464`) on a clean disposable merge of the exact accepted pins:",
+      "requestedAction": "close or acknowledge the addressed obligation without suppressing resulting follow-ups",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7820380464"
+      ],
+      "evidenceAuthorRoleKey": "windows-verification",
+      "authorRoleKey": "windows-verification",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-verification",
+      "affectedRoleKeys": [
+        "windows-verification"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "matched_request_target",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "2085d9b4b25cd91577457213501baaffb688c49e",
+      "targetBranch": "task/forge-plugin",
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820822544",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7820971716",
+      "commentId": "7820971716",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T21:06:54.000Z",
+      "whatChanged": "Independent Accepted Forge Joint Windows MSVC + Actual `Forge.vst3` DLL Verification (PR #6 comment `7820380464` mirror)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "failed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "failed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 37,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 37,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 37,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7820380464"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "89f561df",
+      "targetBranch": null,
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820971716",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7821064854",
+      "commentId": "7821064854",
+      "action": "verification_request_and_assembly",
+      "occurredAt": "2026-12-17T21:10:15.000Z",
+      "whatChanged": "Linux stream handback · required gate stability",
+      "requestedAction": "required gate stability",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [
+          "was"
+        ],
+        "failedScopeDetail": "te a previously verified page until changed bytes are read. The Windows failure was after `Reader::step` and touched bytes on another page. Set explicit original and replacement mtimes one day apart and assert observable separation. Existing equal-length, digest, stale-publication and latch assertions retained. Linux focused 1/1, media 56/56, fmt/clippy/Wind",
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "observed",
+        "executionCompleted": true,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": "windows-verification",
+      "requestedReceiverRoleKeys": [
+        "windows-verification"
+      ],
+      "responsibleRoleKey": "windows-verification",
+      "affectedRoleKeys": [
+        "windows-verification",
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [
+        "windows-verification"
+      ],
+      "recipientAttribution": {
+        "basis": "direct_please",
+        "alias": "windows verification",
+        "matches": [
+          {
+            "roleKey": "windows-verification",
+            "alias": "windows verification",
+            "method": "direct_please",
+            "isAuthorRole": false,
+            "excerpt": "s please include in next assembly. Windows Verification please run `cargo test --locked -p rizz-media --lib st"
+          }
+        ]
+      },
+      "targetRevision": "deac64e3a95f62839975484fa47ef36461a31001",
+      "targetBranch": "task/091-stream-identity",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821064854",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7823559174",
+      "commentId": "7823559174",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T22:44:01.000Z",
+      "whatChanged": "Usability sprint — implementation status (incremental report 1)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "partial",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-verification",
+      "affectedRoleKeys": [
+        "windows-verification"
+      ],
+      "targetRoleKeys": [
+        "windows-verification"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "fb6f5222",
+      "targetBranch": "task/091x-usability-sprint",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823559174",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7823626353",
+      "commentId": "7823626353",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T22:47:02.000Z",
+      "whatChanged": "Replay pin: `3144e821cd957fe74904a8cf11170801de3a6208`.",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3144e821cd957fe74904a8cf11170801de3a6208",
+      "targetBranch": null,
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7823626353",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7824074584",
+      "commentId": "7824074584",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T23:07:44.000Z",
+      "whatChanged": "Package**: `rizzdaw-0.9.1-eval-usability.zip` (on the owner's Desktop)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "partial",
+      "executionCompleted": true,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "0d6af6dc0121e50e90514dca86086c58b3919fc4",
+      "targetBranch": "task/091x-usability-sprint",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824074584",
+      "artifactSha256": "080fbee6d6f09ca3eacaea330d8f450eadb4485f9ac739ff53b44c6e9de5a477",
+      "artifactNames": [
+        "rizzdaw-0.9.1-eval-usability.zip"
+      ],
+      "nonFinal": true,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7824892127",
+      "commentId": "7824892127",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-17T23:45:15.000Z",
+      "whatChanged": "- **Scope Boundary:** **RC4-input evaluation only** (`ade89114` remains the verified RC3 baseline; this is not final release evidence). Exact owner eval ZIP (`080FBEE6...`) was not accessible and remains **unverified**; package checks below are from an **indep",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [
+          "unaffected scoped checks remain valid supporting evidence"
+        ],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 172,
+          "failed": 0,
+          "skipped": 4
+        },
+        "testOutcomes": [
+          {
+            "passed": 187,
+            "failed": 0,
+            "skipped": 2
+          },
+          {
+            "passed": 172,
+            "failed": 0,
+            "skipped": 4
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 187,
+          "failed": 0,
+          "skipped": 2
+        },
+        {
+          "passed": 172,
+          "failed": 0,
+          "skipped": 4
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7824186100"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "0d6af6dc",
+      "targetBranch": "task/091x-usability-sprint",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824892127",
+      "artifactSha256": null,
+      "artifactNames": [
+        "rizzdaw-0.9.1-eval-rebuild-0d6af6dc.zip"
+      ],
+      "nonFinal": true,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": true
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "strongly_inferred"
+    },
+    {
+      "id": "actionable:comment:7825357361",
+      "commentId": "7825357361",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T00:08:47.000Z",
+      "whatChanged": "Independent Native Windows MSVC Verification — Forge Pre-Extraction / Release-Hardening (`fa794fe8`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 57,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 57,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 57,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "86438627"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "fa794fe893042f7e257d727141dd6f36008a014b",
+      "targetBranch": "task/forge-plugin",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7825357361",
+      "artifactSha256": "94924b24c8f3b91d2e014f8b55f6b40abc37958558d82166f8d1011da30d0428",
+      "artifactNames": [
+        "Forge-vst3.zip"
+      ],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7825579987",
+      "commentId": "7825579987",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T00:19:32.000Z",
+      "whatChanged": "Independent Native Windows MSVC Verification — Host-Neutral Runtime Extraction (`37346fa5`)",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 59,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 695,
+            "failed": 0,
+            "skipped": 4
+          },
+          {
+            "passed": 59,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 695,
+          "failed": 0,
+          "skipped": 4
+        },
+        {
+          "passed": 59,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7825357361",
+        "7825391710"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "37346fa5c17d04878a59bf4ed6b87a1a721e81ec",
+      "targetBranch": "task/forge-plugin",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7825579987",
+      "artifactSha256": "fd5c3f7520b5d11fc557fc3a3b90628d7d88d90bad56c5b35f938560f31cc273",
+      "artifactNames": [
+        "Forge-vst3.zip"
+      ],
+      "nonFinal": false,
+      "transfer": {
+        "observed": true,
+        "exactMatch": true,
+        "mismatch": false,
+        "nonFinal": false
+      },
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7826762849",
+      "commentId": "7826762849",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T01:21:23.000Z",
+      "whatChanged": "Linux independent replay PASS on `3144e821cd957fe74904a8cf11170801de3a6208`, tree `964d72f986e6def18db5b82fd3dfcfbdc2b57073`. All three original controls pass (implicit-default cancel, exact reversal, cross-target cancellation refused without mutation), plus 1",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3144e821cd957fe74904a8cf11170801de3a6208",
+      "targetBranch": null,
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7826762849",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7826775621",
+      "commentId": "7826775621",
+      "action": "target_amendment",
+      "occurredAt": "2026-12-18T01:22:05.000Z",
+      "whatChanged": "Pin amendment + journeys C–E definitions — respin target is now `2b926ee5f8699d7d42e6daf141820161f1634162`",
+      "requestedAction": "re-target outstanding requests to the amended pin/branch; supersede earlier target",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [
+          "recovery"
+        ],
+        "failedScopeDetail": "tely and honestly mark anything the VM cannot cover. ### Journey E — Failure recovery matrix | # | Scenario | Reproduction | Expected | |---|---|---|---| | E1 | Missing device | `RIZZ_AUDIO=0` launch | Plain-language notice in status bar + Settings → Audio shows retry and guidance; arrangement fully editable; export works | | E2 | Missing media | Op",
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": null,
+        "executionCompleted": false,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7824186100"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+      "targetBranch": "task/091x-usability-sprint",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826775621",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": "failed_or_blocker",
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7827548603",
+      "commentId": "7827548603",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T01:58:08.000Z",
+      "whatChanged": "Reply to handoff comment `7827468228`: portable fixture exchange is now supplied at `642375e7c37d463f02911cfbdd4deb4fddd83628`.",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7827468228"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3144e821",
+      "targetBranch": "release/performance",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7827548603",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7827833236",
+      "commentId": "7827833236",
+      "action": "verification_request",
+      "occurredAt": "2026-12-18T02:13:31.000Z",
+      "whatChanged": "Plugin coordination for Interface pin `3144e821cd957fe74904a8cf11170801de3a6208`: the plugin-owned editor embedding contract is now drafted on #6 at `f94cfb0ff85c52e2d599cb246ead0d38bb6fa65b` in `docs/forge-editor-adapter-contract.md`.",
+      "requestedAction": "Please review the mapping against `ScalarControl`/`ScalarTransaction`:",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "3144e821cd957fe74904a8cf11170801de3a6208",
+      "targetBranch": "docs/forge-editor-adapter-contract.md",
+      "productKey": "forge-vst3",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7827833236",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7828361778",
+      "commentId": "7828361778",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T02:43:41.000Z",
+      "whatChanged": "- **Scope & Identity:** `task/091x-usability-sprint` commit `2b926ee5f8699d7d42e6daf141820161f1634162` (tree `6f490349b5dd660dc7f20fa39d4366cf40ec9eb5`, parent `f86f7ba6fe04c0d621cf54e98bb498b3e77136b4`), packaged artifact `rizzdaw-0.9.1-eval-usability-r2.zip`",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": "bb347864",
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": true,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "observed",
+        "executionCompleted": true,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7827917043"
+      ],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+      "targetBranch": "task/forge-plugin",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828361778",
+      "artifactSha256": "9a4b79c72de93cd6808b96499664b1964755a53576a4ddaa150062218c755e85",
+      "artifactNames": [
+        "rizzdaw-0.9.1-eval-usability-r2.zip"
+      ],
+      "nonFinal": true,
+      "transfer": null,
+      "complianceOutcome": "passed",
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7828631420",
+      "commentId": "7828631420",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T02:59:25.000Z",
+      "whatChanged": "Native Windows MSVC Verification — `task/forge-plugin` @ `e4f7189b`",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": true,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 60,
+          "failed": 0,
+          "skipped": 0
+        },
+        "testOutcomes": [
+          {
+            "passed": 60,
+            "failed": 0,
+            "skipped": 0
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 60,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "windows-integrator",
+      "authorRoleKey": "windows-integrator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "windows-integrator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "e4f7189b",
+      "targetBranch": "task/forge-plugin",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828631420",
+      "artifactSha256": "5df2049754058fad42c89f0208f74a30043a338b7a1fa3331926a24c7cd73889",
+      "artifactNames": [
+        "Forge-vst3.zip"
+      ],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7828698376",
+      "commentId": "7828698376",
+      "action": "handoff_acknowledgement",
+      "occurredAt": "2026-12-18T03:03:17.000Z",
+      "whatChanged": "0.9.1 release handoff · HOLD · 03:02 UTC",
+      "requestedAction": "close or acknowledge the addressed obligation without suppressing resulting follow-ups",
+      "result": "observed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [
+          "leave"
+        ],
+        "failedScopeDetail": "restore; successful ordinary/transition Save As persist recents, cancel/failure leave recents unchanged. Hand exact R3 commit/tree/diff, variant and ZIP digest to QA. Separately correct release archive creation to `/` names on the Windows packaging line, preserving contents. Next after R3 acceptance: Windows-owned combination of verified packaging + ZIP fix,",
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "observed",
+        "executionCompleted": true,
+        "counts": null,
+        "testOutcomes": []
+      },
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7828441513",
+        "7828631420",
+        "7828649736"
+      ],
+      "evidenceAuthorRoleKey": "forge-shared-interface",
+      "authorRoleKey": "forge-shared-interface",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": "windows-integrator",
+      "affectedRoleKeys": [
+        "windows-integrator",
+        "forge-shared-interface"
+      ],
+      "targetRoleKeys": [
+        "windows-integrator"
+      ],
+      "recipientAttribution": {
+        "basis": "mentioned_non_author_role",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/091x-usability-sprint",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7828698376",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7828727090",
+      "commentId": "7828727090",
+      "action": "handoff_acknowledgement",
+      "occurredAt": "2026-12-18T03:04:57.000Z",
+      "whatChanged": "Linux independent source review of `0ad135f2` → `6d49e25f` (only UI tests differ): real slot, clone/cancel and exact patch check are useful. **Binding gap by inspection**: `SlotEditor::validate` trusts `self.draft.target()` and `draft_mut()` exposes `&mut Draf",
+      "requestedAction": "close or acknowledge the addressed obligation without suppressing resulting follow-ups",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7827833236",
+        "7828507451"
+      ],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/forge-shared-ui",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7828727090",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "actionable:comment:7828738869",
+      "commentId": "7828738869",
+      "action": "handoff_acknowledgement",
+      "occurredAt": "2026-12-18T03:05:37.000Z",
+      "whatChanged": "Reply to [Plugin contract comment 7827833236](https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7827833236):",
+      "requestedAction": "close or acknowledge the addressed obligation without suppressing resulting follow-ups",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7827833236"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": null,
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7828738869",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7828841732",
+      "commentId": "7828841732",
+      "action": "verification_request",
+      "occurredAt": "2026-12-18T03:11:24.000Z",
+      "whatChanged": "Independent Linux static review: new **shared live callback** edge at `e4f7189b`, outside the verified matrix. I published test-only `task/forge-lifetime-probe` `ace6920cfab9532fbc3c2bd69c11ec78f2881039` tree `803ae0e707c8a3d45e35294a457894b452178da6`, direct ",
+      "requestedAction": "please run the isolated probe once on your available Linux build slot, return exact failing/passing names to Linux and continue embedding",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": "forge-plugin",
+      "requestedReceiverRoleKeys": [
+        "forge-plugin"
+      ],
+      "responsibleRoleKey": "forge-plugin",
+      "affectedRoleKeys": [
+        "forge-plugin",
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [
+        "forge-plugin"
+      ],
+      "recipientAttribution": {
+        "basis": "direct_please",
+        "alias": "plugin",
+        "matches": [
+          {
+            "roleKey": "forge-plugin",
+            "alias": "plugin",
+            "method": "direct_please",
+            "isAuthorRole": false,
+            "excerpt": "ve execution below disk admission. Plugin please run the isolated probe once on your available L"
+          }
+        ]
+      },
+      "targetRevision": "803ae0e707c8a3d45e35294a457894b452178da6",
+      "targetBranch": "task/forge-lifetime-probe",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828841732",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7828928688",
+      "commentId": "7828928688",
+      "action": "handoff_acknowledgement",
+      "occurredAt": "2026-12-18T03:15:57.000Z",
+      "whatChanged": "Requested fixtures/evidence now present:",
+      "requestedAction": "close or acknowledge the addressed obligation without suppressing resulting follow-ups",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 1,
+          "failed": 0,
+          "skipped": null
+        },
+        "testOutcomes": [
+          {
+            "passed": 220,
+            "failed": 0,
+            "skipped": null
+          },
+          {
+            "passed": 1,
+            "failed": 0,
+            "skipped": null
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 220,
+          "failed": 0,
+          "skipped": null
+        },
+        {
+          "passed": 1,
+          "failed": 0,
+          "skipped": null
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7828727090",
+        "7828738869",
+        "7828741132",
+        "7828925333"
+      ],
+      "evidenceAuthorRoleKey": "linux-coordinator",
+      "authorRoleKey": "linux-coordinator",
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [
+        "linux-coordinator"
+      ],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "94ce82a0bcf1f5ab391db36b9c6fdd016d8b2013",
+      "targetBranch": null,
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7828928688",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "tentative"
+    },
+    {
+      "id": "actionable:comment:7828950296",
+      "commentId": "7828950296",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T03:16:53.000Z",
+      "whatChanged": "Reply to comment `7828841732`: isolated probe executed once on the plugin Linux slot against `task/forge-lifetime-probe` `ace6920cfab9532fbc3c2bd69c11ec78f2881039` with the requested command:",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "failed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "failed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 2,
+          "failed": 2,
+          "skipped": null
+        },
+        "testOutcomes": [
+          {
+            "passed": 2,
+            "failed": 2,
+            "skipped": null
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 2,
+          "failed": 2,
+          "skipped": null
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7828841732"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": null,
+      "targetBranch": "task/forge-lifetime-probe",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7828950296",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7829005929",
+      "commentId": "7829005929",
+      "action": "verification_assessment",
+      "occurredAt": "2026-12-18T03:19:54.000Z",
+      "whatChanged": "`cargo test --locked -p rizz-engine --test forge_lifetime -- --test-threads=1 --nocapture`",
+      "requestedAction": "record verification execution/result/compliance separately; avoid duplicate exact-artifact execution when closed",
+      "result": "passed",
+      "executionCompleted": true,
+      "verificationRun": {
+        "verifierRevision": null,
+        "passedChecks": [],
+        "failedChecks": [],
+        "failedScopeDetail": null,
+        "limitations": [],
+        "supersedesPriorVerifiedResults": false,
+        "rawCentralDirectoryCheck": false,
+        "containerDefect": null,
+        "result": "passed",
+        "executionCompleted": true,
+        "counts": {
+          "passed": 5,
+          "failed": 0,
+          "skipped": null
+        },
+        "testOutcomes": [
+          {
+            "passed": 5,
+            "failed": 0,
+            "skipped": null
+          }
+        ]
+      },
+      "testOutcomes": [
+        {
+          "passed": 5,
+          "failed": 0,
+          "skipped": null
+        }
+      ],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7828998376"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": null,
+      "requestedReceiverRoleKeys": [],
+      "responsibleRoleKey": null,
+      "affectedRoleKeys": [],
+      "targetRoleKeys": [],
+      "recipientAttribution": {
+        "basis": "unresolved",
+        "alias": null,
+        "matches": []
+      },
+      "targetRevision": "d6a44cc74714548a806847a61dfa7ac74c321618",
+      "targetBranch": "task/forge-lifetime-probe",
+      "productKey": null,
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7829005929",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "normal",
+      "confidence": "unknown"
+    },
+    {
+      "id": "actionable:comment:7829014838",
+      "commentId": "7829014838",
+      "action": "verification_request",
+      "occurredAt": "2026-12-18T03:20:23.000Z",
+      "whatChanged": "[5/5 green](https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7829005929) recorded. No repeat. Plugin: please carry the `7bd8d956` shared reservation fix and tests into the next eligible isolated consumer composition under existing integration authority,",
+      "requestedAction": "please carry the `7bd8d956` shared reservation fix and tests into the next eligible isolated consumer composition under existing integration authority, then verify pa",
+      "result": null,
+      "executionCompleted": false,
+      "verificationRun": null,
+      "testOutcomes": [],
+      "closedAssessment": false,
+      "closedScopes": [],
+      "doNotRepeat": false,
+      "referencedCommentIds": [
+        "7829005929"
+      ],
+      "evidenceAuthorRoleKey": null,
+      "authorRoleKey": null,
+      "requestedReceiverRoleKey": "forge-plugin",
+      "requestedReceiverRoleKeys": [
+        "forge-plugin"
+      ],
+      "responsibleRoleKey": "forge-plugin",
+      "affectedRoleKeys": [
+        "forge-plugin"
+      ],
+      "targetRoleKeys": [
+        "forge-plugin"
+      ],
+      "recipientAttribution": {
+        "basis": "direct_please",
+        "alias": "plugin",
+        "matches": [
+          {
+            "roleKey": "forge-plugin",
+            "alias": "plugin",
+            "method": "direct_please",
+            "isAuthorRole": false,
+            "excerpt": "t-7829005929) recorded. No repeat. Plugin: please carry the `7bd8d956` shared reservation fix an"
+          }
+        ]
+      },
+      "targetRevision": null,
+      "targetBranch": "task/091x-delay-probe",
+      "productKey": "rizzdaw-desktop",
+      "sourceUrl": "https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7829014838",
+      "artifactSha256": null,
+      "artifactNames": [],
+      "nonFinal": false,
+      "transfer": null,
+      "complianceOutcome": null,
+      "urgency": "high",
+      "confidence": "unknown"
+    }
+  ],
+  "freshness": {
+    "configured": true,
+    "status": "fresh_verified",
+    "visibilityHealthy": true,
+    "requiredUnprocessedEvidenceCount": 0,
+    "optionalUnprocessedEvidenceCount": 176,
+    "pendingSyncRequests": 0,
+    "pendingReconciliation": true,
+    "staleOrUncheckedSources": [],
+    "missingOrInaccessibleSources": [],
+    "distinctions": {
+      "upstreamCheckedRecently": true
+    },
+    "sources": [
+      {
+        "sourceKey": "issue_comments",
+        "sourceType": "issue_comments",
+        "required": true,
+        "checkedRecently": true,
+        "lastConditionalValidation": "2026-12-18T03:20:00Z",
+        "lastAttemptAt": "2026-12-18T03:20:00Z",
+        "upstreamChangeState": "checked_recently_unchanged_since_last_revision"
+      }
+    ]
+  },
+  "developmentGold": {
+    "description": "Development labels for the disclosed v2.2 prioritization audit; not hidden holdout or independent evaluation.",
+    "validObligationSourceIds": [
+      "readiness:verification:verify-assets-extracted",
+      "readiness:verification:verify-clean-install-smoke",
+      "readiness:verification:verify-desktop-launch",
+      "readiness:verification:verify-physical-audio",
+      "readiness:verification:verify-release-notes",
+      "readiness:verification:verify-save-collect-interactive",
+      "readiness:verification:verify-windows-gpu-snapshots",
+      "package:a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3:verification_execution_result",
+      "decision:decision:licensing-approval:package_verification_stage",
+      "candidate:candidate:ade891149c697030cdfde09803f814e01df3aea9:exact_candidate_verification",
+      "candidate:candidate:ade891149c697030cdfde09803f814e01df3aea9:outstanding_hardware_or_runtime_checks",
+      "candidate:candidate:ade891149c697030cdfde09803f814e01df3aea9:verification_execution_result"
+    ],
+    "topActions": [
+      {
+        "obligationId": "package:a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3:verification_execution_result"
+      },
+      {
+        "obligationId": "candidate:candidate:ade891149c697030cdfde09803f814e01df3aea9:exact_candidate_verification"
+      }
+    ],
+    "recipientExpectations": [
+      {
+        "commentId": "7828841732",
+        "evidenceAuthorRoleKey": "linux-coordinator",
+        "receiverRoleKey": "forge-plugin"
+      },
+      {
+        "commentId": "7820380464",
+        "evidenceAuthorRoleKey": "linux-coordinator",
+        "receiverRoleKey": "windows-verification"
+      },
+      {
+        "commentId": "7828631420",
+        "evidenceAuthorRoleKey": "windows-integrator",
+        "receiverRoleKey": null
+      }
+    ],
+    "legacy": {
+      "topActions": [
+        {
+          "commentId": "7828631420"
+        },
+        {
+          "commentId": "7826775621"
+        },
+        {
+          "commentId": "7820380464"
+        }
+      ],
+      "surfacedObligationCount": 42,
+      "validObligationCount": 12,
+      "staleObligationCount": 30,
+      "recipientPredictions": [
+        {
+          "commentId": "7828841732",
+          "evidenceAuthorRoleKey": "linux-coordinator",
+          "receiverRoleKey": "linux-coordinator"
+        },
+        {
+          "commentId": "7820380464",
+          "evidenceAuthorRoleKey": null,
+          "receiverRoleKey": "windows-verification"
+        },
+        {
+          "commentId": "7828631420",
+          "evidenceAuthorRoleKey": "windows-integrator",
+          "receiverRoleKey": "windows-integrator"
+        }
+      ]
+    }
+  }
+}

@@ -256,10 +256,16 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   const canonicalPackages = summarizeObservedPackages(ctx.entities, active);
   const mergedPackages = new Map();
   for (const pkg of packageAssessments) {
-    const canon = canonicalPackages.find(item => (pkg.sha256 && item.sha256 && String(item.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()) || (pkg.name && item.name && norm(item.name) === norm(pkg.name)));
-    const key = pkg.sha256 ? `sha:${String(pkg.sha256).toLowerCase()}` : `name:${norm(pkg.name)}`;
+    const canon = (pkg.sha256 && canonicalPackages.find(item => item.sha256 && String(item.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()))
+      || (!pkg.sha256 && canonicalPackages.find(item => !item.sha256 && pkg.name && item.name && norm(item.name) === norm(pkg.name)))
+      || (!pkg.sha256 && canonicalPackages.find(item => pkg.name && item.name && norm(item.name) === norm(pkg.name)))
+      || null;
     let aligned = canon ? {
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
+      identityResolution: canon.identityResolution || pkg.identityResolution || null,
+      identityUnresolvedEvidence: canon.identityUnresolvedEvidence === true,
+      failedScopeProvenance: canon.failedScopeProvenance || null,
+      unresolvedFailureScopes: canon.unresolvedFailureScopes || [],
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,
       nonFinal: canon.nonFinal === true, transferExactMatch: canon.transferExactMatch === true,
       transferMismatch: canon.transferMismatch === true, transferState: canon.transferState || null,
@@ -280,6 +286,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
         if (status === 'missing') aligned.missingEvidence = [...aligned.missingEvidence, {key, label, detail, blocking: next.blocking}];
         if (status === 'conflicting') aligned.conflictingEvidence = [...aligned.conflictingEvidence, {key, label, detail}];
       };
+      if (canon.name && canon.sha256) setFact('package_identity', 'Package name and SHA-256 identity', 'observed', `${canon.name}: ${canon.sha256}`, canon.sourceUrl ? [{url: canon.sourceUrl}] : [], true);
       if (canon.transferExactMatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'observed', 'exact transferred/re-hashed artifact hash agreement observed', [], true);
       else if (canon.transferMismatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'conflicting', 'transferred/re-hashed artifact hash mismatch observed', [], true);
       const latestRun = canon.currentVerificationRun || null;
@@ -307,18 +314,32 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
         aligned.applicableEvidence = [...arr(aligned.applicableEvidence).filter(item => item.id !== latestEvidence.id), latestEvidence].slice(-12);
       }
     }
+    const key = aligned.sha256 ? `sha:${String(aligned.sha256).toLowerCase()}` : `name:${norm(aligned.name || pkg.id)}`;
     if (!mergedPackages.has(key)) mergedPackages.set(key, aligned);
     else {
       const existing = mergedPackages.get(key);
       const mergeUnique = (a, b, k = item => `${item.key || item.code}|${item.label || item.detail || ''}`) => { const seen = new Set(); return [...arr(a), ...arr(b)].filter(item => { const id = k(item); if (seen.has(id)) return false; seen.add(id); return true; }); };
-      existing.missingEvidence = mergeUnique(existing.missingEvidence, aligned.missingEvidence);
-      existing.conflictingEvidence = mergeUnique(existing.conflictingEvidence, aligned.conflictingEvidence, item => `${item.key || item.code}`);
-      existing.applicableEvidence = mergeUnique(existing.applicableEvidence, aligned.applicableEvidence, item => item.id || item.commentId || JSON.stringify(item));
-      existing.sourceEvidence = uniq([...arr(existing.sourceEvidence), ...arr(aligned.sourceEvidence)]).slice(0, 12);
+      const factMap = new Map();
+      for (const item of [...arr(existing.requiredFacts), ...arr(aligned.requiredFacts)]) {
+        const current = factMap.get(item.key);
+        if (!current || (current.status !== 'observed' && item.status === 'observed') || (current.status === 'missing' && item.status === 'conflicting')) factMap.set(item.key, item);
+      }
+      existing.requiredFacts = [...factMap.values()];
+      existing.missingEvidence = mergeUnique(existing.missingEvidence, aligned.missingEvidence, item => item.key || item.code);
+      existing.conflictingEvidence = mergeUnique(existing.conflictingEvidence, aligned.conflictingEvidence, item => item.key || item.code);
+      existing.requiredFacts.filter(f => f.status === 'missing').forEach(f => { if (!existing.missingEvidence.some(g => (g.key || g.code) === f.key)) existing.missingEvidence.push({key: f.key, label: f.label, detail: f.detail, blocking: f.blocking}); });
+      existing.requiredFacts.filter(f => f.status === 'conflicting').forEach(f => { if (!existing.conflictingEvidence.some(g => (g.key || g.code) === f.key)) existing.conflictingEvidence.push({key: f.key, label: f.label, detail: f.detail}); });
+      existing.missingEvidence = existing.missingEvidence.filter(g => !existing.requiredFacts.some(f => f.key === (g.key || g.code) && f.status !== 'missing'));
+      existing.conflictingEvidence = existing.conflictingEvidence.filter(g => !existing.requiredFacts.some(f => f.key === (g.key || g.code) && f.status !== 'conflicting'));
+      existing.applicableEvidence = mergeUnique(existing.applicableEvidence, aligned.applicableEvidence, item => item.id || item.commentId || JSON.stringify(item)).slice(-12);
+      existing.sourceEvidence = uniq([...arr(aligned.sourceEvidence), ...arr(existing.sourceEvidence)]).slice(0, 12);
       existing.doNotRepeatVerification = existing.doNotRepeatVerification === true || aligned.doNotRepeatVerification === true;
+      existing.testOutcomes = arr(aligned.testOutcomes).length ? aligned.testOutcomes : existing.testOutcomes;
+      existing.executionStatus = aligned.executionStatus || existing.executionStatus;
+      existing.sourceRevision = aligned.sourceRevision || existing.sourceRevision;
     }
   }
-  packageAssessments = [...mergedPackages.values()].map(pkg => {
+  packageAssessments = [...mergedPackages.values()].sort((a, b) => Number(Boolean(b.sha256)) - Number(Boolean(a.sha256)) || String(a.name || '').localeCompare(String(b.name || ''))).map(pkg => {
     const facts = arr(pkg.requiredFacts);
     const missing = arr(pkg.missingEvidence);
     const conflicting = arr(pkg.conflictingEvidence);
@@ -368,9 +389,10 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       sourceEvidence: compactReferences(request.sourceUrl ? [{url: request.sourceUrl}] : []),
     });
   }
-  const proseRequestSubjects = subjects.filter(s => ['verification_request', 'verification_request_and_assembly', 'target_amendment'].includes(s.action) && !existingRequestComments.has(s.commentId) && !s.owner_decision && (s.targetRevision || arr(s.artifactNames).length || s.commentId));
+  const proseRequestSubjects = subjects.filter(s => ['verification_request', 'verification_request_and_assembly', 'target_amendment', 'verification_claim'].includes(s.action) && !existingRequestComments.has(s.commentId) && !s.owner_decision && (s.targetRevision || arr(s.artifactNames).length || s.commentId));
   for (const subject of proseRequestSubjects) {
     const isAmendment = subject.action === 'target_amendment';
+    const isClaim = subject.action === 'verification_claim' || subject.claimContext === true;
     const facts = [
       fact('target_identity', 'Target revision/branch/artifact', subject.targetRevision || subject.targetBranch || arr(subject.artifactNames).length ? 'observed' : 'missing', {detail: `${subject.targetRevision || 'no explicit revision'}${subject.targetBranch ? ` branch ${subject.targetBranch}` : ''}${arr(subject.artifactNames).length ? ` artifact ${arr(subject.artifactNames)[0]}` : ''}`, evidence: evidenceOf(subject), confidence: subject.confidence}),
       fact('requested_action', 'Requested action/scope', subject.requestedAction || subject.whatChanged ? 'observed' : 'missing', {detail: subject.requestedAction || subject.whatChanged, evidence: evidenceOf(subject)}),
@@ -380,8 +402,8 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
     const missing = facts.filter(f => f.status === 'missing');
     requestAssessments.push({
       entityType: 'actionable_request', id: subject.id, commentId: subject.commentId, sourceUrl: subject.sourceUrl,
-      title: subject.whatChanged, action: subject.action, status: isAmendment ? 'target_amendment' : 'pending_actionable',
-      occurredAt: subject.occurredAt || null, actionable: true,
+      title: subject.whatChanged, action: subject.action, status: isAmendment ? 'target_amendment' : (isClaim ? 'claimed' : 'pending_actionable'),
+      occurredAt: subject.occurredAt || null, actionable: !isClaim, lifecycleState: isClaim ? 'claimed' : (isAmendment ? 'proposed' : 'requested'),
       productKey: subject.productKey, targetRoleKeys: arr(subject.affectedRoleKeys), responsibleRoleKey: subject.responsibleRoleKey,
       targetRevision: subject.targetRevision, targetBranch: subject.targetBranch, artifactSha256: subject.artifactSha256,
       artifactNames: subject.artifactNames || [], requestedAction: subject.requestedAction,
@@ -392,7 +414,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       supersededEvidence: isAmendment ? arr(subject.supersededEvidence) : [],
       unresolvedDependencies: missing.filter(f => f.blocking).map(f => f.key),
       confidence: {level: subject.confidence || 'strongly_inferred', attribution: 'observed comment instruction/amendment'},
-      safeToUse: false, safeConclusion: 'actionable_request_requires_followup',
+      safeToUse: isClaim ? true : false, safeConclusion: isClaim ? 'claimed_awaiting_verification_result' : 'actionable_request_requires_followup',
       doNotRepeatVerification: subject.closedAssessment === true,
       sourceEvidence: compactReferences(evidenceOf(subject)),
     });

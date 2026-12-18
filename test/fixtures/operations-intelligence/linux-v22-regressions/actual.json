@@ -1,0 +1,85 @@
+{
+  "rev": "d22bb872cf4a90f7c731cf3b19e0fd6be20f318c",
+  "tests": [
+    {
+      "case": "original-abstract-holdout",
+      "passed": false,
+      "actual": [
+        {
+          "sha256": "9e4b5f54238d38ab98f116588b1c40ae5414ee75c276ce6d918ee2c2d9687096",
+          "execution": "passed",
+          "compliant": true,
+          "winningEvidence": "88003",
+          "failedScopes": []
+        }
+      ]
+    },
+    {
+      "case": "actual-zip-pair",
+      "passed": false,
+      "actual": [
+        {
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "execution": "passed",
+          "compliant": true,
+          "winningEvidence": "88003",
+          "failedScopes": []
+        }
+      ]
+    },
+    {
+      "case": "distinct-name-control",
+      "passed": true,
+      "actual": [
+        {
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "execution": "failed_or_partial",
+          "compliant": false,
+          "winningEvidence": "88002",
+          "failedScopes": [
+            "archive-integrity"
+          ]
+        },
+        {
+          "sha256": "61ac2df99364fcd54ce87cb005704cf98ea6ef40eee6e88c5ec16b702522e3c1",
+          "execution": "passed",
+          "compliant": true,
+          "winningEvidence": "88003",
+          "failedScopes": []
+        }
+      ]
+    },
+    {
+      "case": "narrow-rerun",
+      "passed": false,
+      "actual": [
+        {
+          "sha256": "c09bbd922c6fd6fcb7514fbdd8488d0fc10b2d959132937f6f14f5ba1b530f9a",
+          "execution": "passed",
+          "compliant": true,
+          "winningEvidence": "88003",
+          "failedScopes": []
+        }
+      ]
+    },
+    {
+      "case": "negative-control",
+      "actual": [
+        "mutate"
+      ],
+      "passed": false
+    },
+    {
+      "case": "equivalent",
+      "actual": [],
+      "passed": true
+    },
+    {
+      "case": "real-failure",
+      "actual": [
+        "archive-integrity"
+      ],
+      "passed": true
+    }
+  ]
+}
