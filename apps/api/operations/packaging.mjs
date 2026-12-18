@@ -197,43 +197,104 @@ function parseRespinUpdates(comments, config = null) {
 
 function timeMs(value) { return typeof value === 'number' ? value : (Date.parse(value || 0) || 0); }
 
-function extractLicensingApprovalProvenance(comments = [], config = null) {
-  const recorded = [];
+// Bind recorded owner decisions to the exact originating comment and authority
+// class. An unrelated verification report or agent recognition must never
+// become the primary citation for an owner decision merely because it repeats
+// a license token or the word "approved".
+export function extractLicensingApprovalProvenance(comments = [], config = null) {
+  const directlyRecorded = [];
+  const relayed = [];
   const recognition = [];
+  const recommendations = [];
   const sharedLogins = configuredSharedLogins(config);
+  const approvalVerb = /\b(?:approved|approval|accepted|acceptance|reconfirmed|reconfirmation|confirmed)\b/i;
+  const negated = /\b(?:not\s+(?:yet\s+)?approved|no\s+(?:policy\s+)?approval|has\s+not\s+decided|policy\s+decision\s+(?:remains|pending)|if\s+approved|recommend(?:s|ed|ation)?|propose(?:s|d)?|should\s+(?:approve|accept)|needs?\s+(?:owner\s+)?approval|pending\s+(?:owner\s+)?approval)\b/i;
+  const recognitionWording = /(?:owner\s+approval\s+is\s+recorded|approval\s+is\s+recorded\s+as\s+release\s+evidence|response\s+to\s+the\s+owner[^\n]{0,80}decision|policy\s+blocker\s+is\s+no\s+longer\s+blocked\s+on\s+an\s+owner\s+decision|acknowledg(?:e|es|ed|ement|ing)[^\n]{0,120}(?:owner|approval|decision))/i;
+  const directWording = /\b(?:confirming\s+directly\s+as\s+owner|directly\s+as\s+owner|as\s+owner[^.\n]{0,40}\b(?:approve|accept|confirm|reconfirm)|i\s+(?:approve|accept|confirm|reconfirm)|not\s+agent[- ]relayed|owner\s+decisions?\s*\([^)]*(?:directly|direct|not\s+agent[- ]relayed))\b/i;
+  const relayWording = /\b(?:owner\s+decision\s+received|owner\s+approval\s+is\s+recorded|owner\s+(?:has\s+)?(?:approved|accepted|confirmed)|confirmed\s+acceptance|approved\s+by\s+(?:the\s+)?owner)\b/i;
+  const licenseContext = /\b(?:licen[cs]e[sd]?|licensing|notices?|third[- ]party|spdx|bsl|boost\s+software|mit\b|isc\b|unlicense|zlib)\b/i;
+  const strictLicenseTokens = text => detectLicenseTokens(text).filter(token => /-\d+\.\d+(?:\.\d+)?$/.test(token) || /^(?:MIT|ISC|Unlicense|Zlib)$/i.test(token));
   for (const comment of comments) {
-    const body = normalizeText(comment.body);
-    const licenses = detectLicenseTokens(body);
-    if (!licenses.length && !/license policy|accepted-license|dependency notices/i.test(body)) continue;
+    const bodyRaw = String(comment.body || '');
+    const body = normalizeText(bodyRaw);
+    const licenses = strictLicenseTokens(bodyRaw);
+    if (!licenses.length && !licenseContext.test(body)) continue;
     const commentId = String(comment.commentKey || '').split(':').at(-1);
     const authorLogin = comment.authorLogin || null;
     const sharedAccount = sharedLogins.includes(String(authorLogin || ''));
-    const licenseAlternation = licenses.length ? licenses.map(escapeRegExp).join('|') : '[A-Z][A-Za-z0-9.-]+';
-    const approvalWording = new RegExp(`(?:owner\\s+decision\\s+received[^\\n]{0,80}(?:${licenseAlternation})[^\\n]{0,80}(?:is\\s+)?approved|confirmed\\s+acceptance[^.]{0,160}(?:${licenseAlternation})|owner\\s+(?:has\\s+)?(?:approved|accepted)[^.]{0,120}(?:${licenseAlternation})|(?:${licenseAlternation})[^\\n.]{0,40}(?:is\\s+)?approved\\s+by\\s+(?:the\\s+)?owner)`, 'i').test(body);
-    if (approvalWording && !/(?:not approved|no policy approval|recommend|has not decided|policy decision remains|if approved)/i.test(body)) {
-      const thirdPersonRelay = /Owner decision received/i.test(body) && !/^(?:\s*(?:#{1,4}\s*)?(?:\*\*)?(?:Decision|Owner decision)\s*:)/im.test(body);
-      recorded.push({
+    const lines = bodyRaw.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const heading = lines.slice(0, 4).join('\n');
+    const ownerDecisionHeading = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Owner\s+decisions?|Owner\s+decision\s+received|Decision|Owner\s+directive)\b/i.test(heading);
+    const reportHeading = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?\s*[^\n]{0,100}\b(?:verification|gate|assessment|audit|report|readiness|respin)\b/i.test(heading) && !ownerDecisionHeading;
+    const isRecognition = recognitionWording.test(body) && !ownerDecisionHeading;
+    const approvalLineRegex = /(?:owner\s+(?:decision|approval)|confirming\s+directly\s+as\s+owner|approved\s+by\s+(?:the\s+)?owner|owner\s+(?:has\s+)?(?:approved|accepted|confirmed|reconfirmed))/i;
+    const approvalSegments = lines.filter(line => {
+      if (!approvalVerb.test(line)) return false;
+      const lineLicenses = strictLicenseTokens(line);
+      const hasLicenseContext = lineLicenses.length > 0 || licenseContext.test(line);
+      if (!hasLicenseContext) return false;
+      if (negated.test(line)) return false;
+      if (isRecognition && !directWording.test(line)) return false;
+      if (reportHeading && !directWording.test(line)) return false;
+      if (!approvalLineRegex.test(line)) return false;
+      // Require an actual approval statement with license context, not merely a task/version identifier or verification summary.
+      return /(?:owner\s+(?:decision|approval)|approved|accepted|confirm(?:ed|ing)?|reconfirm(?:ed|ing)?|directly\s+as\s+owner)/i.test(line);
+    });
+    if (approvalSegments.length && (ownerDecisionHeading || directWording.test(body) || relayWording.test(body) || !isRecognition)) {
+      const direct = directWording.test(body) && !/\b(?:owner\s+decision\s+received|response\s+to\s+the\s+owner)\b/i.test(heading);
+      const record = {
         id: `recorded-owner-approval:comment:${commentId}`, commentId, sourceUrl: comment.htmlUrl || null,
         authorLogin, roleKey: comment.roleKey || null, attributionConfidence: comment.attribution?.confidence || null,
         recordedAt: comment.createdAt || null, sharedGitHubLogin: sharedAccount,
-        licenses,
-        authority: 'recorded_owner_approval_relayed', authenticatedOwnerAuthorization: false,
-        provenance: thirdPersonRelay ? 'relayed_third_person_record' : 'recorded_github_owner_comment',
-        provenanceUncertainty: `Recorded in a GitHub comment by @${authorLogin || 'unknown'}${sharedAccount ? ' via a shared account used by both the human owner and agents' : ''}${comment.roleKey ? ` (role attribution: ${comment.roleKey}, confidence ${comment.attribution?.confidence || 'unknown'})` : ''}. RizzForge cannot independently authenticate that the human owner authored the comment.${thirdPersonRelay ? ' The wording is a third-person relay (“Owner decision received… confirmed…”).' : ''}`,
-        note: truncate(stripMarkdown(body), 900),
-      });
+        licenses: [...new Set([...licenses, ...strictLicenseTokens(approvalSegments.join(' '))])],
+        authority: direct ? 'recorded_owner_approval_direct' : 'recorded_owner_approval_relayed',
+        authenticatedOwnerAuthorization: false,
+        independentlyAuthenticatedOwnerAuthorization: {granted: false, status: 'not_independently_authenticated', note: 'A GitHub comment cannot independently authenticate that the human owner authored it, including on a shared account.'},
+        provenance: direct ? 'direct_owner_decision_record' : 'relayed_third_person_record',
+        commentKind: direct ? 'direct_owner_decision_record' : 'relayed_owner_decision_record',
+        originatingEvidence: {commentId, sourceUrl: comment.htmlUrl || null, authorLogin, sharedGitHubLogin: sharedAccount, roleKey: comment.roleKey || null, attributionConfidence: comment.attribution?.confidence || null, recordedAt: comment.createdAt || null, excerpt: truncate(approvalSegments.join(' '), 700)},
+        approvalExcerpt: truncate(approvalSegments.join(' '), 900),
+        provenanceUncertainty: `Recorded in GitHub comment ${commentId} by @${authorLogin || 'unknown'}${sharedAccount ? ' via a shared account used by both the human owner and agents' : ''}${comment.roleKey ? ` (role attribution: ${comment.roleKey}, confidence ${comment.attribution?.confidence || 'unknown'})` : ''}. RizzForge cannot independently authenticate that the human owner authored the comment.${direct ? ' The comment records a direct owner decision statement, but this remains recorded GitHub evidence, not authenticated owner authority.' : ' The approval is a relayed/third-person record, not a direct authenticated owner instruction.'}`,
+        note: truncate(stripMarkdown(approvalSegments.join(' ')), 900),
+      };
+      (direct ? directlyRecorded : relayed).push(record);
+      continue;
     }
-    if (/(?:owner approval is recorded|owner[^\n.]{0,60}decision|policy blocker is no longer blocked on an owner decision)/i.test(body) && !approvalWording) {
+    if (isRecognition || /(?:owner\s+approval\s+is\s+recorded|response\s+to\s+the\s+owner|no\s+longer\s+blocked\s+on\s+an\s+owner\s+decision)/i.test(body)) {
       recognition.push({
         id: `approval-recognition:comment:${commentId}`, commentId, sourceUrl: comment.htmlUrl || null,
         authorLogin, roleKey: comment.roleKey || null, attributionConfidence: comment.attribution?.confidence || null,
-        occurredAt: comment.createdAt || null, licenses, note: truncate(stripMarkdown(body), 600),
+        occurredAt: comment.createdAt || null, licenses,
+        kind: 'agent_or_third_party_recognition', note: truncate(stripMarkdown(body), 600),
+        authority: 'recognition_of_recorded_approval_not_owner_authorization',
+      });
+    } else if (/\b(?:recommend|propose|suggest|should|request(?:s|ed)?|need(?:s|ed)?)\b/i.test(body)) {
+      recommendations.push({
+        id: `licensing-recommendation:comment:${commentId}`, commentId, sourceUrl: comment.htmlUrl || null,
+        authorLogin, roleKey: comment.roleKey || null, occurredAt: comment.createdAt || null, licenses,
+        kind: 'recommendation_or_request_not_approval', note: truncate(stripMarkdown(body), 500),
       });
     }
   }
-  recorded.sort((a, b) => timeMs(b.recordedAt) - timeMs(a.recordedAt));
+  directlyRecorded.sort((a, b) => timeMs(b.recordedAt) - timeMs(a.recordedAt));
+  relayed.sort((a, b) => timeMs(b.recordedAt) - timeMs(a.recordedAt));
   recognition.sort((a, b) => timeMs(b.occurredAt) - timeMs(a.occurredAt));
-  return { recordedOwnerApproval: recorded[0] || null, recordedApprovals: recorded, releaseEngineeringRecognition: recognition[0] || null, recognition };
+  const recorded = [...directlyRecorded, ...relayed].sort((a, b) => timeMs(b.recordedAt) - timeMs(a.recordedAt));
+  const primary = directlyRecorded[0] || relayed[0] || null;
+  return {
+    recordedOwnerApproval: primary, recordedApprovals: recorded,
+    directlyRecordedOwnerDecisions: directlyRecorded, relayedOwnerDecisions: relayed,
+    releaseEngineeringRecognition: recognition[0] || null, recognition, recommendations,
+    independentlyAuthenticatedOwnerAuthorization: {granted: false, status: 'not_independently_authenticated', note: 'No independently authenticated owner authorization is established from observed GitHub evidence.'},
+    decisionEvidenceSeparation: {
+      directRecorded: directlyRecorded.map(r => r.commentId),
+      agentRelayed: relayed.map(r => r.commentId),
+      recognition: recognition.map(r => r.commentId),
+      recommendations: recommendations.map(r => r.commentId),
+      primarySource: primary ? {commentId: primary.commentId, provenance: primary.provenance, sourceUrl: primary.sourceUrl} : null,
+      rule: 'Owner decisions bind to their originating decision comment; verification reports and agent recognition are separate evidence classes and never become the primary owner-decision citation.',
+    },
+  };
 }
 
 function stageClaim(comments, approvalMs, patterns, exclude) {
@@ -413,7 +474,13 @@ function validatePackagingReview(review, docs, respinUpdates, policyDecisions, r
       acceptedLicenses, workspaceAboutPresent: workspaceAboutPresent, workspaceAboutAcceptsAttention, workspaceAbout: { path: info.aboutPath, manifestPath: info.manifestPath, workspacePath: info.workspacePath, label: info.label },
       runeAboutPresent, runeAboutAcceptsBsl, rootAboutCoversRune,
       licensing, policyDecision, policyAccepted, noticesVerified,
-      recordedOwnerApproval, releaseEngineeringRecognition, licensingStages,
+      recordedOwnerApproval, recordedApprovals: approvalProvenance.recordedApprovals || [],
+      directlyRecordedOwnerDecisions: approvalProvenance.directlyRecordedOwnerDecisions || [],
+      relayedOwnerDecisions: approvalProvenance.relayedOwnerDecisions || [],
+      approvalRecognition: approvalProvenance.recognition || [],
+      approvalRecommendations: approvalProvenance.recommendations || [],
+      decisionEvidenceSeparation: approvalProvenance.decisionEvidenceSeparation || null,
+      releaseEngineeringRecognition, licensingStages,
       authenticatedOwnerAuthorization: licensingStages.authenticatedOwnerAuthorization,
       configurationImplemented: licensingStages.configurationImplemented,
       noticesGenerated: licensingStages.noticesGenerated,

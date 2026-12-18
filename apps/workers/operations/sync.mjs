@@ -51,6 +51,26 @@ export async function reconcileRepository(client, w, p, config, repoId, { now = 
   };
 }
 
+export function boundedGitHub(base, {maxRequests = 8, maxSeconds = 15} = {}) {
+  const startRequests = base.requestCount();
+  const deadline = Date.now() + Math.max(1, Number(maxSeconds) || 15) * 1000;
+  const guard = () => {
+    if (base.requestCount() - startRequests >= Math.max(1, Number(maxRequests) || 8)) {
+      const error = new Error('targeted request budget exhausted'); error.code = 'targeted_budget_exhausted'; throw error;
+    }
+    if (Date.now() >= deadline) {
+      const error = new Error('targeted time budget exhausted'); error.code = 'targeted_time_budget_exhausted'; throw error;
+    }
+  };
+  return {
+    ...base,
+    getJson: (...args) => { guard(); return base.getJson(...args); },
+    getPaginated: (...args) => { guard(); return base.getPaginated(...args); },
+    requestCount: () => base.requestCount(),
+    stats: () => base.stats(),
+  };
+}
+
 export async function runOperationsCycle({ pool, project, config, github, mode = null, trigger = 'worker', now = Date.now() }) {
   const client = await pool.connect();
   let locked = false;
@@ -69,16 +89,21 @@ export async function runOperationsCycle({ pool, project, config, github, mode =
       }
       const lastFull = repoRow?.last_full_sync_at ? Date.parse(repoRow.last_full_sync_at) : null;
       const fullDue = !lastFull || (now - lastFull) > (config.fullReconcileHours || 6) * 3600_000;
-      const repoMode = mode || (fullDue ? 'full' : 'incremental');
+      const request = pendingRequests.find(row => (!row.repo_id || row.repo_id === repo.id)) || null;
+      const targetedSourceKeys = request && Array.isArray(request.source_keys) ? request.source_keys.slice(0, 4) : [];
+      const targeted = targetedSourceKeys.length > 0;
+      const repoMode = (request?.mode === 'full' ? 'full' : null) || mode || (fullDue ? 'full' : 'incremental');
       const repoConfig = (config.repositories || []).find((item) => `${item.owner}/${item.name}` === repo.id) || config.repositories[0];
+      const requestBudget = request?.budget && typeof request.budget === 'object' ? request.budget : {};
+      const cycleGithub = targeted ? boundedGitHub(github, {maxRequests: requestBudget.maxRequests, maxSeconds: requestBudget.maxSeconds}) : github;
       const syncResult = await syncRepository({
         client, workspaceId: project.workspaceId, projectId: project.projectId,
         repo: { ...repo, owner: repo.owner, name: repo.name, htmlUrl: repo.htmlUrl, defaultBranch: repo.defaultBranch },
-        repoConfig, config, github, mode: repoMode, trigger, now,
+        repoConfig, config, github: cycleGithub, mode: repoMode, trigger, now, targetedSourceKeys,
       });
       let reconcileResult = null;
       try {
-        if (syncResult.status === 'ok' && syncResult.rawChanged === false && repoMode !== 'full') {
+        if (syncResult.status === 'ok' && syncResult.rawChanged === false && repoMode !== 'full' && !targeted) {
           reconcileResult = { status: 'unchanged', skippedReconstruction: true };
         } else {
           await client.query('BEGIN');

@@ -7,6 +7,7 @@ import {
   gitBlobSha, iso, sha256,
 } from './evidence.mjs';
 import { GitHubReadError } from './github-read.mjs';
+import { extractBlobDocumentReferences, extractCommitDocumentReferences } from './document-discovery.mjs';
 import { trackedBranch } from './config.mjs';
 import {
   finishSyncRun, getSyncStates, markDeletedComments, replaceChecks, setSyncState, startSyncRun,
@@ -63,7 +64,7 @@ async function getCollection(context, sourceKey, path, { query = {}, headers, pe
   while (pagePath) {
     if (pageIndex >= maxPages) throw new GitHubReadError('pagination_incomplete', { pages: pageIndex, items });
     const cachedPage = cacheByIndex.get(pageIndex) || null;
-    const useConditional = mode !== 'full' && cachedPage && cachedPage.linkNext;
+    const useConditional = mode !== 'full' && cachedPage && (cachedPage.etag || cachedPage.lastModified);
     const conditional = useConditional && (cachedPage.etag || cachedPage.lastModified)
       ? { etag: cachedPage.etag, lastModified: cachedPage.lastModified } : undefined;
     const response = await github.getJson(pagePath, { query: pageQuery, headers, conditional });
@@ -116,20 +117,27 @@ async function getCollection(context, sourceKey, path, { query = {}, headers, pe
 async function withSource(context, sourceKey, sourceType, fn) {
   const { client, w, p, repoId, states, now } = context;
   const prior = states.get(sourceKey) || null;
+  if (Array.isArray(context.targetedSourceKeys) && context.targetedSourceKeys.length && !context.targetedSourceKeys.includes(sourceKey) && !context.targetedSourceKeys.includes(sourceType)) {
+    return {ok: true, skipped: true, result: {skipped: true, changed: false, notModified: true, items: [], itemsSeen: prior?.items_seen ?? 0}};
+  }
   const statsBefore = context.github.stats();
   try {
     const result = await fn(prior);
     const telemetry = statsDelta(statsBefore, context.github.stats());
     const changed = result?.changed !== undefined ? result.changed : !result?.notModified;
     if (changed) context.rawChanged = true;
+    const at = new Date(now).toISOString();
+    const partial = Boolean(result?.partialReason);
+    const status = partial ? 'partial' : (result?.notModified ? 'not_modified' : (result?.status || 'ok'));
     const updated = await setSyncState(client, w, p, repoId, {
-      sourceKey, sourceType,
-      status: result?.notModified ? 'not_modified' : (result?.status || 'ok'),
+      sourceKey, sourceType, status,
       cursor: result?.cursor,
       etag: result?.etag,
       lastModified: result?.lastModified,
-      lastAttemptAt: new Date(now).toISOString(),
-      lastSuccessAt: new Date(now).toISOString(),
+      lastAttemptAt: at,
+      lastSuccessAt: result?.notModified || partial ? (prior?.last_success_at ? iso(prior.last_success_at) : null) : at,
+      lastConditionalAt: result?.notModified || status === 'ok' ? at : (prior?.last_conditional_at ? iso(prior.last_conditional_at) : null),
+      lastChangedAt: changed && !partial ? at : (prior?.last_changed_at ? iso(prior.last_changed_at) : null),
       errorCode: result?.partialReason || null,
       itemsSeen: result?.itemsSeen ?? prior?.items_seen ?? 0,
       rateLimitRemaining: context.github.rateLimit().remaining,
@@ -159,13 +167,14 @@ async function withSource(context, sourceKey, sourceType, fn) {
   }
 }
 
-export async function syncRepository({ client, workspaceId: w, projectId: p, repo, repoConfig, config, github, mode = 'incremental', trigger = 'poll', now = Date.now() }) {
+export async function syncRepository({ client, workspaceId: w, projectId: p, repo, repoConfig, config, github, mode = 'incremental', trigger = 'poll', now = Date.now(), targetedSourceKeys = [] }) {
   const repoId = `${repo.owner}/${repo.name}`;
   const states = await getSyncStates(client, w, p, repoId);
   const runId = await startSyncRun(client, w, p, { repoId, trigger, mode });
   const telemetryStart = github.stats();
   const context = {
     client, w, p, repoId, repo, repoConfig, config, github, mode, now, states,
+    targetedSourceKeys: Array.isArray(targetedSourceKeys) ? targetedSourceKeys.slice(0, 4) : [],
     summary: {}, errors: [], rawChanged: false,
   };
   try {
@@ -407,6 +416,7 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
       ON c.w=b.w AND c.p=b.p AND c.repo_id=b.repo_id AND c.sha=b.head_sha WHERE b.w=$1 AND b.p=$2 AND b.repo_id=$3`, [w, p, repoId])).rows) {
       if (row.committed_at) branchHeadCommitDates.set(row.head_sha, iso(row.committed_at));
     }
+    const commentBodies = (await client.query('SELECT comment_key, body, created_at FROM ops_comments WHERE w=$1 AND p=$2 AND repo_id=$3 AND deleted_at IS NULL ORDER BY created_at DESC NULLS LAST LIMIT 900', [w, p, repoId])).rows;
     const docTargets = [];
     for (const docSpec of repoConfig.documents || []) {
       for (const ref of docSpec.refs || [repoConfig.defaultBranch || 'main']) {
@@ -426,6 +436,67 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         }
       }
     }
+    if (repoConfig.discoverReferencedDocuments !== false) {
+      const referenced = [];
+      for (const row of commentBodies) for (const ref of extractBlobDocumentReferences(row.body, repo, {limit: 8})) referenced.push({...ref, referencedBy: `comment:${row.comment_key}`, referencedAt: iso(row.created_at)});
+      for (const pull of pulls) for (const ref of extractBlobDocumentReferences(`${pull.title || ''}\n${pull.body || ''}`, repo, {limit: 6})) referenced.push({...ref, referencedBy: `pull:${pull.number}`, referencedAt: iso(pull.updatedAt || pull.createdAt)});
+      // Resolve short commit references to immutable full SHAs; fetch commit
+      // metadata only for a bounded set of recently referenced commits so a
+      // published handoff is interpreted with its siblings from the same commit.
+      const refCommitOrder = [];
+      const refCommitSeen = new Set();
+      for (const target of referenced.slice(0, 32)) {
+        let fullSha = target.refSha;
+        if (fullSha.length < 40) {
+          const row = (await client.query('SELECT sha FROM ops_commits WHERE w=$1 AND p=$2 AND repo_id=$3 AND sha LIKE $4 ORDER BY committed_at DESC NULLS LAST LIMIT 1', [w, p, repoId, `${fullSha}%`])).rows[0];
+          fullSha = row?.sha || null;
+        }
+        if (fullSha && /^[0-9a-f]{40}$/.test(fullSha)) {
+          if (fullSha !== target.refSha) {
+            target.refSha = fullSha;
+            target.ref = `commit/${fullSha}`;
+            target.stateKey = `docs:${target.path}@commit/${fullSha}`;
+          }
+          if (!refCommitSeen.has(fullSha)) { refCommitSeen.add(fullSha); refCommitOrder.push(fullSha); }
+        }
+        if (docTargets.some(item => item.path === target.path && item.refSha === target.refSha)) continue;
+        docTargets.push(target);
+      }
+      let refCommitBudget = 8;
+      for (const sha of refCommitOrder.slice(0, 8)) {
+        const row = (await client.query('SELECT sha, committed_at, files, files_complete FROM ops_commits WHERE w=$1 AND p=$2 AND repo_id=$3 AND sha=$4', [w, p, repoId, sha])).rows[0];
+        let files = row?.files || [];
+        let complete = row?.files_complete === true;
+        if (!complete && refCommitBudget > 0) {
+          refCommitBudget -= 1;
+          try {
+            const response = await github.getJson(`${repoBase(repo)}/commits/${sha}`);
+            const commit = normalizeCommit(response.data);
+            await upsertCommit(client, w, p, repoId, commit);
+            files = commit.files || [];
+            complete = commit.filesComplete === true;
+            context.rawChanged = true;
+          } catch { /* bounded; retry on a later sync */ }
+        }
+        if (complete && files.length) {
+          for (const target of extractCommitDocumentReferences([{sha, committedAt: iso(row?.committed_at), files}], repo, {limit: 8})) {
+            if (docTargets.some(item => item.path === target.path && item.refSha === target.refSha)) continue;
+            docTargets.push(target);
+          }
+        }
+      }
+      // Also discover documentation changed by other recently synchronized
+      // complete commits (bounded, newest first) without hardcoded paths.
+      const completeCommitDocs = (await client.query('SELECT sha, committed_at, files FROM ops_commits WHERE w=$1 AND p=$2 AND repo_id=$3 AND files_complete=true AND jsonb_array_length(files)>0 ORDER BY committed_at DESC NULLS LAST LIMIT 80', [w, p, repoId])).rows
+        .map(row => ({sha: row.sha, committedAt: iso(row.committed_at), files: row.files || []}));
+      let commitDocCount = 0;
+      for (const target of extractCommitDocumentReferences(completeCommitDocs, repo, {limit: 24})) {
+        if (docTargets.some(item => item.path === target.path && item.refSha === target.refSha)) continue;
+        docTargets.push(target);
+        commitDocCount += 1;
+        if (commitDocCount >= 24) break;
+      }
+    }
     // Reviewable source files (packaging scripts, license policy, independent workspace manifests)
     // at candidate/packaging-reviewed commits and active integration branch heads.
     const reviewPaths = repoConfig.reviewDocumentPaths || [];
@@ -441,7 +512,6 @@ export async function syncRepository({ client, workspaceId: w, projectId: p, rep
         }
       }
       const reviewedShas = new Set();
-      const commentBodies = (await client.query('SELECT body FROM ops_comments WHERE w=$1 AND p=$2 AND repo_id=$3 AND deleted_at IS NULL', [w, p, repoId])).rows;
       for (const row of commentBodies) {
         const text = row.body || '';
         for (const regex of [

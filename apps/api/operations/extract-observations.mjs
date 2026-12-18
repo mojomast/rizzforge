@@ -297,6 +297,7 @@ export function extractRequestsAndClaims(config, repository, comments, pulls, { 
         statusReports.push({
           id: `status:comment:${commentId}`, roleKey, occurredAt: createdAt, sourceUrl, sourceId: commentId,
           title: status.title, accepted: status.accepted, total: status.total,
+          acceptedAlternates: status.acceptedAlternates || [], basis: status.basis || 'reported_progress',
           milestone,
           previewRevision: status.isPublication ? status.previewRevision : null,
           summary: status.summary, kind: status.isPublication ? 'publication' : 'progress',

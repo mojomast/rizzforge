@@ -1443,9 +1443,12 @@ export function renderHydrationTab(tk, { data, state, actions }) {
   ].filter(Boolean));
   root.append(meta);
   const statDefs = [
-    ['Products', 'products'], ['Components', 'components'], ['Milestones', 'milestones'], ['Work packages', 'workPackages'],
-    ['Active assignments', 'activeAssignments'], ['Dependencies', 'dependencies'], ['Verification records', 'verificationRecords'],
-    ['Release blockers', 'releaseBlockers'], ['Decisions', 'decisions'], ['Unmapped or ambiguous', 'unmappedOrAmbiguous'],
+    ['Products', 'products'], ['Components', 'components'], ['Milestones', 'milestones'], ['Work packages (total)', 'workPackages'],
+    ['Unfinished work packages', 'unfinishedWorkPackages'], ['In progress (recorded active)', 'inProgressWorkPackages'],
+    ['Observed role associations', 'currentObservedAssociations'], ['Dependencies (incl. configured)', 'dependencies'],
+    ['Verification records (requests + outcomes)', 'verificationRecords'], ['Release blocker records (all scopes)', 'releaseBlockers'],
+    ['Primary open release blockers', 'primaryOpenReleaseBlockers'], ['Independent-product blocker records', 'independentProductBlockers'],
+    ['Decisions', 'decisions'], ['Unmapped or ambiguous', 'unmappedOrAmbiguous'],
   ];
   const grid = tk.el('div', 'ops-hydration-counts');
   for (const [label, key] of statDefs) {
@@ -1460,6 +1463,19 @@ export function renderHydrationTab(tk, { data, state, actions }) {
   if (preview.populated && preview.storedCounts) {
     const deltaKeys = Object.keys(preview.deltas || {});
     root.append(tk.el('p', 'ops-small ops-muted', deltaKeys.length ? `Count changes from stored projection: ${deltaKeys.map(k => `${k}: ${preview.deltas[k].before} → ${preview.deltas[k].after}`).join(' · ')}` : 'Stored projection counts match the freshly computed preview.'));
+  }
+  if (preview.semantic) {
+    const sem = preview.semantic;
+    const box = tk.el('div', 'ops-closure');
+    const lines = [];
+    lines.push(`Work packages: ${sem.entityStateSummary?.workReliability?.unfinished ?? '—'} unfinished, ${sem.entityStateSummary?.workReliability?.inProgressRecorded ?? '—'} recorded active/in progress, ${sem.entityStateSummary?.workReliability?.completedByReconciliation ?? '—'} completed (${sem.entityStateSummary?.workReliability?.reportedCompleteOnly ?? '—'} reported complete only; independent verification/integration not established), ${sem.entityStateSummary?.workReliability?.integrated ?? 0} integrated.`);
+    lines.push(`Assignments: ${sem.entityStateSummary?.assignmentReliability?.currentObservedAssociations ?? '—'} current observed role associations, ${sem.entityStateSummary?.assignmentReliability?.historicalAssociations ?? 0} historical; explicit RizzForge assignments: ${sem.entityStateSummary?.assignmentReliability?.explicitAssignmentsInRizzForge ?? 0}.`);
+    lines.push(`Release blockers: ${sem.releaseBlockerReconciliation?.totalRecords ?? '—'} records = ${sem.releaseBlockerReconciliation?.primaryApplicable ?? '—'} primary-scope records + ${sem.releaseBlockerReconciliation?.independentProductRecords ?? '—'} independent-product records + ${sem.releaseBlockerReconciliation?.resolvedOrHistoricalRecords ?? '—'} resolved/historical; conflicting duplicate groups: ${sem.releaseBlockerReconciliation?.duplicateConflictingGroups?.length ?? 0}.`);
+    lines.push(`Dependencies: ${sem.dependencyBreakdown?.total ?? '—'} edges; evidence types: ${Object.entries(sem.dependencyBreakdown?.byEvidenceType || {}).map(([k, v]) => `${k}=${v}`).join(', ') || '—'}; work-package declared prerequisites: ${sem.dependencyBreakdown?.workPackageRequires ?? '—'}.`);
+    lines.push(`Proposed specification support: ${sem.proposedSpecificationCounts?.sourceLinkedItems ?? '—'} source-linked/configured, ${sem.proposedSpecificationCounts?.entityReferenceOnlyItems ?? 0} entity-reference-only, ${sem.proposedSpecificationCounts?.unsupportedItems ?? 0} unsupported; acceptance criteria (documented): ${sem.proposedSpecificationCounts?.acceptance ?? 0}, verification obligations: ${sem.proposedSpecificationCounts?.verificationObligations ?? 0}.`);
+    if (sem.workCountReconciliation?.milestones?.length) lines.push(`Work-count reconciliation: ${sem.workCountReconciliation.milestones.filter(m => m.documented.total > 0 || m.latestReported).map(m => `${m.milestone}: ledger ${m.documented.accepted}/${m.documented.total}${m.documented.sourceRefSha ? ` @${String(m.documented.sourceRefSha).slice(0, 10)}` : ''}; latest report ${m.latestReported ? `${m.latestReported.accepted}/${m.latestReported.total}` : 'none'} (${m.agreement === true ? 'agrees' : m.agreement === false ? 'DISCREPANCY' : 'no matching report'})`).join('; ')}.`);
+    for (const line of lines) box.append(tk.el('span', 'ops-item-summary', line));
+    root.append(box);
   }
   const actionsRow = tk.el('div', 'ops-hydration-actions');
   const busy = state.actionBusy;
@@ -1516,5 +1532,61 @@ export function renderHydrationTab(tk, { data, state, actions }) {
     section.append(list);
     root.append(section);
   }
+  return root;
+}
+
+
+// Deterministic operational intelligence: completeness, critical omissions,
+// source-specific freshness and compact coordination first screen.
+export function renderIntelligenceTab(tk, { data, state, actions }) {
+  const root = tk.el('div', 'ops-tab-panel ops-intelligence-panel');
+  const ui = data || {};
+  const header = tk.el('div', 'ops-section-head');
+  header.append(tk.el('div', 'stack-xs', tk.el('h2', '', 'Operational intelligence'), tk.el('p', 'ops-muted', 'Deterministic completeness, source-specific freshness and compact coordination. Categorical conclusions only; no LLM inference, no inferred owner authorization.')));
+  root.append(header);
+  if (ui.notice) root.append(tk.el('div', 'state-banner neutral', tk.el('span', '', ui.notice)));
+  if (ui.error) root.append(tk.el('div', 'state-banner danger', tk.el('span', '', ui.error)));
+  root.append(tk.el('div', 'ops-hydration-actions', tk.btn('Refresh intelligence', () => void actions.intelligenceRefresh(), 'btn-sm'), tk.btn('Plan local investigation', () => void actions.intelligenceInvestigate(), 'btn-sm btn-quiet')));
+  if (ui.investigation) {
+    const plan = ui.investigation.plan || ui.investigation;
+    root.append(tk.el('div', 'ops-closure stack-xs', tk.el('strong', '', `Investigation plan: ${plan.status || 'unknown'}${ui.investigation.queued ? ` · queued request ${ui.investigation.syncRequestId || ''}` : ''}`), tk.el('span', 'ops-item-summary', `${(plan.localEvidence || []).length} local evidence item(s); ${(plan.targets || []).length} bounded target(s); ${(plan.limitations || []).length} limitation(s); recursive=${plan.recursion === true ? 'yes' : 'no'}.`), ...(plan.targets || []).slice(0, 6).map(t => tk.el('span', 'ops-small ops-muted', `target: ${t.sourceKey || t.kind}${t.commentId ? ` comment ${t.commentId}` : ''} — ${t.reason || ''}`))));
+  }
+  const comp = ui.completeness;
+  const fresh = ui.freshness;
+  const coord = ui.coordinate;
+  if (comp) {
+    const section = tk.el('section', 'ops-section');
+    section.append(tk.el('h3', '', `Completeness: ${comp.overall?.status || 'unknown'}`));
+    section.append(tk.el('p', 'ops-small ops-muted', `safeToUse=${comp.overall?.safeToUse === true} · critical omissions=${comp.overall?.criticalOmissionsCount ?? 0}${comp.overall?.criticalOmissionsTotal > comp.overall?.criticalOmissionsCount ? ` of ${comp.overall.criticalOmissionsTotal}` : ''} · missing facts=${comp.counts?.missingFacts ?? 0} · conflicting facts=${comp.counts?.conflictingFacts ?? 0}. ${comp.overall?.note || ''}`));
+    if (comp.completionEvidenceReconciliation) {
+      const rec = comp.completionEvidenceReconciliation;
+      section.append(tk.el('p', 'ops-small ops-muted', `Accepted work completion evidence: ${rec.acceptedWorkPackages} accepted; ${rec.reportedAcceptedWithLedgerAcceptanceEvidence} with ledger review/acceptance evidence; ${rec.linkedToVerificationResult} linked to explicit verification; ${rec.notLinkedToVerificationEntity} unlinked (primarily extraction/linking limitation); ${rec.noLinkedVerificationOrAcceptanceEvidence} without linked evidence; ${rec.reportedAcceptedWithResidualOpenChecks} with residual open checks.`));
+    }
+    if (comp.criticalOmissions?.length) {
+      const list = tk.el('ul', 'ops-list');
+      for (const gap of comp.criticalOmissions.slice(0, 30)) list.append(tk.el('li', 'ops-list-item', tk.badge(txt(gap.severity, 'high'), gap.severity === 'critical' ? 'danger' : 'warn'), tk.el('strong', '', `${txt(gap.subjectType)} · ${txt(gap.title)}`), tk.el('span', 'ops-item-summary', txt(gap.whatMissing || gap.why, '')), gap.sourceUrl ? extLink(tk, gap.sourceUrl, 'Source', 'ops-small') : null));
+      section.append(list);
+    } else section.append(tk.el('p', 'ops-empty', 'No role-relevant critical omissions found.'));
+    root.append(section);
+  }
+  if (fresh) {
+    const section = tk.el('section', 'ops-section');
+    section.append(tk.el('h3', '', `Source freshness: ${fresh.status || 'unknown'}`));
+    section.append(tk.el('p', 'ops-small ops-muted', `Local snapshot ${String(fresh.localSnapshotRevision || 'none').slice(0, 12)} · upstream checked recently=${fresh.distinctions?.upstreamCheckedRecently} · upstream validated unchanged=${fresh.distinctions?.upstreamValidatedUnchanged} · unprocessed evidence=${fresh.unprocessedEvidenceCount ?? 0} (required=${fresh.requiredUnprocessedEvidenceCount ?? 0}, optional=${fresh.optionalUnprocessedEvidenceCount ?? 0}) · pending reconciliation=${fresh.pendingReconciliation === true}.`));
+    section.append(tk.el('p', 'ops-small ops-muted', fresh.policy || ''));
+    const list = tk.el('ul', 'ops-list');
+    for (const row of (fresh.sources || []).filter(r => r.required)) {
+      list.append(tk.el('li', 'ops-list-item', tk.badge(txt(row.status), row.checkedRecently ? (row.status === 'ok' ? 'ok' : 'info') : 'warn'), tk.el('strong', '', txt(row.sourceName || row.sourceType)), tk.el('span', 'ops-item-summary', `last check ${row.lastConditionalValidation || row.lastSuccessfulRetrieval || row.lastAttemptAt || 'never'} · last success ${row.lastSuccessfulRetrieval || 'never'} · lag ${row.knownSyncLagSeconds ?? '—'}s · pending coverage ${row.pendingCoverage ?? 0} · ${txt(row.upstreamChangeState, '')}`)));
+    }
+    section.append(list);
+    root.append(section);
+  }
+  if (coord) {
+    const section = tk.el('section', 'ops-section');
+    section.append(tk.el('h3', '', 'Compact coordination response'));
+    if (coord.markdown) section.append(tk.el('details', '', tk.el('summary', '', `First screen: baseline / next pin / package / remaining proof / who owes what (~${coord.budget?.estimatedTokens || '—'} tokens)`), tk.el('pre', 'ops-pre', coord.markdown)));
+    root.append(section);
+  }
+  if (!comp && !fresh && !ui.error) root.append(tk.el('p', 'ops-empty', 'Loading operational intelligence…'));
   return root;
 }

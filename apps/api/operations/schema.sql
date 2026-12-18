@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS ops_sync_state (
   last_modified text,
   last_attempt_at timestamptz,
   last_success_at timestamptz,
+  last_conditional_at timestamptz,
+  last_changed_at timestamptz,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','ok','not_modified','error','partial')),
   error_code text,
   items_seen integer NOT NULL DEFAULT 0,
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS ops_sync_state (
   PRIMARY KEY (w, p, repo_id, source_key),
   FOREIGN KEY (w, p, repo_id) REFERENCES ops_repositories(w, p, id) ON DELETE CASCADE
 );
+ALTER TABLE ops_sync_state ADD COLUMN IF NOT EXISTS last_conditional_at timestamptz;
+ALTER TABLE ops_sync_state ADD COLUMN IF NOT EXISTS last_changed_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS ops_sync_runs (
   w text NOT NULL,
@@ -74,8 +78,18 @@ CREATE TABLE IF NOT EXISTS ops_sync_requests (
   requested_by text NOT NULL,
   processed_at timestamptz,
   claim_token text,
+  source_keys text[] NOT NULL DEFAULT '{}'::text[],
+  reason text,
+  targets jsonb NOT NULL DEFAULT '[]'::jsonb,
+  budget jsonb NOT NULL DEFAULT '{}'::jsonb,
+  mode text,
   PRIMARY KEY (w, p, id)
 );
+ALTER TABLE ops_sync_requests ADD COLUMN IF NOT EXISTS source_keys text[] NOT NULL DEFAULT '{}'::text[];
+ALTER TABLE ops_sync_requests ADD COLUMN IF NOT EXISTS reason text;
+ALTER TABLE ops_sync_requests ADD COLUMN IF NOT EXISTS targets jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE ops_sync_requests ADD COLUMN IF NOT EXISTS budget jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE ops_sync_requests ADD COLUMN IF NOT EXISTS mode text;
 
 CREATE TABLE IF NOT EXISTS ops_records (
   w text NOT NULL,

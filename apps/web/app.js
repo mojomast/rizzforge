@@ -4781,8 +4781,9 @@ const observedSpecView = {
 };
 const observedSpecCategoryLabels = {
   purpose: 'Purpose', product: 'Products', component: 'Components', milestone: 'Milestones',
-  'release-requirement': 'Release requirements', 'drift-finding': 'Drift findings', verification: 'Verification',
-  decision: 'Recorded decisions', 'outstanding-work': 'Outstanding work',
+  'release-requirement': 'Release requirements', 'drift-finding': 'Drift findings',
+  acceptance: 'Acceptance criteria (documented)', 'verification-obligation': 'Verification obligations',
+  verification: 'Verification', decision: 'Recorded decisions', 'outstanding-work': 'Outstanding work',
 };
 function saveObservedSpecUi(host) {
   const state = {selected: [...observedSpecView.selected].slice(0, 200), filter: observedSpecView.filter, category: observedSpecView.category};
@@ -4845,8 +4846,10 @@ function paintObservedSpec(host) {
   }
   const counts = spec.counts || {};
   body.append(el('div', 'observed-spec-counts', [
-    ['Proposed items', counts.items || arr(spec.items).length], ['Requirements', counts.requirements || 0], ['Acceptance', counts.acceptance || 0],
-    ['Work packages', counts.workPackages || 0], ['Completed work', arr(spec.completedWork).length], ['Open questions', arr(spec.openQuestions).length],
+    ['Proposed items', counts.items || arr(spec.items).length], ['Requirements', counts.requirements || 0],
+    ['Acceptance criteria (documented)', counts.acceptance || 0], ['Verification obligations', counts.verificationObligations || arr(spec.verificationObligations).length],
+    ['Source-linked items', counts.sourceLinkedItems || 0], ['Work packages (unfinished)', counts.workPackages || 0],
+    ['Reported complete (not verified here)', arr(spec.completedWork).length], ['Open questions', arr(spec.openQuestions).length],
   ].map(([label, value]) => el('div', 'observed-spec-stat', el('strong', '', String(value)), el('span', '', label)))));
 
   const overview = el('div', 'observed-spec-overview');
@@ -4856,11 +4859,12 @@ function paintObservedSpec(host) {
   overview.append(observedSpecList('Components', spec.components, c => el('li', '', `${c.name} · ${c.kind} · ${c.evidenceType || 'configured'} · confidence ${c.confidence || '—'}`)));
   overview.append(observedSpecList('Milestones', spec.milestones, m => el('li', '', `${m.title} — ${m.counts?.accepted || 0}/${m.counts?.total || 0} accepted · ${m.counts?.active || 0} active · ${m.counts?.blocked || 0} blocked`)));
   overview.append(observedSpecList('Known requirements (observed)', spec.knownRequirements, r => el('li', '', `${r.title} · ${r.category} · ${String(r.status || '').replaceAll('_', ' ')} · ${r.confidence || ''}`)));
-  overview.append(observedSpecList('Acceptance criteria / verification (where documented)', spec.acceptanceCriteria, r => el('li', '', `${r.title} · ${String(r.status || '').replaceAll('_', ' ')}`)));
+  overview.append(observedSpecList('Acceptance criteria (documented)', spec.acceptanceCriteria, r => el('li', '', `${r.title} · ${String(r.status || '').replaceAll('_', ' ')}`)));
+  overview.append(observedSpecList('Verification obligations (observed requests/claims; not documented acceptance criteria)', spec.verificationObligations, r => el('li', '', `${r.title} · ${String(r.status || '').replaceAll('_', ' ')}${r.isClaim ? ' · observed claim, not confirmation' : ''}`)));
   overview.append(observedSpecList('Release requirements', [...(spec.releaseRequirements?.blockers || []).map(b => ({title: `Blocker: ${b.title} · ${b.status}`})), ...(spec.releaseRequirements?.gates || []).map(g => ({title: `Gate: ${g.detail}`}))], r => el('li', '', r.title)));
   overview.append(observedSpecList('Open questions', spec.openQuestions, q => el('li', '', `${q.title}${q.blocking ? ` · blocking ${q.blocking}` : ''}${q.kind ? ` · ${q.kind}` : ''}`)));
   overview.append(observedSpecList('Recorded decisions', spec.recordedDecisions, d => el('li', '', `${d.title} · ${d.status || 'recorded'}${d.decidedAt ? ` · ${stamp(d.decidedAt)}` : ''}`)));
-  overview.append(observedSpecList('Completed work (observed)', spec.completedWork, w => el('li', '', `${w.cardId ? `${w.cardId} · ` : ''}${w.title} · verification ${String(w.verificationStatus || '').replaceAll('_', ' ')}`)));
+  overview.append(observedSpecList('Completed work (reported accepted; independent verification/integration not implied)', spec.completedWork, w => el('li', '', `${w.cardId ? `${w.cardId} · ` : ''}${w.title} · reported status: accepted; ${String(w.completionLevel || 'reported_complete_unverified_scope').replaceAll('_', ' ')} · verification ${String(w.verificationStatus || '').replaceAll('_', ' ')}`)));
   overview.append(observedSpecList('Outstanding work (observed)', spec.outstandingWork, w => el('li', '', `${w.key || w.id} · ${w.title} · ${String(w.column || '').replaceAll('_', ' ')} · ${w.productKey || ''}${w.milestoneKey ? ` · ${w.milestoneKey}` : ''}`)));
   overview.append(observedSpecList('Dependencies (observed work)', spec.dependencies, d => el('li', '', `${d.from} depends on ${d.to} · ${d.confidence || ''}`)));
   body.append(overview);
@@ -4899,7 +4903,7 @@ function paintObservedSpec(host) {
     cb.addEventListener('change', () => { if (cb.checked) observedSpecView.selected.add(item.id); else observedSpecView.selected.delete(item.id); observedSpecView.staged = null; observedSpecView.preview = null; saveObservedSpecUi(host); paintObservedSpec(host); });
     const head = el('label', 'observed-spec-item-head'); head.append(cb);
     const titleBlock = el('span', 'stack-xs');
-    titleBlock.append(el('strong', '', item.title), el('span', 'muted', `${String(item.kind).replaceAll('_', ' ')} · ${observedSpecCategoryLabels[item.category] || item.category} · confidence ${String(item.confidence || '').replaceAll('_', ' ')} · observed ${String(item.observedStatus || '').replaceAll('_', ' ')}`));
+    titleBlock.append(el('strong', '', item.title), el('span', 'muted', `${String(item.kind).replaceAll('_', ' ')} · ${observedSpecCategoryLabels[item.category] || item.category} · confidence ${String(item.confidence || '').replaceAll('_', ' ')} · observed ${String(item.observedStatus || '').replaceAll('_', ' ')} · evidence support: ${String(item.evidenceSupport || 'unknown').replaceAll('_', ' ')}`));
     head.append(titleBlock);
     row.append(head);
     if (applied) row.append(el('span', 'badge', `Already adopted · ${applied.managedArtifactId || ''}`));
@@ -5147,7 +5151,8 @@ function observedCardNode(c, data) {
   const badges = el('div', 'row wrap');
   badges.append(badge(String(c.column || c.status || 'observed').replaceAll('_', ' '), c.column === 'blocked' ? 'warn' : ['completed', 'integrated'].includes(c.column) ? 'ok' : 'info'));
   if (c.hidden) badges.append(badge(`Hidden: ${c.hidden}`, 'warn'));
-  if (c.historicalCompletion) badges.append(badge('Historical completion', 'neutral'));
+  if (c.entityState?.completion?.reported && c.entityState?.completion?.independentlyVerified !== true) badges.append(badge('Reported complete — independent verification/integration not established', 'neutral'));
+  if (c.entityState?.reconciledState === 'Ready for integration') badges.append(badge('Exact-scope verification passed', 'ok'));
   if (c.productKey) badges.append(badge(product?.label || c.productKey, 'neutral'));
   if (c.milestoneKey) badges.append(badge(milestone?.label || c.milestoneKey, 'neutral'));
   if (c.priority) badges.append(badge(`Priority: ${c.priority}`, 'neutral'));
@@ -5165,7 +5170,10 @@ function observedCardNode(c, data) {
   row('Branch', c.branch || null);
   row('Revision', c.revision ? shortRevision(c.revision) : null);
   row('Last activity', c.lastMeaningfulActivity ? stamp(c.lastMeaningfulActivity) : null);
-  row('Observed state', c.rawState || c.status || null);
+  row('Documented state', c.entityState?.documentedState || c.rawState || c.status || null);
+  row('Latest observed state', c.entityState?.latestObservedState || c.rawState || c.status || null);
+  row('Reconciled state', c.entityState?.reconciledState || c.column || null);
+  if (c.verificationApplicableToCurrentCandidate === false) row('Verification applicability', 'historical/not established for active candidate');
   if (facts.childNodes.length) card.append(facts);
   if (c.dependencies?.length) {
     const deps = el('div', 'row wrap observed-card-row');
@@ -5273,7 +5281,10 @@ function paintObservedBoard(host) {
   wrap.append(filterRow);
 
   const filteredCount = filtered.filter(c => !c.hidden).length;
-  wrap.append(el('p', 'muted', `Showing ${filteredCount} of ${(data.cards || []).filter(c => !c.hidden).length} active observed work packages; ${selectedFilterSummary(filters)}.`));
+  const totalObserved = (data.cards || []).length;
+  const unfinishedObserved = (data.cards || []).filter(c => !c.hidden && c.entityState?.unfinished).length;
+  const reportedComplete = (data.cards || []).filter(c => !c.hidden && c.column === 'completed').length;
+  wrap.append(el('p', 'muted', `Showing ${filteredCount} of ${(data.cards || []).filter(c => !c.hidden).length} current-lane observed work packages (${unfinishedObserved} unfinished, ${reportedComplete} reported accepted/completed; ${totalObserved} total records; not all are in progress); ${selectedFilterSummary(filters)}.`));
   const grid = el('div', 'board-grid observed-board-grid');
   for (const column of arr(data.columns)) {
     const items = filtered.filter(c => !c.hidden && c.column === column.key);

@@ -2,6 +2,7 @@
 // Documents are untrusted data; parsers only extract structured facts and links.
 
 import { independentProducts, ownerRoleKey, primaryProductKey, productForText, productMap } from './config.mjs';
+import { extractDocumentAcceptanceClaims } from './document-discovery.mjs';
 import {
   branchNameFromText, createShaResolver, extractFullShas, extractRequestsFromText, firstLine, normalizeText,
   parseTableBlocks, parseVerificationText, stripMarkdown, tokenSet, topicOverlap,
@@ -465,20 +466,52 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
         const builderI = block.headers.findIndex((header) => /builder/.test(header));
         const reviewI = block.headers.findIndex((header) => /review/.test(header));
         const scopeI = block.headers.findIndex((header) => /scope|evidence/.test(header));
+        const detailI = scopeI >= 0 ? scopeI : block.headers.length - 1;
         for (const row of block.rows) {
           const card = stripMarkdown(row.cells[cardI]).replace(/\s+/g, '');
           if (!/^[A-Z]+\d+$/.test(card)) continue;
           const stateText = stripMarkdown(row.cells[stateI]).toLowerCase();
           const stateMatch = /\b(accepted|review|active|blocked|deferred|superseded|cancelled|canceled)\b/.exec(stateText);
           if (!stateMatch) continue;
-          const scope = scopeI >= 0 ? row.cells[scopeI] : '';
+          const scope = detailI >= 0 ? row.cells[detailI] : '';
           const urlMatch = /\((https?:\/\/[^)]+)\)/.exec(scope) || /(https?:\/\/[^\s)]+)/.exec(scope);
+          const normalizeRelative = (target) => {
+            const clean = String(target || '').split('#')[0].trim();
+            if (/^https?:\/\//i.test(clean)) return {path: null, url: clean};
+            if (!clean || /^(?:mailto:|#)/i.test(clean)) return null;
+            const parts = doc.path.split('/').slice(0, -1);
+            for (const part of clean.split('/')) {
+              if (!part || part === '.') continue;
+              if (part === '..') parts.pop(); else parts.push(part);
+            }
+            const path = parts.join('/');
+            const base = repository?.htmlUrl || `https://github.com/${repository?.owner || 'owner'}/${repository?.name || 'repo'}`;
+            return {path, url: `${String(base).replace(/\/$/, '')}/blob/${doc.refSha || doc.ref || 'main'}/${path}`};
+          };
+          const links = [...scope.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)].map((m) => ({label: stripMarkdown(m[1]), target: m[2], ...(normalizeRelative(m[2]) || {})})).filter(Boolean);
+          const codeShas = [...scope.matchAll(/`([0-9a-f]{7,40})`/gi)].map((m) => m[1].toLowerCase());
+          const arrowShas = [...scope.matchAll(/([0-9a-f]{7,40})\s*(?:→|->)\s*`?([0-9a-f]{7,40})`?/gi)].flatMap((m) => [m[1].toLowerCase(), m[2].toLowerCase()]);
+          const commitRefs = [...new Set([...codeShas, ...arrowShas])].slice(0, 12);
+          const cleanScope = stripMarkdown(scope);
+          const reportedChecks = [...cleanScope.matchAll(/\b(\d+(?:\/\d+)?)\s+(tests?|checks?|passed|passing|ignored|renders?|presets?|journeys?|probes?|calls?)\b/gi)].map((m) => m[0]).slice(0, 8);
+          const residualPattern = /\b(?:remain(?:s)? open|still open|gate open|remain(?:s)? (?:pending|unverified|biased|a limitation)|pending verification|not yet (?:verified|completed|resolved|observed)|remains? biased|holds? pending|catalog batch[^.\n]{0,40}pending|activation beat diagnostic[^.\n]{0,40}biased|unresolved external sources)\b/i;
+          const residualOpenChecks = cleanScope.split(/(?<=[.;])\s+/).map((part) => part.trim()).filter((part) => residualPattern.test(part)).map((part) => truncate(part, 220)).slice(0, 4);
+          const acceptanceEvidence = {
+            sourcePath: doc.path, sourceRef: doc.ref || null, sourceRefSha: doc.refSha || null,
+            sourceUrl: resolveDocUrl(repository, doc), rowLine: row.line || null,
+            note: truncate(cleanScope, 700), links,
+            reviewEvidencePaths: links.filter(link => /evidence\/|review|approval|sign-off|re-review|audit|changes\//i.test(`${link.label || ''} ${link.path || ''} ${link.url || ''}`)).map(link => link.path || link.url),
+            commitRefs, reportedChecks,
+            hasReviewOrApprovalWording: /\b(?:review|approval|approved|sign-off|re-review|accepted|passed|verified)\b/i.test(cleanScope),
+            hasCheckWording: /\b(?:tests?|checks?|passed|gate|probes?|journeys?|render|assert|validated)\b/i.test(cleanScope),
+            residualOpenChecks,
+          };
           rows.push({
             card, state: stateMatch[1], task: taskI >= 0 ? stripMarkdown(row.cells[taskI]) : null,
             builder: builderI >= 0 ? stripMarkdown(row.cells[builderI]) : null,
             reviewer: reviewI >= 0 ? stripMarkdown(row.cells[reviewI]) : null,
-            scope: stripMarkdown(scope), evidenceUrl: urlMatch ? urlMatch[1] : null,
-            line: row.line,
+            scope: cleanScope, evidenceUrl: urlMatch ? urlMatch[1] : (links[0]?.url || null),
+            acceptanceEvidence, line: row.line,
           });
         }
       }
@@ -488,9 +521,11 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
       fragments.forgeGate = { docUrl: resolveDocUrl(repository, doc), docRef: doc.ref, docRefSha: doc.refSha, requirements, text: doc.content, sourceId: docEntityId };
     }
   }
+  const documentAcceptanceClaims = extractDocumentAcceptanceClaims(documents, {config, repository});
   return {
     documentEntities, releaseBlockers, verificationRequests, knownDefects, forgeRequirements, sourceInputs, artifacts, products,
     pins, ownership, tempWorkers, fragments, parseErrors, authoritativeDocs: Object.fromEntries([...authoritative.entries()].map(([path, doc]) => [path, doc])),
+    documentAcceptanceClaims,
   };
 }
 

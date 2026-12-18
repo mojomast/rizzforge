@@ -131,6 +131,12 @@ export function normalizeCommit(raw) {
       previousPath: file.previous_filename || null,
     })).filter((file) => file.path)
     : [];
+  // GitHub's stats.total counts changed lines, not files. A commit file list is
+  // complete when it was not truncated and its per-file line totals agree with
+  // the aggregate stats (or stats were not supplied).
+  const additions = files.reduce((sum, file) => sum + (file.additions || 0), 0);
+  const deletions = files.reduce((sum, file) => sum + (file.deletions || 0), 0);
+  const statsAgree = !raw.stats || (additions === (raw.stats.additions ?? additions) && deletions === (raw.stats.deletions ?? deletions));
   return {
     sha: raw.sha,
     treeSha: raw.commit?.tree?.sha || null,
@@ -142,7 +148,7 @@ export function normalizeCommit(raw) {
     committedAt: iso(raw.commit?.committer?.date),
     htmlUrl: raw.html_url || null,
     files,
-    filesComplete: Array.isArray(raw.files) && raw.files.length < 400 && raw.files.length === (raw.stats?.total ?? raw.files.length),
+    filesComplete: Array.isArray(raw.files) && raw.files.length < 400 && statsAgree,
   };
 }
 

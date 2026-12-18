@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "derivation": "Independently transcribed from raw source evidence at 2026-12-18: PR #2 comments 7826331272, 7826387504, 7826673737, 7826478883, 7826499950, 7826860057, 7827917043, 7828593357, 7828649736, 7828710993; PR #7 comment 7816351101 + receiving acknowledgements; published ledger docs/next-level/ledger.md at 405340f3; published engineering handoff docs/handoff/091-next-wave.md at 95619a8d (working ledger 4c33a2df unavailable); Linux status comments. These expectations are not generated from normalized surface outputs.",
+  "packages": [
+    {
+      "name": "rizzdaw-0.9.1-eval-usability-r2.zip",
+      "sha256": "9a4b79c72de93cd6808b96499664b1964755a53576a4ddaa150062218c755e85",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "complianceOutcome": "passed",
+        "executionResult": "passed",
+        "nonFinal": true,
+        "sourceRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+        "closedForFurtherExecution": true
+      }
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "sha256": "a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "complianceOutcome": "failed_or_blocker",
+        "executionResult": "failed_or_partial",
+        "nonFinal": false,
+        "closedForFurtherExecution": true
+      }
+    },
+    {
+      "name": "rizzdaw-0.9.1-eval-usability.zip",
+      "sha256": "080fbee6d6f09ca3eacaea330d8f450eadb4485f9ac739ff53b44c6e9de5a477",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "complianceOutcome": "failed_or_blocker",
+        "executionResult": "failed_or_partial",
+        "nonFinal": true,
+        "closedForFurtherExecution": true
+      }
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "sha256": "d3cbae9a7d0d9a3ccd8a201d7f95958d068f05f2937c3e3fd75d5a0394e94524",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+        "nonFinal": true,
+        "executionResult": "failed_or_partial",
+        "complianceOutcome": "failed_or_blocker",
+        "scopedComplianceOutcome": "passed",
+        "packageFullyCompliant": false,
+        "verifierRevision": "1cad54cb0d4cdea473091be708fca1b3a86fcbc2",
+        "failedScopes": {
+          "includesAny": [
+            "archive-integrity"
+          ]
+        },
+        "unaffectedScopedChecks": {
+          "everyIncludes": [
+            "audit-archive",
+            "manifest-archive",
+            "manifest-tree",
+            "rune-notices",
+            "package-readme",
+            "smoke-cli",
+            "compat",
+            "upgrade-rollback",
+            "version"
+          ]
+        },
+        "historicalVerificationRuns": {
+          "lengthAtLeast": 2,
+          "arrayContains": [
+            {
+              "verifierRevision": "fa17d1ebbc200e70758bd6aa9ae929afc41e190e",
+              "result": "passed",
+              "superseded": true
+            },
+            {
+              "verifierRevision": "a15756f6",
+              "result": "passed",
+              "superseded": true
+            }
+          ]
+        },
+        "currentVerificationRun": {
+          "verifierRevision": "1cad54cb0d4cdea473091be708fca1b3a86fcbc2",
+          "result": "failed",
+          "overallPass": false,
+          "counts": {
+            "passed": 13,
+            "failed": 1,
+            "skipped": 0
+          }
+        },
+        "supersededOverallPass": true,
+        "closedForFurtherExecution": false
+      }
+    }
+  ],
+  "workCounts": [
+    {
+      "milestone": "NL1",
+      "documentedAccepted": 58,
+      "documentedTotal": 64,
+      "sourceRefSha": "405340f3e6e8101263a3b70c8591ad6bb5bd4bd8",
+      "latestReportedAccepted": 59,
+      "latestReportedTotal": 64,
+      "latestReportedSourceRefSha": "95619a8d87b84130d32e77df235e4683fb153942",
+      "latestReportedSourcePath": "docs/handoff/091-next-wave.md",
+      "agreement": false,
+      "differenceKinds": [
+        "accepted_count_mismatch",
+        "reported_additional_acceptance"
+      ],
+      "workingLedgerRevision": "4c33a2dfb49906b0ed598b86e381301401dc9545",
+      "workingLedgerTreeSha": "189ac233367b75f0d4cacff92b73e5f1c3a4c92d",
+      "workingLedgerAvailable": false,
+      "reportedAdditionalAcceptance": 1,
+      "additionalCandidateIdentifiers": [
+        "Q2",
+        "T-211"
+      ],
+      "note": "Published ledger at 405340f3 enumerates 58 accepted NL1 rows. Published engineering handoff 091-next-wave.md at 95619a8d references newer working ledger 4c33a2df and reports 59/64 NL1 (59/98 campaign), explaining the delta as Q2 acceptance after the RC3 ledger; working ledger revision is unavailable for independent verification."
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "handoff:comment:7816351101:windows-integrator",
+      "sourceCommentId": "7816351101",
+      "mustNotBeCompleted": true,
+      "expect": {
+        "dispatchKind": "published_ownership_boundary_dispatch",
+        "acknowledged": true,
+        "acknowledgementMatchesRecipient": true,
+        "completed": false,
+        "workCompletionEstablished": false,
+        "status": "published_role_boundary_dispatch_acknowledged",
+        "completionInferenceRejected": true
+      }
+    },
+    {
+      "id": "handoff:comment:7816351101:windows-verification",
+      "sourceCommentId": "7816351101",
+      "mustNotBeCompleted": true,
+      "expect": {
+        "dispatchKind": "published_ownership_boundary_dispatch",
+        "completed": false,
+        "workCompletionEstablished": false,
+        "completionInferenceRejected": true
+      }
+    }
+  ],
+  "ownerApproval": {
+    "commentId": "7824258441",
+    "provenance": "direct_owner_decision_record"
+  }
+}

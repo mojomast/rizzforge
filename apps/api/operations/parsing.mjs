@@ -763,26 +763,50 @@ export function extractClaimFromText(text, { roleKey, createdAt, sourceUrl, sour
 export function parseStatusReport(text, context = {}) {
   const value = normalizeText(text);
   const heading = firstLine(value, 200);
-  let accepted = null, total = null;
+  const config = context.config || {};
+  const milestonePatterns = (config.milestones || []).flatMap(item => [item.key, ...(item.patterns || [])]).filter(pattern => typeof pattern === 'string' && /^[A-Za-z0-9_-]+$/.test(pattern));
+  const candidates = [];
   for (const match of value.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)) {
     const a = Number(match[1]), t = Number(match[2]);
-    if (t <= 5000 && /accepted|locally|campaign|cards?|stages?|complete|passed/i.test(value.slice(Math.max(0, match.index - 80), match.index + match[0].length + 80))) {
-      accepted = a; total = t;
-      if (/accepted|locally/i.test(value.slice(Math.max(0, match.index - 40), match.index + match[0].length + 40))) break;
-    }
+    if (!(a >= 0 && t > 0 && t <= 5000 && a <= t)) continue;
+    const window = value.slice(Math.max(0, match.index - 65), Math.min(value.length, match.index + match[0].length + 65));
+    const after = value.slice(match.index + match[0].length, match.index + match[0].length + 32);
+    const suffixStageOnly = /^\s*(?:stages?|tests?|checks?|jobs?|passed|ignored|complete|green)\b/i.test(after) && !/\b(?:accepted|locally|campaign|cards?)\b/i.test(after);
+    if (suffixStageOnly) continue;
+    const hasAcceptedContext = /\b(?:accepted|locally(?:\s+accepted)?|cards?\s+accepted)\b/i.test(window);
+    const hasCampaignContext = /\bcampaign\b/i.test(window);
+    const hasMilestoneContext = milestonePatterns.some(pattern => { try { return new RegExp(`\\b${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(window); } catch { return false; } });
+    const stageOnly = /\b(?:stages?|tests?|checks?|jobs?|passed|ignored|complete|green)\b/i.test(window) && !hasAcceptedContext && !hasCampaignContext;
+    if (!hasAcceptedContext && !hasCampaignContext && !hasMilestoneContext) continue;
+    if (stageOnly) continue;
+    let score = 0;
+    if (hasAcceptedContext) score += 100;
+    if (hasCampaignContext) score += 55;
+    if (hasMilestoneContext) score += 115;
+    if (match.index < 260) score += 20;
+    if (/\bpublished\b[^.\n]{0,40}\bcontains\b|\bpublished\s+ledger\b/i.test(window)) score -= 30;
+    candidates.push({accepted: a, total: t, score, index: match.index, window});
   }
-  if (accepted === null) {
-    const match = /\b(\d+)\s+cards?\s+accepted/i.exec(value);
-    if (match) accepted = Number(match[1]);
+  candidates.sort((left, right) => right.score - left.score || left.index - right.index);
+  const chosen = candidates.find(item => item.score > 0) || null;
+  const accepted = chosen ? chosen.accepted : null;
+  const total = chosen ? chosen.total : null;
+  let acceptedAlternates = null;
+  if (chosen) {
+    acceptedAlternates = candidates.filter(item => item.index !== chosen.index && item.accepted !== chosen.accepted || item.total !== chosen.total).map(item => ({accepted: item.accepted, total: item.total}));
+    acceptedAlternates = [...new Map(acceptedAlternates.map(item => [`${item.accepted}/${item.total}`, item])).values()].slice(0, 4);
   }
   const published = /\b(?:published|preview)\b/i.test(value) && /[0-9a-f]{7,40}/i.test(value);
   const revisions = extractFullShas(value);
   const previewMatch = /(?:preview|published[^`\n]{0,80}|at)\s*`?([0-9a-f]{7,40})`?/i.exec(value);
+  const basis = /locally\s+accepted|accepted\s+locally/i.test(value) ? 'locally_reported_acceptance' : (/published|ledger|preview/i.test(value) ? 'published_or_preview_report' : 'reported_progress');
   return {
     title: heading,
     accepted,
     total,
-    isProgress: accepted !== null && /(?:accepted|locally|campaign|cards?|stages?|complete|passed)/i.test(value),
+    acceptedAlternates,
+    basis,
+    isProgress: accepted !== null,
     isPublication: published,
     previewRevision: previewMatch ? (context.resolver?.resolve(previewMatch[1]) || previewMatch[1]) : (revisions.find((sha) => /preview|published/i.test(value.slice(Math.max(0, value.indexOf(sha) - 80), value.indexOf(sha)))) || null),
     summary: truncate(stripMarkdown(value.split('\n').slice(0, 8).join(' ')), 500),

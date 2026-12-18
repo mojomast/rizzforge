@@ -66,3 +66,19 @@ The package in `agent/` provides:
 - Exact owner provisioning and the Linux coordinator onboarding prompt are in `docs/operations-linux-pilot.md` and `agent/onboarding/linux-coordinator.md`.
 
 See `docs/operations-access-and-backup.md` for distributed connectivity options and `docs/operations-linux-pilot.md` for the shadow pilot.
+
+## Follow-up intelligence hardening commands and endpoints
+
+Added on `feat/operations-intelligence-hardening` (stacked on project hydration PR #20):
+
+- CLI `coordinate [--role R] [--since CURSOR] [--json] [--max-tokens N] [--max-chars N]` — single compact ordered coordination response: baseline verdict, next pin, package/receipt, remaining proof, who owes what, changes, completed evidence/handoffs, verification still required, conflicts/uncertainty, source freshness and explicit overflow continuations.
+- CLI `complete [--role R] [--json]` — deterministic completeness assessment; critical omissions, missing/conflicting/superseded evidence, completion-evidence reconciliation and no-false-release-ready/no-inferred-owner-authorization conclusions.
+- CLI `sources [--role R] [--json]` — source-specific freshness, last conditional validation vs retrieval/change, required vs optional unprocessed evidence, pending reconciliation, lag and local-snapshot caveat.
+- CLI `investigate [anchor|--question Q] [--role R] [--json] [--refresh] [--max-targets N] [--max-seconds N] [--max-requests N]` — local-evidence-first bounded investigation planner; `--refresh` enqueues bounded read-only worker refresh only when justified.
+- Agent/workspace endpoints under `/internal/projects/{projectId}/operations/`:
+  - `GET coordinate?role=&since=&maxTokens=&maxChars=&focus=`
+  - `GET completeness?role=&section=&offset=&limit=&view=actionable` (`section` supports `criticalOmissions`, `verificationRequests`, `handoffs`, `packages`, `decisions`, `candidates`, `workPackages`, `completedEvidence`, `sourceGaps`)
+  - `GET source-freshness?role=`
+  - `GET investigate?role=&anchor=&question=&offset=&limit=`
+  - `POST investigate` (owner/director or bound agent; queues bounded targeted GET-only worker refresh with strict target/time/request budgets and dedupe).
+- Overflow/continuation policy: critical omissions and obligations are never silently trimmed. Structured responses carry explicit `overflow` objects with `truncated/returned/total/continuation`; change pages carry `nextSince`/continuation cursor; Markdown renders a prioritized subset with explicit omitted counts and deterministic continuation paths. Cursors never advance over entries omitted from structured responses.
