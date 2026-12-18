@@ -30,43 +30,183 @@ function obligationBuckets(prioritization = {}) {
   };
 }
 
-function matchesTarget(item, target, fields = []) {
-  if (!item || !target) return false;
-  const t = lower(target);
-  const candidates = [];
-  for (const field of ['id', 'obligationId', 'commentId', 'requestId', 'rawId', 'artifactSha256', 'artifactName', 'name', 'title', 'sourceUrl', 'subjectId', 'findingId', ...fields]) {
-    if (item[field] !== undefined && item[field] !== null) candidates.push(item[field]);
+const QUEUE_PRIORITY = ['recommended','actionable','unresolved','confirmed_blocker','release_gate','blocked','monitoring','awaiting_verification','excluded','audit_only','uncertainty','finding','package','evidence_subject','critical_omission','informational'];
+const QUEUE_RANK = new Map(QUEUE_PRIORITY.map((q, i) => [q, i]));
+const stablePartKey = part => {
+  const parts = [part.obligationId, part.id, part.rawId, part.requestId, part.commentId, part.sha256, part.artifactSha256, part.name, part.artifactName, part.title, part.whatChanged, part.category, part.queue].filter(v => v !== null && v !== undefined).map(String);
+  return parts.join('|') || JSON.stringify(part).slice(0, 120);
+};
+const collectStrings = (value, out) => {
+  if (Array.isArray(value)) { for (const item of value) collectStrings(item, out); return; }
+  if (value === null || value === undefined) return;
+  const str = String(value).trim();
+  if (str) out.push(str);
+};
+function bundleIdentifiers(bundle) {
+  const out = {ids: new Set(), sourceUrls: new Set(), digests: new Set(), revisions: new Set(), names: new Set(), titles: new Set(), checks: new Set(), products: new Set(), commentIds: new Set()};
+  const add = (set, value) => { if (value === null || value === undefined) return; const v = String(value).trim().toLowerCase(); if (v) set.add(v); };
+  for (const part of bundle.parts) {
+    for (const field of ['obligationId', 'id', 'requestId', 'rawId', 'findingId', 'subjectId', 'code']) add(out.ids, part[field]);
+    add(out.ids, part.commentId); add(out.commentIds, part.commentId);
+    if (part.sourceUrl) add(out.sourceUrls, part.sourceUrl);
+    if (part.url) add(out.sourceUrls, part.url);
+    for (const field of ['sha256', 'artifactSha256', 'linkedArtifactHash']) { if (part[field]) add(out.digests, part[field]); }
+    const isPackagePart = part.__sourceKind === 'package';
+    if (!isPackagePart) for (const field of ['targetRevision', 'targetCommit', 'targetTree', 'sourceRevision', 'sourceTree', 'currentRevision', 'artifactRevision', 'revision']) { if (part[field]) add(out.revisions, part[field]); }
+    for (const field of ['name', 'artifactName']) if (part[field]) add(out.names, part[field]);
+    for (const name of arr(part.names).concat(arr(part.artifactNames))) add(out.names, name);
+    for (const field of ['title', 'whatChanged', 'summary']) if (part[field]) add(out.titles, part[field]);
+    if (part.name) add(out.titles, part.name);
+    add(out.products, part.productKey);
+    if (!isPackagePart) {
+      const checkArrays = [part.failedScopes, part.failedChecks, part.passedChecks, part.passedScopes, part.unaffectedScopedChecks, part.verificationRun?.failedChecks, part.verificationRun?.passedChecks, part.currentVerificationRun?.failedChecks, part.currentVerificationRun?.passedChecks];
+      for (const list of checkArrays) for (const check of arr(list)) add(out.checks, check);
+      for (const detail of arr(part.verificationScopeDetails)) { add(out.checks, detail.check); add(out.checks, detail.scopeLabel); }
+      for (const detail of arr(part.verificationScopes ? Object.values(part.verificationScopes) : [])) { add(out.checks, detail.check); add(out.checks, detail.scopeLabel); }
+    }
+    if (part.confirmedBlocker) { for (const check of arr(part.confirmedBlocker.failedScopes)) add(out.checks, check); add(out.digests, part.confirmedBlocker.artifactSha256); add(out.names, part.confirmedBlocker.artifactName); }
+    if (part.replacement) { add(out.digests, part.replacement.sha256); add(out.names, part.replacement.name); add(out.revisions, part.replacement.sourceRevision); }
+    if (part.artifact && typeof part.artifact === 'object') { add(out.names, part.artifact.name); add(out.digests, part.artifact.sha256); add(out.revisions, part.artifact.sourceRevision); }
   }
-  if (item.obligation && typeof item.obligation === 'object') candidates.push(item.obligation.id, item.obligation.commentId);
-  if (item.recommendation) for (const ref of arr(item.recommendation.supportingEvidence)) candidates.push(ref.commentId, ref.sourceUrl, ref.artifactSha256);
-  return candidates.some(value => {
-    const v = lower(value);
-    if (!v) return false;
-    if (v === t) return true;
-    if (t.length >= 6 && v.includes(t)) return true;
-    if (/^[0-9a-f]{7,64}$/.test(t) && /^[0-9a-f]{7,64}$/.test(v) && (v.startsWith(t) || t.startsWith(v))) return true;
-    return false;
-  });
+  return out;
+}
+function bundleSummary(bundle) {
+  const ids = bundleIdentifiers(bundle);
+  const primary = bundle.parts.slice().sort((a, b) => (QUEUE_RANK.get(a.queue) ?? 99) - (QUEUE_RANK.get(b.queue) ?? 99) || stablePartKey(a).localeCompare(stablePartKey(b)))[0] || {};
+  const id = primary.id || primary.obligationId || primary.requestId || primary.rawId || primary.sha256 || primary.commentId || bundle.key;
+  const title = primary.title || primary.action || primary.name || primary.whatChanged || bundle.subject?.whatChanged || bundle.package?.name || primary.whatChanged || id;
+  return {
+    id: String(id), title: String(title), kind: primary.kind || bundle.kind || (bundle.package ? 'package' : bundle.finding ? 'finding' : bundle.subject ? 'evidence_subject' : primary.sourceType || 'evidence'),
+    queue: bundle.queue, commentId: [...ids.commentIds][0] || null,
+    artifactSha256: [...ids.digests].find(d => /^[0-9a-f]{64}$/.test(d)) || null, artifactName: [...ids.names][0] || null,
+    productKey: [...ids.products][0] || null, targetRevision: [...ids.revisions][0] || null,
+    receiverRoleKey: primary.receiverRoleKey || null,
+  };
+}
+function matchBundle(bundle, target) {
+  const ids = bundleIdentifiers(bundle);
+  const raw = target.trim(); if (!raw) return null;
+  const tl = raw.toLowerCase();
+  const hex7to63 = /^[0-9a-f]{7,63}$/i.test(raw);
+  const hex40 = /^[0-9a-f]{40}$/i.test(raw);
+  const hex64 = /^[0-9a-f]{64}$/i.test(raw);
+  const tier0 = [];
+  const tier1 = [];
+  const match = (tier, kind, value) => (tier === 0 ? tier0 : tier1).push({tier, matchType: kind, matchValue: value});
+  if (ids.ids.has(tl)) match(0, 'exact_id', raw);
+  if (ids.commentIds.has(tl)) match(0, 'exact_comment_id', raw);
+  if (ids.sourceUrls.has(tl)) match(0, 'exact_source_url', raw);
+  if (hex64 && bundle.package?.sha256 && lower(bundle.package.sha256) === tl) match(0, 'exact_artifact_sha256', raw);
+  else if (hex64 && ids.digests.has(tl)) match(1, 'exact_artifact_reference', raw);
+  if (hex40 && ids.revisions.has(tl)) match(0, 'exact_revision', raw);
+  if (ids.names.has(tl)) match(1, 'exact_artifact_filename', raw);
+  if (ids.titles.has(tl)) match(1, 'exact_title', raw);
+  if (ids.checks.has(tl)) match(1, 'exact_check_scope', raw);
+  if (hex7to63 && !hex40 && !hex64) {
+    const digestPrefix = [...ids.digests].find(v => /^[0-9a-f]{40,64}$/.test(v) && v.startsWith(tl));
+    const revisionPrefix = [...ids.revisions].find(v => /^[0-9a-f]{7,40}$/.test(v) && v.startsWith(tl));
+    if (digestPrefix) match(1, 'abbreviated_sha256', digestPrefix);
+    else if (revisionPrefix) match(1, 'abbreviated_revision', revisionPrefix);
+  }
+  if (tier0.length) return tier0[0];
+  if (tier1.length) return tier1[0];
+  // Loose matches are only suggestions; they never silently select an entity.
+  if (raw.length >= 3) {
+    const loose = [...ids.ids, ...ids.digests, ...ids.revisions, ...ids.names, ...ids.titles, ...ids.checks].find(v => v.includes(tl));
+    if (loose) return {tier: 2, matchType: 'partial_search_candidate', matchValue: loose};
+  }
+  return null;
+}
+function buildCandidateBundles({subjects = [], prioritization = {}, findings = [], canonicalPackages = [], completeness = null} = {}) {
+  const bundles = new Map();
+  const registerBundle = (key, partial = {}) => {
+    if (!bundles.has(key)) bundles.set(key, {key, parts: [], ...partial});
+    return bundles.get(key);
+  };
+  const addObligationPart = (part, queue) => {
+    if (!part) return;
+    const ids = [part.obligationId, part.id, part.requestId, part.rawId].filter(v => v !== null && v !== undefined && String(v) !== '');
+    const key = ids.length ? `id:${lower(ids[0])}` : (part.commentId ? `comment:${part.commentId}` : (part.sha256 || part.artifactSha256 ? `sha:${lower(part.sha256 || part.artifactSha256)}` : `part:${stablePartKey({...part, queue})}`));
+    const bundle = registerBundle(key);
+    if (!bundle.parts.some(existing => existing === part || (existing.queue === queue && stablePartKey(existing) === stablePartKey(part) && existing.id === part.id))) bundle.parts.push({...part, queue});
+    bundle.queue = QUEUE_PRIORITY.find(q => bundle.parts.some(p => p.queue === q)) || queue;
+  };
+  const buckets = obligationBuckets(prioritization || {});
+  for (const [queue, items] of Object.entries(buckets)) {
+    for (const item of arr(items).slice().sort((a, b) => stablePartKey(a).localeCompare(stablePartKey(b)))) addObligationPart(item, queue);
+  }
+  for (const omission of arr(completeness?.criticalOmissions).slice().sort((a, b) => stablePartKey(a).localeCompare(stablePartKey(b)))) {
+    const key = omission.subjectId ? `omit:${lower(omission.subjectId)}` : null;
+    if (key && bundles.has(key)) continue;
+    const bundle = registerBundle(key || `omit:${stablePartKey(omission)}`);
+    bundle.parts.push({...omission, queue: 'critical_omission', id: omission.subjectId || omission.code, title: omission.title, whatChanged: omission.title});
+    bundle.queue = 'critical_omission';
+  }
+  // Attach subjects to exactly matching obligation bundles by exact commentId; otherwise they are independent inspectable evidence candidates.
+  for (const subject of arr(subjects).slice().sort((a, b) => stablePartKey(a).localeCompare(stablePartKey(b)))) {
+    const matches = subject.commentId ? [...bundles.values()].filter(bundle => bundle.parts.some(part => part.commentId && String(part.commentId) === String(subject.commentId))) : [];
+    if (matches.length) {
+      for (const bundle of matches) if (!bundle.subject) bundle.subject = subject;
+      for (const bundle of matches) if (!bundle.parts.some(part => part.__sourceKind === 'subject' && stablePartKey(part) === stablePartKey(subject))) bundle.parts.push({...subject, queue: 'evidence_subject', __sourceKind: 'subject'});
+    } else {
+      const key = subject.id ? `subject:${lower(subject.id)}` : (subject.commentId ? `subject:${subject.commentId}` : `subject:${stablePartKey(subject)}`);
+      const bundle = registerBundle(key, {subject, kind: 'evidence_subject'});
+      bundle.parts.push({...subject, queue: 'evidence_subject', __sourceKind: 'subject'});
+      bundle.queue = bundle.queue || 'evidence_subject';
+    }
+  }
+  for (const finding of arr(findings).slice().sort((a, b) => stablePartKey(a).localeCompare(stablePartKey(b)))) {
+    const linkedKey = finding.id ? `id:${lower(finding.id)}` : (finding.subjectKey ? `id:${lower(finding.subjectKey)}` : null);
+    const linked = linkedKey && bundles.get(linkedKey);
+    const bundle = linked || registerBundle(finding.id ? `finding:${lower(finding.id)}` : `finding:${stablePartKey(finding)}`, {finding, kind: 'finding'});
+    bundle.finding = finding;
+    bundle.parts.push({...finding, queue: 'finding', __sourceKind: 'finding'});
+    if (!bundle.queue) bundle.queue = 'finding';
+  }
+  for (const pkg of arr(canonicalPackages).slice().sort((a, b) => stablePartKey(a).localeCompare(stablePartKey(b)))) {
+    const key = pkg.sha256 ? `package:${lower(pkg.sha256)}` : `package-name:${lower(pkg.name || 'unnamed')}`;
+    const bundle = registerBundle(key, {package: pkg, kind: 'package'});
+    bundle.package = pkg;
+    bundle.parts.push({...pkg, id: pkg.sha256 || pkg.name, title: pkg.name || pkg.sha256, queue: 'package', __sourceKind: 'package'});
+    bundle.queue = bundle.queue || 'package';
+  }
+  const list = [...bundles.values()].sort((a, b) => a.key.localeCompare(b.key));
+  for (const bundle of list) bundle.summary = bundleSummary(bundle);
+  return list;
+}
+function selectBundle(bundles, target) {
+  const raw = String(target || '').trim();
+  if (!raw) return {error: 'target_not_found', candidates: []};
+  const matched = bundles.map(bundle => ({bundle, match: matchBundle(bundle, raw)})).filter(item => item.match);
+  const tier0 = matched.filter(item => item.match.tier === 0).sort((a, b) => a.bundle.key.localeCompare(b.bundle.key));
+  const tier1 = matched.filter(item => item.match.tier === 1).sort((a, b) => a.bundle.key.localeCompare(b.bundle.key));
+  const loose = matched.filter(item => item.match.tier === 2).sort((a, b) => a.bundle.key.localeCompare(b.bundle.key));
+  const describe = item => ({...item.bundle.summary, matchType: item.match.matchType, matchValue: item.match.matchValue});
+  if (tier0.length === 1) return {bundle: tier0[0].bundle, match: tier0[0].match};
+  if (tier0.length > 1) return {error: 'ambiguous_target', candidates: tier0.map(describe), reason: 'multiple distinct entities share this exact canonical identifier'};
+  if (tier1.length === 1) return {bundle: tier1[0].bundle, match: tier1[0].match};
+  if (tier1.length > 1) return {error: 'ambiguous_target', candidates: tier1.map(describe), reason: 'multiple distinct entities match this filename/title/check/abbreviated identity; provide an exact canonical id, comment id or full SHA-256'};
+  if (loose.length) return {error: 'ambiguous_target', candidates: loose.map(describe), reason: 'partial/substring search candidates require disambiguation; provide an exact canonical id, comment id or full SHA-256'};
+  return {error: 'target_not_found', candidates: []};
+}
+function selectMatchedParts(bundle) {
+  if (!bundle) return {matched: null, subject: null, pkg: null, finding: null};
+  const obligationParts = bundle.parts.filter(part => !part.__sourceKind && part.queue !== 'package' && part.queue !== 'finding' && part.queue !== 'evidence_subject' && part.queue !== 'critical_omission');
+  const ranked = obligationParts.slice().sort((a, b) => (QUEUE_RANK.get(a.queue) ?? 99) - (QUEUE_RANK.get(b.queue) ?? 99) || stablePartKey(a).localeCompare(stablePartKey(b)));
+  const rec = ranked.find(part => part.queue === 'recommended') || null;
+  const base = ranked.find(part => part.queue !== 'recommended') || ranked[0] || null;
+  let matched = null;
+  if (rec) matched = {...(base || {}), ...rec, queue: 'recommended', recommendation: rec.recommendation || base?.recommendation || null, classification: base?.classification || rec.classification || (rec.category === 'confirmed_blocker' ? 'legitimately_unresolved' : undefined)};
+  else if (base) matched = {...base};
+  else if (bundle.package) matched = null;
+  const subject = bundle.subject || bundle.parts.find(part => part.__sourceKind === 'subject') || null;
+  const pkg = bundle.package || bundle.parts.find(part => part.__sourceKind === 'package') || null;
+  const finding = bundle.finding || bundle.parts.find(part => part.__sourceKind === 'finding') || null;
+  return {matched, subject, pkg, finding};
 }
 
 export function decisionInspectionTargets({subjects = [], prioritization = {}, findings = [], canonicalPackages = [], completeness = null} = {}) {
-  const targets = new Map();
-  const add = item => {
-    if (!item) return;
-    const key = item.id || item.commentId || item.artifactSha256 || item.name || item.title;
-    if (!key || targets.has(String(key))) return;
-    targets.set(String(key), {
-      id: String(key), commentId: item.commentId || null, title: item.title || item.action || item.name || item.name || String(key),
-      artifactSha256: item.artifactSha256 || item.sha256 || null, category: item.category || item.kind || null,
-      queue: item.queue || item.classification || null,
-    });
-  };
-  for (const bucket of Object.values(obligationBuckets(prioritization))) for (const item of bucket) add(item);
-  for (const subject of arr(subjects)) add({id: subject.id || subject.commentId, commentId: subject.commentId, title: subject.whatChanged || subject.action, category: subject.action, queue: 'evidence_subject', artifactSha256: subject.artifactSha256});
-  for (const finding of arr(findings)) add({id: finding.id, title: finding.title, category: finding.category, queue: finding.state || 'finding'});
-  for (const pkg of arr(canonicalPackages)) add({id: pkg.sha256 || pkg.name, title: pkg.name || pkg.sha256, artifactSha256: pkg.sha256, category: 'package', queue: pkg.packageFullyCompliant === false ? 'non_compliant_package' : 'package'});
-  for (const omission of arr(completeness?.criticalOmissions)) add({id: omission.subjectId || omission.code, commentId: omission.commentId, title: omission.title, category: omission.code, queue: 'critical_omission', artifactSha256: null});
-  return [...targets.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return buildCandidateBundles({subjects, prioritization, findings, canonicalPackages, completeness}).map(bundle => bundle.summary).sort((a, b) => String(a.id).localeCompare(String(b.id)) || String(a.queue).localeCompare(String(b.queue)));
 }
 
 function determineEligibility(item, queue, prioritization) {
@@ -96,29 +236,30 @@ function determineEligibility(item, queue, prioritization) {
 
 export function explainOperationalItem({target, role = null, revision = null, now = Date.now(), subjects = [], completeness = null, prioritization = null, canonicalPackages = [], findings = [], freshness = null, recentChanges = [], inspectionHistory = null} = {}) {
   const targetKey = text(target) || '';
-  const buckets = obligationBuckets(prioritization || {});
-  const allBuckets = Object.entries(buckets);
-  let matched = null;
-  for (const [queue, items] of allBuckets) {
-    const hit = items.find(item => matchesTarget(item, targetKey));
-    if (hit) { matched = {...hit, queue}; break; }
-  }
-  let pkg = null;
-  let subject = null;
-  let finding = null;
-  if (!matched) {
-    pkg = arr(canonicalPackages).find(item => matchesTarget(item, targetKey, ['sha256', 'name'])) || null;
-    subject = arr(subjects).find(item => matchesTarget(item, targetKey, ['commentId', 'artifactSha256', 'targetRevision', 'targetTree'])) || null;
-    finding = arr(findings).find(item => matchesTarget(item, targetKey, ['id', 'subjectKey'])) || null;
-  }
-  if (!matched && !pkg && !subject && !finding) {
+  const bundles = buildCandidateBundles({subjects, prioritization, findings, canonicalPackages, completeness});
+  const selected = selectBundle(bundles, targetKey);
+  if (selected.error) {
+    const ambiguous = selected.error === 'ambiguous_target';
     return {
       schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision, role, target: targetKey || null,
-      found: false, error: 'target_not_found',
-      message: 'No recommendation, obligation, package, evidence subject or finding matched this target in the current materialized snapshot.',
+      found: false, error: selected.error,
+      message: ambiguous
+        ? `Ambiguous target “${targetKey}”: ${selected.reason || 'multiple entities match'}. No entity was selected; inspect candidates and retry with an exact canonical identifier.`
+        : 'No recommendation, obligation, package, evidence subject or finding matched this exact target in the current materialized snapshot. Substring matches are never auto-selected.',
+      ...(ambiguous ? {requiresDisambiguation: true, candidates: selected.candidates} : {}),
       availableTargets: decisionInspectionTargets({subjects, prioritization, findings, canonicalPackages, completeness}).slice(0, 40),
+      disambiguationFields: ['id/obligationId/commentId', 'artifact full SHA-256', 'exact source URL', 'product-qualified exact comment/id'],
       readOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval',
     };
+  }
+  const selectedParts = selectMatchedParts(selected.bundle);
+  let matched = selectedParts.matched;
+  let pkg = selectedParts.pkg;
+  let subject = selectedParts.subject;
+  let finding = selectedParts.finding;
+  const selectionMatch = selected.match || null;
+  if (!matched && !pkg && !subject && !finding) {
+    return {schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision, role, target: targetKey || null, found: false, error: 'target_not_found', message: 'No inspectable entity matched this target.', readOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval'};
   }
   const obligation = matched || null;
   const refCommentId = obligation?.commentId || subject?.commentId || pkg?.sourceCommentIds?.[0] || finding?.commentId || null;
@@ -126,7 +267,10 @@ export function explainOperationalItem({target, role = null, revision = null, no
   if (!subject && refCommentId) subject = arr(subjects).find(s => String(s.commentId) === String(refCommentId)) || null;
   if (!pkg && obligation?.artifactSha256) pkg = arr(canonicalPackages).find(p => lower(p.sha256) === lower(obligation.artifactSha256)) || null;
   if (!pkg && subject?.artifactSha256) pkg = arr(canonicalPackages).find(p => lower(p.sha256) === lower(subject.artifactSha256)) || null;
-  if (!pkg && obligation?.artifactName) pkg = arr(canonicalPackages).find(p => p.name === obligation.artifactName && p.sha256) || null;
+  if (!pkg && obligation?.artifactName && !obligation.artifactSha256) {
+    const named = arr(canonicalPackages).filter(p => p.name === obligation.artifactName && !p.sha256);
+    if (named.length === 1) pkg = named[0];
+  }
   const originalEvidence = [];
   const pushEvidence = (ref, kind = 'source') => {
     if (!ref) return;
@@ -238,7 +382,7 @@ export function explainOperationalItem({target, role = null, revision = null, no
   })();
   return {
     schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision: revision || null, role: role || null,
-    target: targetKey, found: true, readOnly: true, advisoryOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval',
+    target: targetKey, found: true, selectionMatch: selectionMatch ? {tier: selectionMatch.tier, matchType: selectionMatch.matchType, matchValue: selectionMatch.matchValue, canonicalKey: selected.bundle?.key || null} : null, readOnly: true, advisoryOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval',
     summary: {id: decisionItem.id, title: decisionItem.title, kind: obligation?.kind || (pkg ? 'package' : subject ? 'evidence_subject' : 'finding'), queue, lifecycleState: decisionItem.lifecycleState || obligation?.lifecycleState || null, foundIn: obligation?.queue || queue, productKey: decisionItem.productKey || null, receiverRoleKey: decisionItem.receiverRoleKey || null, recipientConfidence: obligation?.receiverConfidence || decisionItem.receiverConfidence || null},
     originalEvidence: cleanEvidence.slice(0, 30),
     extractedFacts: subject ? {

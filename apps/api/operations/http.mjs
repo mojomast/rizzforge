@@ -303,9 +303,13 @@ export function compactInvestigation(response) {
 export function compactBriefing(response) {
   return {
     schemaVersion: response.schemaVersion, generatedAt: response.generatedAt, revision: response.revision, role: response.role, roleName: response.roleName,
-    markdown: response.markdown || '', budget: response.budget || null,
+    markdown: response.markdown || '', markdownBytes: Buffer.byteLength(response.markdown || ''), budget: response.budget || null,
+    withinBudget: response.withinBudget ?? null, overBudget: response.overBudget ?? null,
+    criticalOmissions: response.criticalOmissions || [], criticalOmissionsTotal: response.criticalOmissionsTotal ?? arr(response.criticalOmissions).length,
+    criticalOmissionsComplete: response.criticalOmissionsComplete ?? (response.overflow?.criticalOmissions?.truncated !== true),
+    overflow: response.overflow || null,
     changes: response.changes ? {cursor: response.changes.cursor || null, snapshotCursor: response.changes.snapshotCursor || null, resyncRequired: response.changes.resyncRequired === true, noChanges: response.changes.noChanges === true} : null,
-    compact: true, fullEndpointNote: 'Markdown and cursor are complete; use coordinate --json or briefing with JSON for full structured sections.',
+    compact: true, fullEndpointNote: 'Markdown, critical obligations, explicit overflow and cursor are preserved; use coordinate --json or briefing with JSON for full optional sections.',
   };
 }
 function arr(value) { return Array.isArray(value) ? value : []; }
@@ -814,24 +818,34 @@ export async function operationsHttp(ctx) {
           const laterAtMs = Date.parse(laterAt), laterObsMs = Date.parse(laterObserved);
           if (!Number.isFinite(laterAtMs) || !Number.isFinite(laterObsMs)) fail(422, 'invalid_parameter');
           const limit = Math.max(1, Math.min(5000, Math.floor(Number(query.limit) || 2000)));
-          // Bounded read from existing history tables only; no new unbounded history storage is created.
+          const eventOffset = Math.max(0, Math.min(1000000, Math.floor(Number(query.eventOffset) || 0)));
+          const recordOffset = Math.max(0, Math.min(1000000, Math.floor(Number(query.recordOffset) || 0)));
+          // Bounded, paginated read from existing history tables only; no new unbounded history storage is created.
+          const eventParams = [w, p, new Date(laterAtMs).toISOString(), new Date(laterObsMs).toISOString()];
+          const eventTotal = Number((await client.query(`SELECT count(*)::int AS total FROM ops_events
+            WHERE w=$1 AND p=$2 AND occurred_at <= $3 AND observed_at <= $4`, eventParams)).rows[0]?.total || 0);
           const eventRows = (await client.query(`SELECT event_key, kind, occurred_at, observed_at, source_type, source_id, source_url, revision, title, summary, payload
             FROM ops_events WHERE w=$1 AND p=$2 AND occurred_at <= $3 AND observed_at <= $4
-            ORDER BY occurred_at ASC, observed_at ASC LIMIT $5`, [w, p, new Date(laterAtMs).toISOString(), new Date(laterObsMs).toISOString(), limit])).rows;
-          const recordRows = (await client.query(`SELECT source_type, source_id, source_url, revision, source_timestamp, first_observed_at, observed_at, body
-            FROM ops_records WHERE w=$1 AND p=$2 AND deleted_at IS NULL AND observed_at <= $3
-            ORDER BY observed_at ASC LIMIT $4`, [w, p, new Date(laterObsMs).toISOString(), Math.max(1, limit - eventRows.length)])).rows;
+            ORDER BY occurred_at ASC, observed_at ASC, event_key ASC LIMIT $5 OFFSET $6`, [...eventParams, limit, eventOffset])).rows;
+          const recordParams = [w, p, new Date(laterObsMs).toISOString(), new Date(laterAtMs).toISOString()];
+          const recordTotal = Number((await client.query(`SELECT count(*)::int AS total FROM ops_records
+            WHERE w=$1 AND p=$2 AND observed_at <= $3 AND (source_timestamp IS NULL OR source_timestamp <= $4)`, recordParams)).rows[0]?.total || 0);
+          const recordRows = (await client.query(`SELECT source_type, source_id, source_url, revision, source_timestamp, first_observed_at, observed_at, deleted_at, body
+            FROM ops_records WHERE w=$1 AND p=$2 AND observed_at <= $3 AND (source_timestamp IS NULL OR source_timestamp <= $4)
+            ORDER BY observed_at ASC, source_type ASC, source_id ASC LIMIT $5 OFFSET $6`, [...recordParams, limit, recordOffset])).rows;
           const mapEvent = row => {
             const payload = row.payload || {};
             let kind = row.kind || 'event';
-            if (/verification/i.test(kind) && payload.result) kind = 'verification';
-            else if (/candidate/i.test(kind)) kind = 'candidate';
+            if (/verification/i.test(kind) && (payload.result || payload.verificationRun)) kind = 'verification';
             else if (/candidate/i.test(kind)) kind = 'candidate';
             else if (/defect|blocker/i.test(kind)) kind = 'defect';
             else if (/decision/i.test(kind)) kind = 'decision';
             else if (/handoff|ownership|assignment/i.test(kind)) kind = 'ownership';
             const commentMatch = /issuecomment-(\d+)/.exec(String(row.source_url || ''));
-            return {id: row.event_key, kind, occurredAt: row.occurred_at, observedAt: row.observed_at, sourceRevision: row.revision, sourceUrl: row.source_url, commentId: payload.commentId || commentMatch?.[1] || null, data: payload, title: row.title, summary: row.summary};
+            return {id: row.event_key, kind, occurredAt: row.occurred_at, observedAt: row.observed_at, sourceRevision: row.revision, sourceUrl: row.source_url,
+              commentId: payload.commentId || commentMatch?.[1] || null, data: payload, title: row.title, summary: row.summary,
+              deletedAt: payload.deletedAt || payload.deleted_at || null, supersededAt: payload.supersededAt || null, correctedAt: payload.correctedAt || null,
+              lifecycleStatus: payload.lifecycleStatus || null, provenanceOnly: payload.provenanceOnly === true};
           };
           const mapRecord = row => {
             const body = row.body || {};
@@ -841,16 +855,44 @@ export async function operationsHttp(ctx) {
             else if (/candidate/.test(kind)) kind = 'candidate';
             else if (/decision/.test(kind)) kind = 'decision';
             else if (/defect|blocker/.test(kind)) kind = 'defect';
+            else if (/handoff|ownership|assignment/.test(kind)) kind = 'ownership';
             const commentMatch = /issuecomment-(\d+)/.exec(String(row.source_url || ''));
-            return {id: row.source_id, kind, occurredAt: row.source_timestamp, observedAt: row.observed_at, sourceRevision: row.revision, sourceUrl: row.source_url, commentId: body.commentId || commentMatch?.[1] || null, data: body};
+            return {id: row.source_id, kind, occurredAt: row.source_timestamp, observedAt: row.observed_at, sourceRevision: row.revision, sourceUrl: row.source_url,
+              commentId: body.commentId || commentMatch?.[1] || null, data: body, title: body.title || null, summary: body.summary || null,
+              deletedAt: row.deleted_at || body.deletedAt || body.deleted_at || null, supersededAt: body.supersededAt || body.superseded_at || null,
+              correctedAt: body.correctedAt || body.corrected_at || null, lifecycleStatus: body.lifecycleStatus || null, provenanceOnly: body.provenanceOnly === true};
           };
           const records = [...eventRows.map(mapEvent), ...recordRows.map(mapRecord)];
-          const earlier = reconstructOperationalHistory({records, at: query.at || null, observedBefore: query.observedBefore || null, sourceRevision: query.sourceRevision || null});
-          const later = reconstructOperationalHistory({records, at: laterAt, observedBefore: laterObserved, sourceRevision: query.compareSourceRevision || query.sourceRevision || null});
+          const eventHasMore = eventTotal > eventOffset + eventRows.length;
+          const recordHasMore = recordTotal > recordOffset + recordRows.length;
+          const params = new URLSearchParams();
+          for (const key of ['at','observedBefore','sourceRevision','compareAt','compareObservedBefore','compareSourceRevision']) if (query[key]) params.set(key, query[key]);
+          params.set('limit', String(limit));
+          if (eventHasMore) params.set('eventOffset', String(eventOffset + eventRows.length));
+          if (recordHasMore) params.set('recordOffset', String(recordOffset + recordRows.length));
+          const continuation = eventHasMore || recordHasMore ? `/operations/history/compare?${params.toString()}` : null;
+          const pagination = {
+            limit, eventOffset, recordOffset,
+            events: {returned: eventRows.length, total: eventTotal, offset: eventOffset, hasMore: eventHasMore, nextOffset: eventHasMore ? eventOffset + eventRows.length : null},
+            records: {returned: recordRows.length, total: recordTotal, offset: recordOffset, hasMore: recordHasMore, nextOffset: recordHasMore ? recordOffset + recordRows.length : null},
+            continuation,
+          };
+          const readComplete = eventOffset === 0 && recordOffset === 0 && !eventHasMore && !recordHasMore;
+          const suppliedCompleteness = {
+            complete: readComplete,
+            truncated: !readComplete,
+            reason: readComplete ? null : (eventHasMore || recordHasMore ? 'retrieval_limit_exceeded' : 'partial_page_offset'),
+            retrievalLimit: limit,
+            pagination,
+            continuation,
+            retention: {boundedReadLimitPerTable: limit, totalReturned: records.length, eventTotal, recordTotal, continuation, storagePolicy: 'Read-only bounded pagination over existing ops_events/ops_records; deleted/superseded/corrected records are retained as provenance and excluded from active state by lifecycle cutoff; no new unbounded historical storage; deployment retention follows existing sync/database backup policies.'},
+          };
+          const earlier = reconstructOperationalHistory({records, at: query.at || null, observedBefore: query.observedBefore || null, sourceRevision: query.sourceRevision || null, completeness: suppliedCompleteness});
+          const later = reconstructOperationalHistory({records, at: laterAt, observedBefore: laterObserved, sourceRevision: query.compareSourceRevision || query.sourceRevision || null, completeness: suppliedCompleteness});
           const comparison = compareHistoricalStates(earlier, later);
-          return {schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision: null, earlier, later, comparison, retention: {boundedReadLimit: limit, eventRowsRead: eventRows.length, recordRowsRead: recordRows.length, storagePolicy: 'Read-only bounded reconstruction from existing ops_events/ops_records; no new unbounded historical storage; deployment retention follows existing sync/database backup policies.'}, readOnly: true};
+          return {schemaVersion: 2, generatedAt: new Date(now).toISOString(), revision: null, completeness: suppliedCompleteness, pagination, earlier, later, comparison, retention: suppliedCompleteness.retention, readOnly: true};
         };
-        return await respondAgent(ctx, { key: `agent:history:${role || 'all'}:${query.at || ''}:${query.observedBefore || ''}:${query.compareAt || ''}:${query.compareObservedBefore || ''}:${query.sourceRevision || ''}`, markdown, instrument,
+        return await respondAgent(ctx, { key: `agent:history:${role || 'all'}:${query.at || ''}:${query.observedBefore || ''}:${query.compareAt || ''}:${query.compareObservedBefore || ''}:${query.sourceRevision || ''}:${query.eventOffset || ''}:${query.recordOffset || ''}:${query.limit || ''}`, markdown, instrument,
           dataBuilder: async () => await readHistory(),
           markdownBuilder: async () => historyComparisonMarkdown((await readHistory()).comparison) });
       }

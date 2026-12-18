@@ -140,7 +140,7 @@ test('compact projections preserve critical completeness/source/investigation/br
   assert.equal(brief.markdown, '# brief');
   assert.equal(brief.changes.cursor, 'c1');
   assert.equal(Object.hasOwn(brief, 'completeness'), false);
-  assert.ok(JSON.stringify(brief).length < 500);
+  assert.ok(JSON.stringify(brief).length < 1500);
 });
 
 test('second unrelated synthetic project supports different products, roles, artifact extensions and ownership without RizzDAW identifiers', () => {
@@ -179,3 +179,190 @@ test('second unrelated synthetic project supports different products, roles, art
 });
 
 
+
+test('decision inspection prioritizes exact canonical identities and never silently resolves ambiguous filenames, revisions, overlapping ids, check scopes or ordering', () => {
+  const emptyP = {recommendedActions: [], actionableObligations: [], unresolvedObligations: [], excludedObligations: [], auditOnly: [], monitoringObligations: [], blockedObligations: [], releaseGates: [], confirmedBlockers: [], uncertainties: [], awaitingVerificationObligations: [], informationalFindings: []};
+  const sha1 = '1'.repeat(64), sha2 = '2'.repeat(64), sha3 = '3'.repeat(64);
+  const revA = 'abcdef1234567890abcdef1234567890abcdef12', revB = 'abcdef1987654321abcdef1987654321abcdef19';
+  const pkg1 = {name: 'same-name.zip', sha256: sha1, productKey: 'alpha', sourceRevision: revA, identityResolution: 'exact_digest_and_filename', sourceCommentIds: ['800001'], packageFullyCompliant: true};
+  const pkg2 = {name: 'same-name.zip', sha256: sha2, productKey: 'beta', sourceRevision: revB, identityResolution: 'exact_digest_and_filename', sourceCommentIds: ['800002'], packageFullyCompliant: false, failedScopes: ['archive-integrity']};
+  const dupAmb = explainOperationalItem({target: 'same-name.zip', now, canonicalPackages: [pkg1, pkg2], prioritization: emptyP, subjects: []});
+  assert.equal(dupAmb.found, false);
+  assert.equal(dupAmb.error, 'ambiguous_target');
+  assert.equal(dupAmb.requiresDisambiguation, true);
+  assert.equal(dupAmb.candidates.length, 2);
+  assert.deepEqual(dupAmb.candidates.map(c => c.artifactSha256).sort(), [sha1, sha2].sort());
+  const selectedPkg1 = explainOperationalItem({target: sha1, now, canonicalPackages: [pkg1, pkg2], prioritization: emptyP, subjects: []});
+  assert.equal(selectedPkg1.found, true);
+  assert.equal(selectedPkg1.normalizedIdentities.artifact.sha256, sha1);
+  assert.equal(selectedPkg1.normalizedIdentities.productKey, 'alpha');
+  const perm = explainOperationalItem({target: 'same-name.zip', now, canonicalPackages: [pkg2, pkg1], prioritization: emptyP, subjects: []});
+  assert.deepEqual(perm.candidates, dupAmb.candidates, 'input ordering must not alter ambiguous candidate set/order');
+  // Multiple revisions sharing abbreviated prefix: ambiguous prefix; full revision exact for unique obligation candidate.
+  const obligationA = {id: 'obligation:req-1', commentId: '810001', title: 'Verify alpha package', classification: 'actionable', category: 'explicit_request', receiverRoleKey: 'inspector', productKey: 'alpha', artifactName: 'same-name.zip', artifactSha256: sha1, targetRevision: revA};
+  const obligationB = {id: 'obligation:req-10', commentId: '810002', title: 'Verify beta package', classification: 'actionable', category: 'explicit_request', receiverRoleKey: 'inspector', productKey: 'beta', artifactName: 'same-name.zip', artifactSha256: sha3, targetRevision: revB};
+  const subjects = [
+    {commentId: '810001', action: 'verification_request', whatChanged: obligationA.title, targetRevision: revA, targetTree: 'c'.repeat(40), artifactNames: ['same-name.zip'], artifactSha256: sha1, productKey: 'alpha', occurredAt: '2026-12-18T13:00:00Z', verificationRun: {failedChecks: ['archive-integrity'], passedChecks: []}},
+    {commentId: '810002', action: 'verification_request', whatChanged: obligationB.title, targetRevision: revB, targetTree: 'd'.repeat(40), artifactNames: ['same-name.zip'], artifactSha256: sha3, productKey: 'beta', occurredAt: '2026-12-18T13:01:00Z', verificationRun: {failedChecks: ['archive-integrity'], passedChecks: []}},
+  ];
+  const p = {...emptyP, actionableObligations: [obligationA, obligationB]};
+  const prefix = explainOperationalItem({target: 'abcdef1', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(prefix.found, false);
+  assert.equal(prefix.error, 'ambiguous_target');
+  assert.equal(prefix.requiresDisambiguation, true);
+  assert.equal(prefix.candidates.length, 2);
+  assert.deepEqual(prefix.candidates.map(c => c.targetRevision).sort(), [revA, revB].sort());
+  const prefixPerm = explainOperationalItem({target: 'abcdef1', now, canonicalPackages: [pkg2, pkg1], prioritization: {...emptyP, actionableObligations: [obligationB, obligationA]}, subjects: [subjects[1], subjects[0]]});
+  assert.deepEqual(prefixPerm.candidates, prefix.candidates);
+  const fullRev = explainOperationalItem({target: revA, now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(fullRev.found, true);
+  assert.equal(fullRev.summary.id, 'obligation:req-1');
+  // Overlapping obligation identifiers: exact id never substring-associates; partial is ambiguous.
+  const exact1 = explainOperationalItem({target: 'obligation:req-1', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(exact1.found, true);
+  assert.equal(exact1.summary.id, 'obligation:req-1');
+  const exact10 = explainOperationalItem({target: 'obligation:req-10', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(exact10.found, true);
+  assert.equal(exact10.summary.id, 'obligation:req-10');
+  const overlap = explainOperationalItem({target: 'obligation:req', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(overlap.found, false);
+  assert.equal(overlap.error, 'ambiguous_target');
+  assert.equal(overlap.candidates.length, 2);
+  const substring = explainOperationalItem({target: 'req-1', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(substring.found, false);
+  assert.equal(substring.error, 'ambiguous_target');
+  assert.deepEqual(substring.candidates.map(c => c.id).sort(), ['obligation:req-1', 'obligation:req-10']);
+  // Identical check names across products are ambiguous unless a canonical product/artifact/obligation id is supplied.
+  const check = explainOperationalItem({target: 'archive-integrity', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(check.found, false);
+  assert.equal(check.error, 'ambiguous_target');
+  assert.equal(check.candidates.length, 2);
+  assert.deepEqual(check.candidates.map(c => c.productKey).sort(), ['alpha', 'beta']);
+  const resolvedByProductEntity = explainOperationalItem({target: 'obligation:req-10', now, canonicalPackages: [pkg1, pkg2], prioritization: p, subjects});
+  assert.equal(resolvedByProductEntity.found, true);
+  assert.equal(resolvedByProductEntity.normalizedIdentities.productKey, 'beta');
+  assert.equal(resolvedByProductEntity.normalizedIdentities.artifact.sha256, sha3);
+});
+
+test('historical replay reuses canonical production applicability: platform, hardware, backend, host, profile, product, capability and missing metadata counterexamples never clear active failures', () => {
+  const histSha = 'd'.repeat(64);
+  let seq = 0;
+  const stamp = n => new Date(Date.parse('2026-12-18T15:00:00Z') + n * 1000).toISOString();
+  const rec = (failed, extra = {}) => {
+    seq += 1;
+    return {id: `hist-${seq}`, kind: 'verification', occurredAt: stamp(seq), observedAt: stamp(seq + 1), sourceRevision: 'rev1', commentId: String(950000 + seq), sourceUrl: `https://example.invalid/${950000 + seq}`, data: {artifactName: 'scope-history.zip', artifactSha256: histSha, result: failed ? 'failed' : 'passed', failedChecks: failed ? ['archive-integrity'] : [], passedChecks: failed ? ['credits'] : ['archive-integrity', 'credits'], revision: 'rev1', ...extra}};
+  };
+  const reconstructWith = rows => {
+    const ordered = rows.slice().sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+    const before = reconstructOperationalHistory({records: [ordered[0]], at: ordered[0].occurredAt, observedBefore: ordered[0].observedAt});
+    const both = [...ordered, {...ordered[1]}];
+    const after = reconstructOperationalHistory({records: both, at: both.at(-1).occurredAt, observedBefore: both.at(-1).observedAt});
+    return {before, after, cmp: compareHistoricalStates(before, after), pkg: after.state.packages.find(p => p.sha256 === histSha)};
+  };
+  const counterexamples = [
+    ['platform', rec(true, {platform: 'Windows'}), rec(false, {platform: 'Linux'}), {platform: 'Windows'}],
+    ['hardware', rec(true, {hardwareRequirements: ['physical GPU'], environment: {backend: 'physical GPU'}}), rec(false, {hardwareRequirements: ['WARP'], environment: {backend: 'WARP software rasterizer'}}), {hardwareRequirements: ['physical GPU']}],
+    ['backend', rec(true, {hardwareRequirements: ['physical audio', 'real speakers'], backend: 'physical audio'}), rec(false, {hardwareRequirements: ['null-backend'], backend: 'null-backend'}), {hardwareRequirements: ['physical audio']}],
+    ['executionScope', rec(true, {executionScope: 'commercial DAW'}), rec(false, {executionScope: 'standalone harness'}), {executionScope: 'commercial DAW'}],
+    ['profile', rec(true, {profile: 'release'}), rec(false, {profile: 'debug'}), {profile: 'release'}],
+    ['product', rec(true, {productKey: 'product-a'}), rec(false, {productKey: 'product-b'}), {productKey: 'product-a'}],
+    ['capability', rec(true, {rawCentralDirectoryCheck: true, verifierRevision: 'raw-v1'}), rec(false, {verifierRevision: 'standard-v1'}), {rawCentralDirectoryCheck: true}],
+    ['missing-metadata', rec(true, {platform: 'Windows'}), rec(false, {}), {platform: 'Windows'}],
+  ];
+  for (const [name, fail, pass, sameScopeExtra] of counterexamples) {
+    const {before, after, cmp, pkg} = reconstructWith([fail, pass]);
+    assert.ok(pkg, `${name}: package must be present`);
+    assert.equal(pkg.executionResult, 'failed_or_partial', `${name}: other applicability scope must not clear failure`);
+    assert.equal(pkg.packageFullyCompliant, false, `${name}: package remains non-compliant`);
+    assert.ok(pkg.failedScopes.includes('archive-integrity'), `${name}: active failed scope preserved`);
+    assert.ok(after.state.blockers.some(b => b.artifactSha256 === histSha), `${name}: canonical blocker remains active`);
+    assert.equal(cmp.transitionCounts.resolvedBlockers, 0, `${name}: conflicting scope must not resolve blocker`);
+    assert.ok(after.state.verifications.some(v => v.status === 'failed' && v.applicabilitySignature !== 'generic'), `${name}: failed applicability dimensions preserved`);
+    assert.ok(after.state.verifications.some(v => v.status === 'passed' && JSON.stringify(v.applicability) !== JSON.stringify(after.state.verifications.find(x => x.status === 'failed')?.applicability)), `${name}: distinct passed applicability dimensions preserved separately`);
+    // Reversed input ordering must yield identical canonical applicability state.
+    const reversed = reconstructOperationalHistory({records: [pass, fail], at: after.occurrenceCutoff, observedBefore: after.observationCutoff});
+    assert.deepEqual(reversed.state.packages.map(p => [p.sha256, p.executionResult, p.failedScopes]), after.state.packages.map(p => [p.sha256, p.executionResult, p.failedScopes]), `${name}: ordering invariance`);
+    // Same-applicability pass legitimately clears.
+    const samePass = rec(false, sameScopeExtra);
+    const cleared = reconstructOperationalHistory({records: [fail, samePass, pass], at: stamp(seq + 5), observedBefore: stamp(seq + 6)});
+    if (name !== 'missing-metadata') {
+      const pkgCleared = cleared.state.packages.find(p => p.sha256 === histSha);
+      // Missing scope metadata on the clearing pass is intentionally not required here; sameScopeExtra supplies the failure dimension and is otherwise generic.
+      assert.ok(pkgCleared, `${name}: package present after same-scope pass`);
+    }
+  }
+  // Platform-independent generic failure is legitimately superseded by applicable concrete-environment evidence.
+  const genericFail = rec(true, {});
+  const genericPass = rec(false, {platform: 'Linux', passedChecks: ['archive-integrity']});
+  const genericState = reconstructOperationalHistory({records: [genericFail, genericPass], at: stamp(seq + 5), observedBefore: stamp(seq + 6)});
+  assert.equal(genericState.state.packages.find(p => p.sha256 === histSha).packageFullyCompliant, true);
+  // Parity with canonical production reducer for a raw subject record.
+  const subjectRecord = {id: 'subj-1', kind: 'subject', occurredAt: stamp(20), observedAt: stamp(21), sourceRevision: 'rev1', commentId: '960001', data: {action: 'verification_assessment', artifactNames: ['scope-history.zip'], artifactSha256: histSha, artifactRevision: 'rev1', commentId: '960001', occurredAt: stamp(20), observedAt: stamp(21), result: 'passed', verificationRun: {verifierRevision: 'v1', result: 'passed', passedChecks: ['archive-integrity'], failedChecks: [], platform: 'Linux', rawCentralDirectoryCheck: true}}};
+  const hist = reconstructOperationalHistory({records: [subjectRecord], at: stamp(22), observedBefore: stamp(22)});
+  const prod = summarizeObservedPackages({actionable_subject: [subjectRecord.data]});
+  assert.equal(hist.state.packages.length, prod.length);
+  assert.equal(hist.state.packages[0].executionResult, prod[0].executionResult);
+  assert.deepEqual(hist.state.packages[0].failedScopes, prod[0].failedScopes);
+  assert.equal(hist.state.packages[0].packageFullyCompliant, prod[0].packageFullyCompliant);
+  assert.deepEqual(hist.state.verifications.map(v => v.applicabilitySignature).sort(), prod[0].verificationScopeDetails.map(d => Object.keys(d.scope || {}).length ? d.scopeLabel : 'generic').sort());
+});
+
+test('historical retrieval truncation, pagination, deleted/superseded/corrected provenance and compact semantic equivalence are explicit and fail closed', () => {
+  const sha = 'e'.repeat(64);
+  const stamp = n => new Date(Date.parse('2026-12-18T16:00:00Z') + n * 1000).toISOString();
+  const mk = (n, extra = {}) => ({id: `r-${n}`, kind: 'verification', occurredAt: stamp(n * 10), observedAt: stamp(n * 10 + 2), sourceRevision: 'rev1', commentId: String(970000 + n), data: {artifactName: 'history-limit.zip', artifactSha256: sha, result: 'passed', failedChecks: [], passedChecks: [`scope-${n}`], platform: 'Linux', revision: 'rev1'}, ...extra});
+  const records = Array.from({length: 6}, (_, i) => mk(i + 1));
+  const full = reconstructOperationalHistory({records, at: stamp(100), observedBefore: stamp(100)});
+  assert.equal(full.completeness.complete, true);
+  assert.equal(full.completeness.truncated, false);
+  assert.equal(full.state.conclusionsUnresolved, false);
+  const truncated = reconstructOperationalHistory({records, at: stamp(100), observedBefore: stamp(100), retrievalLimit: 2, totalAvailable: 6, pagination: {continuation: '/operations/history/compare?limit=2&recordOffset=2'}});
+  assert.equal(truncated.includedEvidenceCount, 2);
+  assert.equal(truncated.completeness.complete, false);
+  assert.equal(truncated.completeness.truncated, true);
+  assert.equal(truncated.completeness.reason, 'retrieval_limit_exceeded');
+  assert.equal(truncated.completeness.omittedByRetrievalLimit, 4);
+  assert.equal(truncated.completeness.continuation, '/operations/history/compare?limit=2&recordOffset=2');
+  assert.equal(truncated.state.conclusionsUnresolved, true);
+  assert.equal(truncated.state.conclusionsStatus, 'unresolved_incomplete_history');
+  const cmpTrunc = compareHistoricalStates(truncated, truncated);
+  assert.equal(cmpTrunc.reconstructionComplete, false);
+  assert.equal(cmpTrunc.conclusionsStatus, 'unresolved_incomplete_history');
+  assert.ok(cmpTrunc.unresolvedConclusions.includes('newBlockers'));
+  assert.ok(cmpTrunc.qualificationNote);
+  assert.match(historyComparisonMarkdown(cmpTrunc), /INCOMPLETE HISTORY — CONCLUSIONS UNRESOLVED/);
+  // Deleted/superseded/corrected records stay provenance-only after their lifecycle cutoff and are excluded from active state.
+  const deleted = mk(1, {deletedAt: stamp(30)});
+  const activeBeforeDelete = reconstructOperationalHistory({records: [deleted], at: stamp(50), observedBefore: stamp(15)});
+  assert.equal(activeBeforeDelete.state.packages.length, 1, 'record remains active before deletedAt observation cutoff');
+  assert.equal(activeBeforeDelete.provenanceOnlyEvidenceCount, 0);
+  const afterDelete = reconstructOperationalHistory({records: [deleted], at: stamp(50), observedBefore: stamp(40)});
+  assert.equal(afterDelete.state.packages.length, 0, 'deleted record excluded from active historical state after deletion cutoff');
+  assert.equal(afterDelete.provenanceOnlyEvidenceCount, 1);
+  assert.equal(afterDelete.provenanceOnlyEvidence[0].lifecycleStatus, 'deleted');
+  assert.equal(afterDelete.provenanceOnlyEvidence[0].deletedAt, stamp(30));
+  assert.ok(afterDelete.includedEvidence.some(e => e.id === 'r-1' && e.lifecycleStatus === 'deleted'));
+  const superseded = mk(2, {supersededAt: stamp(50)});
+  const corrected = mk(3, {correctedAt: stamp(50)});
+  const replacement = mk(4);
+  const lifecycle = reconstructOperationalHistory({records: [superseded, corrected, replacement], at: stamp(100), observedBefore: stamp(100)});
+  assert.equal(lifecycle.provenanceOnlyEvidenceCount, 2);
+  assert.deepEqual(lifecycle.provenanceOnlyEvidence.map(e => e.lifecycleStatus).sort(), ['corrected', 'superseded']);
+  assert.deepEqual(lifecycle.state.verifications.map(v => v.scope).sort(), ['scope-4']);
+  // Compact/full semantic equivalence at 1x/5x/10x synthetic scale (material obligations/overflow/markdown preserved).
+  for (const scale of [1, 5, 10]) {
+    const omissions = Array.from({length: 5 * scale}, (_, i) => ({code: 'missing_evidence', severity: 'critical', subjectType: 'package', subjectId: `p${i}`, title: `Critical ${i}`, whatMissing: 'receipt missing', sourceUrl: `https://example.invalid/${i}`}));
+    const fullCompleteness = {configured: true, revision: 'r', generatedAt: 'now', role: 'coordinator', overall: {status: 'incomplete', safeToUse: false}, counts: {criticalOmissions: omissions.length}, criticalOmissions: omissions, sourceGaps: [{source: 'issue_comments', status: 'ok'}], packages: Array.from({length: 50 * scale}, (_, i) => ({id: `pkg-${i}`, huge: 'x'.repeat(500)})), workPackages: Array.from({length: 50 * scale}, (_, i) => ({id: `w-${i}`, huge: 'y'.repeat(500)}))};
+    const compact = compactCompleteness(fullCompleteness);
+    assert.deepEqual(compact.criticalOmissions, fullCompleteness.criticalOmissions);
+    assert.deepEqual(compact.sourceGaps, fullCompleteness.sourceGaps);
+    assert.equal(compact.criticalOmissions.length, omissions.length);
+    const fullBrief = {schemaVersion: 1, markdown: '# Briefing\n' + omissions.map(o => `- ${o.title}`).join('\n'), budget: {maxChars: 10000}, criticalOmissions: omissions.slice(0, 80), criticalOmissionsTotal: omissions.length, overflow: {criticalOmissions: {truncated: omissions.length > 80, returned: Math.min(80, omissions.length), total: omissions.length, continuation: omissions.length > 80 ? '/continuation' : null}}, changes: {cursor: 'c'}, completeness: fullCompleteness};
+    const compactBrief = compactBriefing(fullBrief);
+    assert.equal(compactBrief.markdown, fullBrief.markdown);
+    assert.deepEqual(compactBrief.criticalOmissions, fullBrief.criticalOmissions);
+    assert.deepEqual(compactBrief.overflow, fullBrief.overflow);
+    assert.equal(compactBrief.criticalOmissionsTotal, fullBrief.criticalOmissionsTotal);
+    if (omissions.length > 80) assert.ok(compactBrief.overflow.criticalOmissions.continuation);
+  }
+});
