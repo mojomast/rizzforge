@@ -55,3 +55,16 @@ Repository document entries may carry `kind`: `readiness-json`, `ownership-markd
 
 Run any local test importing `validateConfig` (see `test/operations/generalization.test.mjs`) or:
 `node --input-type=module -e "import {validateConfig} from './apps/api/operations/config.mjs'; import {readFileSync} from 'fs'; console.log(validateConfig(JSON.parse(readFileSync('infra/operations/rizzdaw.config.json','utf8'))).projectKey)"`
+
+## Unified project hydration configuration (observed projections)
+
+Hydration consumes the existing reconciled Operations snapshot; it never adds another GitHub synchronization path. Generic projection logic is independent of repository names, historical commits, known answers or counts.
+
+Repository-specific architecture richness is declarative via an optional `architecture` block in the Operations config:
+
+- `architecture.components[]`: `key`, `name`, `kind`, optional `layer`, `group`, `productKeys`, `paths`, `summary`, `evidence` (`{path}` or `{url}`), `status`.
+- `architecture.relationships[]`: `from`, `to`, `type`, optional `label`, `evidenceType: "inferred"` where not documented, `evidence`.
+
+The builder merges configured components with observed ownership records, role component definitions and shared technology surfaces. Components with a matching key enrich one another rather than duplicating. Documents stored by Operations provide provenance links; entries without document evidence are labelled `configured` and inferred relationships are explicitly marked. Relationships and components remain evidence for read-only Map/Sketch/Specification projections and never become managed authority on their own.
+
+See `docs/project-hydration.md` for API, UI, state separation, reconciliation, verification and remaining limitations. RizzDAW's declarative examples live in `infra/operations/rizzdaw.config.json`; generic examples are in `infra/operations/example.generic.config.json` and `example.second.config.json`.

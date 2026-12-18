@@ -268,3 +268,13 @@ button.ops-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ops-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .ops-chip { display: inline-flex; align-items: center; padding: 0.1rem 0.45rem; border-radius: var(--radius-sm); background: var(--surface-alt); border: 1px solid var(--border-subtle); font-size: var(--text-xs); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .ops-chip.mono { font-family: var(--font-mono); }
+
+/* Hydration controls tab */
+.ops-hydration-panel { display: grid; gap: .8rem; }
+.ops-hydration-meta { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.ops-hydration-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; }
+.ops-hydration-count { padding: .6rem .7rem; border: 1px solid var(--border, #d5cfc3); border-radius: 8px; background: var(--surface, #fff); display: grid; gap: .15rem; }
+.ops-hydration-count strong { font-size: 1.35rem; }
+.ops-hydration-count span { font-size: .76rem; color: var(--ink-muted, #525a65); }
+.ops-hydration-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.ops-hydration-explain { border: 1px solid var(--border, #d5cfc3); border-radius: 8px; padding: .6rem .75rem; background: #f8fafc; }

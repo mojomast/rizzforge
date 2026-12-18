@@ -28,3 +28,39 @@
 .cs-confirm blockquote, .cs-label { overflow-wrap: anywhere; white-space: pre-wrap; }
 .cs-confirm blockquote { margin: 0; padding-inline-start: var(--sp-2); border-inline-start: 2px solid var(--border-control); }
 @media (max-width: 55rem) { .cs-layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* Observed project hydration canvases */
+.cs-workspace { display: grid; gap: .65rem; }
+.cs-mode-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .5rem .65rem; border: 1px solid var(--border, #d5cfc3); border-radius: 8px; background: var(--surface, #fff); }
+.cs-observed-banner { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .35rem 0; }
+.cs-observed-tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin: .35rem 0; }
+.cs-observed-tabs button { border: 1px solid #94a3b8; background: #fff; border-radius: 7px; padding: .4rem .65rem; cursor: pointer; font-size: .82rem; }
+.cs-observed-tabs button.is-active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+.cs-observed-actions { margin: .25rem 0 .55rem; display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.cs-observed-layout { align-items: start; }
+.cs-observed-board { min-width: 0; max-height: 78vh; overflow: auto; border: 1px solid var(--border, #d5cfc3); border-radius: 10px; background: #f8fafc; padding: .5rem; }
+.cs-observed-svg { width: 100%; height: auto; min-height: 24rem; display: block; font-family: ui-sans-serif, system-ui, sans-serif; }
+.cs-observed-group rect { fill: #eef2f7; stroke: #cbd5e1; stroke-width: 1.5; }
+.cs-observed-group-title { font-size: 15px; font-weight: 700; fill: #334155; letter-spacing: .01em; }
+.cs-observed-node { cursor: pointer; }
+.cs-observed-node > rect:first-child { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.5; filter: drop-shadow(0 1px 2px rgba(15,23,42,.08)); }
+.cs-observed-node .cs-observed-accent { fill: #64748b; }
+.cs-observed-node.tone-danger .cs-observed-accent { fill: #dc2626; }
+.cs-observed-node.tone-warn .cs-observed-accent { fill: #d97706; }
+.cs-observed-node.tone-info .cs-observed-accent { fill: #2563eb; }
+.cs-observed-node.tone-ok .cs-observed-accent { fill: #16a34a; }
+.cs-observed-node.is-selected > rect:first-child { stroke: #1d4ed8; stroke-width: 2.5; fill: #eff6ff; }
+.cs-observed-node-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+.cs-observed-node-body { font-size: 11.5px; fill: #334155; }
+.cs-observed-node-meta { font-size: 10px; fill: #64748b; text-transform: uppercase; letter-spacing: .03em; }
+.cs-observed-annotation { cursor: pointer; }
+.cs-observed-annotation rect { fill: #fffbeb; stroke: #d97706; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.cs-observed-annotation.is-selected rect { stroke: #b45309; stroke-width: 2.5; fill: #fef3c7; }
+.cs-observed-connector line { stroke: #64748b; stroke-width: 1.6; }
+.cs-observed-connector.is-inferred line { stroke: #b45309; stroke-dasharray: 6 4; }
+.cs-observed-connector text { font-size: 10px; fill: #475569; paint-order: stroke; stroke: #f8fafc; stroke-width: 4px; }
+.cs-observed-preview { border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 8px; padding: .6rem .75rem; display: grid; gap: .4rem; }
+.cs-observed-inspector { border-bottom: 1px solid var(--border, #d5cfc3); padding-bottom: .75rem; }
+.cs-observed-annotations { list-style: none; display: grid; gap: .3rem; padding: 0; margin: 0; }
+.cs-observed-annotations button { width: 100%; text-align: left; border: 1px solid #f59e0b; background: #fffbeb; border-radius: 6px; padding: .35rem .5rem; cursor: pointer; }
+.cs-observed-annotations button.is-active { border-color: #b45309; background: #fef3c7; }

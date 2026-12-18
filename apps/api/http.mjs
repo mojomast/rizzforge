@@ -36,8 +36,25 @@ function resolveOperationsRoute(req,url){
     [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})/(acknowledge|dismiss|reopen|resolve)$`),'POST','operationsFindingAction',m=>({findingId:m[2],action:m[3]}),false],
     [new RegExp(`^${base}/findings/([A-Za-z0-9_-]{1,80})$`),'GET','operationsFinding',m=>({findingId:m[2]}),true],
     [new RegExp(`^${base}/records/([a-z_]{1,40})/([A-Za-z0-9_:.%-]{1,320})$`),'GET','operationsRecord',m=>({sourceType:m[2],sourceId:m[3]}),false],
+    [new RegExp(`^${base}/hydration/preview$`),'GET','operationsHydrationPreview',()=>({}),false],
+    [new RegExp(`^${base}/hydration/populate$`),'POST','operationsHydrationPopulate',()=>({}),false],
+    [new RegExp(`^${base}/hydration/refresh$`),'POST','operationsHydrationRefresh',()=>({}),false],
+    [new RegExp(`^${base}/hydration/reset$`),'POST','operationsHydrationReset',()=>({}),false],
+    [new RegExp(`^${base}/hydration/map$`),'GET','operationsHydrationMap',()=>({}),true],
+    [new RegExp(`^${base}/hydration/board$`),'GET','operationsHydrationBoard',()=>({}),false],
+    [new RegExp(`^${base}/hydration/sketch$`),'GET','operationsHydrationSketch',()=>({}),true],
+    [new RegExp(`^${base}/hydration/proposed-specification$`),'GET','operationsHydrationSpecification',()=>({}),false],
+    [new RegExp(`^${base}/hydration/source-mappings$`),'GET','operationsHydrationSourceMappings',()=>({}),true],
+    [new RegExp(`^${base}/hydration/conflicts$`),'GET','operationsHydrationConflicts',()=>({}),false],
+    [new RegExp(`^${base}/hydration/state$`),'GET','operationsHydrationState',()=>({}),true],
+    [new RegExp(`^${base}/hydration/state$`),'POST','operationsHydrationStateSave',()=>({}),false],
+    [new RegExp(`^${base}/hydration/freeze$`),'POST','operationsHydrationFreeze',()=>({}),false],
+    [new RegExp(`^${base}/hydration/duplicate$`),'POST','operationsHydrationDuplicate',()=>({}),false],
+    [new RegExp(`^${base}/hydration/adopt/preview$`),'POST','operationsHydrationAdoptPreview',()=>({}),false],
+    [new RegExp(`^${base}/hydration/adopt$`),'POST','operationsHydrationAdopt',()=>({}),false],
+    [new RegExp(`^${base}/hydration/snapshots$`),'GET','operationsHydrationSnapshots',()=>({}),true],
   ];
-  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars']);
+  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars','perspective','surface','snapshot','canvas']);
   let methodMismatch=false;
   for(const [regex,method,op,paramFn,allowQuery] of patterns){
     const match=regex.exec(url.pathname);if(!match)continue;

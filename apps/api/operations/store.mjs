@@ -32,7 +32,8 @@ export async function initOperationsSchema(pool, migrations = pool) {
         ops_config, ops_repositories, ops_sync_state, ops_sync_runs, ops_sync_requests,
         ops_records, ops_documents, ops_branches, ops_commits, ops_pull_requests, ops_comments,
         ops_releases, ops_tags, ops_checks, ops_entities, ops_events, ops_findings,
-        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state, ops_change_log, ops_agent_role_bindings TO ${grantee}`);
+        ops_finding_events, ops_identity_corrections, ops_snapshots, ops_sync_pages, ops_view_state, ops_change_log, ops_agent_role_bindings,
+        ops_hydration_projections, ops_hydration_state, ops_hydration_snapshots, ops_hydration_adoptions TO ${grantee}`);
       await client.query(`GRANT USAGE, SELECT ON SEQUENCE
         ops_sync_runs_id_seq, ops_sync_requests_id_seq, ops_finding_events_id_seq, ops_change_log_seq_seq TO ${grantee}`);
     }

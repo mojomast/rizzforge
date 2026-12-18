@@ -30,6 +30,7 @@ import {previewGoPlan} from './pi/go-plan-preview.mjs';
 import {initContributorSchema,startContributorIngress} from './transport/contributor.mjs';
 import {initOperationsSchema} from './operations/store.mjs';
 import {operationsHttp,authorizeOperations} from './operations/http.mjs';
+import {hydrationStatus} from './operations/hydration-store.mjs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
@@ -86,6 +87,7 @@ async function dispatch(c){
       const view=studio(ctx);view.pi=await readPiSummary(ctx);
       view.capabilities.pi=view.pi.mode==='demo'?'fixture':view.pi.mode;
       view.capabilities.tailcat=process.env.RIZZFORGE_CONTRIBUTOR_LOCAL==='1'?'private contributor profile':'disabled';
+      try{view.hydration=await hydrationStatus(ctx.client,ctx.actor.workspaceId,ctx.actor.projectId,{now:ctx.now});}catch{view.hydration={configured:false,populated:false};}
       return view;
     }
     if(ctx.op==='studioPropose'&&(await readPiSettings(ctx,{lock:true})).mode!=='demo')fail(409,'pi_config_changed');

@@ -25,8 +25,16 @@ import {
   verificationNeededResponse, ownerDecisionsResponse, releaseReadinessResponse, coordinationHealthResponse,
   evidenceResponse, genericMarkdown, markdownForEndpoint, normalizeRole, roleAllowed, roleFromBinding, briefingMarkdown,
 } from './agent-intelligence.mjs';
+import {
+  materializeHydration, previewHydration, ensureHydration, loadHydrationState, loadAllHydrationStates,
+  saveHydrationState, loadSketchHydration, createHydrationSnapshot, loadHydrationSnapshot, listHydrationSnapshots,
+  duplicateSketchCanvas, listHydrationAdoptions,
+} from './hydration-store.mjs';
+import {reconcileHydration, HYDRATION_SCHEMA_VERSION} from './hydration.mjs';
+import {previewObservedAdoption, stageObservedAdoption} from './hydration-adopt.mjs';
 
 const MUTATING = new Set(['operationsFindingAction', 'operationsIdentityCorrect', 'operationsIdentityRevoke', 'operationsSyncRequest', 'operationsVisit', 'operationsAgentBindingAssign', 'operationsAgentBindingRevoke']);
+const HYDRATION_EDITOR = new Set(['operationsHydrationPopulate', 'operationsHydrationRefresh', 'operationsHydrationReset', 'operationsHydrationFreeze', 'operationsHydrationDuplicate', 'operationsHydrationAdoptPreview', 'operationsHydrationAdopt']);
 const responseCache = new Map();
 const textCache = new Map();
 const MAX_CACHE_ENTRIES = 96;
@@ -40,6 +48,14 @@ export function authorizeOperations(ctx) {
   const { actor, params } = ctx;
   if (!actor?.projectId || !actor.workspaceId || params.projectId !== actor.projectId) fail(404, 'not_found');
   if (!Array.isArray(actor.scopes) || !actor.scopes.includes('workspace:read')) fail(403, 'forbidden');
+  if (ctx.op === 'operationsHydrationStateSave') {
+    if (actor.actorType !== 'human' || !['owner', 'director', 'contributor'].includes(actor.role)) fail(403, 'editor_required');
+    return true;
+  }
+  if (HYDRATION_EDITOR.has(ctx.op)) {
+    if (!isEditor(actor)) fail(403, 'owner_or_director_required');
+    return true;
+  }
   if (MUTATING.has(ctx.op) && !isEditor(actor)) fail(403, 'owner_or_director_required');
   return true;
 }
@@ -247,7 +263,10 @@ async function reconcileInline(client, w, p, config, repoId, { now, corrections 
   const model = extractModel(config, evidence, { corrections, now });
   const prev = await loadFindings(client, w, p);
   const result = reconcile(config, model, { now, sources: evidence.sources, previousFindings: prev });
-  await persistModel(client, w, p, repoId, model, result.findings, result.events);
+  const persisted = await persistModel(client, w, p, repoId, model, result.findings, result.events);
+  if (persisted.changed || !persisted.unchanged) {
+    try { await materializeHydration(client, w, p, {now}); } catch { /* projection refresh remains best-effort; sync state is authoritative */ }
+  }
   return result;
 }
 
@@ -259,6 +278,168 @@ export async function operationsHttp(ctx) {
   const query = Object.fromEntries(url.searchParams.entries());
   const instrument = instrumentQueries(client);
   try {
+    if (op?.startsWith('operationsHydration')) {
+      const hydrationPolicy = 'Observed and proposed data are read-only projections. They never create executable jobs, release waves, reservations, agent permissions, approvals or merges.';
+      if (op === 'operationsHydrationPreview') {
+        return await previewHydration(client, w, p, {now});
+      }
+      if (op === 'operationsHydrationPopulate' || op === 'operationsHydrationRefresh') {
+        const result = await materializeHydration(client, w, p, {now, force: false});
+        return {
+          ...result, populated: true, refreshed: op === 'operationsHydrationRefresh',
+          explanation: result.changed
+            ? 'Materialized deterministic observed projections from the reconciled Operations snapshot. Managed project state was not changed.'
+            : 'Observed projections already match the current reconciled evidence; repeated hydration was a no-op and created no duplicates.',
+          policy: hydrationPolicy,
+        };
+      }
+      if (op === 'operationsHydrationReset') {
+        const requestedSurface = body?.surface === undefined || body?.surface === null ? null : String(body.surface);
+        if (requestedSurface !== null && !['map', 'sketch', 'board', 'specification', 'all'].includes(requestedSurface)) fail(422, 'invalid_surface');
+        if (body?.includeAnnotations !== undefined && typeof body.includeAnnotations !== 'boolean') fail(422, 'invalid_input');
+        if (body?.confirm !== undefined && body.confirm !== true) fail(422, 'confirmation_required');
+        const includeAnnotations = body?.includeAnnotations === true;
+        const materialized = await materializeHydration(client, w, p, {now, force: false});
+        const surfaces = requestedSurface && requestedSurface !== 'all' ? [requestedSurface] : ['map', 'sketch', 'board', 'specification'];
+        const cleared = [], preserved = [];
+        for (const surface of surfaces) {
+          const current = await loadHydrationState(client, w, p, actor.actorId, surface);
+          if (!current.revision) continue;
+          const next = structuredClone(current.state || {});
+          const removed = [];
+          if (surface === 'map') { if (next.positions) { delete next.positions; removed.push('map positions'); } if (next.filters) { delete next.filters; removed.push('map filters'); } if (next.expanded) { delete next.expanded; removed.push('expanded groups'); } }
+          if (surface === 'sketch') { if (next.positions) { delete next.positions; removed.push('sketch positions'); } if (includeAnnotations && next.annotations) { delete next.annotations; removed.push('manual annotations'); } }
+          if (surface === 'board') { if (next.filters) { delete next.filters; removed.push('board filters'); } }
+          if (surface === 'specification' && next.selectedItems) { delete next.selectedItems; removed.push('specification selection'); }
+          if (removed.length) {
+            await saveHydrationState(client, w, p, actor.actorId, {surface, state: next, updatedBy: actor.actorId});
+            cleared.push(...removed);
+          }
+          if (surface === 'sketch' && next.userCanvases?.length) preserved.push(`${next.userCanvases.length} human planning canvas copy(s)`);
+          if (surface === 'sketch' && !includeAnnotations && next.annotations) preserved.push('manual sketch annotations');
+        }
+        return {
+          reset: true, cleared, preserved, materialization: materialized,
+          explanation: 'Generated layouts and filters were restored from current observed evidence. Managed artifacts, cards, decisions and human-created notes/canvases were not modified or deleted.',
+          policy: hydrationPolicy,
+        };
+      }
+      if (op === 'operationsHydrationMap') {
+        const {projection, autoRefreshed} = await ensureHydration(client, w, p, {now, auto: true});
+        if (!projection) fail(404, 'hydration_not_populated');
+        const perspectives = projection.data.mapPerspectives || {};
+        const perspectiveKey = query.perspective || 'architecture';
+        if (!Object.hasOwn(perspectives, perspectiveKey)) fail(422, 'invalid_perspective');
+        const state = await loadHydrationState(client, w, p, actor.actorId, 'map');
+        return {
+          configured: true, schemaVersion: HYDRATION_SCHEMA_VERSION, sourceRevision: projection.sourceRevision,
+          projectionDigest: projection.digest, generatedAt: projection.generatedAt, materializedAt: projection.materializedAt,
+          observedAt: projection.sourceObservedAt, autoRefreshed,
+          perspective: perspectiveKey,
+          perspectives: ['architecture', 'roadmap', 'dependencies', 'ownership', 'release'].filter(key => perspectives[key]).map(key => { const p = perspectives[key]; return {key: p.key, label: p.label, description: p.description, nodeCount: p.nodes.length, edgeCount: p.edges.length}; }),
+          map: perspectives[perspectiveKey], observedState: state.state || {}, stateRevision: state.revision, stateUpdatedAt: state.updatedAt,
+          policy: hydrationPolicy,
+        };
+      }
+      if (op === 'operationsHydrationBoard') {
+        const {projection, autoRefreshed} = await ensureHydration(client, w, p, {now, auto: true});
+        if (!projection) fail(404, 'hydration_not_populated');
+        const state = await loadHydrationState(client, w, p, actor.actorId, 'board');
+        const boardData = projection.data.observedBoard;
+        return {
+          configured: true, sourceRevision: projection.sourceRevision, projectionDigest: projection.digest,
+          generatedAt: projection.generatedAt, observedAt: projection.sourceObservedAt, autoRefreshed,
+          ...boardData, observedState: state.state || {}, stateRevision: state.revision, stateUpdatedAt: state.updatedAt,
+          counts: projection.data.counts, policy: hydrationPolicy,
+        };
+      }
+      if (op === 'operationsHydrationSketch') {
+        return await loadSketchHydration(client, w, p, actor.actorId, {now, auto: true});
+      }
+      if (op === 'operationsHydrationSpecification') {
+        const {projection, autoRefreshed} = await ensureHydration(client, w, p, {now, auto: true});
+        if (!projection) fail(404, 'hydration_not_populated');
+        const adoptions = await listHydrationAdoptions(client, w, p);
+        const state = await loadHydrationState(client, w, p, actor.actorId, 'specification');
+        const states = await loadAllHydrationStates(client, w, p, actor.actorId);
+        const userStates = Object.fromEntries(Object.entries(states).map(([key, value]) => [key, value.state]));
+        const reconciliation = reconcileHydration({projection, domainState: ctx.state || {}, adoptions, userStates});
+        return {
+          configured: true, sourceRevision: projection.sourceRevision, projectionDigest: projection.digest,
+          generatedAt: projection.generatedAt, observedAt: projection.sourceObservedAt, autoRefreshed,
+          proposedSpecification: projection.data.proposedSpecification,
+          adoptions, reconciliation,
+          observedState: state.state || {}, stateRevision: state.revision, stateUpdatedAt: state.updatedAt,
+          counts: projection.data.counts, policy: hydrationPolicy,
+        };
+      }
+      if (op === 'operationsHydrationSourceMappings') {
+        const {projection, autoRefreshed} = await ensureHydration(client, w, p, {now, auto: true});
+        if (!projection) fail(404, 'hydration_not_populated');
+        let mappings = projection.data.sourceMappings || [];
+        if (query.q) {
+          const needle = String(query.q).toLowerCase();
+          mappings = mappings.filter(m => `${m.objectType} ${m.objectId} ${m.title}`.toLowerCase().includes(needle));
+        }
+        if (query.kind) mappings = mappings.filter(m => m.objectType === query.kind);
+        return {configured: true, sourceRevision: projection.sourceRevision, projectionDigest: projection.digest, generatedAt: projection.generatedAt, autoRefreshed, total: mappings.length, mappings};
+      }
+      if (op === 'operationsHydrationConflicts') {
+        const {projection, autoRefreshed} = await ensureHydration(client, w, p, {now, auto: true});
+        if (!projection) fail(404, 'hydration_not_populated');
+        const adoptions = await listHydrationAdoptions(client, w, p);
+        const states = await loadAllHydrationStates(client, w, p, actor.actorId);
+        const userStates = Object.fromEntries(Object.entries(states).map(([key, value]) => [key, value.state]));
+        const current = await currentSnapshotRevision(client, w, p);
+        const reconciliation = reconcileHydration({projection, domainState: ctx.state || {}, adoptions, userStates, currentSourceRevision: current});
+        return {configured: true, sourceRevision: projection.sourceRevision, projectionDigest: projection.digest, generatedAt: projection.generatedAt, autoRefreshed, ...reconciliation};
+      }
+      if (op === 'operationsHydrationSnapshots') {
+        if (query.snapshot) {
+          const snapshot = await loadHydrationSnapshot(client, w, p, query.snapshot);
+          if (!snapshot) fail(404, 'not_found');
+          return {configured: true, snapshot};
+        }
+        return {configured: true, snapshots: await listHydrationSnapshots(client, w, p, {surface: query.surface || null})};
+      }
+      if (op === 'operationsHydrationState') {
+        const surface = query.surface || null;
+        if (surface && !['overview', 'map', 'sketch', 'board', 'specification'].includes(surface)) fail(422, 'invalid_surface');
+        return surface ? {configured: true, ...(await loadHydrationState(client, w, p, actor.actorId, surface))} : {configured: true, states: await loadAllHydrationStates(client, w, p, actor.actorId)};
+      }
+      if (op === 'operationsHydrationStateSave') {
+        if (!body || typeof body !== 'object' || Array.isArray(body)) fail(422, 'invalid_input');
+        const saved = await saveHydrationState(client, w, p, actor.actorId, {surface: body.surface, state: body.state, updatedBy: actor.actorId});
+        return {saved: true, ...saved, explanation: 'Saved your personal observed-view positioning/preferences. Generated projection data and managed project state were not changed.'};
+      }
+      if (op === 'operationsHydrationFreeze') {
+        if (!body || typeof body !== 'object' || Array.isArray(body)) fail(422, 'invalid_input');
+        const surface = String(body.surface || '');
+        if (!['map', 'sketch', 'board', 'specification'].includes(surface)) fail(422, 'invalid_surface');
+        const snapshot = await createHydrationSnapshot(client, w, p, {surface, name: body.name, actorId: actor.actorId, now});
+        let savedState = null;
+        if (body.activate !== false) {
+          const current = await loadHydrationState(client, w, p, actor.actorId, surface);
+          savedState = await saveHydrationState(client, w, p, actor.actorId, {surface, state: {...current.state, projectionMode: 'frozen', frozenSnapshotId: snapshot.id}, updatedBy: actor.actorId});
+        }
+        const {data, ...metadata} = snapshot;
+        return {frozen: true, snapshot: metadata, state: savedState, explanation: 'Froze this observed projection as an immutable historical snapshot. Live observed data remains in the projection layer.', policy: hydrationPolicy};
+      }
+      if (op === 'operationsHydrationDuplicate') {
+        if (!body || typeof body !== 'object' || Array.isArray(body)) fail(422, 'invalid_input');
+        const result = await duplicateSketchCanvas(client, w, p, actor.actorId, {canvasKey: body.canvasKey, name: body.name, now});
+        return {...result, explanation: 'Created an editable planning copy inside your Sketch overlay state. The generated observed canvas and managed project state were not modified.', policy: hydrationPolicy};
+      }
+      if (op === 'operationsHydrationAdoptPreview') {
+        if (actor.actorType !== 'human' || !['owner', 'director'].includes(actor.role)) fail(403, 'owner_or_director_required');
+        return await previewObservedAdoption(ctx);
+      }
+      if (op === 'operationsHydrationAdopt') {
+        if (actor.actorType !== 'human' || !['owner', 'director'].includes(actor.role)) fail(403, 'owner_or_director_required');
+        return await stageObservedAdoption(ctx);
+      }
+      fail(404, 'not_found');
+    }
     if (op === 'operationsSnapshot') {
       return await respondData(ctx, { key: 'snapshot', cache: false, instrument, builder: () => buildSnapshot(client, w, p, { now }) });
     }

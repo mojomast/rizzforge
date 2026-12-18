@@ -9,6 +9,7 @@ import {verifyInterviewSource} from './contributor/conversation.mjs';
 import {applyCanvasProposal} from './contributor/canvas-proposal.mjs';
 import {makeProposal} from '../planner/domain.mjs';
 import {verifyGoPlanApply} from './pi/go-plan.mjs';
+import {applyObservedAdoption} from './operations/hydration-adopt.mjs';
 
 const vals = o => Object.values(o || {});
 const byId = (map,id) => map && Object.hasOwn(map,id) ? map[id] : fail(404,'not_found');
@@ -57,6 +58,7 @@ export function studio(ctx){
   if(op==='applyProposal'&&Object.hasOwn(s.proposals??{},params.proposalId)){
     const p=s.proposals[params.proposalId];
     if(p.kind==='graph_plan')return applyGraphPlan(ctx,p);
+    if(p.kind==='observed_adoption')return applyObservedAdoption(ctx,p);
   }
   init(s);
   switch(op){

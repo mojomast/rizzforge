@@ -139,8 +139,11 @@ test('Manual graph authoring proof regressions in shipped Chromium UI', {timeout
 
   await t.test('defect 4: deterministic sheets are distinguished before opening and never call a model', async sub => {
     const {page, posts} = await open(sub, '/#chat');
+    // Wait for the initial event-sync/workspace render to settle so the chat island
+    // is not replaced between opening the deterministic sheet and its lazy import.
+    await page.locator('#connection-status').getByText(/^Live/).waitFor({timeout: 10000});
     await page.locator('summary').getByText('Canvas commands (no model)', {exact: true}).click();
-    await page.getByText('Nothing here is sent to a model.', {exact: false}).waitFor();
+    await page.getByText('Nothing here is sent to a model.', {exact: false}).waitFor({timeout: 10000});
     await page.locator('summary').getByText('Single graph edit proposal (no model)', {exact: true}).click();
     const tool = page.getByRole('region', {name: 'Deterministic single graph edit proposal'});
     await tool.getByText('This form does not call a model.', {exact: false}).waitFor();

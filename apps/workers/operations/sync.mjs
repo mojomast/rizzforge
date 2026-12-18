@@ -15,6 +15,7 @@ import { syncRepository } from '../../api/operations/sync.mjs';
 import { extractModel } from '../../api/operations/extract.mjs';
 import { reconcile } from '../../api/operations/drift.mjs';
 import { listIdentityCorrections, loadFindings, persistModel } from '../../api/operations/persist.mjs';
+import { materializeHydration } from '../../api/operations/hydration-store.mjs';
 
 function log(event, fields = {}) {
   process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), component: 'operations-sync', event, ...fields })}\n`);
@@ -36,11 +37,17 @@ export async function reconcileRepository(client, w, p, config, repoId, { now = 
   const previous = await loadFindings(client, w, p);
   const result = reconcile(config, model, { now, sources: evidence.sources, previousFindings: previous });
   const persisted = await persistModel(client, w, p, repoId, model, result.findings, result.events);
+  let hydration = null;
+  try {
+    if (persisted.changed || !persisted.unchanged) hydration = await materializeHydration(client, w, p, {now});
+  } catch (error) {
+    hydration = {error: error.code || 'hydration_failed'};
+  }
   return {
     status: 'reconciled', entities: persisted.entities, events: persisted.events,
     findings: result.findings.length, openFindings: result.findings.filter((finding) => finding.state === 'open').length,
     visibilityHealthy: result.sourceEvaluation.visibilityHealthy,
-    detectionErrors: result.detectionErrors,
+    detectionErrors: result.detectionErrors, hydration,
   };
 }
 

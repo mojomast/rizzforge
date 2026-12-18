@@ -119,6 +119,42 @@ export function validateConfig(input) {
     if (!SAFE_KEY.test(surface.key || '')) throw new ConfigError('invalid shared surface key');
     requireArray(surface.paths || [], 'shared surface paths');
   }
+  if (config.architecture !== undefined) {
+    if (!config.architecture || typeof config.architecture !== 'object' || Array.isArray(config.architecture)) {
+      throw new ConfigError('architecture must be an object');
+    }
+    const componentKeys = new Set();
+    for (const component of requireArray(config.architecture.components || [], 'architecture components')) {
+      if (!component || typeof component !== 'object' || !SAFE_KEY.test(component.key || '') || componentKeys.has(component.key)) {
+        throw new ConfigError('architecture component keys must be unique safe identifiers');
+      }
+      componentKeys.add(component.key);
+      requireString(component.name, 'architecture component name');
+      if (component.summary !== undefined) requireString(component.summary, 'architecture component summary');
+      if (component.kind !== undefined) requireString(component.kind, 'architecture component kind');
+      if (component.group !== undefined) requireString(component.group, 'architecture component group');
+      if (component.layer !== undefined && (!Number.isFinite(Number(component.layer)) || Number(component.layer) < 0 || Number(component.layer) > 12)) throw new ConfigError('architecture component layer must be a number from 0 to 12');
+      for (const key of component.productKeys || []) {
+        if (!productKeys.has(key)) throw new ConfigError(`architecture component ${component.key} references unknown product ${key}`);
+      }
+      for (const path of component.paths || []) safeRelativePath(path, 'architecture component path');
+      if (component.evidence !== undefined && (typeof component.evidence !== 'object' || Array.isArray(component.evidence))) {
+        throw new ConfigError('architecture component evidence must be an object');
+      }
+    }
+    for (const relationship of requireArray(config.architecture.relationships || [], 'architecture relationships')) {
+      if (!relationship || typeof relationship !== 'object') throw new ConfigError('architecture relationship must be an object');
+      requireString(relationship.from, 'architecture relationship from');
+      requireString(relationship.to, 'architecture relationship to');
+      if (!componentKeys.has(relationship.from) && !productKeys.has(relationship.from)) throw new ConfigError(`architecture relationship references unknown from ${relationship.from}`);
+      if (!componentKeys.has(relationship.to) && !productKeys.has(relationship.to)) throw new ConfigError(`architecture relationship references unknown to ${relationship.to}`);
+      if (relationship.type !== undefined && !/^[a-z][a-z0-9_-]{0,31}$/.test(relationship.type)) throw new ConfigError('invalid architecture relationship type');
+      if (relationship.label !== undefined) requireString(relationship.label, 'architecture relationship label');
+      if (relationship.evidence !== undefined && (typeof relationship.evidence !== 'object' || Array.isArray(relationship.evidence))) {
+        throw new ConfigError('architecture relationship evidence must be an object');
+      }
+    }
+  }
   if (config.briefing !== undefined) {
     if (!config.briefing || typeof config.briefing !== 'object' || Array.isArray(config.briefing)) throw new ConfigError('briefing must be an object');
     for (const field of ['targetCoordinatorTokens', 'defaultWorkerTokens', 'defaultTokens', 'noChangeTargetTokens']) {
