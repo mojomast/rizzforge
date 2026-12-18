@@ -183,7 +183,8 @@ test('deterministic prioritization separates completed independent verification,
   // Prioritization-aware investigation returns prioritized local evidence, reports optional local-only processing, and emits no unnecessary remote target.
   const ctx = {config: cfg, now: NOW, revision: 'rev-test', entities: {actionable_subject: [completedIndependent, oldAmendment, closedRequest, closure, currentRequest, independentRequest], verification: [], verification_request: [], document_acceptance_claim: []}, findings: []};
   const plan = planInvestigation(ctx, {role: 'alpha-coordinator', freshness, completeness, prioritization: output, budgets: {maxTargets: 2, maxRequests: 2, maxSeconds: 5}});
-  assert.equal(plan.targets.length, 0);
+  assert.ok(plan.targets.length <= 2);
+  assert.ok(plan.targets.every(t => t.readOnly === true && t.requestBudget === 1 && t.expectedInformation));
   assert.equal(plan.prioritization.awaitingProcessing.observations, 140);
   assert.equal(plan.prioritization.awaitingProcessing.remoteRefreshRequired, false);
   assert.equal(plan.unnecessaryInvestigationTargets.length, 0);

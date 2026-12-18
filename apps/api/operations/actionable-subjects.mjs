@@ -263,7 +263,8 @@ export function classifyStatementClause(clause) {
     || /\b(?:was|were|had\s+been)\s+(?:failed|broken|failing|blocked)\b/i.test(text)
     || /\b(?:corrected|fixed|resolved|remediated|now\s+passes?|now\s+passing|passes?\s+now|no\s+longer\s+fails?|no\s+longer\s+failed)\b/i.test(text);
   const conditional = /^\s*(?:if|when|unless|given|for\s+an?\s+invalid)\b/i.test(text)
-    || /\b(?:if|when)\b[^.;]{0,80}\b(?:cancel|fail|invalid|reject|error)\b/i.test(text);
+    || /\b(?:if|when)\b[^.;]{0,80}\b(?:cancel|fail|invalid|reject|error)\b/i.test(text)
+    || /\b(?:would|could)\s+(?:have\s+)?(?:failed|fail|rejected)\b/i.test(text);
   const expected = Boolean(conditional)
     || /\b(?:should|must|expected(?:\s+outcome)?|expects?|requirement|required|test\s+that|verify\s+that|ensure\s+that|hypothesis|assum(?:e|ption)|supposed\s+to|needs?\s+to|negative\s+controls?|rejected\s+successfully|expected\s+to\s+(?:fail|reject|stay|leave|remain))\b/i.test(text);
   const quoted = /\b(?:expected|prints?|says?|states?|message|example|test\s+(?:name|description)|asserts?|quoted)\b[^.;]{0,80}["“][^"“]{0,180}["”]/i.test(text)

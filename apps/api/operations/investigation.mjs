@@ -104,7 +104,7 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
       sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
     })),
   ].slice(0, 80) : null;
-  const gaps = (prioritizedGaps || arr(completeness?.criticalOmissions)).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
+  const gaps = prioritizedGaps ? prioritizedGaps : arr(completeness?.criticalOmissions).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
   const relevantSources = new Map();
   for (const row of arr(freshness?.sources)) if (row.required) relevantSources.set(row.sourceName || row.sourceType || row.sourceKey, row);
   const targets = [];
