@@ -512,7 +512,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       entry.unaffectedScopedChecks = arr(entry.unaffectedScopedChecks).filter(check => !unresolvedScopes.includes(check));
       entry.packageFullyCompliant = false;
       entry.executionResult = entry.executionResult === 'passed' || !entry.executionResult ? 'failed_or_partial' : entry.executionResult;
-      entry.complianceOutcome = entry.complianceOutcome || 'failed_or_blocker';
+      if (unresolvedScopes.some(check => /archive|notice|compliance|audit|pack|integrity|license|mutate/i.test(check)) || !entry.complianceOutcome) entry.complianceOutcome = 'failed_or_blocker';
       entry.supersededOverallPass = true;
     }
   }
