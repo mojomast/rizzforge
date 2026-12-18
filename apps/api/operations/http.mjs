@@ -15,7 +15,8 @@ import {
 } from './persist.mjs';
 import {buildSourceFreshness} from './source-freshness.mjs';
 import {assessCompleteness} from './completeness.mjs';
-import {buildOperationalStateSnapshot, operationalStateFromProjectionData} from './operational-state.mjs';
+import {buildOperationalStateSnapshot, operationalStateFromProjectionData, summarizeObservedPackages} from './operational-state.mjs';
+import {buildOperationalPrioritization} from './prioritization.mjs';
 import {buildCoordination, collectCompletedEvidence} from './coordination.mjs';
 import {planInvestigation, investigationBudgets} from './investigation.mjs';
 import {
@@ -349,9 +350,13 @@ export async function operationsHttp(ctx) {
       const budgets = investigationBudgets({
         maxTargets: query.maxTargets ?? body?.maxTargets, maxSeconds: query.maxSeconds ?? body?.maxSeconds, maxRequests: query.maxRequests ?? body?.maxRequests,
       }, config);
+      const prioritization = buildOperationalPrioritization({
+        config, role, now, revision: context.revision, subjects: Array.isArray(context.entities?.actionable_subject) ? context.entities.actionable_subject : [],
+        completeness, freshness, applicability, canonicalPackages: summarizeObservedPackages(context.entities, applicability.activeCandidate || null),
+      });
       const plan = planInvestigation(context, {
         role, question: query.question ?? body?.question ?? null, anchor: query.anchor ?? body?.anchor ?? null,
-        freshness, completeness, budgets, offset: query.offset ?? body?.offset ?? 0,
+        freshness, completeness, prioritization, budgets, offset: query.offset ?? body?.offset ?? 0,
       });
       const operationalState = buildOperationalStateSnapshot(context, {applicability, completeness, freshness});
       if (op === 'operationsInvestigatePlan') return {configured: true, revision: context.revision, ...plan, operationalState};

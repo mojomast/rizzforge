@@ -257,7 +257,6 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   const mergedPackages = new Map();
   for (const pkg of packageAssessments) {
     const canon = canonicalPackages.find(item => (pkg.sha256 && item.sha256 && String(item.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()) || (pkg.name && item.name && norm(item.name) === norm(pkg.name)));
-    const key = pkg.sha256 ? `sha:${String(pkg.sha256).toLowerCase()}` : `name:${norm(pkg.name)}`;
     let aligned = canon ? {
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,
@@ -280,6 +279,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
         if (status === 'missing') aligned.missingEvidence = [...aligned.missingEvidence, {key, label, detail, blocking: next.blocking}];
         if (status === 'conflicting') aligned.conflictingEvidence = [...aligned.conflictingEvidence, {key, label, detail}];
       };
+      if (canon.name && canon.sha256) setFact('package_identity', 'Package name and SHA-256 identity', 'observed', `${canon.name}: ${canon.sha256}`, canon.sourceUrl ? [{url: canon.sourceUrl}] : [], true);
       if (canon.transferExactMatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'observed', 'exact transferred/re-hashed artifact hash agreement observed', [], true);
       else if (canon.transferMismatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'conflicting', 'transferred/re-hashed artifact hash mismatch observed', [], true);
       const latestRun = canon.currentVerificationRun || null;
@@ -307,15 +307,29 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
         aligned.applicableEvidence = [...arr(aligned.applicableEvidence).filter(item => item.id !== latestEvidence.id), latestEvidence].slice(-12);
       }
     }
+    const key = aligned.sha256 ? `sha:${String(aligned.sha256).toLowerCase()}` : `name:${norm(aligned.name || pkg.id)}`;
     if (!mergedPackages.has(key)) mergedPackages.set(key, aligned);
     else {
       const existing = mergedPackages.get(key);
       const mergeUnique = (a, b, k = item => `${item.key || item.code}|${item.label || item.detail || ''}`) => { const seen = new Set(); return [...arr(a), ...arr(b)].filter(item => { const id = k(item); if (seen.has(id)) return false; seen.add(id); return true; }); };
-      existing.missingEvidence = mergeUnique(existing.missingEvidence, aligned.missingEvidence);
-      existing.conflictingEvidence = mergeUnique(existing.conflictingEvidence, aligned.conflictingEvidence, item => `${item.key || item.code}`);
-      existing.applicableEvidence = mergeUnique(existing.applicableEvidence, aligned.applicableEvidence, item => item.id || item.commentId || JSON.stringify(item));
-      existing.sourceEvidence = uniq([...arr(existing.sourceEvidence), ...arr(aligned.sourceEvidence)]).slice(0, 12);
+      const factMap = new Map();
+      for (const item of [...arr(existing.requiredFacts), ...arr(aligned.requiredFacts)]) {
+        const current = factMap.get(item.key);
+        if (!current || (current.status !== 'observed' && item.status === 'observed') || (current.status === 'missing' && item.status === 'conflicting')) factMap.set(item.key, item);
+      }
+      existing.requiredFacts = [...factMap.values()];
+      existing.missingEvidence = mergeUnique(existing.missingEvidence, aligned.missingEvidence, item => item.key || item.code);
+      existing.conflictingEvidence = mergeUnique(existing.conflictingEvidence, aligned.conflictingEvidence, item => item.key || item.code);
+      existing.requiredFacts.filter(f => f.status === 'missing').forEach(f => { if (!existing.missingEvidence.some(g => (g.key || g.code) === f.key)) existing.missingEvidence.push({key: f.key, label: f.label, detail: f.detail, blocking: f.blocking}); });
+      existing.requiredFacts.filter(f => f.status === 'conflicting').forEach(f => { if (!existing.conflictingEvidence.some(g => (g.key || g.code) === f.key)) existing.conflictingEvidence.push({key: f.key, label: f.label, detail: f.detail}); });
+      existing.missingEvidence = existing.missingEvidence.filter(g => !existing.requiredFacts.some(f => f.key === (g.key || g.code) && f.status !== 'missing'));
+      existing.conflictingEvidence = existing.conflictingEvidence.filter(g => !existing.requiredFacts.some(f => f.key === (g.key || g.code) && f.status !== 'conflicting'));
+      existing.applicableEvidence = mergeUnique(existing.applicableEvidence, aligned.applicableEvidence, item => item.id || item.commentId || JSON.stringify(item)).slice(-12);
+      existing.sourceEvidence = uniq([...arr(aligned.sourceEvidence), ...arr(existing.sourceEvidence)]).slice(0, 12);
       existing.doNotRepeatVerification = existing.doNotRepeatVerification === true || aligned.doNotRepeatVerification === true;
+      existing.testOutcomes = arr(aligned.testOutcomes).length ? aligned.testOutcomes : existing.testOutcomes;
+      existing.executionStatus = aligned.executionStatus || existing.executionStatus;
+      existing.sourceRevision = aligned.sourceRevision || existing.sourceRevision;
     }
   }
   packageAssessments = [...mergedPackages.values()].map(pkg => {

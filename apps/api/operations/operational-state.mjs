@@ -35,7 +35,10 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
     if (sha) entry = map.get(keyFor(null, sha)) || null;
     if (!entry && primaryName) entry = [...map.values()].find(item => String(item.name || '').toLowerCase() === String(primaryName).toLowerCase()) || null;
     if (!entry && !sha && !primaryName && artifactRevision) entry = [...map.values()].find(item => item.sourceRevision && (String(item.sourceRevision).startsWith(String(artifactRevision).slice(0, 8)) || String(artifactRevision).startsWith(String(item.sourceRevision).slice(0, 8)))) || null;
-    if (!entry && !sha && !primaryName) continue;
+    // A package row requires an observed package/artifact name. A bare digest
+    // in triage prose (for example a debug executable hash) is preserved on the
+    // actionable subject as evidence, but must not fabricate an unnamed package.
+    if (!entry && !primaryName) continue;
     if (!entry) {
       const key = keyFor(primaryName, sha);
       entry = {

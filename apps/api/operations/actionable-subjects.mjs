@@ -3,6 +3,8 @@
 // IDs or historical answers are embedded here. The output is advisory evidence
 // for event delivery, completeness and compact coordination responses.
 
+import { extractRequestedReceivers } from './role-address.mjs';
+
 const HEX = /\b[0-9a-f]{7,40}\b/gi;
 const FULL_HASH = /\b[0-9a-f]{64}\b/gi;
 const BRANCH_TOKEN = /\b(?:task|plan|feat|fix|docs|preview|devin|release|integration)\/[A-Za-z0-9_.\-/]+/gi;
@@ -98,7 +100,7 @@ function extractArtifacts(text) {
 function extractOutcome(text) {
   const value = String(text || '');
   const counts = [];
-  for (const match of value.matchAll(/\b([\d,]+)\s+passed\s*[,;]\s*([\d,]+)\s+failed(?:\s*[,;]\s*([\d,]+)\s+(?:skipped|ignored))?/gi)) {
+  for (const match of value.matchAll(/\b([\d,]+)\s+passed\s*(?:[,;\/]|\band\b)\s*([\d,]+)\s+failed(?:\s*(?:[,;\/]|\band\b)\s*([\d,]+)\s+(?:skipped|ignored))?/gi)) {
     counts.push({passed: Number(match[1].replaceAll(',', '')), failed: Number(match[2].replaceAll(',', '')), skipped: match[3] === undefined ? null : Number(match[3].replaceAll(',', ''))});
   }
   const exitCodes = [...value.matchAll(/\bexit\s+code\s*[:=]?\s*(\d+)/gi)].map(m => Number(m[1]));
@@ -230,12 +232,19 @@ function extractionContext(comment, matched, artifacts = {names: []}) {
     closedScopes: unique(closedScopes), closedAssessment, doNotRepeat, nonFinal, supersededEvidence: unique(superseded),
     handoffClosure: /\b(?:agreed|acknowledg(?:e|ed|ement)|no further[^.\n]{0,60}(?:needed|useful)|hold for the corrected|closing|closed)\b/i.test(text),
     ownerDecisionContext: /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:Owner\s+decisions?|Owner\s+decision\s+received|Decision)\b/im.test(text),
-    requestContext: /\b(?:requesting\b[^.\n]{0,80}\b(?:re-?verification|verification|re-?run|review|run|check)|request(?:ed|s)?\s+(?:re-?verification|verification|review|re-?run|run|check)|ready\s+for\s+re-?verification|respin\s+ready\s+for\s+re-?verification|re-?verification\s+requested|please\s+(?:verify|review|run|check)|awaiting\s+(?:your\s+)?(?:re-?verification|verification|review)|re-?run\s+(?:requested|on)|requesting\s+[A-Z][^.\n]{0,60}(?:re-run|re-verification|verification)|requesting\s+[A-Za-z ]{2,40}\s+re-?run)\b/i.test(text),
-    amendmentContext: /\b(?:pin\s+amendment|amended\s+(?:pin|target)|target\s+is\s+now|respin\s+target|supersedes?\s+(?:the\s+)?(?:prior|previous|earlier|declared))\b/i.test(text),
+    requestContext: /\b(?:requesting\b[^.\n]{0,80}\b(?:re-?verification|verification|re-?run|review|run|check)|request(?:ed|s)?\s+(?:re-?verification|verification|review|re-?run|run|check)|ready\s+for\s+re-?verification|respin\s+ready\s+for\s+re-?verification|re-?verification\s+requested|please\s+(?:verify|review|run|check|carry|continue|keep|prepare|record|confirm|coordinate|handle|land|update|ensure|complete|provide|return|report|resolve|fix|retest|re-?run|mirror|inventory)|awaiting\s+(?:your\s+)?(?:re-?verification|verification|review)|re-?run\s+(?:requested|on)|requesting\s+[A-Z][^.\n]{0,60}(?:re-run|re-verification|verification)|requesting\s+[A-Za-z ]{2,40}\s+re-?run)\b/i.test(text),
+    amendmentContext: /\b(?:pin\s+amendment|amended\s+(?:pin|target)|(?:target|pin)\s+is\s+now|respin\s+target|new\s+target\s*(?:pin)?|amendment\s+pin)\b/i.test(text),
     transferContext: /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|artifact\s+transfer)\b/i.test(text) && /\.zip\b|\barchive\b|\bSHA-?256\b/i.test(text),
     assemblyContext: /\b(?:assembly|evaluation package|notice[- ]only|notices? branch|cut\s+RC\d|transfer complete|requesting[^.\n]{0,40}(?:re-run|verification))\b/i.test(text),
-    acknowledgementContext: /\b(?:acknowledg(?:e|es|ed|ement|ing)|agreed\.?|release engineering acknowledgement)\b/i.test(text),
-    assessmentContext: /\b(?:QA\s*[—–:-]|(?:package\s+verification|QA assessment|artifact assessment|independent replay|tooling verification|release candidate gate|verification report|respin gate|assessment|verifier\s+rerun|raw[- ]cd\s+verifier|verifier\s+confirms?|addendum\s+\d*\s*[—-]?[^\n]{0,100}verifier)\b)/i.test(text),
+    acknowledgementContext: /\b(?:acknowledg(?:e|es|ed|ement|ing)|agreed?\.?|release engineering acknowledgement)\b/i.test(text),
+    directReplyContext: /^\s*(?:#{1,4}\s*)?(?:reply to|response to|re:)\b[^\n]{0,200}(?:comment|#issuecomment-)/i.test(text),
+    assessmentContext: (() => {
+      const direct = /\b(?:QA\s*[—–:-]|(?:package\s+verification|QA assessment|artifact assessment|independent replay|tooling verification|release candidate gate|verification report|respin gate|assessment|verifier\s+rerun|raw[- ]cd\s+verifier|verifier\s+confirms?|addendum\s+\d*\s*[—-]?[^\n]{0,100}verifier)\b)/i.test(text);
+      if (direct) return true;
+      const domain = 'verification|verifier|probe|replay|gate|assessment|check|test(?:s|ing)?';
+      const result = 'PASS|FAIL|passed|failed|executed|result';
+      return new RegExp(`(?:\\b(?:${domain})\\b[\\s\\S]{0,220}\\b(?:${result})\\b|\\b(?:${result})\\b[\\s\\S]{0,220}\\b(?:${domain})\\b)`, 'i').test(text);
+    })(),
   };
 }
 
@@ -257,21 +266,30 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     return after.includes(targetRevision);
   }) || null) : null;
   const targetBranch = matched.request?.primaryBranch || matched.handoff?.branch || matched.verification?.branch || requestedBranch || branchNearTarget || branches[0] || null;
+  const authorRole = comment.roleKey || null;
+  const requestedReceivers = extractRequestedReceivers(config, text, {authorRoleKey: authorRole});
+  const requestedReceiverRoleKeys = unique(requestedReceivers.map(item => item.roleKey));
+  const requestedReceiverRoleKey = requestedReceiverRoleKeys[0] || null;
   const mentionedRoles = unique([...rolesMentioned(config, text), ...(matched.request?.targetRoleKey ? [matched.request.targetRoleKey] : []), ...(matched.handoff?.toRoleKey ? [matched.handoff.toRoleKey] : []), ...(matched.verification?.roleKey ? [matched.verification.roleKey] : [])]);
   const productKey = matched.request?.productKey || matched.handoff?.productKey || matched.verification?.productKey || matched.decision?.productKey || productMentioned(config, text) || null;
-  const authorRole = comment.roleKey || null;
-  const responsibleRoleKey = mentionedRoles.find(r => r !== authorRole) || matched.request?.targetRoleKey || matched.handoff?.toRoleKey || authorRole || null;
-  const roleKeys = unique([...mentionedRoles, authorRole]);
+  const fallbackReceiver = requestedReceiverRoleKey || matched.request?.targetRoleKey || matched.handoff?.toRoleKey || mentionedRoles.find(r => r !== authorRole) || null;
+  const responsibleRoleKey = fallbackReceiver;
+  const roleKeys = unique([...mentionedRoles, ...requestedReceiverRoleKeys, authorRole]);
   const lines = text.split(/\r?\n/).map(l => norm(l).replace(/^#+\s*/, '').replace(/^\*\*/, '').replace(/\*\*$/, '')).filter(Boolean);
   const heading = lines.slice(0, 5).find(l => /(?:^|\s)(?:Owner decisions?|verification|gate|assessment|replay|transfer|package|amendment|request|respin|release|notice|forge|respin|decision)/i.test(l)) || lines[0] || '';
   const requestSentence = (text.match(/\b(?:requesting|please|requires?|must|should|awaiting|re-run|re-verification|hold|supersedes?|target is now|pin amendment)[^.\n]{0,160}/i) || [null])[0];
+  const completedAssessmentEvidence = Boolean(context.assessmentContext && (outcome.executionCompleted || outcome.result || outcome.testOutcomes.length > 0));
+  const explicitAmendment = Boolean(context.amendmentContext && !(completedAssessmentEvidence && !/\b(?:pin\s+amendment|amended\s+(?:pin|target)|(?:target|pin)\s+is\s+now|respin\s+target|new\s+target\s*(?:pin)?)\b/i.test(text)));
+  const leadingReport = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:\*\*)?[^\n]{0,140}\b(?:PASS|FAIL|verdict|assessment|QA\s*[—–:-]|result)\b/i.test(text.slice(0, 360));
+  const requestPrimary = Boolean(context.requestContext && !leadingReport);
   let action = 'comment';
   if (context.ownerDecisionContext) action = 'owner_decision';
-  else if ((matched.response || matched.acknowledgement) || (context.acknowledgementContext && context.handoffClosure && !context.requestContext)) action = 'handoff_acknowledgement';
-  else if (context.amendmentContext) action = 'target_amendment';
+  else if ((matched.response || matched.acknowledgement) || (context.acknowledgementContext && context.handoffClosure && !context.requestContext) || (context.directReplyContext && /\b(?:matches?|agree[sd]?|confirmed|acknowledged|resolved|closed|accepted)\b/i.test(text))) action = 'handoff_acknowledgement';
+  else if (explicitAmendment) action = 'target_amendment';
   else if (context.assemblyContext && context.requestContext) action = 'verification_request_and_assembly';
   else if (context.transferContext && (outcome.transfer?.observed || artifacts.hashes.length) && !context.requestContext) action = 'artifact_transfer';
-  else if (context.assessmentContext && (outcome.executionCompleted || outcome.result)) action = 'verification_assessment';
+  else if (requestPrimary) action = 'verification_request';
+  else if (completedAssessmentEvidence) action = 'verification_assessment';
   else if (context.requestContext) action = 'verification_request';
   else if (matched.request) action = 'verification_request';
   else if (matched.handoff) action = 'handoff_request';
@@ -306,9 +324,14 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     commentId, sourceUrl: comment.htmlUrl || null, pullNumber: comment.pullNumber || null,
     occurredAt: comment.createdAt || null, observedAt: new Date(now).toISOString(),
     authorLogin: comment.authorLogin || null, authorRoleKey: authorRole,
+    evidenceAuthorRoleKey: authorRole,
+    requestedReceiverRoleKeys, requestedReceiverRoleKey,
+    recipientAttribution: requestedReceiverRoleKey ? {
+      basis: requestedReceivers[0].method, alias: requestedReceivers[0].alias, matches: requestedReceivers,
+    } : {basis: fallbackReceiver ? (matched.request?.targetRoleKey === fallbackReceiver ? 'matched_request_target' : matched.handoff?.toRoleKey === fallbackReceiver ? 'matched_handoff_recipient' : 'mentioned_non_author_role') : 'unresolved', alias: null, matches: []},
     attributionConfidence: comment.attribution?.confidence || null, attributionRationale: comment.attribution?.rationale || null,
     action, actionable, whatChanged, requestedAction,
-    productKey, affectedRoleKeys: roleKeys, responsibleRoleKey, targetRoleKeys: mentionedRoles,
+    productKey, affectedRoleKeys: roleKeys, responsibleRoleKey, targetRoleKeys: requestedReceiverRoleKeys.length ? requestedReceiverRoleKeys : mentionedRoles.filter(r => r !== authorRole),
     previousRevision: revisions.find(r => /previous|earlier|parent/i.test(r.label + ' ' + (r.excerpt || '')) && r.score < 80)?.sha || null,
     currentRevision: targetRevision?.sha || null, targetRevision: targetRevision?.sha || null, targetRevisionBasis: targetRevision?.label || null,
     artifactRevision: artifactRevision || null,

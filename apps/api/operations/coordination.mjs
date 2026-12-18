@@ -6,6 +6,7 @@ import {readChangeLog, encodeChangeCursor, decodeChangeCursor} from './store.mjs
 import {buildSourceFreshness} from './source-freshness.mjs';
 import {assessCompleteness} from './completeness.mjs';
 import {buildOperationalStateSnapshot, formatWorkCountReconciliation, summarizeObservedPackages} from './operational-state.mjs';
+import {buildOperationalPrioritization} from './prioritization.mjs';
 
 const arr = value => Array.isArray(value) ? value : [];
 const uniq = values => [...new Set(values.filter(Boolean))];
@@ -64,6 +65,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
   const completenessBase = `/operations/completeness?${role ? `role=${encodeURIComponent(role)}&` : ''}`;
 
   const canonicalPackages = summarizeObservedPackages(ctx.entities, active);
+  const prioritization = buildOperationalPrioritization({config, role, now, revision: ctx.revision, subjects, completeness, freshness, applicability, canonicalPackages});
   const allPackages = canonicalPackages.map(pkg => {
     const detail = completeness.packages.find(p => (pkg.sha256 && p.sha256 && String(p.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()) || (pkg.name && p.name && clip(p.name, 200) === clip(pkg.name, 200)));
     return {
@@ -107,16 +109,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
       ? `Active formal candidate ${active.revision?.slice(0, 12)} (${active.branch || 'branch unknown'}) exact-candidate verification is ${active.exactCandidateVerification}; public release is NOT ready.`
       : 'No active formal candidate; public release is NOT ready.',
   };
-  const amendment = [...subjects].reverse().find(s => s.action === 'target_amendment');
-  const recentRequests = subjects.filter(s => ['verification_request', 'verification_request_and_assembly', 'target_amendment'].includes(s.action)).slice(-6);
-  const nextPin = {
-    nextExpectedRevision: amendment?.targetRevision || recentRequests.find(r => r.action !== 'target_amendment' && r.targetRevision)?.targetRevision || null,
-    targetBranch: amendment?.targetBranch || recentRequests.find(r => r.targetBranch)?.targetBranch || null,
-    targetReason: amendment?.whatChanged || recentRequests.find(r => r.targetRevision)?.whatChanged || null,
-    targetSource: amendment ? sourceRef(amendment.sourceUrl, amendment.commentId) : null,
-    candidateSequence: applicability.candidates.slice(-6).map(c => ({revision: c.revision, tree: c.tree, formal: c.formal, status: c.status, superseded: c.superseded === true})),
-    pendingIntegrationDecisions: arr(ctx.entities?.integration_gap).filter(g => g.status === 'undecided').slice(0, 5),
-  };
+  const nextPin = prioritization.nextPin;
   const packageAndReceipt = packages.map(pkg => ({
     id: pkg.id || `package:${String(pkg.sha256 || pkg.name || '').slice(0, 16)}`, name: pkg.name, sha256: pkg.sha256, sourceRevision: pkg.sourceRevision || null,
     artifactKind: pkg.artifactKind || null, nonFinal: pkg.nonFinal === true,
@@ -140,19 +133,19 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     sourceEvidence: pkg.sourceEvidence?.slice(0, 4) || [],
   }));
 
-  const verificationRequired = completeness.verificationRequests
-    .filter(r => r.actionable !== false && (r.actionable === true || ['pending_actionable', 'target_amendment', 'older_revision_request'].includes(r.status)))
-    .sort((a, b) => {
-      const priority = r => r.status === 'target_amendment' ? 0 : r.entityType === 'actionable_request' ? 1 : r.status === 'pending_actionable' ? 2 : 3;
-      return priority(a) - priority(b) || String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(a.id).localeCompare(String(b.id));
-    });
+  const liveVerificationObligations = [...prioritization.actionableObligations, ...prioritization.unresolvedObligations]
+    .filter(item => item.kind === 'verification_request' || item.rawSource === 'verification_request')
+    .sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0) || String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(a.id).localeCompare(String(b.id)));
+  const verificationRequired = liveVerificationObligations;
   const verificationPayload = verificationRequired.map(r => ({
-    id: r.id, title: clip(r.title || r.whatChanged, 220), action: r.action || null, status: r.status,
-    entityType: r.entityType || null, isClaim: r.isClaim === true,
-    targetRoleKey: r.responsibleRoleKey || arr(r.targetRoleKeys)[0] || r.targetRoleKey || r.ownerRoleKey || null,
-    targetRevision: r.targetRevision || r.primaryRevision || null, targetBranch: r.targetBranch || null,
+    id: r.requestId || r.rawId || r.id, title: clip(r.title || r.whatChanged, 220), action: r.requestAction || r.action || null,
+    status: r.classification || r.status, originalStatus: r.status || null,
+    entityType: r.requestId?.startsWith?.('readiness:') ? 'verification_request' : 'actionable_request', isClaim: r.isClaim === true,
+    targetRoleKey: r.receiverRoleKey || null, receiverCandidates: r.receiverCandidates || [],
+    targetRevision: r.targetRevision || null, targetBranch: r.targetBranch || null,
     requestedAction: r.requestedAction ? clip(r.requestedAction, 220) : null,
-    occurredAt: r.occurredAt || null, sourceUrl: r.sourceEvidence?.[0] || r.sourceUrl || null, commentId: r.commentId || null,
+    classification: r.classification || null, category: r.category || null,
+    occurredAt: r.occurredAt || null, sourceUrl: r.sourceUrl || null, commentId: r.commentId || null,
   }));
   const allCompletedEvidence = collectCompletedEvidence(ctx);
   const completedEvidence = allCompletedEvidence.slice(0, 12);
@@ -176,53 +169,42 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     missing: h.missingEvidence?.map(g => g.key) || [], sourceUrl: h.sourceEvidence?.[0] || null,
   }));
 
-  const immediateObligations = [];
-  const addObligation = (obligation) => {
-    const key = `${obligation.kind}|${obligation.role || obligation.ownerRole || ''}|${obligation.whatChanged || obligation.action}`;
-    if (immediateObligations.some(o => o.key === key)) return;
-    immediateObligations.push({key, ...obligation});
-  };
-  for (const request of verificationPayload.slice(0, 16)) {
-    addObligation({kind: 'verification', action: request.action || request.title, whatChanged: request.title, requestedAction: request.requestedAction || 'complete or clarify verification scope', role: request.targetRoleKey, currentRevision: request.targetRevision || request.targetBranch || null, sourceUrl: request.sourceUrl, commentId: request.commentId || null, urgency: 'high', status: request.status});
-  }
-  for (const handoff of openHandoffs) {
-    if (handoff.classification === 'published_role_boundary_dispatch_acknowledged') continue;
-    addObligation({kind: 'handoff', action: handoff.title, whatChanged: handoff.title, requestedAction: /unacknowledged/.test(String(handoff.status)) ? 'acknowledge or act on handoff' : 'complete handoff with explicit closure evidence', role: handoff.toRoleKey, sourceUrl: handoff.sourceUrl, urgency: 'high'});
-  }
-  for (const pkg of completeness.packages) {
-    for (const gap of [...arr(pkg.missingEvidence), ...arr(pkg.conflictingEvidence)].filter(g => g.blocking !== false)) {
-      addObligation({kind: 'package_evidence', action: gap.key, whatChanged: `${pkg.name || pkg.id}: ${gap.label}`, requestedAction: clip(gap.detail, 220), role: gap.key === 'compliance_notices' ? ['release-engineering', 'windows-integrator'].find(r => (config.roles || []).some(x => x.key === r)) : 'windows-verification', artifactSha256: pkg.sha256, sourceUrl: pkg.sourceEvidence?.[0] || null, urgency: 'critical'});
-    }
-  }
-  for (const decision of completeness.decisions.filter(d => d.entityType === 'release_decision')) {
-    for (const gap of [...decision.missingEvidence, ...decision.conflictingEvidence].filter(g => g.blocking !== false)) {
-      addObligation({kind: 'decision', action: gap.key, whatChanged: `${decision.title}: ${gap.label}`, requestedAction: clip(gap.detail, 220), role: 'human-owner', sourceUrl: decision.sourceEvidence?.[0] || null, urgency: gap.key.includes('provenance') ? 'critical' : 'high'});
-    }
-  }
-  for (const gap of completeness.criticalOmissions) {
-    addObligation({kind: 'critical_omission', action: gap.code, whatChanged: gap.title, requestedAction: clip(gap.whatMissing || gap.why, 220), role: gap.roleKeys?.[0] || null, sourceUrl: gap.sourceUrl, commentId: gap.commentId || null, urgency: gap.severity || 'high'});
-  }
+  const liveObligations = [...prioritization.actionableObligations, ...prioritization.unresolvedObligations]
+    .sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0) || String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(a.id).localeCompare(String(b.id)));
   const immediateLimit = 10;
   const remainingProof = {
-    immediate: immediateObligations.slice(0, immediateLimit).map(({key, ...rest}) => rest),
-    immediateTotal: immediateObligations.length,
-    immediateOverflow: immediateObligations.length > immediateLimit ? {truncated: true, returned: immediateLimit, total: immediateObligations.length, continuation: `${completenessBase}section=verificationRequests&view=actionable&offset=0&limit=40`} : {truncated: false, returned: immediateLimit, total: immediateObligations.length, continuation: null},
+    immediate: liveObligations.slice(0, immediateLimit).map((item, index) => ({
+      rank: index + 1, kind: item.kind, action: item.category || item.kind, whatChanged: clip(item.title || item.whatChanged, 220),
+      requestedAction: clip(item.requestedAction || item.title || '', 220), role: item.receiverRoleKey || null, receiverCandidates: item.receiverCandidates || [],
+      currentRevision: item.targetRevision || item.targetBranch || item.artifactSha256 || null,
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null,
+      urgency: item.category === 'confirmed_blocker' ? 'critical' : (item.classification === 'actionable' ? 'high' : 'normal'),
+      status: item.classification, category: item.category, priorityScore: item.priorityScore,
+    })),
+    immediateTotal: liveObligations.length,
+    immediateOverflow: liveObligations.length > immediateLimit ? {truncated: true, returned: immediateLimit, total: liveObligations.length, continuation: `${completenessBase}section=verificationRequests&view=actionable&offset=0&limit=40`} : {truncated: false, returned: immediateLimit, total: liveObligations.length, continuation: null},
+    rawObligationCandidates: prioritization.counts.rawObligationCandidates,
+    filteredOutCount: prioritization.counts.excludedObligations,
+    classificationCounts: prioritization.counts.classifications,
     verificationCount: verificationRequired.length,
     openHandoffs: openHandoffs.length,
     completedHandoffs: allCompletedHandoffs.length,
     acknowledgedRoleBoundaryDispatchesNotCompleted: acknowledgedDispatches.length,
-    criticalOmissions: completeness.criticalOmissions.length,
+    criticalOmissions: prioritization.counts.uniqueCriticalOmissions,
+    rawCriticalOmissions: prioritization.counts.rawCriticalOmissions,
+    confirmedBlockers: prioritization.counts.confirmedBlockers,
+    uncertainties: prioritization.counts.uncertainties,
     ownerDecisionsPending: completeness.decisions.filter(d => d.entityType === 'owner_decision' && /pending/i.test(String(d.status || ''))).length,
     completenessStatus: completeness.overall.status,
     safeToUse: completeness.overall.safeToUse,
   };
   const whoOwesWhat = [];
   const ownerActions = new Map();
-  for (const ob of immediateObligations) {
-    const roleKey = ob.role || 'unassigned';
+  for (const ob of liveObligations) {
+    const roleKey = ob.receiverRoleKey || (arr(ob.receiverCandidates).length ? arr(ob.receiverCandidates)[0] : 'unassigned');
     if (!ownerActions.has(roleKey)) ownerActions.set(roleKey, {role: roleKey, actions: [], evidence: []});
     const entry = ownerActions.get(roleKey);
-    if (entry.actions.length < 3) entry.actions.push(clip(ob.requestedAction || ob.whatChanged, 140));
+    if (entry.actions.length < 3) entry.actions.push(clip(ob.requestedAction || ob.title || ob.whatChanged, 140));
     if (ob.sourceUrl && entry.evidence.length < 3) entry.evidence.push(sourceRef(typeof ob.sourceUrl === 'string' ? ob.sourceUrl : ob.sourceUrl.url, ob.commentId || null));
   }
   for (const [roleKey, value] of [...ownerActions.entries()].slice(0, 6)) whoOwesWhat.push(value);
@@ -259,13 +241,18 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     note: 'Structured entries on this page were all emitted; additional changes remain after cursor.',
   } : {truncated: false, returned: changes.entries?.length || 0, continuation: null};
 
-  const criticalOmissionsAll = completeness.criticalOmissions;
+  const criticalOmissionsAll = prioritization.omissionsAudit
+    .filter(item => ['actionable', 'legitimately_unresolved', 'ambiguous'].includes(item.classification))
+    .map(item => ({
+      code: item.code || item.gapKey || 'omission', severity: item.severity || (item.classification === 'ambiguous' ? 'high' : (item.code === 'exact_candidate_verification' || item.gapKey === 'verification_execution_result' || item.gapKey === 'compliance_notices' ? 'critical' : 'high')),
+      subjectType: item.subjectType || (item.artifact ? 'package' : 'evidence'), subjectId: item.subjectId || item.mappedObligationId || item.obligationId || null,
+      title: clip(item.title || item.artifact || 'Evidence gap', 160), whatMissing: clip(item.whatMissing || item.detail || item.reason, 180),
+      why: clip(item.category || 'unresolved evidence', 140), sourceUrl: item.sourceUrl || null, commentId: item.commentId || null,
+      classification: item.classification || null, category: item.category || null, mappedObligationId: item.mappedObligationId || item.obligationId || null,
+      expandPath: item.mappedObligationId?.startsWith?.('package:') ? '/operations/completeness?section=packages' : item.mappedObligationId?.startsWith?.('candidate:') ? '/operations/completeness?section=candidates' : '/operations/completeness?section=criticalOmissions',
+    }));
   const criticalLimit = 120;
-  const criticalOmissions = criticalOmissionsAll.slice(0, criticalLimit).map(gap => ({
-    code: gap.code, severity: gap.severity, subjectType: gap.subjectType, subjectId: gap.subjectId,
-    title: clip(gap.title, 160), whatMissing: clip(gap.whatMissing, 180), why: clip(gap.why, 140),
-    sourceUrl: gap.sourceUrl || null, commentId: gap.commentId || null, expandPath: gap.expandPath || null,
-  }));
+  const criticalOmissions = criticalOmissionsAll.slice(0, criticalLimit);
   const criticalOverflow = criticalOmissionsAll.length > criticalOmissions.length ? {
     truncated: true, returned: criticalOmissions.length, total: criticalOmissionsAll.length,
     continuation: `${completenessBase}section=criticalOmissions&offset=${criticalOmissions.length}&limit=40`,
@@ -274,11 +261,15 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
   const conflictsAndUncertainty = {
     sourceFreshness: freshness ? compactSourceFreshness(freshness) : null,
     completeness: completeness.overall,
-    conflicts: completeness.criticalOmissions.filter(g => g.severity === 'critical').slice(0, 15).map(g => ({code: g.code, subjectType: g.subjectType, title: clip(g.title, 140), whatMissing: clip(g.whatMissing, 180), sourceUrl: g.sourceUrl || null})),
+    conflicts: criticalOmissionsAll.filter(g => g.severity === 'critical').slice(0, 15).map(g => ({code: g.code, subjectType: g.subjectType, title: clip(g.title, 140), whatMissing: clip(g.whatMissing, 180), sourceUrl: g.sourceUrl || null, classification: g.classification || null})),
+    confirmedBlockers: prioritization.confirmedBlockers,
+    ambiguities: prioritization.excludedObligations.filter(item => item.classification === 'ambiguous'),
+    evidenceAvailability: prioritization.evidenceAvailability,
     limitations: [
       'Verified execution/report completion is distinct from test result, compliance outcome, binary identity, transfer receipt and publication eligibility.',
       'Recorded owner decisions via shared GitHub accounts are not independently authenticated owner authorization.',
       'A local 304/empty delta does not establish upstream quietness without recent source validation.',
+      ...(prioritization.evidenceAvailability.optionalEnrichment.optionalUnprocessed > 0 ? [`${prioritization.evidenceAvailability.optionalEnrichment.optionalUnprocessed} optional enrichment observation(s) await local processing; required evidence status is ${prioritization.evidenceAvailability.requiredEvidence.state}.`] : []),
       ...(freshness?.distinctions?.upstreamValidatedUnchanged === false ? ['Required upstream sources have not all been validated recently.'] : []),
     ],
   };
@@ -287,14 +278,15 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     schemaVersion: 2, generatedAt: new Date(now).toISOString(), revision: ctx.revision || null,
     role: role || 'all', roleName: roleConfig?.name || role || 'all',
     sourceFreshness: compactSourceFreshness(freshness),
-    baseline, nextPin, packageAndReceipt, remainingProof, whoOwesWhat,
+    baseline, nextPin, recommendedActions: prioritization.recommendedActions, prioritization,
+    packageAndReceipt, remainingProof, whoOwesWhat,
     changes,
     completedHandoffs,
     completedEvidence,
     verificationRequired: verificationPayload,
     conflictsAndUncertainty,
     criticalOmissions,
-    completeness: {status: completeness.overall.status, safeToUse: completeness.overall.safeToUse, counts: completeness.counts, criticalOmissionsCount: completeness.counts.criticalOmissions, criticalOmissionsTotal: completeness.counts.criticalOmissionsTotal},
+    completeness: {status: completeness.overall.status, safeToUse: completeness.overall.safeToUse, counts: completeness.counts, criticalOmissionsCount: criticalOmissionsAll.length, criticalOmissionsTotal: criticalOmissionsAll.length, rawCounts: completeness.counts},
     operationalState,
     workCountReconciliation: operationalState.workCountReconciliation,
     completionEvidenceReconciliation: completeness.completionEvidenceReconciliation || null,
@@ -338,9 +330,11 @@ function coordinationMarkdown(c) {
   lines.push(`# Coordination — ${c.roleName}${c.role && c.role !== 'all' ? ` (${c.role})` : ''}`);
   lines.push('');
   lines.push(`**Baseline:** ${clip(c.baseline.statement, 240)}`);
-  lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 120)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'no explicit next pin/amendment observed beyond current candidate sequence'}`);
-  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 42)} [${String(p.sha256 || 'unknown').slice(0, 16)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 70)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected scoped checks preserved=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier overall pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
-  lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} immediate obligation(s) (${c.remainingProof.immediate.length} listed; continuation: ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); ${c.remainingProof.verificationCount} verification request/amendment(s); ${c.remainingProof.criticalOmissions} critical omission(s); acknowledged published dispatches not completed=${c.remainingProof.acknowledgedRoleBoundaryDispatchesNotCompleted ?? 0}; completeness=${c.remainingProof.completenessStatus}.`);
+  lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 120)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'none pending for primary scope (completed independent-product verification and historical amendments are separated)'}`);
+  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 34)} [${String(p.sha256 || 'unknown').slice(0, 12)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 42)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
+  const rc = c.remainingProof.classificationCounts || {};
+  lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} prioritized (${c.remainingProof.immediate.length} listed; ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); raw=${c.remainingProof.rawObligationCandidates ?? c.remainingProof.immediateTotal}, filtered=${c.remainingProof.filteredOutCount ?? 0} [H${rc.historical || 0}/D${rc.duplicate || 0}/S${rc.superseded || 0}/A${rc.ambiguous || 0}/FP${rc.false_positive || 0}], action=${rc.actionable || 0}, unresolved=${rc.legitimately_unresolved || 0}; verification=${c.remainingProof.verificationCount}; unique omissions=${c.remainingProof.criticalOmissions} (raw ${c.remainingProof.rawCriticalOmissions ?? c.remainingProof.criticalOmissions}); dispatches acknowledged-not-completed=${c.remainingProof.acknowledgedRoleBoundaryDispatchesNotCompleted ?? 0}; completeness=${c.remainingProof.completenessStatus}.`);
+  if (c.recommendedActions?.length) lines.push(`**Recommended actions:** ${c.recommendedActions.slice(0, 3).map(a => `#${a.rank} [${a.category}] ${clip(a.action, 78)} → ${a.receiverRoleKey || (a.receiverCandidates?.length ? `candidates:${a.receiverCandidates.join(',')}` : 'unassigned')} (${a.receiverConfidence})`).join(' | ')}`);
   lines.push(`**Who owes what:** ${c.whoOwesWhat.length ? c.whoOwesWhat.slice(0, 4).map(w => `${w.role}: ${w.actions.slice(0, 2).map(a => clip(a, 64)).join('; ')}`).join(' | ') : 'no role-specific action established'}`);
   if (c.workCountReconciliation?.milestones?.length) {
     const rec = formatWorkCountReconciliation(c.workCountReconciliation);
@@ -377,13 +371,17 @@ function coordinationMarkdown(c) {
     lines.push('');
   }
   if (c.criticalOmissions.length) {
-    lines.push(`## Conflicts and unresolved uncertainty (${c.criticalOmissions.length} critical omissions)`);
+    lines.push(`## Conflicts and unresolved uncertainty (${c.criticalOmissions.length} unique unresolved omissions; raw=${c.remainingProof.rawCriticalOmissions ?? c.criticalOmissions.length})`);
     for (const gap of c.criticalOmissions.slice(0, mdCriticalLimit)) lines.push(`- [${gap.severity}] ${gap.subjectType} ${clip(gap.title, 48)}: ${clip(gap.whatMissing || gap.why, 72)}${gap.commentId ? ` (#${gap.commentId})` : (gap.sourceUrl ? ` (${String(gap.sourceUrl).split('/').slice(-1)[0]})` : '')}`);
     if (c.criticalOmissions.length > mdCriticalLimit) lines.push(`- … ${c.criticalOmissions.length - mdCriticalLimit} more are present in structured criticalOmissions; deterministic continuation: ${c.overflow.criticalOmissions.continuation || `${c.expand.completeness}&section=criticalOmissions&offset=${mdCriticalLimit}&limit=40`}`);
     if (c.overflow.criticalOmissions.truncated) lines.push(`- … structured criticalOmissions itself is truncated (${c.overflow.criticalOmissions.returned}/${c.overflow.criticalOmissions.total}); continuation: ${c.overflow.criticalOmissions.continuation}`);
     lines.push('');
   }
-  lines.push(`Freshness: ${c.sourceFreshness.status}; upstream checked recently=${c.sourceFreshness.distinctions?.upstreamCheckedRecently}; required unprocessed=${c.sourceFreshness.requiredUnprocessedEvidenceCount ?? 0}; optional unprocessed=${c.sourceFreshness.optionalUnprocessedEvidenceCount ?? 'n/a'}; pending reconciliation=${c.sourceFreshness.pendingReconciliation}; local snapshot unchanged does not imply upstream unchanged.`);
+  const availability = c.prioritization?.evidenceAvailability;
+  if (availability) {
+    lines.push(`Evidence confidence: ${availability.confidence}; required=${availability.requiredEvidence.state} (unprocessed ${availability.requiredEvidence.requiredUnprocessed}, stale ${availability.requiredEvidence.staleSourceCount}, missing ${availability.requiredEvidence.missingSourceCount}); optional=${availability.optionalEnrichment.state} (${availability.optionalEnrichment.optionalUnprocessed} local-only observations; does not block required conclusions or justify remote refresh).`);
+  }
+  lines.push(`Freshness: ${c.sourceFreshness.status}; upstream checked recently=${c.sourceFreshness.distinctions?.upstreamCheckedRecently}; required unprocessed=${c.sourceFreshness.requiredUnprocessedEvidenceCount ?? 0}; optional unprocessed=${c.sourceFreshness.optionalUnprocessedEvidenceCount ?? 'n/a'}; required pending reconciliation=${availability?.requiredPendingReconciliation ?? 'unknown'}; local snapshot unchanged does not imply upstream unchanged.`);
   lines.push('Expand: full briefing, completeness sections, source freshness, evidence/investigate endpoints. Read-only advisory; no writes/merge/dispatch/assignment/approval authority.');
   return lines.join('\n');
 }
