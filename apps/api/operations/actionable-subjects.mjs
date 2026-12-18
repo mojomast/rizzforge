@@ -330,18 +330,18 @@ function extractFailedScopesFromActiveClause(clause) {
   for (const match of value.matchAll(/\bcheck\s+`?([a-z][a-z0-9-]{2,50})`?\s+(?:FAILED|failed)\b/gi)) push(match[1]);
   for (const match of value.matchAll(/\bfailed\s+`?([a-z][a-z0-9-]{2,50})`?\s+checks?\b/gi)) push(match[1]);
   for (const match of value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*\(\s*exit\s*=?\s*1\s*\)/gi)) push(match[1]);
-  const stop = new Set(['the','a','an','this','that','these','those','current','prior','previous','earlier','new','old','result','check','checks','test','tests','task','step','run','verify','verification','and','or','if','when','then','it','was','were','is','are','has','have','all','only','first','last','one','failing','failed','failure','none','no']);
+  const stop = new Set(['the','a','an','this','that','these','those','current','prior','previous','earlier','new','old','result','check','checks','test','tests','task','step','run','verify','verification','and','or','if','when','then','it','was','were','is','are','has','have','all','only','first','last','one','failing','failed','failure','none','no','would','will','could','should','may','might','can','not','be','been','being','has','had','have','do','does','did','otherwise','merely','only','still','already','ever','never','simply']);
   const normalizePhrase = raw => {
     const tokens = String(raw || '').toLowerCase().split(/\s+/).map(t => t.replace(/^[^a-z0-9]+|[^a-z0-9-]+$/g,'')).filter(t => t && !stop.has(t));
     if (!tokens.length || tokens.some(t => !/^[a-z][a-z0-9-]*$/.test(t))) return null;
     const token = tokens.join('-');
     return token.length >= 3 ? token : null;
   };
-  for (const match of value.matchAll(/\b((?:[a-z][a-z0-9-]*\s+){0,4})([a-z][a-z0-9-]*)\s+check\s+(?:FAILED|failed)\b/gi)) {
+  for (const match of value.matchAll(/\b((?:[a-z][a-z0-9-]*\s+){0,2})([a-z][a-z0-9-]*)\s+check\s+(?:FAILED|failed)\b/gi)) {
     const token = normalizePhrase(`${match[1] || ''} ${match[2] || ''}`);
     if (token && !/^(?:the|this|that|current|prior|previous|earlier|a|an)$/.test(token)) push(token);
   }
-  for (const match of value.matchAll(/\b((?:[a-z][a-z0-9-]*\s+){0,4}[a-z][a-z0-9-]*)\s+(?:FAILED|failed)\b/gi)) {
+  for (const match of value.matchAll(/\b((?:[a-z][a-z0-9-]*\s+){0,2}[a-z][a-z0-9-]*)\s+(?:FAILED|failed)\b/gi)) {
     const token = normalizePhrase(match[1]);
     if (token) push(token);
   }

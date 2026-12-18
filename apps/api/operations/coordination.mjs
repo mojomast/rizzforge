@@ -466,8 +466,8 @@ function coordinationMarkdown(c) {
   if (c.changes.initialized) lines.push(`- Initialized at head cursor ${c.changes.cursor}; no historical changes replayed.`);
   else if (c.changes.resyncRequired) lines.push(`- RESYNC REQUIRED (${c.changes.reason || 'cursor_expired'}); snapshot cursor ${c.changes.snapshotCursor || '(none)'}`);
   else if (c.changes.noChanges) lines.push(`- No role-relevant changes. ${c.changes.noChangesMeaning || ''}`);
-  else for (const entry of (c.changes.entries || []).slice(0, 12)) lines.push(`- [${entry.action || entry.kind}] ${entry.at} ${clip(entry.whatChanged || entry.title, 120)}${entry.requestedAction ? ` — ${clip(entry.requestedAction, 90)}` : ''}${entry.currentRevision ? ` @ ${String(entry.currentRevision).slice(0, 12)}` : ''}${entry.sourceUrl ? ` (${entry.sourceUrl})` : ''}`);
-  if ((c.changes.entries?.length || 0) > 12) lines.push(`- … ${c.changes.entries.length - 12} additional emitted change(s) are in structured changes.entries; continuation: ${c.changes.overflow.continuation || c.expand.briefing}`);
+  else for (const entry of (c.changes.entries || []).slice(0, 4)) lines.push(`- [${entry.action || entry.kind}] ${entry.at} ${clip(entry.whatChanged || entry.title, 72)}${entry.requestedAction ? ` — ${clip(entry.requestedAction, 44)}` : ''}${entry.currentRevision ? ` @ ${String(entry.currentRevision).slice(0, 12)}` : ''}${entry.sourceUrl ? ` (${entry.sourceUrl})` : ''}`);
+  if ((c.changes.entries?.length || 0) > 4) lines.push(`- … ${c.changes.entries.length - 4} additional emitted change(s) are in structured changes.entries; continuation: ${c.changes.overflow.continuation || c.expand.briefing}`);
   if (c.changes.overflow?.truncated) lines.push(`- More changes after page cursor: ${c.changes.overflow.continuation}`);
   lines.push('');
   if (c.completedHandoffs.length) {
