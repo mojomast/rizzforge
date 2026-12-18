@@ -550,7 +550,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       closedScopes: item.closedScopes.slice(0, 4), sourceUrl: item.sourceUrl || null,
       sourceCommentIds: item.sourceCommentIds,
     }))
-    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || '')) || String(a.identityResolution || '').localeCompare(String(b.identityResolution || '')));
+    .sort((a, b) => Number(Boolean(b.sha256)) - Number(Boolean(a.sha256)) || String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || '')) || String(a.identityResolution || '').localeCompare(String(b.identityResolution || '')));
 }
 function uniqByRuns(runs = []) {
   const byKey = new Map();

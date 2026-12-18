@@ -262,6 +262,10 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       || null;
     let aligned = canon ? {
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
+      identityResolution: canon.identityResolution || pkg.identityResolution || null,
+      identityUnresolvedEvidence: canon.identityUnresolvedEvidence === true,
+      failedScopeProvenance: canon.failedScopeProvenance || null,
+      unresolvedFailureScopes: canon.unresolvedFailureScopes || [],
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,
       nonFinal: canon.nonFinal === true, transferExactMatch: canon.transferExactMatch === true,
       transferMismatch: canon.transferMismatch === true, transferState: canon.transferState || null,
@@ -335,7 +339,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       existing.sourceRevision = aligned.sourceRevision || existing.sourceRevision;
     }
   }
-  packageAssessments = [...mergedPackages.values()].map(pkg => {
+  packageAssessments = [...mergedPackages.values()].sort((a, b) => Number(Boolean(b.sha256)) - Number(Boolean(a.sha256)) || String(a.name || '').localeCompare(String(b.name || ''))).map(pkg => {
     const facts = arr(pkg.requiredFacts);
     const missing = arr(pkg.missingEvidence);
     const conflicting = arr(pkg.conflictingEvidence);
