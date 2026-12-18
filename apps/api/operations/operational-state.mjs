@@ -566,7 +566,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       scopesOut[check] = {status, check, scope: representative?.scope || {}, scopeLabel: representative ? scopeLabel(representative.scope) : 'generic', commentId: representative?.run.commentId || null, verifierRevision: representative?.run.verifierRevision || null, occurredAt: representative?.run.occurredAt || null, scopedEntries: entries.length, activeFailureScopes: activeFailures.filter(item => item.check === check).length};
     }
     entry.verificationScopes = scopesOut;
-    entry.verificationScopeDetails = [...scopeResults.values()].map(value => ({check: value.check, status: value.status, scope: value.scope, commentId: value.run.commentId || null, verifierRevision: value.run.verifierRevision || null, occurredAt: value.run.occurredAt || null}));
+    entry.verificationScopeDetails = [...scopeResults.values()].map(value => ({check: value.check, status: value.status, scope: value.scope, scopeLabel: scopeLabel(value.scope), commentId: value.run.commentId || null, verifierRevision: value.run.verifierRevision || null, occurredAt: value.run.occurredAt || null}));
     entry.activeFailureScopes = activeFailures.map(item => ({check: item.check, scope: item.scope, commentId: item.run.commentId || null, verifierRevision: item.run.verifierRevision || null, occurredAt: item.run.occurredAt || null}));
     entry.resolvedFailureHistory = resolvedFailures;
     entry.supersededOverallPass = historical.some(run => String(run.result || '').toLowerCase() === 'passed') && activeFailure;
@@ -616,6 +616,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       unscopedFailure: item.unscopedFailure === true,
       unaffectedScopedChecks: item.unaffectedScopedChecks || [],
       verificationScopes: item.verificationScopes || {},
+      verificationScopeDetails: item.verificationScopeDetails || [],
       supersededOverallPass: item.supersededOverallPass === true,
       activeFailureScopes: item.activeFailureScopes || [],
       resolvedFailureHistory: item.resolvedFailureHistory || [],

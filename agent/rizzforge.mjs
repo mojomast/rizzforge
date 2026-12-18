@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { renewDeviceToken } from './device-auth.mjs';
 
 const VERSION = '0.1.0';
-const COMMANDS = ['status', 'brief', 'coordinate', 'complete', 'sources', 'investigate', 'changes', 'ready', 'handoffs', 'verify', 'conflicts', 'decisions', 'readiness', 'health', 'evidence', 'watch', 'doctor', 'diagnose', 'help'];
+const COMMANDS = ['status', 'brief', 'coordinate', 'complete', 'sources', 'investigate', 'changes', 'ready', 'handoffs', 'verify', 'conflicts', 'decisions', 'readiness', 'health', 'evidence', 'explain', 'history-compare', 'watch', 'doctor', 'diagnose', 'help'];
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -129,7 +129,7 @@ async function saveCursor(key, value) {
 function cursorKey(config, role, projectId) { return `${config.url}|${projectId}|${role || 'all'}`; }
 
 function printHelp() {
-  process.stdout.write(`rizzforge ${VERSION} — read-only operations intelligence CLI\n\nUsage:\n  rizzforge <command> [options]\n\nCommands:\n  status                 Connection, credential, project and freshness status\n  doctor                 Diagnostics (never prints credentials)\n  brief [--role R]       Role-specific briefing (Markdown; --json for structured JSON)\n  coordinate [--role R]  Single compact coordination response ordered by decision need (--json for structured)\n  complete [--role R]    Deterministic completeness assessment and critical omissions\n  sources [--role R]     Source-specific freshness, coverage and upstream validation state\n  investigate [anchor]   Deterministic bounded investigation plan (--refresh enqueues bounded GET-only worker refresh)\n  changes [--role R]     Durable-cursor change feed\n  ready [--role R]       Advisory work eligibility (READY/BLOCKED/...)\n  handoffs [--role R]    Incoming/outgoing handoffs and integration decisions\n  verify [--role R]      Verification needed, stale evidence and applicability\n  conflicts [--role R]   Conflicts/contradictions grouped as incidents\n  decisions [--role R]   Pending owner decisions and recorded directives\n  readiness              Release readiness (Desktop and independent Forge)\n  health                 Coordination health and deterministic metrics\n  evidence <id>          Evidence lookup by finding/verification/entity id\n  watch [--role R]       Bounded polling for relevant changes (no execution)\n\nOptions:\n  --url URL              Rizzforge base URL/origin (env RIZZFORGE_URL)
+  process.stdout.write(`rizzforge ${VERSION} — read-only operations intelligence CLI\n\nUsage:\n  rizzforge <command> [options]\n\nCommands:\n  status                 Connection, credential, project and freshness status\n  doctor                 Diagnostics (never prints credentials)\n  brief [--role R]       Role-specific briefing (Markdown; --json for structured JSON)\n  coordinate [--role R]  Single compact coordination response ordered by decision need (--json for structured)\n  complete [--role R]    Deterministic completeness assessment and critical omissions\n  sources [--role R]     Source-specific freshness, coverage and upstream validation state\n  investigate [anchor]   Deterministic bounded investigation plan (--refresh enqueues bounded GET-only worker refresh)\n  changes [--role R]     Durable-cursor change feed\n  ready [--role R]       Advisory work eligibility (READY/BLOCKED/...)\n  handoffs [--role R]    Incoming/outgoing handoffs and integration decisions\n  verify [--role R]      Verification needed, stale evidence and applicability\n  conflicts [--role R]   Conflicts/contradictions grouped as incidents\n  decisions [--role R]   Pending owner decisions and recorded directives\n  readiness              Release readiness (Desktop and independent Forge)\n  health                 Coordination health and deterministic metrics\n  evidence <id>          Evidence lookup by finding/verification/entity id\n  explain <target>       Deterministic decision inspection (evidence, identity, scope, lifecycle, eligibility, priority, closure)\n  history-compare        Compare reconstructed states with occurrence/observation cutoffs\n  watch [--role R]       Bounded polling for relevant changes (no execution)\n\nOptions:\n  --url URL              Rizzforge base URL/origin (env RIZZFORGE_URL)
   --fingerprint HEX      Expected enrollment instance fingerprint (diagnose)\n  --token-file PATH      Agent credential file (0600; env RIZZFORGE_TOKEN_FILE)
   --device-key-file PATH Protected device key for automatic short-lived token renewal\n  --project ID           Project id (env RIZZFORGE_PROJECT_ID; auto-discovered if single)\n  --role ROLE            Role key (env RIZZFORGE_ROLE/config)\n  --json                 Structured JSON output\n  --markdown             Markdown output (brief default)\n  --since CURSOR         Explicit durable change cursor\n  --no-cursor            Ignore locally stored cursor for brief\n  --reset-cursor         Restart change cursor from current head (explicit resync)\n  --max-tokens N         Briefing token target (critical obligations retained)\n  --max-chars N          Briefing character budget\n  --max-targets N        Bounded investigation target cap (default 4, max 8)\n  --max-seconds N        Bounded investigation target time cap (default 15, max 60)\n  --max-requests N       Bounded investigation request cap (default 8, max 20)\n  --refresh              For investigate: enqueue bounded targeted GET-only worker refresh when justified\n  --interval SEC         Watch poll interval (default 15)\n  --once                 Watch one poll only\n  --timeout-ms N         Request timeout (default 15000)\n\nRead-only boundary: no GitHub writes, merges, dispatch, assignment or approval authority. Agent statements never imply owner approval.\n`);
 }
@@ -287,6 +287,7 @@ async function main() {
     if (since) params.set('since', since);
     if (args['max-tokens']) params.set('maxTokens', args['max-tokens']);
     if (args['max-chars']) params.set('maxChars', args['max-chars']);
+    if (!asJson) params.set('compact', '1');
     const res = await http(config, `${base}/briefing/${encodeURIComponent(role)}?${params}`);
     if (asJson) {
       console.log(JSON.stringify(res.data, null, 2));
@@ -325,6 +326,7 @@ async function main() {
   if (command === 'complete') {
     const requestRole = config.role || args.role || null;
     const params = new URLSearchParams(); if (requestRole) params.set('role', requestRole);
+    if (!asJson) params.set('compact', '1');
     const res = await http(config, `${base}/completeness?${params}`);
     if (asJson) console.log(JSON.stringify(res.data, null, 2));
     else console.log(completenessMarkdown(res.data));
@@ -333,6 +335,7 @@ async function main() {
   if (command === 'sources') {
     const requestRole = config.role || args.role || null;
     const params = new URLSearchParams(); if (requestRole) params.set('role', requestRole);
+    if (!asJson) params.set('compact', '1');
     const res = await http(config, `${base}/source-freshness?${params}`);
     if (asJson) console.log(JSON.stringify(res.data, null, 2));
     else console.log(sourcesMarkdown(res.data));
@@ -349,14 +352,36 @@ async function main() {
     if (args['max-targets']) params.set('maxTargets', args['max-targets']);
     if (args['max-seconds']) params.set('maxSeconds', args['max-seconds']);
     if (args['max-requests']) params.set('maxRequests', args['max-requests']);
+    if (!asJson) params.set('compact', '1');
     let res;
     if (args.refresh || args.enqueue) {
-      res = await http(config, `${base}/investigate`, { method: 'POST', body: { role: requestRole, anchor, question, enqueue: true, maxTargets: Number(args['max-targets']) || undefined, maxSeconds: Number(args['max-seconds']) || undefined, maxRequests: Number(args['max-requests']) || undefined } });
+      res = await http(config, `${base}/investigate?compact=${asJson ? '0' : '1'}`, { method: 'POST', body: { role: requestRole, anchor, question, enqueue: true, maxTargets: Number(args['max-targets']) || undefined, maxSeconds: Number(args['max-seconds']) || undefined, maxRequests: Number(args['max-requests']) || undefined } });
     } else {
       res = await http(config, `${base}/investigate?${params}`);
     }
     if (asJson) console.log(JSON.stringify(res.data, null, 2));
     else console.log(investigationMarkdown(res.data));
+    return 0;
+  }
+  if (command === 'explain') {
+    const target = args._[1] || args.target || null;
+    const params = new URLSearchParams();
+    if (target) params.set('target', target);
+    if (args.list) params.set('list', '1');
+    if (!asJson) params.set('format', 'markdown');
+    const res = await http(config, `${base}/explain?${params}`, { headers: asJson ? {} : { Accept: 'text/markdown' } });
+    if (asJson) console.log(JSON.stringify(res.data, null, 2));
+    else console.log(res.data?.raw || res.data?.markdown || JSON.stringify(res.data, null, 2));
+    return 0;
+  }
+  if (command === 'history-compare') {
+    const params = new URLSearchParams();
+    const mapping = {at: 'at', 'observed-before': 'observedBefore', 'source-revision': 'sourceRevision', 'compare-at': 'compareAt', 'compare-observed-before': 'compareObservedBefore', 'compare-source-revision': 'compareSourceRevision', limit: 'limit'};
+    for (const [flag, key] of Object.entries(mapping)) if (args[flag]) params.set(key, String(args[flag]));
+    if (!asJson) params.set('format', 'markdown');
+    const res = await http(config, `${base}/history/compare?${params}`, { headers: asJson ? {} : { Accept: 'text/markdown' } });
+    if (asJson) console.log(JSON.stringify(res.data, null, 2));
+    else console.log(res.data?.raw || res.data?.markdown || JSON.stringify(res.data, null, 2));
     return 0;
   }
   const endpointMap = {

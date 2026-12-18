@@ -901,7 +901,7 @@ export function detectD12(config, model, now) {
       const packageVerification = (model.verifications || []).find((verification) =>
         verification.result === 'passed' && !verification.isDocOnly &&
         (!latestCandidate || [verification.primaryRevision, verification.sourceRevision, verification.treeSha, ...(verification.mergeParents || [])].includes(latestCandidate.revision)) &&
-        /package\.ps1|packaged\s+(?:Studio|binary|ZIP)|package verification|check_091_assets|smoke_091_cli/i.test(`${verification.title} ${verification.scope || ''} ${verification.searchText || ''}`));
+        /package\.(?:ps1|sh|py)|packaged\s+(?:Studio|binary|ZIP|archive|artifact)|package verification|(?:check|smoke)_[a-z0-9_]+/i.test(`${verification.title} ${verification.scope || ''} ${verification.searchText || ''}`));
       const candidateCoversFix = Boolean(packageVerification && (fixedInSource || studio.fixReportedAt));
       if (!candidateCoversFix) {
         const evidence = [

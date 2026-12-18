@@ -205,10 +205,10 @@ function extractArtifacts(text) {
     const before = value.slice(Math.max(0, match.index - 80), match.index).toLowerCase();
     const after = value.slice(match.index + match[0].length, match.index + match[0].length + 80).toLowerCase();
     const context = before + ' ' + after;
-    if (!/(?:sha-?256|sha256|hash|zip|artifact|package|transferred|re-hashed|reported|expected|local\/transfer)/i.test(context)) continue;
+    if (!/(?:sha-?256|sha256|hash|zip|tar|tgz|7z|artifact|package|wheel|image|binary|transferred|re-hashed|reported|expected|local\/transfer)/i.test(context)) continue;
     hashes.push({sha256: match[0].toLowerCase(), context: norm(value.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60)).slice(0, 180), index: match.index});
   }
-  const names = unique([...value.matchAll(/`?([A-Za-z0-9][A-Za-z0-9_.-]{2,120}\.zip)(?![A-Za-z0-9_])/gi)].map(m => m[1]));
+  const names = unique([...value.matchAll(/`?([A-Za-z0-9][A-Za-z0-9_.-]{2,120}\.(?:zip|tar\.gz|tgz|tar\.bz2|tar\.xz|7z|whl|deb|rpm|dmg|pkg|exe|bin))(?![A-Za-z0-9_])/gi)].map(m => m[1]));
   const reportHashes = [];
   for (const name of names) {
     const index = value.indexOf(name);
@@ -520,7 +520,7 @@ function extractionContext(comment, matched, artifacts = {names: []}) {
     claimContext: /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*Claiming\b|\b(?:i\s+am|we\s+are)\s+claiming\b|\bclaiming\s+(?:native\s+)?(?:windows\s+)?(?:qa|verification|review|execution)\b/i.test(text),
     requestContext: /\b(?:requesting\b[^.\n]{0,80}\b(?:re-?verification|verification|re-?run|review|run|check)|request(?:ed|s)?\s+(?:re-?verification|verification|review|re-?run|run|check)|ready\s+for\s+re-?verification|respin\s+ready\s+for\s+re-?verification|re-?verification\s+requested|please\s+(?:verify|review|run|check|carry|continue|keep|prepare|record|confirm|coordinate|handle|land|update|ensure|complete|provide|return|report|resolve|fix|retest|re-?run|mirror|inventory|bring)|awaiting\s+(?:your\s+)?(?:re-?verification|verification|review)|re-?run\s+(?:requested|on)|requesting\s+[A-Z][^.\n]{0,60}(?:re-run|re-verification|verification)|requesting\s+[A-Za-z ]{2,40}\s+re-?run)\b/i.test(text),
     amendmentContext: /\b(?:pin\s+amendment|amended\s+(?:pin|target)|(?:target|pin)\s+is\s+now|respin\s+target|new\s+target\s*(?:pin)?|amendment\s+pin)\b/i.test(text),
-    transferContext: /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|artifact\s+transfer)\b/i.test(text) && /\.zip\b|\barchive\b|\bSHA-?256\b/i.test(text),
+    transferContext: /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|artifact\s+transfer)\b/i.test(text) && /\.(?:zip|tar\.gz|tgz|7z|whl|deb|rpm|dmg|pkg)\b|\barchive\b|\bSHA-?256\b/i.test(text),
     assemblyContext: /\b(?:assembly|evaluation package|notice[- ]only|notices? branch|cut\s+RC\d|transfer complete|requesting[^.\n]{0,40}(?:re-run|verification))\b/i.test(text),
     acknowledgementContext: /\b(?:acknowledg(?:e|es|ed|ement|ing)|agreed?\.?|release engineering acknowledgement)\b/i.test(text),
     directReplyContext: /\b(?:reply to|response to|re:)\b[^\n]{0,200}(?:comment|#issuecomment-|\b(?:blocker|request|finding)\b|\(`?\d{4,}`?\))/i.test(text),
