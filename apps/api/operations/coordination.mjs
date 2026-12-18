@@ -377,7 +377,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
   for (const item of materialChanges.slice(0, 6)) addDecisive({commentId: item.commentId, sourceUrl: item.sourceUrl, occurredAt: item.occurredAt, kind: item.action || 'material_change', summary: item.excerpt, receiverRoleKey: item.receiverRoleKey || null});
   const decisiveEvidence = [...decisiveMap.values()].sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || ''))).slice(0, 10);
   decisionBrief.decisiveEvidence = decisiveEvidence;
-  decisionBrief.receiptLifecycles = packages.filter(pkg => pkg.receiptLifecycle).map(pkg => ({name: pkg.name, sha256: pkg.sha256, receiptLifecycle: pkg.receiptLifecycle}));
+  decisionBrief.receiptLifecycles = canonicalPackages.filter(pkg => pkg.receiptLifecycle).map(pkg => ({name: pkg.name, sha256: pkg.sha256, receiptLifecycle: pkg.receiptLifecycle}));
   const response = {
     schemaVersion: 2, generatedAt: new Date(now).toISOString(), revision: ctx.revision || null,
     role: role || 'all', roleName: roleConfig?.name || role || 'all',

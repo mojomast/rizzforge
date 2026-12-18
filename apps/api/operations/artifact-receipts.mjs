@@ -14,13 +14,13 @@ const STAGE_PATTERNS = [
   ['RECEIVER_HASH_VERIFIED', /\bRECEIVER_HASH_VERIFIED\b|\breceiver\s+(?:independently\s+)?(?:re-?hash(?:ed)?|hash\s+verified|verified\s+hash)\b|\b(?:receiver|recipient)\s+(?:confirmed|verified)\s+(?:sha-?256|hash)/i],
   ['VERIFICATION_CLAIMED', /\bVERIFICATION_CLAIMED\b|\b(?:claiming|claimed)\s+(?:native\s+)?(?:windows\s+)?(?:qa|verification|review)\b/i],
   ['VERIFICATION_COMPLETE', /\bVERIFICATION_COMPLETE\b|\bverification\s+(?:complete|completed|finished)\b/i],
-  ['ACCEPTED', /\bACCEPTED\b|\b(?:verdict|assessment|result)\s*[:—-]?\s*ACCEPTED\b|\bmarked\s+accepted\b/i],
-  ['REJECTED', /\bREJECTED\b|\b(?:verdict|assessment|result)\s*[:—-]?\s*REJECTED\b|\bmarked\s+rejected\b/i],
+  ['ACCEPTED', /\bACCEPTED\b|\b(?:verdict|assessment|result|status|state)\s*[:=—-]\s*\*{0,2}ACCEPTED\b/],
+  ['REJECTED', /\bREJECTED\b|\b(?:verdict|assessment|result|status|state)\s*[:=—-]\s*\*{0,2}REJECTED\b/],
 ];
 const uniq = values => [...new Set(values.filter(Boolean))];
 const cleanActor = value => {
   const v = String(value || '').trim().toLowerCase();
-  return v && !/^(?:the|a|an|receiver|recipient|artifact|package|build|test|this|that)$/.test(v) ? v : null;
+  return v && /^[a-z][a-z0-9-]{1,39}$/.test(v) && !/^(?:the|a|an|receiver|recipient|artifact|package|build|test|this|that|its|for|out|then|morning|hashes|instructions|priority|replacement|scope|session|real|fix|fail|tal|olchain)$/.test(v) ? v : null;
 };
 export function parseReceiptSignals(text) {
   const value = String(text || '');
@@ -28,9 +28,9 @@ export function parseReceiptSignals(text) {
   for (const [stage, pattern] of STAGE_PATTERNS) if (pattern.test(value)) stages.push(stage);
   const actor = pattern => cleanActor(pattern.exec(value)?.[1] || null);
   const actors = {
-    sender: actor(/\b(?:sender|sent\s+by)\s*(?:[:=—-]\s*|\s+)([a-z][a-z0-9-]{1,40})\b/i),
-    intermediary: actor(/\b(?:intermediary|relayed\s+by)\s*(?:[:=—-]\s*|\s+)([a-z][a-z0-9-]{1,40})\b/i),
-    intendedReceiver: actor(/\b(?:intended[- ]receiver|receiver|recipient)\s*(?:[:=—-]\s*|\s+)([a-z][a-z0-9-]{1,40})\b/i),
+    sender: actor(/\b(?:sender|sent\s+by)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    intermediary: actor(/\b(?:intermediary|relayed\s+by)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    intendedReceiver: actor(/\b(?:intended[- ]receiver|receiver|recipient)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
     verifier: actor(/\b(?:independent[- ]verifier|verifier|qa)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
   };
   const filtered = Object.fromEntries(Object.entries(actors).filter(([, value]) => value));
