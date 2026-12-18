@@ -1168,7 +1168,9 @@
         "Forge VST3",
         "Forge plugin",
         "Forge adapter",
-        "Forge VST3 adapter"
+        "Forge VST3 adapter",
+        "Forge coordination",
+        "Forge VST3 coordination"
       ],
       "matchTerms": [
         "forge-vst3",

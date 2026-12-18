@@ -92,17 +92,32 @@ function normalizeScope(rawScope = {}) {
     skippedChecks: asArray(rawScope.skippedChecks ?? checks.filter(c => c.status === 'skipped').map(c => c.name)).map(x => asString(x).trim()).filter(Boolean),
     unavailableChecks: asArray(rawScope.unavailableChecks ?? checks.filter(c => c.status === 'unavailable' || c.status === 'not_run').map(c => c.name)).map(x => asString(x).trim()).filter(Boolean),
     platform: asString(rawScope.platform ?? rawScope.environment?.platform).trim() || null,
-    environment: asString(rawScope.environment?.name ?? rawScope.environment ?? rawScope.os).trim() || null,
+    environment: asString(rawScope.environment?.name ?? (typeof rawScope.environment === 'string' ? rawScope.environment : null) ?? rawScope.os).trim() || null,
+    profile: asString(rawScope.profile ?? rawScope.buildProfile ?? rawScope.environment?.profile ?? rawScope.environment?.buildProfile).trim() || null,
+    executionScope: asString(rawScope.executionScope ?? rawScope.host ?? rawScope.integration ?? rawScope.environment?.executionScope).trim() || null,
+    backend: asString(rawScope.backend ?? rawScope.environment?.backend).trim() || null,
+    hardware: asArray(rawScope.hardware ?? rawScope.environment?.hardware).map(x => asString(x).trim()).filter(Boolean),
     hardwareRequirements: asArray(rawScope.hardwareRequirements ?? rawScope.environment?.hardwareRequirements).map(x => asString(x).trim()).filter(Boolean),
+    productKey: asString(rawScope.productKey).trim() || null,
     verifierRevision: asString(rawScope.verifierRevision ?? rawScope.verifier?.revision).trim() || null,
-    capability: rawScope.capability || null,
+    capability: rawScope.capability ?? rawScope.capabilities ?? null,
+    applicableScope: rawScope.applicableScope || null,
+    scopeComplete: rawScope.scopeComplete === true,
     timestamps: rawScope.timestamps || rawScope.timestamp || null,
   };
 }
 
+const ALLOWED_TOP_FIELDS = new Set(['schemaVersion','claimId','kind','statementKind','statement','summary','result','verificationRun','artifact','artifactSha256','artifactName','artifactType','variant','candidate','candidateFormal','scope','relationships','provenance','receiverRoleKey','toRoleKey','authorRoleKey','observedAt','occurredAt','sourceUrl','commentId','repository','productKey','revision','treeSha','branch','negativeControl']);
+const ALLOWED_SCOPE_FIELDS = new Set(['checks','checksRequested','requestedChecks','executedChecks','passedChecks','failedChecks','skippedChecks','unavailableChecks','platform','environment','hardware','hardwareRequirements','backend','executionScope','host','integration','profile','buildProfile','verifierRevision','verifier','capability','capabilities','checkScope','timestamps','timestamp','subject','productKey','applicableScope','scopeComplete']);
+const ALLOWED_ARTIFACT_FIELDS = new Set(['name','sha256','digest','digestAlgorithm','artifactType','variant','sourceRevision','sourceTreeSha','repository','productKey','metadata']);
+const ALLOWED_CANDIDATE_FIELDS = new Set(['revision','treeSha','branch','productKey','formal','metadata']);
 export function validateTypedEvidenceEnvelope(envelope) {
   const errors = [];
   if (!envelope || typeof envelope !== 'object') return {valid: false, errors: ['envelope must be an object'], normalized: null};
+  for (const key of Object.keys(envelope)) if (!ALLOWED_TOP_FIELDS.has(key)) errors.push(`unsupported typed evidence field: ${key}`);
+  if (envelope.scope && typeof envelope.scope === 'object') for (const key of Object.keys(envelope.scope)) if (!ALLOWED_SCOPE_FIELDS.has(key)) errors.push(`unsupported typed scope field: ${key}`);
+  if (envelope.artifact && typeof envelope.artifact === 'object') for (const key of Object.keys(envelope.artifact)) if (!ALLOWED_ARTIFACT_FIELDS.has(key)) errors.push(`unsupported typed artifact field: ${key}`);
+  if (envelope.candidate && typeof envelope.candidate === 'object') for (const key of Object.keys(envelope.candidate)) if (!ALLOWED_CANDIDATE_FIELDS.has(key)) errors.push(`unsupported typed candidate field: ${key}`);
   if (!/^rizzforge-evidence-v\d+$/.test(asString(envelope.schemaVersion))) errors.push('schemaVersion must match rizzforge-evidence-vN');
   const kind = lower(envelope.kind);
   if (!EVIDENCE_ENVELOPE_KINDS.includes(kind)) errors.push(`kind must be one of: ${EVIDENCE_ENVELOPE_KINDS.join(', ')}`);
@@ -194,7 +209,9 @@ export function extractTypedClaimsFromText(text, provenance = {}) {
 // unresolved and relationships never copy verification.
 export function typedClaimToActionableSubject(claim) {
   const kind = claim.kind;
-  const action = kind === 'verification_result' ? 'verification_assessment'
+  const suppressed = claim.negativeControl === true || claim.hypothesis === true || claim.statementKind === 'negative_control' || claim.statementKind === 'hypothesis' || kind === 'negative_control';
+  const action = suppressed ? 'negative_control'
+    : kind === 'verification_result' ? 'verification_assessment'
     : kind === 'verification_request' ? 'verification_request'
       : kind === 'verification_claim' ? 'verification_claim'
         : kind === 'artifact_declaration' ? 'artifact_transfer'
@@ -212,17 +229,25 @@ export function typedClaimToActionableSubject(claim) {
   const unavailable = asArray(scope.unavailableChecks);
   const result = claim.negativeControl || claim.hypothesis ? null : (claim.result || null);
   const verifierRevision = scope.verifierRevision || null;
-  const verificationRun = kind === 'verification_result' ? {
+  const verificationRun = kind === 'verification_result' && !suppressed ? {
     verifierRevision, result: claim.negativeControl ? null : (claim.result || null),
     requestedChecks: requested, executedChecks: executed.length ? executed : [...new Set([...passed, ...failed, ...skipped, ...unavailable])],
     passedChecks: passed, failedChecks: failed, skippedChecks: skipped, unavailableChecks: unavailable,
     counts: claim.result ? {passed: passed.length, failed: failed.length, skipped: skipped.length, unavailable: unavailable.length} : null,
     platform: scope.platform || null, environment: scope.environment || null,
-    hardwareRequirements: scope.hardwareRequirements || [], capability: scope.capability || null,
+    profile: scope.profile || null, executionScope: scope.executionScope || null, host: scope.executionScope || null,
+    backend: scope.backend || null,
+    hardware: scope.hardware || [], hardwareRequirements: [...asArray(scope.hardwareRequirements), ...asArray(scope.hardware)],
+    productKey: scope.productKey || claim.artifact?.productKey || claim.candidate?.productKey || null,
+    capability: scope.capability || null, applicableScope: scope.applicableScope || null, scopeComplete: scope.scopeComplete === true,
     timestamps: scope.timestamps || null, schemaVersion: claim.schemaVersion,
   } : null;
   return {
-    action, actionable: kind !== 'negative_control' && !claim.hypothesis,
+    productKey: claim.artifact?.productKey || claim.candidate?.productKey || claim.scope?.productKey || null,
+    platform: scope.platform || null, environment: scope.environment || null, profile: scope.profile || null,
+    executionScope: scope.executionScope || null, backend: scope.backend || null,
+    hardwareRequirements: [...asArray(scope.hardwareRequirements), ...asArray(scope.hardware)], capability: scope.capability || null,
+    action, actionable: !suppressed,
     commentId: claim.provenance?.commentId || null, occurredAt: claim.observedAt || claim.provenance?.observedAt || null,
     sourceUrl: claim.provenance?.sourceUrl || null,
     authorRoleKey: claim.authorRoleKey || claim.provenance?.authorRoleKey || null,
@@ -236,7 +261,7 @@ export function typedClaimToActionableSubject(claim) {
     targetBranch: claim.candidate?.branch || null,
     productKey: claim.artifact?.productKey || claim.candidate?.productKey || null,
     relationships: claim.relationships || [],
-    result, outcome: result, verificationRun,
+    result: suppressed ? null : result, outcome: suppressed ? null : result, verificationRun,
     whatChanged: claim.statement || `${kind}${claim.artifact?.name ? ` — ${claim.artifact.name}` : ''}`,
     requestedAction: claim.statement || null,
     schemaVersion: claim.schemaVersion, typedEvidence: true,

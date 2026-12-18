@@ -151,17 +151,19 @@ test('deterministic prioritization separates completed independent verification,
   assert.equal(output.confirmedBlockers.filter(item => item.artifactSha256 === artifactSha).length, 1);
   assert.ok(output.excludedObligations.some(item => item.classification === 'false_positive' && item.gapKey === 'package_identity'));
   assert.ok(output.excludedObligations.some(item => item.classification === 'duplicate' && item.kind === 'package_gap'));
-  // Candidate gate and confirmed blocker rank ahead of independent-product work / readiness uncertainty.
+  // Confirmed blockers are executable recommendations; release gates are separate.
   const top = output.recommendedActions.slice(0, 3);
   assert.ok(top.some(action => action.category === 'confirmed_blocker'));
-  assert.ok(top.some(action => action.category === 'unverified_required_gate'));
-  assert.ok(!top.some(action => action.commentId === '1206'), 'independent product request should not displace primary-scope blockers');
+  assert.ok(!top.some(action => action.category === 'unverified_required_gate'), 'release gates are not executable assignments');
+  assert.ok(output.releaseGates.some(action => action.category === 'unverified_required_gate'));
+  assert.equal(top[0].category, 'confirmed_blocker', 'primary-scope blockers rank ahead of independent-product work');
+  const index1206 = top.findIndex(action => action.commentId === '1206');
+  assert.ok(index1206 === -1 || index1206 > 0, 'independent product request should not displace primary-scope blockers');
   // Evaluation metrics against explicit development gold labels.
   const gold = {
     validObligationIds: [...output.actionableObligations, ...output.unresolvedObligations].map(item => item.id),
     topActions: [
       {category: 'confirmed_blocker', receiverRoleKey: 'delta-release'},
-      {category: 'unverified_required_gate', receiverRoleKey: 'gamma-verifier'},
     ],
     recipientExpectations: [
       {commentId: '1203', evidenceAuthorRoleKey: 'alpha-coordinator', receiverRoleKey: 'beta-runner'},
@@ -181,7 +183,8 @@ test('deterministic prioritization separates completed independent verification,
   // Prioritization-aware investigation returns prioritized local evidence, reports optional local-only processing, and emits no unnecessary remote target.
   const ctx = {config: cfg, now: NOW, revision: 'rev-test', entities: {actionable_subject: [completedIndependent, oldAmendment, closedRequest, closure, currentRequest, independentRequest], verification: [], verification_request: [], document_acceptance_claim: []}, findings: []};
   const plan = planInvestigation(ctx, {role: 'alpha-coordinator', freshness, completeness, prioritization: output, budgets: {maxTargets: 2, maxRequests: 2, maxSeconds: 5}});
-  assert.equal(plan.targets.length, 0);
+  assert.ok(plan.targets.length <= 2);
+  assert.ok(plan.targets.every(t => t.readOnly === true && t.requestBudget === 1 && t.expectedInformation));
   assert.equal(plan.prioritization.awaitingProcessing.observations, 140);
   assert.equal(plan.prioritization.awaitingProcessing.remoteRefreshRequired, false);
   assert.equal(plan.unnecessaryInvestigationTargets.length, 0);

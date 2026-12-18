@@ -134,9 +134,17 @@ export function rolesMentioned(config, text) {
 
 export function productMentioned(config, text) {
   const value = String(text || '').toLowerCase();
+  const products = config?.products || [];
+  const explicit = [];
+  for (const product of products) {
+    const terms = unique([product.key, product.name, ...(product.aliases || [])].map(v => String(v || '').toLowerCase())).filter(t => t.length >= 4);
+    if (terms.some(term => value.includes(term))) explicit.push(product.key);
+  }
+  if (explicit.length === 1) return explicit[0];
+  if (explicit.length > 1) return null;
   const matches = [];
-  for (const product of config?.products || []) {
-    const terms = unique([product.key, product.name, ...(product.aliases || []), ...(product.matchTerms || [])].map(v => String(v || '').toLowerCase())).filter(t => t.length >= 4);
+  for (const product of products) {
+    const terms = unique([...(product.matchTerms || [])].map(v => String(v || '').toLowerCase())).filter(t => t.length >= 4);
     if (terms.some(term => value.includes(term))) matches.push(product.key);
   }
   return matches.length === 1 ? matches[0] : null;
@@ -155,6 +163,12 @@ function explicitRevisions(text, sourceComment, matched = {}) {
     [/\b(?:candidate\s+source\s+checkout|candidate\s+revision|source\s+revision|exact\s+candidate(?:\s+verified)?|active\s+candidate|current\s+candidate|source\s+checkout)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'candidate', 100],
     [/\b(?:independent\s+replay\s+PASS|verified|re-?verified|pass(?:ed)?)\s+on\s+`?([0-9a-f]{7,40})`?/gi, 'verified_pin', 92],
     [/\b(?:amended\s+pin|respin\s+target|(?:target|pin)\s+(?:is\s+)?now|new\s+target|target\s+pin|current\s+pin|amend(?:ed|ment)?\s+pin)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'target', 95],
+    [/\b(?:declared\s+(?:pin|revision|head|commit)|(?:pin|target|head|commit)\s+(?:is\s+|[:=]\s*))`?([0-9a-f]{7,40})`?/gi, 'pin_or_target', 94],
+    [/\bexact\s+source\s+identity\s*[:—-]?\s*(?:commit\s+)?`?([0-9a-f]{7,40})`?/gi, 'exact_head', 112],
+    [/\bexact\s+(?:source\s+)?(?:head|commit|revision)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'exact_head', 110],
+    [/\b(?:[Ff]orge\s+)?[Pp]in\s+`?([0-9a-f]{7,40})`?/g, 'pin_or_target', 94],
+    [/\b(?:coordination\s+)?target\s+`?([0-9a-f]{7,40})`?/gi, 'pin_or_target', 93],
+    [/\b(?:over|previous|prior|supersedes?|replaces?)\s+`?([0-9a-f]{7,40})`?/gi, 'previous_revision', 15],
     [/\b(?:task|plan|feat|fix|docs|preview|devin|release|integration)\/[A-Za-z0-9_.\-/]+`?\s+(?:commit|head)\s*`?([0-9a-f]{7,40})`?/gi, 'artifact_revision', 102],
     [/\b(?:source\s+payload\s+pin|payload\s+pin)\b[\s\S]{0,160}?\b([0-9a-f]{40})\b/gi, 'artifact_revision', 101],
     [/`?([0-9a-f]{7,40})`?\s+(?:evaluation\s+build|candidate\s+input|respin|non[- ]final)/gi, 'evaluation_or_input_build', 76],
@@ -249,7 +263,8 @@ export function classifyStatementClause(clause) {
     || /\b(?:was|were|had\s+been)\s+(?:failed|broken|failing|blocked)\b/i.test(text)
     || /\b(?:corrected|fixed|resolved|remediated|now\s+passes?|now\s+passing|passes?\s+now|no\s+longer\s+fails?|no\s+longer\s+failed)\b/i.test(text);
   const conditional = /^\s*(?:if|when|unless|given|for\s+an?\s+invalid)\b/i.test(text)
-    || /\b(?:if|when)\b[^.;]{0,80}\b(?:cancel|fail|invalid|reject|error)\b/i.test(text);
+    || /\b(?:if|when)\b[^.;]{0,80}\b(?:cancel|fail|invalid|reject|error)\b/i.test(text)
+    || /\b(?:would|could)\s+(?:have\s+)?(?:failed|fail|rejected)\b/i.test(text);
   const expected = Boolean(conditional)
     || /\b(?:should|must|expected(?:\s+outcome)?|expects?|requirement|required|test\s+that|verify\s+that|ensure\s+that|hypothesis|assum(?:e|ption)|supposed\s+to|needs?\s+to|negative\s+controls?|rejected\s+successfully|expected\s+to\s+(?:fail|reject|stay|leave|remain))\b/i.test(text);
   const quoted = /\b(?:expected|prints?|says?|states?|message|example|test\s+(?:name|description)|asserts?|quoted)\b[^.;]{0,80}["“][^"“]{0,180}["”]/i.test(text)
@@ -316,6 +331,21 @@ function extractFailedScopesFromActiveClause(clause) {
   for (const match of value.matchAll(/\bcheck\s+`?([a-z][a-z0-9-]{2,50})`?\s+(?:FAILED|failed)\b/gi)) push(match[1]);
   for (const match of value.matchAll(/\bfailed\s+`?([a-z][a-z0-9-]{2,50})`?\s+checks?\b/gi)) push(match[1]);
   for (const match of value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*\(\s*exit\s*=?\s*1\s*\)/gi)) push(match[1]);
+  const stop = new Set(['the','a','an','this','that','these','those','current','prior','previous','earlier','new','old','result','check','checks','test','tests','task','step','run','verify','verification','and','or','if','when','then','it','was','were','is','are','has','have','all','only','first','last','one','failing','failed','failure','none','no','would','will','could','should','may','might','can','not','be','been','being','has','had','have','do','does','did','otherwise','merely','only','still','already','ever','never','simply']);
+  const normalizePhrase = raw => {
+    const tokens = String(raw || '').toLowerCase().split(/\s+/).map(t => t.replace(/^[^a-z0-9]+|[^a-z0-9-]+$/g,'')).filter(t => t && !stop.has(t));
+    if (!tokens.length || tokens.some(t => !/^[a-z][a-z0-9-]*$/.test(t))) return null;
+    const token = tokens.join('-');
+    return token.length >= 3 ? token : null;
+  };
+  for (const match of value.matchAll(/\b((?:[a-z][a-z0-9-]*\s+){0,2})([a-z][a-z0-9-]*)\s+check\s+(?:FAILED|failed)\b/gi)) {
+    const token = normalizePhrase(`${match[1] || ''} ${match[2] || ''}`);
+    if (token && !/^(?:the|this|that|current|prior|previous|earlier|a|an)$/.test(token)) push(token);
+  }
+  for (const match of value.matchAll(/\b((?:[a-z][a-z0-9-]*\s+){0,2}[a-z][a-z0-9-]*)\s+(?:FAILED|failed)\b/gi)) {
+    const token = normalizePhrase(match[1]);
+    if (token) push(token);
+  }
   return unique(found).sort();
 }
 
@@ -326,6 +356,34 @@ export function extractFailedScopesFromStatement(value) {
     for (const scope of claim.failedScopes) if (!found.includes(scope)) found.push(scope);
   }
   return found.sort();
+}
+
+const RECEIPT_STAGE_PATTERNS = [
+  ['BUILD_COMPLETE', /\bBUILD_COMPLETE\b|\bbuild\s+(?:is\s+)?complete(?:d)?\b/i],
+  ['ARTIFACT_HASHED', /\bARTIFACT_HASHED\b|\b(?:artifact|package)\s+(?:was\s+)?hashed\b/i],
+  ['TRANSFER_INITIATED', /\bTRANSFER_INITIATED\b|\btransfer\s+(?:was\s+)?initiated\b|\bdelivery\s+(?:started|initiated)\b/i],
+  ['AVAILABLE_TO_RECEIVER', /\bAVAILABLE_TO_RECEIVER\b|\bavailable\s+to\s+(?:the\s+)?(?:receiver|recipient)\b|\battached\s+(?:the\s+)?(?:artifact|zip|package)\b/i],
+  ['RECEIVER_HASH_VERIFIED', /\bRECEIVER_HASH_VERIFIED\b|\breceiver\s+(?:independently\s+)?(?:re-?hash(?:ed)?|hash\s+verified|verified\s+hash)\b|\b(?:receiver|recipient)\s+(?:confirmed|verified)\s+(?:sha-?256|hash)/i],
+  ['VERIFICATION_CLAIMED', /\bVERIFICATION_CLAIMED\b|\b(?:claiming|claimed)\s+(?:native\s+)?(?:windows\s+)?(?:qa|verification|review)\b/i],
+  ['VERIFICATION_COMPLETE', /\bVERIFICATION_COMPLETE\b|\bverification\s+(?:complete|completed|finished)\b/i],
+  ['ACCEPTED', /\bACCEPTED\b|\b(?:verdict|assessment|result|status|state)\s*[:=—-]\s*\*{0,2}ACCEPTED\b/],
+  ['REJECTED', /\bREJECTED\b|\b(?:verdict|assessment|result|status|state)\s*[:=—-]\s*\*{0,2}REJECTED\b/],
+];
+function extractReceiptSignals(text) {
+  const value = String(text || '');
+  const stages = [];
+  for (const [stage, pattern] of RECEIPT_STAGE_PATTERNS) if (pattern.test(value)) stages.push(stage);
+  if (!stages.length) return {stages: [], actors: null};
+  const clean = raw => { const v = String(raw || '').trim().toLowerCase(); return v && /^[a-z][a-z0-9-]{1,39}$/.test(v) && !/^(the|a|an|receiver|recipient|artifact|package|build|test|this|that|its|for|out|then|morning|hashes|instructions|priority|replacement|scope|session|real|fix|fail|tal|olchain)$/.test(v) ? v : null; };
+  const actor = pattern => clean(pattern.exec(value)?.[1]);
+  const actors = {
+    sender: actor(/\b(?:sender|sent\s+by)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    intermediary: actor(/\b(?:intermediary|relayed\s+by)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    intendedReceiver: actor(/\b(?:intended[- ]receiver|receiver|recipient)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+    verifier: actor(/\b(?:independent[- ]verifier|verifier|qa)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+  };
+  const meaningfulActors = Object.fromEntries(Object.entries(actors).filter(([, v]) => v));
+  return {stages: unique(stages), actors: Object.keys(meaningfulActors).length ? meaningfulActors : null};
 }
 
 function extractOutcome(text) {
@@ -484,7 +542,7 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
   const context = extractionContext(comment, matched, artifacts);
   const verificationRun = extractVerificationRunDetails(text, outcome);
   const revisions = explicitRevisions(text, comment, matched);
-  const targetRevision = revisions.find(r => r.score >= 60 && !/dependency/i.test(r.label)) || revisions[0] || null;
+  const targetRevision = revisions.find(r => r.score >= 60 && !/dependency|tree/i.test(r.label)) || [...revisions].sort((a, b) => b.score - a.score).find(r => !/dependency|tree/i.test(r.label)) || revisions[0] || null;
   const artifactRevision = revisions.find(r => ['artifact_revision', 'labeled_artifact_revision', 'candidate', 'evaluation_or_input_build'].includes(r.label) && !/verifier/i.test(r.label))?.sha || null;
   const branches = unique([...(text.matchAll(BRANCH_TOKEN) || [])].map(m => m[0]).filter(b => b.length <= 120));
   const requestedBranch = /\b(?:requesting|re-?run|verify|verification|on)\b[^`\n]{0,40}`?((?:task|plan|feat|fix|docs|preview|devin|release|integration)\/[A-Za-z0-9_.\-/]+)`?/i.exec(text)?.[1] || null;
@@ -572,7 +630,7 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     artifactSha256,
     artifactSha256Candidates: artifacts.hashes.map(h => h.sha256), artifactNames: artifacts.names,
     referencedCommentIds,
-    transfer: outcome.transfer, verificationRun, executionCompleted: outcome.executionCompleted, executionStatus: outcome.executionStatus,
+    transfer: outcome.transfer, receiptSignals: extractReceiptSignals(text), verificationRun, executionCompleted: outcome.executionCompleted, executionStatus: outcome.executionStatus,
     result: outcome.result, testOutcomes: outcome.testOutcomes, exitCodes: outcome.exitCodes, failedChecks: outcome.failedChecks,
     complianceOutcome: outcome.complianceOutcome, outstandingHardwareChecks: outcome.outstandingHardwareChecks,
     reproducibilityLimitations: outcome.reproducibilityLimitations, nonFinal: context.nonFinal,

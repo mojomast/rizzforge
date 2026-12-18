@@ -83,18 +83,28 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
   }
   const localEvidence = matches.slice(pageOffset, pageOffset + pageLimit);
   const prioritizedGaps = prioritization ? [
-    ...arr(prioritization.confirmedBlockers).map(item => ({
-      code: 'confirmed_blocker', severity: 'critical', subjectType: 'package', subjectId: item.id, title: item.title,
-      whatMissing: item.reason, why: 'confirmed artifact/blocker evidence', roleKeys: [],
-      sourceUrl: item.sourceUrl || null, status: item.status, classification: item.classification,
+    ...arr(prioritization.confirmedBlockers).filter(item => item.classification === 'legitimately_unresolved').map(item => ({
+      code: item.category || 'confirmed_blocker', severity: 'critical', subjectType: 'package', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: 'confirmed artifact/blocker evidence', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, status: item.status, classification: item.classification,
+    })),
+    ...arr(prioritization.monitoringObligations).map(item => ({
+      code: item.category || 'monitoring_obligation', severity: 'high', subjectType: 'evidence', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: item.category || 'monitoring obligation', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
+    })),
+    ...arr(prioritization.blockedObligations).map(item => ({
+      code: item.category || 'blocked_obligation', severity: 'high', subjectType: 'evidence', subjectId: item.id, title: item.title,
+      whatMissing: item.reason, why: item.category || 'blocked/release gate', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
     })),
     ...arr(prioritization.uncertainties).map(item => ({
       code: item.category || 'unresolved_uncertainty', severity: 'high', subjectType: item.kind === 'package_gap' ? 'package' : 'evidence', subjectId: item.id,
       title: item.title, whatMissing: item.reason, why: item.category || 'unresolved uncertainty', roleKeys: item.receiverRoleKey ? [item.receiverRoleKey] : [],
-      sourceUrl: item.sourceUrl || null, classification: item.classification,
+      sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, classification: item.classification,
     })),
-  ] : null;
-  const gaps = (prioritizedGaps || arr(completeness?.criticalOmissions)).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
+  ].slice(0, 80) : null;
+  const gaps = prioritizedGaps ? prioritizedGaps : arr(completeness?.criticalOmissions).filter(gap => !role || !gap.roleKeys?.length || gap.roleKeys.includes(role));
   const relevantSources = new Map();
   for (const row of arr(freshness?.sources)) if (row.required) relevantSources.set(row.sourceName || row.sourceType || row.sourceKey, row);
   const targets = [];
@@ -124,20 +134,23 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
     const sourceKey = gap.subjectType === 'package' ? 'issue_comments' : (gap.subjectType === 'handoff' ? 'issue_comments' : (gap.subjectType === 'release_decision' ? 'issue_comments' : 'issue_comments'));
     const row = relevantSources.get(sourceKey) || relevantSources.get('pulls');
     const checkedRecently = row?.checkedRecently === true;
-    if (checkedRecently && !gap.code?.startsWith('source_')) {
-      limitations.push({code: gap.code, subjectId: gap.subjectId, reason: `local evidence does not contain supporting detail and source ${sourceKey} was checked recently (${row.lastConditionalValidation || row.lastSuccessfulRetrieval || row.lastAttemptAt}); bounded refresh would repeat unchanged source data`});
-      continue;
-    }
-    addTarget({kind: commentId ? 'comment_or_thread_refresh' : 'bounded_source_refresh', repository: repoId, sourceKey, commentId, pullNumber: null, reason: `${gap.code}: ${gap.whatMissing || gap.why || 'supporting evidence missing'}`.slice(0, 240)});
+    if (checkedRecently) limitations.push({code: gap.code, subjectId: gap.subjectId, reason: `source ${sourceKey} was checked recently, but local materialized evidence lacks the exact supporting detail for ${gap.title || gap.code}; targeted read-only inspection of the exact thread/comment is required rather than a blind source refresh`});
+    const exactUrl = gap.sourceUrl || null;
+    const expectedInformation = gap.code === 'transfer_receipt' || /receipt|transfer|delivery/i.test(`${gap.code} ${gap.whatMissing || ''}`)
+      ? 'delivery/receipt stage, sender/intermediary/intended receiver, receiver hash verification and artifact digest'
+      : (gap.code === 'verification_execution_result' || /verification|verification_request|gate/i.test(`${gap.code} ${gap.whatMissing || ''}`))
+        ? 'exact artifact/candidate identity, verification result, requested/passed/failed/skipped/unavailable scopes and verifier provenance'
+        : 'the missing or conflicting fact, its applicability scope, current status and provenance';
+    addTarget({kind: commentId || exactUrl ? 'targeted_evidence_inspection' : 'bounded_source_refresh', repository: repoId, sourceKey, commentId, pullNumber: null, sourceUrl: exactUrl, severity: gap.severity || 'high', reason: `${gap.code}: ${gap.whatMissing || gap.why || 'supporting evidence missing'}`.slice(0, 240), expectedInformation, requiresSourceRefresh: !checkedRecently, readOnly: true, requestBudget: 1});
   }
   // Stale required sources are always eligible for targeted source refresh when local evidence cannot establish currentness.
   for (const [name, row] of relevantSources) {
     if (!row.checkedRecently) addTarget({kind: 'source_refresh', repository: repoId, sourceKey: name, reason: `source ${name} not recently validated (${row.upstreamChangeState}); local snapshot unchanges do not establish upstream quietness`});
   }
-  targets.sort((a, b) => String(a.sourceKey).localeCompare(String(b.sourceKey)) || String(a.commentId || '').localeCompare(String(b.commentId || '')) || String(a.reason).localeCompare(String(b.reason)));
+  targets.sort((a, b) => ({critical: 0, high: 1, medium: 2}[a.severity] ?? 3) - ({critical: 0, high: 1, medium: 2}[b.severity] ?? 3) || String(a.sourceKey).localeCompare(String(b.sourceKey)) || String(a.commentId || '').localeCompare(String(b.commentId || '')) || String(a.reason).localeCompare(String(b.reason)));
   const limitedTargets = targets.slice(0, limits.maxTargets);
   const relevantGaps = gaps.filter(g => !anchorText && !queryTokens.length ? true : matchesText(`${g.subjectId} ${g.title} ${g.code} ${g.whatMissing}`));
-  const status = limitedTargets.length ? 'targeted_refresh_recommended' : (gaps.length && limitations.length === gaps.length ? 'limited_evidence_unavailable' : (!gaps.length || localEvidence.length ? 'complete_from_local_evidence' : 'limited_evidence_unavailable'));
+  const status = limitedTargets.length ? (limitedTargets.some(t => t.requiresSourceRefresh !== false) ? 'targeted_refresh_recommended' : 'targeted_inspection_planned') : (gaps.length && limitations.length === gaps.length ? 'limited_evidence_unavailable' : (!gaps.length || localEvidence.length ? 'complete_from_local_evidence' : 'limited_evidence_unavailable'));
   const localEvidenceTotal = matches.length;
   const relevantGapsTotal = relevantGaps.length;
   const limitationsTotal = limitations.length;

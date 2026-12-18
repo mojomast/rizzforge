@@ -59,7 +59,7 @@ function resolveOperationsRoute(req,url){
     [new RegExp(`^${base}/investigate$`),'GET','operationsInvestigatePlan',()=>({}),true],
     [new RegExp(`^${base}/investigate$`),'POST','operationsInvestigate',()=>({}),false],
   ];
-  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars','perspective','surface','snapshot','canvas','anchor','question','maxTargets','maxSeconds','maxRequests','offset','section']);
+  const allowedQuery=new Set(['limit','cursor','state','category','severity','product','q','kind','role','incident','view','focus','findingId','expand','since','format','maxTokens','maxChars','perspective','surface','snapshot','canvas','anchor','question','maxTargets','maxSeconds','maxRequests','offset','section','compact']);
   let methodMismatch=false;
   for(const [regex,method,op,paramFn,allowQuery] of patterns){
     const match=regex.exec(url.pathname);if(!match)continue;
