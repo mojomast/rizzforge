@@ -5,7 +5,7 @@
 // whether the conclusion is safe to use. No LLM inference or arbitrary
 // percentage confidence is used.
 
-import {classifyWorkItem, classifyVerificationRequest, classifyVerificationOutcome, classifyDecision, classifyReleaseBlocker} from './operational-entities.mjs';
+import {classifyWorkItem, classifyVerificationRequest, classifyVerificationOutcome, classifyDecision, classifyReleaseBlocker, classifyHandoff} from './operational-entities.mjs';
 import {summarizeObservedPackages} from './operational-state.mjs';
 
 const arr = value => Array.isArray(value) ? value : [];
@@ -154,7 +154,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   let packageAssessments = [];
   const handledSubjects = new Set();
   for (const artifact of artifacts) {
-    const linked = subjects.filter(s => (artifact.sha256 && String(s.artifactSha256 || '').toLowerCase() === String(artifact.sha256).toLowerCase()) || (artifact.name && arr(s.artifactNames).some(name => norm(name) === norm(artifact.name))));
+    const linked = subjects.filter(s => ['artifact_transfer', 'verification_assessment'].includes(s.action) && ((artifact.sha256 && String(s.artifactSha256 || '').toLowerCase() === String(artifact.sha256).toLowerCase()) || (artifact.name && arr(s.artifactNames).some(name => norm(name) === norm(artifact.name)))));
     if (!linked.length && artifact.revision) {
       for (const s of subjects.filter(s => s.action === 'artifact_transfer' && s.targetRevision && String(artifact.revision).startsWith(String(s.targetRevision).slice(0, 8)))) linked.push(s);
     }
@@ -204,7 +204,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
     if (handledSubjects.has(subject.id)) continue;
     const zipNames = arr(subject.artifactNames).filter(name => /\.(?:zip|tar\.gz|tgz|7z)$/i.test(String(name)));
     if (!zipNames.length) continue;
-    if (!['artifact_transfer', 'verification_assessment', 'verification_request_and_assembly'].includes(subject.action)) continue;
+    if (!['artifact_transfer', 'verification_assessment'].includes(subject.action)) continue;
     handledSubjects.add(subject.id);
     subject.artifactNames = zipNames;
     const related = subjects.filter(s => s.id !== subject.id && subjectTargetsCandidate(s, {revision: subject.targetRevision}, [{name: arr(subject.artifactNames)[0], sha256: subject.artifactSha256, revision: subject.targetRevision}]));
@@ -262,6 +262,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,
       nonFinal: canon.nonFinal === true, transferExactMatch: canon.transferExactMatch === true,
+      transferMismatch: canon.transferMismatch === true, transferState: canon.transferState || null,
       complianceOutcome: canon.complianceOutcome || null, executionResult: canon.executionResult || null,
       doNotRepeatVerification: pkg.doNotRepeatVerification === true || canon.closedForFurtherExecution === true,
     } : pkg;
@@ -365,33 +366,43 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   const handoffAssessments = [];
   for (const handoff of ctx.entities?.handoff || []) {
     const handoffCommentId = /#issuecomment-(\d+)/.exec(handoff.sourceUrl || '')?.[1] || null;
-    const closure = closureSubjects.find(s => (handoffCommentId && arr(s.referencedCommentIds).includes(handoffCommentId)) || (s.occurredAt && handoff.requestedAt && s.occurredAt >= handoff.requestedAt && (s.closedScopes?.some(scope => /exact artifact|no further|hold for/i.test(scope))))) || null;
-    const completion = handoff.completion || (closure ? {id: closure.id, title: closure.whatChanged, occurredAt: closure.occurredAt, sourceUrl: closure.sourceUrl, closureEvidence: true} : null);
-    const completed = handoff.status === 'completed' || Boolean(completion);
+    const closure = handoffCommentId ? closureSubjects.find(s => arr(s.referencedCommentIds).includes(handoffCommentId)) || null : null;
+    const classified = classifyHandoff(handoff, {closures: closure ? [{handoffId: handoff.id, id: closure.id, title: closure.whatChanged, occurredAt: closure.occurredAt, sourceUrl: closure.sourceUrl, closedScopes: closure.closedScopes || [], complianceOutcome: closure.complianceOutcome || null, commentId: closure.commentId}] : []});
+    const completion = classified.completion;
+    const completed = classified.completed;
+    const ownershipDispatch = classified.dispatchKind === 'published_ownership_boundary_dispatch';
     const facts = [
       fact('request_subject', 'Handoff subject/revision/scope', handoff.title || handoff.requestText ? 'observed' : 'missing', {detail: handoff.title || handoff.requestText || '', evidence: handoff.sourceUrl ? [{url: handoff.sourceUrl}] : []}),
       fact('from_to_roles', 'Originating and receiving roles', handoff.fromRoleKey && handoff.toRoleKey ? 'observed' : 'missing', {detail: `${handoff.fromRoleKey || 'unknown'} -> ${handoff.toRoleKey || 'unknown'}`, evidence: handoff.sourceUrl ? [{url: handoff.sourceUrl}] : [], blocking: false}),
-      fact('acknowledgement_or_claim', 'Acknowledgement or claim observed', handoff.acknowledgement || handoff.claim || completed ? 'observed' : 'missing', {detail: handoff.acknowledgement ? 'acknowledged' : handoff.claim ? 'claimed' : completion ? 'completion/closure evidence observed' : 'no acknowledgement or claim yet', evidence: handoff.sourceUrl ? [{url: handoff.sourceUrl}] : [], blocking: true}),
-      fact('completion_closure', 'Completion/closure evidence', completed ? 'observed' : 'missing', {detail: completed ? `closed by ${completion?.id || 'observed completion'}${closure?.closedScopes?.length ? `: ${closure.closedScopes.join('; ')}` : ''}` : 'handoff remains open', evidence: completion?.sourceUrl ? [{url: completion.sourceUrl}] : [], blocking: true}),
+      fact('publication_classification', 'Published dispatch vs work handoff', 'observed', {detail: ownershipDispatch ? 'published ownership/role-boundary dispatch' : 'task handoff publication', confidence: 'strongly_inferred', blocking: false}),
+      fact('receiving_agent_receipt', 'Receiving-agent acknowledgement or claim', classified.acknowledged ? 'observed' : 'missing', {detail: classified.receipt ? `${classified.receipt.kind} by ${classified.receipt.roleKey || 'unknown'}${classified.receipt.matchesRecipientRole ? ' matches recipient' : ' does not match recipient'}${classified.receipt.occurredAt ? ` at ${classified.receipt.occurredAt}` : ''}` : 'no receiving-agent acknowledgement or claim observed', evidence: classified.receipt?.sourceUrl ? [{url: classified.receipt.sourceUrl}] : [], blocking: true}),
+      fact('work_completion_closure', 'Completed work / explicit handoff closure', completed ? 'observed' : (ownershipDispatch && classified.acknowledged ? 'observed' : 'missing'), {detail: completed ? `explicit handoff closure by ${completion?.id || 'observed closure'}${completion?.closedScopes?.length ? `: ${completion.closedScopes.join('; ')}` : ''}` : ownershipDispatch ? 'not established as completed work; published role-boundary dispatch and receipt do not prove work completion' : 'no explicit handoff-scoped completion/closure receipt; later role activity or unrelated verification does not establish completion', evidence: completion?.sourceUrl ? [{url: completion.sourceUrl}] : [], blocking: !(ownershipDispatch && classified.acknowledged)}),
+      ...(classified.completionInferenceRejected ? [fact('completion_inference_rejected', 'Rejected completion inference', 'observed', {detail: `raw extractor inferred completion from later role activity ${classified.completionInference?.id || ''}; rejected as not handoff-scoped`, evidence: classified.completionInference?.sourceUrl ? [{url: classified.completionInference.sourceUrl}] : [], confidence: 'confirmed', blocking: false})] : []),
     ];
     const missing = facts.filter(f => f.status === 'missing');
     handoffAssessments.push({
       entityType: 'handoff', id: handoff.id, title: handoff.title, fromRoleKey: handoff.fromRoleKey || null, toRoleKey: handoff.toRoleKey || null,
-      status: completed ? 'completed' : (handoff.acknowledgement || handoff.claim ? 'acknowledged_or_claimed' : 'unacknowledged'),
-      completed, completion, closureEvidence: closure ? {id: closure.id, commentId: closure.commentId, sourceUrl: closure.sourceUrl, closedScopes: closure.closedScopes || []} : null,
+      status: classified.status, completenessStatus: summaryStatus(facts), classification: classified.classification, dispatchKind: classified.dispatchKind,
+      publication: classified.publication, receipt: classified.receipt, acknowledged: classified.acknowledged,
+      acknowledgementMatchesRecipient: classified.acknowledgementMatchesRecipient, claimMatchesRecipient: classified.claimMatchesRecipient,
+      completed, workCompletionEstablished: classified.workCompletionEstablished,
+      completion, completionInference: classified.completionInference,
+      completionInferenceRejected: classified.completionInferenceRejected,
+      closureEvidence: closure ? {id: closure.id, commentId: closure.commentId, sourceUrl: closure.sourceUrl, closedScopes: closure.closedScopes || []} : null,
       followUpObligations: closure?.complianceOutcome === 'failed_or_blocker' ? [{sourceCommentId: closure.commentId, obligation: 'compliance/notices blocker remains open until corrected package passes exact verification', status: 'open_follow_up'}] : [],
       requiredFacts: facts.map(({key, label, status, detail, blocking}) => ({key, label, status, detail, blocking})),
       observedFacts: facts.filter(f => f.status === 'observed').map(f => ({key: f.key, detail: f.detail, evidence: compactReferences(f.evidence)})),
       missingEvidence: missing.map(f => ({key: f.key, label: f.label, detail: f.detail, blocking: f.blocking})),
-      conflictingEvidence: [], applicableEvidence: completion ? [{id: completion.id, sourceUrl: completion.sourceUrl}] : [],
+      conflictingEvidence: [], applicableEvidence: [...(completion ? [{id: completion.id, sourceUrl: completion.sourceUrl}] : []), ...(classified.receipt ? [{id: classified.receipt.id, sourceUrl: classified.receipt.sourceUrl}] : [])],
       supersededEvidence: [], unresolvedDependencies: missing.filter(f => f.blocking).map(f => f.key),
-      confidence: {level: handoff.confidence || 'strongly_inferred', attribution: 'observed handoff/acknowledgement/closure'},
-      safeToUse: completed || missing.length === 0, safeConclusion: completed ? 'handoff_closed_followups_preserved' : 'handoff_open',
-      sourceEvidence: compactReferences([...(handoff.sourceUrl ? [{url: handoff.sourceUrl}] : []), ...(completion?.sourceUrl ? [{url: completion.sourceUrl}] : [])]),
+      confidence: {level: handoff.confidence || 'strongly_inferred', attribution: 'observed publication/receipt/closure'},
+      safeToUse: completed || missing.length === 0,
+      safeConclusion: completed ? 'handoff_completed_with_explicit_closure' : ownershipDispatch ? 'published_role_boundary_dispatch_not_completed_work' : classified.acknowledged ? 'acknowledged_not_completed' : 'unacknowledged_not_completed',
+      sourceEvidence: compactReferences([...(handoff.sourceUrl ? [{url: handoff.sourceUrl}] : []), ...(completion?.sourceUrl ? [{url: completion.sourceUrl}] : []), ...(classified.receipt?.sourceUrl ? [{url: classified.receipt.sourceUrl}] : [])]),
     });
   }
   // Prose closeout/acknowledgement subjects without a legacy handoff row.
-  for (const subject of closureSubjects.filter(s => s.action === 'handoff_acknowledgement')) {
+  for (const subject of closureSubjects.filter(s => s.action === 'handoff_acknowledgement' && (s.closedAssessment === true || arr(s.closedScopes).length > 0))) {
     if (handoffAssessments.some(h => h.closureEvidence?.commentId === subject.commentId)) continue;
     const facts = [
       fact('request_subject', 'Identified closure subject', arr(subject.referencedCommentIds).length || arr(subject.closedScopes).length || subject.whatChanged ? 'observed' : 'missing', {detail: `${subject.whatChanged}; referenced comments: ${arr(subject.referencedCommentIds).join(', ') || 'none explicit'}`, evidence: evidenceOf(subject)}),
@@ -401,7 +412,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
     handoffAssessments.push({
       entityType: 'handoff_closure', id: subject.id, commentId: subject.commentId, sourceUrl: subject.sourceUrl,
       title: subject.whatChanged, authorRoleKey: subject.authorRoleKey, affectedRoleKeys: subject.affectedRoleKeys,
-      status: 'acknowledged_or_closed', completed: true, closureEvidence: {id: subject.id, commentId: subject.commentId, sourceUrl: subject.sourceUrl, closedScopes: subject.closedScopes || [], referencedCommentIds: subject.referencedCommentIds || []},
+      status: 'acknowledged_or_closed', completenessStatus: summaryStatus(facts), completed: true, closureEvidence: {id: subject.id, commentId: subject.commentId, sourceUrl: subject.sourceUrl, closedScopes: subject.closedScopes || [], referencedCommentIds: subject.referencedCommentIds || []},
       followUpObligations: subject.complianceOutcome === 'failed_or_blocker' ? [{sourceCommentId: subject.commentId, obligation: 'known packaging/compliance blocker remains open for corrected pin', status: 'open_follow_up'}] : [],
       requiredFacts: facts.map(({key, label, status, detail, blocking}) => ({key, label, status, detail, blocking})),
       observedFacts: facts.filter(f => f.status === 'observed').map(f => ({key: f.key, detail: f.detail, evidence: compactReferences(f.evidence)})),
@@ -568,7 +579,7 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   const roleConfig = role ? (ctx.config?.roles || []).find(r => r.key === role) || null : null;
   const seesAll = !role || roleConfig?.seesAllWork === true || roleConfig?.kind === 'human' || roleConfig?.seesOwnerDecisions === true;
   const roleFiltered = seesAll ? uniqueCritical : uniqueCritical.filter(gap => !gap.roleKeys?.length || gap.roleKeys.includes(role));
-  const sectionHasIncomplete = [candidateAssessments, packageAssessments, requestAssessments, handoffAssessments, decisionAssessments].some(list => list.some(item => item.status !== 'complete'));
+  const sectionHasIncomplete = [candidateAssessments, packageAssessments, requestAssessments, handoffAssessments, decisionAssessments].some(list => list.some(item => (item.completenessStatus || item.status) !== 'complete'));
   const acceptedWorkAssessments = workAssessments.filter(w => w.documentedState === 'accepted');
   const completionEvidenceReconciliation = {
     acceptedWorkPackages: acceptedWorkAssessments.length,
@@ -586,6 +597,10 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
     satisfiedByClosedAssessment: requestAssessments.filter(r => r.status === 'satisfied_by_closed_assessment').length,
     supersededRequests: requestAssessments.filter(r => r.status === 'superseded_by_amendment').length,
     handoffs: handoffAssessments.length, openHandoffs: handoffAssessments.filter(h => !h.completed).length,
+    publishedRoleBoundaryDispatches: handoffAssessments.filter(h => h.dispatchKind === 'published_ownership_boundary_dispatch').length,
+    acknowledgedRoleBoundaryDispatches: handoffAssessments.filter(h => h.classification === 'published_role_boundary_dispatch_acknowledged').length,
+    completedHandoffsWithExplicitClosure: handoffAssessments.filter(h => h.completed === true).length,
+    rejectedCompletionInferences: handoffAssessments.filter(h => h.completionInferenceRejected === true).length,
     decisions: decisionAssessments.length, workPackages: workAssessments.length,
     missingFacts: [...candidateAssessments, ...packageAssessments, ...requestAssessments, ...handoffAssessments, ...decisionAssessments].reduce((sum, item) => sum + arr(item.missingEvidence).length, 0),
     conflictingFacts: [...candidateAssessments, ...packageAssessments, ...requestAssessments, ...handoffAssessments, ...decisionAssessments].reduce((sum, item) => sum + arr(item.conflictingEvidence).length, 0),

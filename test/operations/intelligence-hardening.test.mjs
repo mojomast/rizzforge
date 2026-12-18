@@ -15,6 +15,8 @@ import {buildHydrationProjection} from '../../apps/api/operations/hydration.mjs'
 import {buildOperationalStateSnapshot, summarizeObservedPackages, operationalStateFromProjectionData} from '../../apps/api/operations/operational-state.mjs';
 import {candidateBasics, buildVerificationData} from '../../apps/api/operations/dashboard-model.mjs';
 import {boundedGitHub} from '../../apps/workers/operations/sync.mjs';
+import {parseStatusReport} from '../../apps/api/operations/parsing.mjs';
+import {reconcileWorkCounts} from '../../apps/api/operations/operational-state.mjs';
 
 const NOW = Date.parse('2026-01-02T00:00:00.000Z');
 
@@ -362,7 +364,7 @@ test('shared package summary groups duplicate artifact hashes and preserves exac
   assert.equal(packages[0].sha256, 'a'.repeat(64));
   assert.equal(packages[0].nonFinal, true);
   assert.equal(packages[0].transferExactMatch, true);
-  assert.equal(packages[0].complianceOutcome, 'passed');
+  assert.equal(packages[0].complianceOutcome, 'failed_or_blocker');
   assert.equal(packages[0].closedForFurtherExecution, true);
 });
 
@@ -399,4 +401,151 @@ test('targeted worker request budget refuses additional GitHub observation calls
   assert.equal((await bounded.getPaginated('/two')).items.length, 0);
   await assert.rejects(async () => bounded.getJson('/three'), error => error.code === 'targeted_budget_exhausted');
   assert.equal(requests, 2);
+});
+
+
+test('generic package extraction recognizes exact byte-for-byte transfer agreement and isolates compliance by artifact scope/order', () => {
+  const config = syntheticConfig();
+  const H1 = '1'.repeat(64), H2 = '2'.repeat(64), R1 = 'a'.repeat(40), R2 = 'b'.repeat(40);
+  const mk = (id, at, body) => ({commentKey: `issue_comment:${id}`, body, authorLogin: 'reporter', createdAt: at, htmlUrl: `https://example.invalid/${id}`, pullNumber: 42, attribution: {confidence: 'strongly_inferred'}});
+  const failComment = mk('9103', '2026-01-02T00:30:00Z', '## Supplemental `package-alpha.zip` transfer verification (non-final input)\n\n- **Local / transfer expected:** SHA-256 `' + H1 + '`\n- **Re-hashed on Windows VM (post-transfer):** SHA-256 `' + H1 + '` (**exact match**)\n- **Exit code:** `1` — **7 passed, 3 failed, 1 skipped**\n- `rune-notices`: **FAILED — 3/25 passed, 22/25 failed**\n- Candidate source checkout: `' + R1 + '`');
+  const verifyComment = mk('9101', '2026-01-02T01:00:00Z', '## Native Verification — `package-beta.zip` (non-final input)\n\n### 1. Artifact Transfer & Consolidated Verifier\n- **ZIP re-hash (post-transfer):** 12,345 bytes, SHA-256 `' + H2 + '` (**exact byte-for-byte match**)\n- **Result:** EXIT 0 — PASS (`9 passed, 0 failed, 2 skipped`)\n- `rune-notices`: **25/25 PASS**\n- Candidate source checkout: `' + R2 + '`');
+  // A later request/assembly comment mentioning both artifacts and a source packaging gate must not overwrite exact package verification results.
+  const requestComment = mk('9102', '2026-01-02T02:00:00Z', '## Respin request and package transfer\n\n| artifact | SHA-256 |\n| `package-alpha.zip` | `' + H1 + '` |\n| `package-beta.zip` | `' + H2 + '` |\n\nPackaging gate 25/25 passed for the source build. Requesting re-verification on `task/other` @ `' + R1 + '`.');
+  const subject = (comment) => extractActionableSubject(comment, {config});
+  const a = subject(failComment), b = subject(requestComment), c = subject(verifyComment);
+  assert.equal(a.action, 'artifact_transfer');
+  assert.equal(a.transfer.exactMatch, true);
+  assert.equal(a.complianceOutcome, 'failed_or_blocker');
+  assert.equal(a.result, 'failed');
+  assert.equal(c.transfer.exactMatch, true);
+  assert.equal(c.complianceOutcome, 'passed');
+  assert.equal(c.result, 'passed');
+  assert.equal(b.action, 'verification_request_and_assembly');
+  const entities = {release_artifact: [], actionable_subject: [c, b, a]};
+  const packages = summarizeObservedPackages(entities, null);
+  const alpha = packages.find(p => p.name === 'package-alpha.zip');
+  const beta = packages.find(p => p.name === 'package-beta.zip');
+  assert.ok(alpha && beta);
+  assert.equal(alpha.sha256, H1);
+  assert.equal(alpha.transferExactMatch, true);
+  assert.equal(alpha.transferState, 'exact_match');
+  assert.equal(alpha.complianceOutcome, 'failed_or_blocker');
+  assert.equal(alpha.executionResult, 'failed_or_partial');
+  assert.equal(alpha.sourceRevision, R1);
+  assert.equal(alpha.nonFinal, true);
+  assert.equal(beta.sha256, H2);
+  assert.equal(beta.transferExactMatch, true);
+  assert.equal(beta.complianceOutcome, 'passed');
+  assert.equal(beta.executionResult, 'passed');
+  assert.equal(beta.sourceRevision, R2);
+  // Alternative report ordering produces the same canonical package state.
+  const reversed = summarizeObservedPackages({release_artifact: [], actionable_subject: [a, b, c]}, null);
+  assert.deepEqual(reversed, packages);
+  // A different artifact hash with its own passing package verification stays distinct.
+  const H3 = '3'.repeat(64);
+  const other = extractActionableSubject(mk('9104', '2026-01-02T03:00:00Z', '## Native Verification — `package-gamma.zip`\n\n### Artifact Transfer\n- ZIP re-hash post-transfer: SHA-256 `' + H3 + '` (**exact byte-for-byte match**)\n- `rune-notices`: **25/25 PASS**\n- Candidate source checkout: `' + R2 + '`'), {config});
+  const mixed = summarizeObservedPackages({release_artifact: [], actionable_subject: [other, b, a, c]}, null);
+  assert.equal(mixed.find(p => p.sha256 === H1).complianceOutcome, 'failed_or_blocker');
+  const gamma = mixed.find(p => p.sha256 === H3);
+  assert.equal(gamma.transferState, 'exact_match');
+  assert.equal(gamma.complianceOutcome, 'passed');
+});
+
+test('published role-boundary dispatches are distinguished from receiving acknowledgement and completed work', () => {
+  const published = {
+    id: 'handoff:comment:9201:role-beta', title: 'Ownership transition → Beta', fromRoleKey: 'role-alpha', toRoleKey: 'role-beta',
+    requestText: 'Role boundaries are published. Transfer is pending each receiving agent’s acknowledgement here.', status: 'completed',
+    requestedAt: '2026-01-02T00:00:00.000Z', sourceUrl: 'https://example.invalid/comment/9201',
+    acknowledgement: {id: 'ack:comment:9202', kind: 'acknowledgement', roleKey: 'role-beta', occurredAt: '2026-01-02T00:05:00.000Z', sourceUrl: 'https://example.invalid/comment/9202'},
+    completion: {id: 'verification:unrelated', title: 'Unrelated later verification', occurredAt: '2026-01-02T03:00:00.000Z', sourceUrl: 'https://example.invalid/verification/1'},
+  };
+  const a = classifyHandoff(published);
+  assert.equal(a.dispatchKind, 'published_ownership_boundary_dispatch');
+  assert.equal(a.acknowledged, true);
+  assert.equal(a.acknowledgementMatchesRecipient, true);
+  assert.equal(a.receipt.kind, 'acknowledgement');
+  assert.equal(a.completed, false);
+  assert.equal(a.workCompletionEstablished, false);
+  assert.equal(a.status, 'published_role_boundary_dispatch_acknowledged');
+  assert.equal(a.completionInferenceRejected, true);
+  assert.equal(a.completionInference.accepted, false);
+  const unack = classifyHandoff({...published, acknowledgement: null, completion: null, status: 'unacknowledged'});
+  assert.equal(unack.status, 'published_role_boundary_dispatch_unacknowledged');
+  assert.equal(unack.completed, false);
+  const task = {id: 'handoff:comment:9301:role-beta', title: 'Verify package build', fromRoleKey: 'role-alpha', toRoleKey: 'role-beta', status: 'acknowledged', requestedAt: '2026-01-02T00:00:00.000Z', acknowledgement: {id: 'ack:9302', roleKey: 'role-beta', occurredAt: '2026-01-02T00:01:00.000Z'}, completion: null};
+  const open = classifyHandoff(task);
+  assert.equal(open.completed, false);
+  assert.equal(open.status, 'acknowledged_not_completed');
+  const closed = classifyHandoff(task, {closures: [{handoffId: task.id, id: 'closure:1', title: 'Handoff task verified', occurredAt: '2026-01-02T04:00:00.000Z', sourceUrl: 'https://example.invalid/closure/1', closedScopes: ['exact scope complete']}]});
+  assert.equal(closed.completed, true);
+  assert.equal(closed.status, 'handoff_completed_with_explicit_closure');
+  assert.equal(closed.workCompletionEstablished, true);
+  // Completeness integration: ack dispatch is not counted as completed handoff work.
+  const ctx = syntheticCtx({entities: {work_item: [], candidate_declaration: [], verification: [], verification_request: [], handoff: [published], decision: [], release_artifact: [], product_defect: [], actionable_subject: []}});
+  const completeness = assessCompleteness(ctx, {});
+  const assessed = completeness.handoffs.find(h => h.id === published.id);
+  assert.equal(assessed.completed, false);
+  assert.equal(assessed.status, 'published_role_boundary_dispatch_acknowledged');
+  assert.equal(completeness.counts.completedHandoffsWithExplicitClosure, 0);
+  assert.equal(completeness.counts.acknowledgedRoleBoundaryDispatches, 1);
+  assert.equal(completeness.counts.rejectedCompletionInferences, 1);
+});
+
+test('status report parsing and count reconciliation distinguish ledger counts from reported counts without overwriting', () => {
+  const config = {milestones: [{key: 'NL1', patterns: ['NL1']}, {key: 'NL2', patterns: ['NL2']}]};
+  const parsed = parseStatusReport('### NL1 update · 43/43 stages passed\n\n**58/64 NL1, 58/98 campaign.** More checks follow.', {config});
+  assert.equal(parsed.accepted, 58);
+  assert.equal(parsed.total, 64);
+  assert.equal(parsed.basis, 'reported_progress');
+  const stagesOnly = parseStatusReport('## Windows native verification\n\n42/42 stages passed; 167/167 checks passed.', {config});
+  assert.equal(stagesOnly.accepted, null);
+  assert.equal(stagesOnly.total, null);
+  const perfOnly = parseStatusReport('### NL1 batch verification\n\nMaster repeat hash `af81ad2c` matched. J2 rows: 24/24 snare, 21/24 rate, 54/54 kicks; table cell 1/600 callbacks.', {config});
+  assert.equal(perfOnly.accepted, null);
+  assert.equal(perfOnly.total, null);
+  const local = parseStatusReport('### NL1 local\n\n56/64 accepted locally (56/98 campaign). Published preview contains 55.', {config});
+  assert.equal(local.accepted, 56);
+  assert.equal(local.total, 64);
+  assert.equal(local.basis, 'locally_reported_acceptance');
+  const makeItems = (accepted) => Array.from({length: 64}, (_, i) => ({
+    id: `card:X${i + 1}`, cardId: `X${i + 1}`, milestone: 'NL1', state: i < accepted ? 'accepted' : 'planned',
+    productKey: 'atlas-app', acceptanceEvidence: i < accepted ? {sourcePath: 'docs/ledger.md', sourceRefSha: 'c'.repeat(40), sourceUrl: 'https://example.invalid/ledger'} : null,
+    lastObservedAt: '2026-01-02T00:00:00.000Z',
+  }));
+  const entities = {
+    work_item: makeItems(58),
+    status_report: [
+      {id: 'status:later', milestone: 'NL1', accepted: 59, total: 64, occurredAt: '2026-01-02T05:00:00.000Z', sourceUrl: 'https://example.invalid/report/59', title: 'NL1 59/64 accepted'},
+      {id: 'status:older', milestone: 'NL1', accepted: 58, total: 64, occurredAt: '2026-01-02T01:00:00.000Z', sourceUrl: 'https://example.invalid/report/58', title: 'NL1 58/64 accepted'},
+    ],
+  };
+  const mismatch = reconcileWorkCounts(entities, config);
+  const nl1 = mismatch.milestones.find(m => m.milestone === 'NL1');
+  assert.equal(nl1.documented.accepted, 58);
+  assert.equal(nl1.documented.total, 64);
+  assert.equal(nl1.latestReported.accepted, 59);
+  assert.equal(nl1.agreement, false);
+  assert.ok(nl1.differences.some(d => d.kind === 'accepted_count_mismatch' && d.documented === 58 && d.reported === 59));
+  assert.equal(mismatch.discrepancies.length, 1);
+  const matching = reconcileWorkCounts({work_item: makeItems(58), status_report: [{id: 'status:same', milestone: 'NL1', accepted: 58, total: 64, occurredAt: '2026-01-02T05:00:00.000Z'}]}, config);
+  assert.equal(matching.milestones.find(m => m.milestone === 'NL1').agreement, true);
+  assert.equal(matching.discrepancies.length, 0);
+});
+
+
+test('generic acknowledgement subjects without explicit closeout scope do not become completed handoffs', () => {
+  const ctx = syntheticCtx({entities: {
+    work_item: [], candidate_declaration: [], verification: [], verification_request: [], handoff: [], decision: [], release_artifact: [], product_defect: [],
+    actionable_subject: [
+      {id: 'actionable:comment:9401', commentId: '9401', action: 'handoff_acknowledgement', actionable: true, whatChanged: 'Acknowledged role boundaries on the thread', requestedAction: 'coordinate under boundaries', affectedRoleKeys: ['verifier'], authorRoleKey: 'role-beta', closedAssessment: false, closedScopes: [], doNotRepeat: false, referencedCommentIds: ['7816351101'], sourceEvidence: [{type: 'comment', commentId: '9401', url: 'https://example.invalid/9401'}], confidence: 'strongly_inferred', occurredAt: '2026-01-02T00:00:00.000Z'},
+      {id: 'actionable:comment:9402', commentId: '9402', action: 'handoff_acknowledgement', actionable: true, whatChanged: 'Release Engineering acknowledgement of QA artifact assessment', requestedAction: 'hold for corrected pin', affectedRoleKeys: ['release'], authorRoleKey: 'release', closedAssessment: true, closedScopes: ['No further QA execution is needed on these exact artifacts; hold for corrected pin'], doNotRepeat: true, referencedCommentIds: ['9399'], sourceEvidence: [{type: 'comment', commentId: '9402', url: 'https://example.invalid/9402'}], confidence: 'strongly_inferred', occurredAt: '2026-01-02T01:00:00.000Z'},
+    ],
+  }});
+  const completeness = assessCompleteness(ctx, {});
+  assert.equal(completeness.handoffs.filter(h => h.entityType === 'handoff_closure').length, 1);
+  const closure = completeness.handoffs.find(h => h.entityType === 'handoff_closure');
+  assert.equal(closure.commentId, '9402');
+  assert.equal(closure.completed, true);
+  assert.ok(!completeness.handoffs.some(h => h.commentId === '9401'));
 });

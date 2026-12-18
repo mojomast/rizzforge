@@ -18,7 +18,7 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       name, sha256: sha, sourceRevision: artifact.revision || null,
       artifactKind: artifact.kind || (artifact.distribution ? `private_${artifact.distribution}` : 'observed_artifact'),
       nonFinal: /eval|input|non[- ]final|rebuild/i.test(`${name || ''} ${artifact.kind || ''}`),
-      transferExactMatch: false, complianceOutcome: null, executionResult: null,
+      transferExactMatch: false, transferMismatch: false, complianceOutcome: null, executionResult: null,
       closedForFurtherExecution: false, closedScopes: [],
       sourceUrl: artifact.sourceUrl || null,
       sourceCommentIds: [],
@@ -38,24 +38,24 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
         name: primaryName, sha256: subject.artifactSha256 || null, sourceRevision: subject.targetRevision || null,
         artifactKind: subject.nonFinal ? 'evaluation_or_input_package' : 'reported_transfer_package',
         nonFinal: subject.nonFinal === true || /eval|input|non[- ]final/i.test(primaryName),
-        transferExactMatch: false, complianceOutcome: null, executionResult: null,
+        transferExactMatch: false, transferMismatch: false, complianceOutcome: null, executionResult: null,
         closedForFurtherExecution: false, closedScopes: [], sourceUrl: subject.sourceUrl || null, sourceCommentIds: [],
       };
       map.set(key, entry);
     }
     if (subject.commentId) entry.sourceCommentIds = uniq([...entry.sourceCommentIds, subject.commentId]);
     if (!entry.sha256 && subject.artifactSha256) entry.sha256 = subject.artifactSha256;
-    if (!entry.sourceRevision && subject.targetRevision) entry.sourceRevision = subject.targetRevision;
-    if (subject.nonFinal === true) entry.nonFinal = true;
+    const directArtifactObservation = subject.action === 'artifact_transfer' || subject.action === 'verification_assessment';
+    if (directArtifactObservation && subject.targetRevision) entry.sourceRevision = subject.targetRevision;
+    if (directArtifactObservation && subject.nonFinal === true) entry.nonFinal = true;
     if (/eval|input|non[- ]final/i.test(`${entry.name || ''} ${primaryName || ''}`)) entry.nonFinal = true;
     if (subject.transfer?.exactMatch === true) entry.transferExactMatch = true;
-    if (subject.complianceOutcome) entry.complianceOutcome = subject.complianceOutcome;
-    if (subject.action === 'verification_assessment' || subject.executionCompleted) {
+    if (subject.transfer?.mismatch === true) entry.transferMismatch = true;
+    if (directArtifactObservation && subject.complianceOutcome) entry.complianceOutcome = subject.complianceOutcome;
+    if (directArtifactObservation && (subject.action === 'verification_assessment' || subject.executionCompleted)) {
       if (['failed', 'partial', 'blocked'].includes(subject.result)) entry.executionResult = 'failed_or_partial';
-      else if (!entry.executionResult && subject.result) entry.executionResult = subject.result;
+      else if (subject.result && subject.result !== 'observed') entry.executionResult = subject.result;
       else if (!entry.executionResult && subject.executionCompleted) entry.executionResult = 'observed';
-    } else if (!entry.executionResult && subject.action === 'verification_request_and_assembly' && subject.result && subject.result !== 'observed') {
-      entry.executionResult = subject.result;
     }
     if (subject.closedAssessment || subject.doNotRepeat) {
       entry.closedForFurtherExecution = true;
@@ -90,7 +90,8 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       name: item.name || null, sha256: item.sha256 || null, sourceRevision: item.sourceRevision || null,
       artifactKind: item.artifactKind || null, nonFinal: item.nonFinal === true,
       transferExactMatch: item.transferExactMatch === true,
-      transferState: item.transferExactMatch ? 'exact_match' : 'missing_or_mismatch',
+      transferMismatch: item.transferMismatch === true,
+      transferState: item.transferExactMatch ? 'exact_match' : (item.transferMismatch ? 'mismatch' : 'not_confirmed'),
       complianceOutcome: item.complianceOutcome || null,
       executionResult: item.executionResult || null,
       closedForFurtherExecution: item.closedForFurtherExecution === true,
@@ -184,7 +185,52 @@ export function summarizeVerificationState(entities = {}) {
   };
 }
 
-export function canonicalOperationalState({revision, generatedAt = null, activeCandidate = null, work = null, release = null, packages = [], recordedOwnerApproval = null, verification = null, completionEvidenceReconciliation = null, freshness = null} = {}) {
+export function reconcileWorkCounts(entities = {}, config = null) {
+  const work = arr(entities.work_item);
+  const reports = arr(entities.status_report).filter(report => report && report.accepted !== null && report.accepted !== undefined && report.total !== null && report.total !== undefined);
+  const milestoneKeys = uniq([
+    ...arr(config?.milestones).map(item => item.key),
+    ...work.map(item => item.milestone).filter(Boolean),
+    ...reports.map(report => report.milestone).filter(Boolean),
+  ]);
+  const entries = [];
+  const discrepancies = [];
+  for (const key of milestoneKeys) {
+    const items = work.filter(item => item.milestone === key);
+    const byState = items.reduce((acc, item) => { const state = String(item.state || 'unknown').toLowerCase(); acc[state] = (acc[state] || 0) + 1; return acc; }, {});
+    const acceptedItems = items.filter(item => ['accepted', 'completed', 'done'].includes(String(item.state || '').toLowerCase()));
+    const evidence = acceptedItems.map(item => item.acceptanceEvidence).find(Boolean) || items.map(item => item.acceptanceEvidence).find(Boolean) || null;
+    const documented = {
+      milestone: key, total: items.length, accepted: acceptedItems.length, byState,
+      sourcePath: evidence?.sourcePath || null, sourceRefSha: evidence?.sourceRefSha || null,
+      sourceUrl: evidence?.sourceUrl || items.map(item => item.sourceUrl).find(Boolean) || null,
+      observedAt: items.map(item => item.lastObservedAt).filter(Boolean).sort().at(-1) || null,
+      basis: 'enumerated work-item ledger states in the synchronized snapshot',
+    };
+    const milestoneReports = reports.filter(report => report.milestone === key).sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(b.id || '').localeCompare(String(a.id || '')));
+    const latest = milestoneReports[0] || null;
+    const latestReported = latest ? {
+      accepted: Number(latest.accepted), total: Number(latest.total), occurredAt: latest.occurredAt || null,
+      sourceUrl: latest.sourceUrl || null, sourceId: latest.sourceId || null, title: latest.title || null,
+      basis: latest.basis || 'reported_progress', summary: latest.summary || null,
+    } : null;
+    const differences = [];
+    if (latestReported) {
+      if (latestReported.accepted !== documented.accepted) differences.push({kind: 'accepted_count_mismatch', documented: documented.accepted, reported: latestReported.accepted});
+      if (latestReported.total !== documented.total) differences.push({kind: 'total_count_mismatch', documented: documented.total, reported: latestReported.total});
+    }
+    const agreement = latestReported ? differences.length === 0 : null;
+    const entry = {milestone: key, documented, latestReported, agreement, differences, status: latestReported ? (agreement ? 'documented_matches_latest_report' : 'documented_reported_discrepancy') : 'no_matching_status_report'};
+    entries.push(entry);
+    if (differences.length) discrepancies.push({milestone: key, documented, latestReported, differences});
+  }
+  return {
+    policy: 'Ledger work-item rows are the documented count. Latest status reports are preserved separately and mismatches are disclosed without silently overwriting either side. Historical comments distinguish locally accepted counts from published ledger counts; unsynchronized later acceptances cannot be verified from the local snapshot.',
+    milestones: entries, discrepancies,
+  };
+}
+
+export function canonicalOperationalState({revision, generatedAt = null, activeCandidate = null, work = null, release = null, packages = [], recordedOwnerApproval = null, verification = null, completionEvidenceReconciliation = null, workCountReconciliation = null, freshness = null} = {}) {
   return {
     contractVersion: 1,
     revision: revision || null,
@@ -203,7 +249,8 @@ export function canonicalOperationalState({revision, generatedAt = null, activeC
       name: p.name || null, sha256: p.sha256 || null, sourceRevision: p.sourceRevision || null,
       artifactKind: p.artifactKind || null, nonFinal: p.nonFinal === true,
       transferExactMatch: p.transferExactMatch === true,
-      transferState: p.transferState || (p.transferExactMatch === true ? 'exact_match' : 'missing_or_mismatch'),
+      transferMismatch: p.transferMismatch === true,
+      transferState: p.transferState || (p.transferExactMatch === true ? 'exact_match' : (p.transferMismatch ? 'mismatch' : 'not_confirmed')),
       complianceOutcome: p.complianceOutcome || null, executionResult: p.executionResult || null,
       closedForFurtherExecution: p.closedForFurtherExecution === true,
       sourceUrl: p.sourceUrl || null,
@@ -211,6 +258,7 @@ export function canonicalOperationalState({revision, generatedAt = null, activeC
     recordedOwnerApproval,
     verification: verification || null,
     completionEvidenceReconciliation: completionEvidenceReconciliation || null,
+    workCountReconciliation: workCountReconciliation || null,
     sources: freshness ? {
       status: freshness.status || null,
       localSnapshotRevision: freshness.localSnapshotRevision || revision || null,
@@ -243,6 +291,7 @@ export function buildOperationalStateSnapshot(ctx, {applicability = null, comple
     recordedOwnerApproval: summarizeRecordedOwnerApproval(ctx),
     verification: summarizeVerificationState(ctx.entities),
     completionEvidenceReconciliation: completeness?.completionEvidenceReconciliation || null,
+    workCountReconciliation: reconcileWorkCounts(ctx.entities, {...ctx.config, now: ctx.now}),
     freshness,
   });
 }
@@ -281,6 +330,7 @@ export function operationalStateFromProjectionData(data, {freshness = null} = {}
     recordedOwnerApproval: data.recordedOwnerApproval || null,
     verification: data.verificationState || summarizeVerificationState({verification_request: data.verificationRequestsRaw || [], verification: data.verificationOutcomesRaw || []}),
     completionEvidenceReconciliation: data.completionEvidenceReconciliation || null,
+    workCountReconciliation: data.workCountReconciliation || null,
     freshness,
   });
 }

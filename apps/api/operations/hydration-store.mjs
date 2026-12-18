@@ -131,6 +131,7 @@ export async function previewHydration(client, w, p, {now = Date.now()} = {}) {
       dependencyBreakdown: fresh.data.dependencyBreakdown,
       releaseBlockerReconciliation: fresh.data.releaseBlockerReconciliation,
       proposedSpecificationCounts: fresh.data.proposedSpecification?.counts || null,
+      workCountReconciliation: fresh.data.workCountReconciliation || null,
     },
     storedCounts, deltas,
     actions: [

@@ -110,8 +110,15 @@ function extractOutcome(text) {
   const complianceMention = /\b(?:compliance|notices?|license|licensing|rune-notices|audit-archive|audit-tree)\b/i.test(value);
   let complianceOutcome = null;
   if (complianceMention) {
-    if (/\b(?:compliance[- ]blocker|notice gap|failed[^.\n]{0,40}(?:notices?|audit)|not fully clean|omits|remains? (?:an? )?open)\b/i.test(value)) complianceOutcome = 'failed_or_blocker';
-    else if (/\b(?:25\/25|notices gate[^.\n]{0,40}passed|certifiable by construction|compliance[^.\n]{0,30}(?:pass|verified|closed))\b/i.test(value)) complianceOutcome = 'passed';
+    const failurePatterns = [
+      /\b(?:compliance[- ]blocker|packaging[- ]compliance[- ]blocker|notice gap|not fully clean|omits)\b/i,
+      /\b(?:rune-notices|notices?|compliance|audit-(?:archive|tree))[^\n]{0,180}\b(?:FAILED|failed|blocker|blocked|missing|gap|incomplete)\b/i,
+      /\b(?:FAILED|failed|blocker|missing)[^\n]{0,100}\b(?:rune-notices|notices?|compliance)\b/i,
+      /\b\d{1,2}\s*\/\s*(?:25|[1-9]\d{0,2})\s*(?:passed)?[^\n]{0,60}\b\d{1,2}\s*\/\s*(?:25|[1-9]\d{0,2})\s*failed\b/i,
+      /\bremains? (?:an? )?(?:open|blocking)\b[^\n]{0,80}\b(?:compliance|notices?|license|licensing)\b/i,
+    ];
+    if (failurePatterns.some(pattern => pattern.test(value))) complianceOutcome = 'failed_or_blocker';
+    else if (/\b(?:25\/25|notices gate[^.\n]{0,80}passed|certifiable by construction|compliance[^.\n]{0,50}(?:pass|passed|verified|closed)|rune-notices[^\n]{0,400}25\/25)\b/i.test(value)) complianceOutcome = 'passed';
   }
   const outstanding = [];
   for (const [patterns, label] of [
@@ -123,13 +130,14 @@ function extractOutcome(text) {
   if (/\breproducib/i.test(value)) reproducibility.push('reproducibility limitation recorded');
   if (/\b(?:byte differences?|bit-for-bit|exe differences?|hash mismatch)\b/i.test(value)) reproducibility.push('artifact bytes/hash differ from independent rebuild; not automatically a runtime defect');
   const transferContext = /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|exact\s+artifact\s+transfer|artifact\s+transfer)\b/i.test(value) && /\b(?:sha-?256|zip|archive)\b/i.test(value);
-  const exactMatch = /\b(?:exact match|matched exactly|re-hashed[^.\n]{0,80}exact|hash[^.\n]{0,40}match|same sha-?256)\b/i.test(value);
+  const exactMatch = /\b(?:exact(?:\s+byte-for-byte)?\s+match|matched\s+exactly|re-?hash(?:ed)?[^.\n]{0,120}(?:exact|identical|byte-for-byte|same\s+sha-?256)|hash[^.\n]{0,60}(?:exact\s+match|matches|agreement|byte-for-byte|identical)|same\s+sha-?256|byte-for-byte[^.\n]{0,48}(?:match|agreement|identical)|0\s+mismatches)\b/i.test(value);
+  const transferMismatch = transferContext && !exactMatch && /\b(?:hash\s+mismatch|sha-?256\s+mismatch|does\s+not\s+match|hashes?\s+differ|mismatch(?:ed)?\s+hash|different\s+sha-?256)\b/i.test(value);
   return {
     executionCompleted: hasResult && (counts.length > 0 || exitCodes.length > 0 || /completed|finished|passed|failed|verified/i.test(value)),
     executionStatus: hasResult ? (failed ? 'completed_with_failures' : passed ? 'completed_passed' : 'observed_result') : 'not_a_verification_report',
     result, testOutcomes: counts, exitCodes, failedChecks, complianceOutcome,
     outstandingHardwareChecks: outstanding, reproducibilityLimitations: reproducibility,
-    transfer: transferContext ? {observed: true, exactMatch, nonFinal: /\b(?:rc4[- ]input|non[- ]final|not\s+(?:the\s+)?final|input\s*\/\s*non[- ]final|evaluation build)\b/i.test(value)} : null,
+    transfer: transferContext ? {observed: true, exactMatch, mismatch: transferMismatch, nonFinal: /\b(?:rc4[- ]input|non[- ]final|not\s+(?:the\s+)?final|input\s*\/\s*non[- ]final|evaluation build)\b/i.test(value)} : null,
     publicationEligible: false,
   };
 }

@@ -267,23 +267,85 @@ export function classifyVerificationRequest(request = {}, {outcomes = [], closed
 }
 
 export function classifyHandoff(item = {}, {closures = []} = {}) {
-  const text = `${item.title || ''} ${item.summary || ''}`;
-  const closure = closures.find(c => c.handoffId === item.id || (c.subject && text.toLowerCase().includes(String(c.subject).toLowerCase()))) || null;
-  const completedByClosure = truthy(item.completion) || item.status === 'completed' || Boolean(closure);
-  const followUps = arr(item.followUpObligations || (item.completion?.defectsCreated ? item.completion.defectsCreated : []));
+  const title = item.title || null;
+  const requestText = item.requestText || item.summary || '';
+  const text = `${title || ''} ${requestText}`;
+  const ownershipBoundaryDispatch = /\b(?:ownership\s+transition|role[- ]boundary|team\s+expansion\s+directive|assignment\s+boundaries|published\s+role\s+boundary|transfer\s+is\s+pending\s+each\s+receiving\s+agent)\b/i.test(text);
+  const acknowledgement = item.acknowledgement || null;
+  const claim = item.claim || null;
+  const acknowledgementRoleMatches = Boolean(acknowledgement && (!acknowledgement.roleKey || !item.toRoleKey || acknowledgement.roleKey === item.toRoleKey));
+  const claimRole = claim ? (claim.claimedByRoleKey || claim.roleKey || null) : null;
+  const claimRoleMatches = Boolean(claim && (!claimRole || !item.toRoleKey || claimRole === item.toRoleKey));
+  const acknowledged = acknowledgementRoleMatches || claimRoleMatches;
+  const receipt = acknowledgementRoleMatches ? {
+    kind: 'acknowledgement', id: acknowledgement.id || null, roleKey: acknowledgement.roleKey || null,
+    occurredAt: acknowledgement.occurredAt || null, sourceUrl: acknowledgement.sourceUrl || null, matchesRecipientRole: true,
+  } : claimRoleMatches ? {
+    kind: 'claim', id: claim.id || null, roleKey: claimRole, occurredAt: claim.claimedAt || null,
+    sourceUrl: claim.source?.url || null, matchesRecipientRole: true,
+  } : (acknowledgement || claim) ? {
+    kind: acknowledgement ? 'acknowledgement' : 'claim', id: (acknowledgement || claim).id || null,
+    roleKey: acknowledgement?.roleKey || claimRole || null, occurredAt: acknowledgement?.occurredAt || claim?.claimedAt || null,
+    sourceUrl: acknowledgement?.sourceUrl || claim?.source?.url || null, matchesRecipientRole: false,
+  } : null;
+  const closure = closures.find(c => c.handoffId === item.id) || null;
+  const explicitClosure = closure ? {
+    id: closure.id || null, title: closure.title || null, occurredAt: closure.occurredAt || null,
+    sourceUrl: closure.sourceUrl || null, closureEvidence: true, closedScopes: arr(closure.closedScopes),
+  } : (item.completion?.closureEvidence === true ? item.completion : null);
+  const workCompletionEstablished = Boolean(explicitClosure);
+  const completionInference = item.completion && !explicitClosure ? {
+    id: item.completion.id || null, title: item.completion.title || null, sourceUrl: item.completion.sourceUrl || null,
+    occurredAt: item.completion.occurredAt || null, accepted: false,
+    reason: 'later role activity or an unrelated verification is not an explicit completion receipt for this handoff; requires handoff-scoped closure evidence',
+  } : null;
+  const receiptState = acknowledged ? (claimRoleMatches && !acknowledgementRoleMatches ? 'claimed' : 'acknowledged') : 'unacknowledged';
+  const classification = workCompletionEstablished ? 'handoff_completed_with_explicit_closure'
+    : ownershipBoundaryDispatch ? `published_role_boundary_dispatch_${receiptState}`
+      : receiptState === 'claimed' ? 'claimed_not_completed'
+        : receiptState === 'acknowledged' ? 'acknowledged_not_completed' : 'unacknowledged';
+  const followUps = arr(item.followUpObligations || explicitClosure?.defectsCreated);
   return {
     id: item.id || null,
-    title: item.title || null,
+    title,
     fromRoleKey: item.fromRoleKey || null,
     toRoleKey: item.toRoleKey || null,
-    status: completedByClosure ? 'completed' : (item.status || 'unacknowledged'),
-    acknowledged: Boolean(item.acknowledgement || item.claim || item.completion || closure),
-    completed: completedByClosure,
-    completion: item.completion || (closure ? {id: closure.id, title: closure.title, occurredAt: closure.occurredAt, sourceUrl: closure.sourceUrl, closureEvidence: true} : null),
+    status: classification,
+    classification,
+    dispatchKind: ownershipBoundaryDispatch ? 'published_ownership_boundary_dispatch' : 'task_handoff',
+    publication: {
+      published: true, kind: ownershipBoundaryDispatch ? 'ownership_boundary_dispatch' : 'task_handoff',
+      publishedAt: item.requestedAt || null, sourceUrl: item.sourceUrl || null,
+    },
+    receivingAgentAcknowledgement: acknowledgementRoleMatches ? {
+      id: acknowledgement.id || null, roleKey: acknowledgement.roleKey || null,
+      occurredAt: acknowledgement.occurredAt || null, sourceUrl: acknowledgement.sourceUrl || null,
+      matchesRecipientRole: true,
+    } : null,
+    receivingAgentClaim: claimRoleMatches ? {
+      id: claim.id || null, roleKey: claimRole, occurredAt: claim.claimedAt || null,
+      sourceUrl: claim.source?.url || null, matchesRecipientRole: true,
+    } : null,
+    receipt,
+    acknowledged,
+    acknowledgementMatchesRecipient: acknowledgementRoleMatches,
+    claimMatchesRecipient: claimRoleMatches,
+    receiptState,
+    rawExtractorStatus: item.status || null,
+    completed: workCompletionEstablished,
+    workCompletionEstablished,
+    completion: explicitClosure,
     closureEvidence: closure || null,
+    completionInference,
+    completionInferenceRejected: Boolean(completionInference),
     followUps,
-    closedWithoutSuppressingFollowUps: completedByClosure && followUps.length >= 0,
+    closedWithoutSuppressingFollowUps: workCompletionEstablished,
     sourceUrl: item.sourceUrl || closure?.sourceUrl || null,
+    note: ownershipBoundaryDispatch
+      ? 'Published role-boundary/ownership dispatch; receiving-agent acknowledgement or claim confirms receipt, not completed work.'
+      : completionInference
+        ? 'Raw extractor inferred completion from later role activity/verification; rejected until explicit handoff-scoped closure evidence exists.'
+        : undefined,
   };
 }
 

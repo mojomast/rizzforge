@@ -3,14 +3,14 @@
 // No GitHub I/O, no LLM calls and no mutation of managed project state.
 import {createHash} from 'node:crypto';
 import {buildEvidenceApplicability, workEligibility} from './agent-intelligence.mjs';
-import {summarizeObservedPackages, summarizeRecordedOwnerApproval, summarizeVerificationState, operationalStateFromProjectionData} from './operational-state.mjs';
+import {summarizeObservedPackages, summarizeRecordedOwnerApproval, summarizeVerificationState, operationalStateFromProjectionData, reconcileWorkCounts} from './operational-state.mjs';
 import {
   classifyWorkItem, classifyAssignment, classifyReleaseBlocker, classifyVerificationOutcome,
   classifyVerificationRequest, classifyHandoff, classifyArtifact, classifyDecision,
   summarizeObservedEntityStates, RECONCILED_WORK_STATES,
 } from './operational-entities.mjs';
 
-export const HYDRATION_SCHEMA_VERSION = 6;
+export const HYDRATION_SCHEMA_VERSION = 7;
 export const OBSERVED_BOARD_COLUMNS = [
   {key: 'backlog', title: 'Backlog'},
   {key: 'ready', title: 'Ready'},
@@ -1483,6 +1483,7 @@ export function buildHydrationProjection(ctx) {
     interpretation: 'Accepted is a ledger-reported state, not independent verification. Missing per-card verification links are primarily an extraction/linking limitation when ledger review/check evidence exists; residual open checks remain explicit obligations.',
   };
   baseData.observedPackages = summarizeObservedPackages(ctx.entities, release.activeCandidate);
+  baseData.workCountReconciliation = reconcileWorkCounts(ctx.entities, {...ctx.config, now: ctx.now});
   baseData.recordedOwnerApproval = summarizeRecordedOwnerApproval(ctx);
   baseData.verificationState = summarizeVerificationState(ctx.entities);
   baseData.entityStateSummary = summarizeObservedEntityStates({

@@ -8,6 +8,7 @@ import { readChangeLog, decodeChangeCursor, encodeChangeCursor } from './store.m
 import { configuredRoleBudgets, primaryProductKey, roleByKey, roleIsCoordinator, roleProductKeys } from './config.mjs';
 import { assessCompleteness } from './completeness.mjs';
 import { buildSourceFreshness } from './source-freshness.mjs';
+import { reconcileWorkCounts } from './operational-state.mjs';
 
 function configuredRoles(config) {
   return Array.isArray(config?.roles) ? config.roles : [];
@@ -852,6 +853,7 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
     try { sourceFreshness = await buildSourceFreshness(ctx.client, ctx.workspaceId, ctx.projectId, { now: ctx.now, config: ctx.config, role }); } catch { sourceFreshness = null; }
   }
   const completeness = assessCompleteness(ctx, { applicability, freshness: sourceFreshness, role });
+  const workCountReconciliation = reconcileWorkCounts(ctx.entities, {...ctx.config, now: ctx.now});
   const roleProductsForBrief = roleProductList(ctx, role);
   const primaryKeyForBrief = primaryKeyOf(ctx);
   const includeLicensing = !roleConfig || seesAllWork(ctx, role) || roleConfig.kind === 'human' || roleConfig.seesOwnerDecisions === true || roleConfig.requestTriage === true || roleConfig.manifestReconciliation === true;
@@ -944,6 +946,7 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
       note: sourceFreshness.policy,
     } : null,
     completeness: { status: completeness.overall.status, safeToUse: completeness.overall.safeToUse, counts: completeness.counts, criticalOmissionsCount: completeness.counts.criticalOmissions, criticalOmissionsTotal: completeness.counts.criticalOmissionsTotal },
+    workCountReconciliation,
     criticalOmissions: completeness.criticalOmissions.slice(0, 80).map(gap => ({code: gap.code, severity: gap.severity, subjectType: gap.subjectType, subjectId: gap.subjectId, title: gap.title, whatMissing: gap.whatMissing, why: gap.why, sourceUrl: gap.sourceUrl || null, commentId: gap.commentId || null, expandPath: gap.expandPath})),
     criticalOmissionsTotal: completeness.criticalOmissions.length,
     overflow: {
@@ -1059,6 +1062,10 @@ function markdownForBriefing(b) {
     for (const item of b.readyWork.slice(0, 8)) lines.push(`- [${item.eligibility}] ${item.cardId || item.id}: ${trim(item.title, 130)}${item.reasons?.length ? ` — ${item.reasons.map((reason) => reason.detail).join('; ')}` : ''}`);
     if (b.readyWork.length > 8) lines.push(`- … ${b.readyWork.length - 8} more work items; query /operations/ready-work?role=${b.role.key}.`);
     lines.push('');
+  }
+  if (b.workCountReconciliation?.milestones?.length) {
+    const rec = b.workCountReconciliation.milestones.filter(m => m.documented.total > 0 || m.latestReported).map(m => `${m.milestone}: ledger ${m.documented.accepted}/${m.documented.total}${m.documented.sourceRefSha ? ` @${String(m.documented.sourceRefSha).slice(0, 10)}` : ''}; latest report ${m.latestReported ? `${m.latestReported.accepted}/${m.latestReported.total}` : 'none'} (${m.agreement === true ? 'agrees' : m.agreement === false ? 'DISCREPANCY' : 'no matching report'})`).join('; ');
+    lines.push(`## Work-count reconciliation\n- ${rec}\n`);
   }
   if (Array.isArray(b.completedEvidence) && b.completedEvidence.length) {
     lines.push('## Completed evidence and assessments');

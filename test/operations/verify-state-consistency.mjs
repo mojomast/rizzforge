@@ -41,7 +41,7 @@ const surfaces = {
 };
 const checks = [];
 function check(name, condition, detail = null) { checks.push({name, ok: Boolean(condition), detail}); }
-const fields = ['activeCandidate', 'work', 'release', 'packages', 'recordedOwnerApproval', 'verification', 'completionEvidenceReconciliation'];
+const fields = ['activeCandidate', 'work', 'release', 'packages', 'recordedOwnerApproval', 'verification', 'completionEvidenceReconciliation', 'workCountReconciliation'];
 for (const [surface, state] of Object.entries(surfaces)) {
   check(`${surface}: canonical operationalState present`, Boolean(state), state ? null : 'missing');
   if (!state) continue;

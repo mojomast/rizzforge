@@ -339,7 +339,7 @@ export async function operationsHttp(ctx) {
             operationalState,
           };
         }
-        return {configured: true, revision: context.revision, ...completeness, operationalState};
+        return {configured: true, revision: context.revision, ...completeness, operationalState, workCountReconciliation: operationalState.workCountReconciliation};
       }
       // Deterministic bounded investigation planner (GET local-only plan or POST queue bounded refresh).
       const context = await buildCtx();
@@ -453,6 +453,7 @@ export async function operationsHttp(ctx) {
           ...boardData, observedState: state.state || {}, stateRevision: state.revision, stateUpdatedAt: state.updatedAt,
           counts: projection.data.counts, stateModel: projection.data.stateModel, entityStateSummary: projection.data.entityStateSummary,
           completionEvidenceReconciliation: projection.data.completionEvidenceReconciliation,
+          workCountReconciliation: projection.data.workCountReconciliation || null,
           observedPackages: projection.data.observedPackages || [], recordedOwnerApproval: projection.data.recordedOwnerApproval || null,
           operationalState: operationalStateFromProjectionData(projection.data, {freshness}),
           policy: hydrationPolicy,

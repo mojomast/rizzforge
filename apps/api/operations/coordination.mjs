@@ -150,9 +150,12 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     truncated: true, returned: completedHandoffs.length, total: allCompletedHandoffs.length,
     continuation: `${completenessBase}section=handoffs&offset=${completedHandoffs.length}&limit=20`,
   } : {truncated: false, returned: completedHandoffs.length, total: allCompletedHandoffs.length, continuation: null};
-  const openHandoffs = completeness.handoffs.filter(h => !h.completed).slice(0, 8).map(h => ({
+  const acknowledgedDispatches = completeness.handoffs.filter(h => !h.completed && h.classification === 'published_role_boundary_dispatch_acknowledged');
+  const openHandoffs = completeness.handoffs.filter(h => !h.completed && !(h.classification === 'published_role_boundary_dispatch_acknowledged')).slice(0, 8).map(h => ({
     id: h.id, title: clip(h.title, 180), fromRoleKey: h.fromRoleKey || null, toRoleKey: h.toRoleKey || null,
-    status: h.status, missing: h.missingEvidence?.map(g => g.key) || [], sourceUrl: h.sourceEvidence?.[0] || null,
+    status: h.status, classification: h.classification || null, dispatchKind: h.dispatchKind || null,
+    acknowledged: h.acknowledged === true, completed: false,
+    missing: h.missingEvidence?.map(g => g.key) || [], sourceUrl: h.sourceEvidence?.[0] || null,
   }));
 
   const immediateObligations = [];
@@ -164,7 +167,10 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
   for (const request of verificationPayload.slice(0, 16)) {
     addObligation({kind: 'verification', action: request.action || request.title, whatChanged: request.title, requestedAction: request.requestedAction || 'complete or clarify verification scope', role: request.targetRoleKey, currentRevision: request.targetRevision || request.targetBranch || null, sourceUrl: request.sourceUrl, commentId: request.commentId || null, urgency: 'high', status: request.status});
   }
-  for (const handoff of openHandoffs) addObligation({kind: 'handoff', action: handoff.title, whatChanged: handoff.title, requestedAction: handoff.status === 'unacknowledged' ? 'acknowledge or act on handoff' : 'complete handoff', role: handoff.toRoleKey, sourceUrl: handoff.sourceUrl, urgency: 'high'});
+  for (const handoff of openHandoffs) {
+    if (handoff.classification === 'published_role_boundary_dispatch_acknowledged') continue;
+    addObligation({kind: 'handoff', action: handoff.title, whatChanged: handoff.title, requestedAction: /unacknowledged/.test(String(handoff.status)) ? 'acknowledge or act on handoff' : 'complete handoff with explicit closure evidence', role: handoff.toRoleKey, sourceUrl: handoff.sourceUrl, urgency: 'high'});
+  }
   for (const pkg of completeness.packages) {
     for (const gap of [...arr(pkg.missingEvidence), ...arr(pkg.conflictingEvidence)].filter(g => g.blocking !== false)) {
       addObligation({kind: 'package_evidence', action: gap.key, whatChanged: `${pkg.name || pkg.id}: ${gap.label}`, requestedAction: clip(gap.detail, 220), role: gap.key === 'compliance_notices' ? ['release-engineering', 'windows-integrator'].find(r => (config.roles || []).some(x => x.key === r)) : 'windows-verification', artifactSha256: pkg.sha256, sourceUrl: pkg.sourceEvidence?.[0] || null, urgency: 'critical'});
@@ -186,6 +192,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     verificationCount: verificationRequired.length,
     openHandoffs: openHandoffs.length,
     completedHandoffs: allCompletedHandoffs.length,
+    acknowledgedRoleBoundaryDispatchesNotCompleted: acknowledgedDispatches.length,
     criticalOmissions: completeness.criticalOmissions.length,
     ownerDecisionsPending: completeness.decisions.filter(d => d.entityType === 'owner_decision' && /pending/i.test(String(d.status || ''))).length,
     completenessStatus: completeness.overall.status,
@@ -257,6 +264,7 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
       ...(freshness?.distinctions?.upstreamValidatedUnchanged === false ? ['Required upstream sources have not all been validated recently.'] : []),
     ],
   };
+  const operationalState = buildOperationalStateSnapshot(ctx, {applicability, completeness, freshness});
   const response = {
     schemaVersion: 2, generatedAt: new Date(now).toISOString(), revision: ctx.revision || null,
     role: role || 'all', roleName: roleConfig?.name || role || 'all',
@@ -269,7 +277,8 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     conflictsAndUncertainty,
     criticalOmissions,
     completeness: {status: completeness.overall.status, safeToUse: completeness.overall.safeToUse, counts: completeness.counts, criticalOmissionsCount: completeness.counts.criticalOmissions, criticalOmissionsTotal: completeness.counts.criticalOmissionsTotal},
-    operationalState: buildOperationalStateSnapshot(ctx, {applicability, completeness, freshness}),
+    operationalState,
+    workCountReconciliation: operationalState.workCountReconciliation,
     completionEvidenceReconciliation: completeness.completionEvidenceReconciliation || null,
     overflow: {
       criticalOmissions: criticalOverflow,
@@ -313,8 +322,12 @@ function coordinationMarkdown(c) {
   lines.push(`**Baseline:** ${clip(c.baseline.statement, 240)}`);
   lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 120)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'no explicit next pin/amendment observed beyond current candidate sequence'}`);
   lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 42)} [${String(p.sha256 || 'unknown').slice(0, 16)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
-  lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} immediate obligation(s) (${c.remainingProof.immediate.length} listed; continuation: ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); ${c.remainingProof.verificationCount} verification request/amendment(s); ${c.remainingProof.criticalOmissions} critical omission(s); completeness=${c.remainingProof.completenessStatus}.`);
+  lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} immediate obligation(s) (${c.remainingProof.immediate.length} listed; continuation: ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); ${c.remainingProof.verificationCount} verification request/amendment(s); ${c.remainingProof.criticalOmissions} critical omission(s); acknowledged published dispatches not completed=${c.remainingProof.acknowledgedRoleBoundaryDispatchesNotCompleted ?? 0}; completeness=${c.remainingProof.completenessStatus}.`);
   lines.push(`**Who owes what:** ${c.whoOwesWhat.length ? c.whoOwesWhat.slice(0, 4).map(w => `${w.role}: ${w.actions.slice(0, 2).map(a => clip(a, 64)).join('; ')}`).join(' | ') : 'no role-specific action established'}`);
+  if (c.workCountReconciliation?.milestones?.length) {
+    const rec = c.workCountReconciliation.milestones.filter(m => m.documented.total > 0 || m.latestReported).map(m => `${m.milestone}: ledger ${m.documented.accepted}/${m.documented.total}${m.documented.sourceRefSha ? ` @${String(m.documented.sourceRefSha).slice(0, 10)}` : ''}; latest report ${m.latestReported ? `${m.latestReported.accepted}/${m.latestReported.total}` : 'none'} (${m.agreement === true ? 'agrees' : m.agreement === false ? 'DISCREPANCY' : 'no matching report'})`).join('; ');
+    lines.push(`**Work-count reconciliation:** ${rec}`);
+  }
   lines.push(`**Completion evidence:** ${c.completionEvidenceReconciliation ? `${c.completionEvidenceReconciliation.acceptedWorkPackages} accepted; ${c.completionEvidenceReconciliation.reportedAcceptedWithLedgerAcceptanceEvidence} with ledger acceptance evidence; ${c.completionEvidenceReconciliation.linkedToVerificationResult} linked to explicit verification; ${c.completionEvidenceReconciliation.notLinkedToVerificationEntity} unlinked (primarily extraction/linking limitation); ${c.completionEvidenceReconciliation.reportedAcceptedWithResidualOpenChecks} with residual open checks` : 'not available'}.`);
   lines.push('');
   lines.push(`## Changes since cursor`);

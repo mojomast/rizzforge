@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "derivation": "Independently transcribed from raw source evidence at the 2026-12-18 baseline: PR #2 comments 7826331272, 7826387504, 7826673737, 7826478883, 7826499950, 7826860057, 7827917043; PR #7 comment 7816351101 + receiving acknowledgements; ledger docs/next-level/ledger.md at 405340f3 and Linux status comments. These are not generated from normalized surface outputs.",
+  "packages": [
+    {
+      "name": "rizzdaw-0.9.1-eval-usability-r2.zip",
+      "sha256": "9a4b79c72de93cd6808b96499664b1964755a53576a4ddaa150062218c755e85",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "complianceOutcome": "passed",
+        "executionResult": "passed",
+        "nonFinal": true,
+        "sourceRevision": "2b926ee5f8699d7d42e6daf141820161f1634162"
+      }
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc3-windows-x64.zip",
+      "sha256": "a26624f1b8cce82bca3b6cc6e2d31abd1aaca3dcf042d1ea70dd942a6ac20ef3",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "complianceOutcome": "failed_or_blocker",
+        "executionResult": "failed_or_partial",
+        "nonFinal": false,
+        "closedForFurtherExecution": true
+      }
+    },
+    {
+      "name": "rizzdaw-0.9.1-eval-usability.zip",
+      "sha256": "080fbee6d6f09ca3eacaea330d8f450eadb4485f9ac739ff53b44c6e9de5a477",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "complianceOutcome": "failed_or_blocker",
+        "executionResult": "failed_or_partial",
+        "nonFinal": true,
+        "closedForFurtherExecution": true
+      }
+    }
+  ],
+  "workCounts": [
+    {
+      "milestone": "NL1",
+      "documentedAccepted": 58,
+      "documentedTotal": 64,
+      "sourceRefSha": "405340f3e6e8101263a3b70c8591ad6bb5bd4bd8",
+      "latestReportedAccepted": 58,
+      "latestReportedTotal": 64,
+      "agreement": true,
+      "note": "Published ledger at 405340f3 enumerates 58 accepted NL1 rows; synchronized Linux status comments at that revision report 58/64 NL1 (58/98 campaign). No 59/64 claim exists in the synchronized evidence; a 59/64 local acceptance would be a newer/unpublished revision and must be surfaced as a reported-vs-ledger discrepancy if observed."
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "handoff:comment:7816351101:windows-integrator",
+      "sourceCommentId": "7816351101",
+      "mustNotBeCompleted": true,
+      "expect": {
+        "dispatchKind": "published_ownership_boundary_dispatch",
+        "acknowledged": true,
+        "acknowledgementMatchesRecipient": true,
+        "completed": false,
+        "workCompletionEstablished": false,
+        "status": "published_role_boundary_dispatch_acknowledged",
+        "completionInferenceRejected": true
+      }
+    },
+    {
+      "id": "handoff:comment:7816351101:windows-verification",
+      "sourceCommentId": "7816351101",
+      "mustNotBeCompleted": true,
+      "expect": {
+        "dispatchKind": "published_ownership_boundary_dispatch",
+        "completed": false,
+        "workCompletionEstablished": false,
+        "completionInferenceRejected": true
+      }
+    }
+  ],
+  "ownerApproval": {
+    "commentId": "7824258441",
+    "provenance": "direct_owner_decision_record"
+  }
+}
