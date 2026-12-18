@@ -5,11 +5,12 @@
 import { renderGraphTab } from './operations-graph.js';
 import {
   renderOverviewTab, renderAgentsTab, renderTimelineTab, renderVerificationTab,
-  renderDriftTab, renderReleasesTab, renderDecisionsTab,
+  renderDriftTab, renderReleasesTab, renderDecisionsTab, renderHydrationTab,
 } from './operations-views.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'hydration', label: 'Hydration' },
   { id: 'agents', label: 'Agents' },
   { id: 'timeline', label: 'Timeline' },
   { id: 'verification', label: 'Verification' },
@@ -35,6 +36,7 @@ function freshState() {
     },
     graphFindings: [], graphFindingsTotal: 0, graphFindingsLoaded: false, activeGraphData: null,
     verificationUi: {}, releaseProduct: null,
+    hydrationUi: {preview: null, conflicts: null, mappings: null, error: null, notice: '', loading: false, mappingsQuery: ''},
     activeHash: null, activeMeta: null, modalOpen: false, interacting: false, pendingRefresh: null,
     timer: null, pollTimer: null, visibilityHandler: null, markedRevision: null, seq: 0, overviewSeq: 0, graphSeq: 0,
     navigationStart: null, modalEl: null, modalOnClose: null, syncRequested: false,
@@ -480,7 +482,8 @@ function paintActiveTab({ dataOverride = null, cached = false, navStart = null, 
   if (tab === 'overview') {
     const viewData = { ...data, _metrics: metricsSnapshot() };
     panel = renderOverviewTab(tk, { data: viewData, state, actions });
-  } else if (tab === 'agents') panel = renderAgentsTab(tk, { data, state, actions });
+  } else if (tab === 'hydration') panel = renderHydrationTab(tk, { data, state, actions });
+  else if (tab === 'agents') panel = renderAgentsTab(tk, { data, state, actions });
   else if (tab === 'timeline') panel = renderTimelineTab(tk, { data, state, actions });
   else if (tab === 'verification') panel = renderVerificationTab(tk, { data, state, actions });
   else if (tab === 'drift') panel = renderDriftTab(tk, { data, state, actions });
@@ -506,7 +509,7 @@ function paintActiveTab({ dataOverride = null, cached = false, navStart = null, 
     }
   } else {
     const existingPanel = shell.contentHost.firstElementChild;
-    if (existingPanel && shell.contentHost.dataset.tab === tab && state.activeHash && hash && state.activeHash === hash && !initial) {
+    if (existingPanel && shell.contentHost.dataset.tab === tab && state.activeHash && hash && state.activeHash === hash && !initial && tab !== 'hydration') {
       changed = false;
     } else {
       shell.contentHost.replaceChildren(panel);
@@ -550,6 +553,7 @@ function paintActiveTab({ dataOverride = null, cached = false, navStart = null, 
 
 function activeDataFor(tab) {
   if (tab === 'overview') return state.overviewRevision === state.revision || !state.revision ? state.overview : null;
+  if (tab === 'hydration') return state.hydrationUi;
   if (tab === 'timeline') return state.timelineUi.loadedRevision === state.revision ? state.timelineUi.data : null;
   if (tab === 'drift') return state.findingsUi.loadedRevision === state.revision ? state.findingsUi.data : null;
   if (tab === 'graph') return state.activeGraphData || cacheGet('graph', paramsKeyFor('graph'))?.data || null;
@@ -795,10 +799,24 @@ async function fetchGraph({ navStart = null, force = false, initial = false } = 
   }
 }
 
+async function loadHydrationPreview({ force = true } = {}) {
+  if (!force && state.hydrationUi.preview) return state.hydrationUi.preview;
+  try {
+    const preview = await state.tk.request(state.tk.localPath('operations/hydration/preview'));
+    state.hydrationUi.preview = preview;
+    state.hydrationUi.error = null;
+  } catch (error) {
+    state.hydrationUi.error = error?.message || 'Could not load hydration preview.';
+  }
+  if (state.tab === 'hydration') paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' });
+  return state.hydrationUi.preview;
+}
+
 async function refreshActiveForNewRevision({ force = true } = {}) {
   const tab = state.tab;
   if (!state.shell?.view?.isConnected) return;
   if (tab === 'overview') return fetchOverview({ force: true, silent: true });
+  if (tab === 'hydration') return loadHydrationPreview({ force });
   if (tab === 'timeline') return fetchTimeline({ reset: true, force: true });
   if (tab === 'drift') return fetchFindings({ reset: true, force: true });
   if (tab === 'graph') return fetchGraph({ force: true });
@@ -821,6 +839,12 @@ async function enterTab(tab, { navStart = null, initial = false, force = false }
   if (!state.revision) {
     try { await ensureSnapshot(); } catch (error) { renderErrorPanel(tab, error.message); return; }
     if (!initial) showSkeleton(tab);
+  }
+  if (tab === 'hydration') {
+    if (!initial) showSkeleton('hydration');
+    await loadHydrationPreview({ force: true });
+    if (!state.hydrationUi.preview && state.hydrationUi.error) paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' });
+    return;
   }
   if (tab === 'timeline') {
     if (!force && state.timelineUi.loadedRevision === state.revision && state.timelineUi.data) {
@@ -1033,6 +1057,44 @@ actions = {
     } catch (error) {
       state.tk.announce?.('', error?.message || 'Could not revoke identity correction.');
     } finally { state.actionBusy = false; updateHeader(); scheduleFlush(); }
+  },
+  async hydrationPreview() {
+    if (state.actionBusy) return;
+    state.actionBusy = true; state.hydrationUi.error = null; updateHeader();
+    try { state.hydrationUi.preview = await state.tk.request(state.tk.localPath('operations/hydration/preview')); state.hydrationUi.notice = 'Hydration preview refreshed from current Operations evidence. Nothing was written.'; }
+    catch (error) { state.hydrationUi.error = error?.message || 'Could not refresh hydration preview.'; }
+    finally { state.actionBusy = false; updateHeader(); if (state.tab === 'hydration') paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' }); }
+  },
+  async hydrationAction(endpoint, body, successMessage) {
+    if (state.actionBusy) return;
+    state.actionBusy = true; state.hydrationUi.error = null; state.hydrationUi.notice = 'Working…'; updateHeader();
+    if (state.tab === 'hydration') paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' });
+    try {
+      const result = await state.tk.request(state.tk.localPath(`operations/hydration/${endpoint}`), body || {});
+      state.hydrationUi.notice = result?.explanation || successMessage || 'Hydration action completed.';
+      if (endpoint !== 'reset') { state.hydrationUi.preview = await state.tk.request(state.tk.localPath('operations/hydration/preview')); state.hydrationUi.conflicts = null; state.hydrationUi.mappings = null; }
+      state.tk.announce?.(result?.explanation || successMessage || 'Hydration action completed.', '');
+    } catch (error) {
+      state.hydrationUi.error = error?.message || 'Hydration action failed.';
+      state.tk.announce?.('', state.hydrationUi.error);
+    } finally {
+      state.actionBusy = false; updateHeader();
+      if (state.tab === 'hydration') paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' });
+    }
+  },
+  async hydrationConflicts() {
+    if (state.actionBusy) return;
+    state.actionBusy = true; state.hydrationUi.error = null;
+    try { state.hydrationUi.conflicts = await state.tk.request(state.tk.localPath('operations/hydration/conflicts')); state.hydrationUi.notice = ''; }
+    catch (error) { state.hydrationUi.error = error?.message || 'Could not load reconciliation conflicts.'; }
+    finally { state.actionBusy = false; if (state.tab === 'hydration') paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' }); }
+  },
+  async hydrationMappings(query = '') {
+    if (state.actionBusy) return;
+    state.actionBusy = true; state.hydrationUi.error = null; state.hydrationUi.mappingsQuery = query;
+    try { state.hydrationUi.mappings = await state.tk.request(state.tk.localPath(`operations/hydration/source-mappings${query ? `?q=${encodeURIComponent(query)}` : ''}`)); state.hydrationUi.notice = ''; }
+    catch (error) { state.hydrationUi.error = error?.message || 'Could not load source mappings.'; }
+    finally { state.actionBusy = false; if (state.tab === 'hydration') paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' }); }
   },
 };
 

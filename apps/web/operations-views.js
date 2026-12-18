@@ -1412,3 +1412,109 @@ export function renderDecisionsTab(tk, { data, state, actions }) {
   root.append(products);
   return root;
 }
+
+// Hydration controls: owner-facing preview, populate, refresh, source mappings,
+// conflicts and reset. All actions affect only observed projections and user
+// presentation state; managed execution state is never changed here.
+export function renderHydrationTab(tk, { data, state, actions }) {
+  const root = tk.el('div', 'ops-tab-panel ops-hydration-panel');
+  const ui = data || {};
+  const preview = ui.preview;
+  const header = tk.el('div', 'ops-section-head');
+  header.append(tk.el('div', 'stack-xs',
+    tk.el('h2', '', 'Unified project hydration'),
+    tk.el('p', 'ops-muted', 'Preview and maintain read-only observed projections for Project Map, Sketch, Board and the proposed specification. Observed and proposed data never create jobs, release waves, reservations, permissions, approvals or merges.')),);
+  root.append(header);
+  if (ui.notice) root.append(tk.el('div', 'state-banner neutral', tk.el('span', '', ui.notice)));
+  if (ui.error) root.append(tk.el('div', 'state-banner danger', tk.el('span', '', ui.error)));
+  if (!preview) {
+    root.append(tk.el('div', 'ops-empty', tk.el('p', '', ui.error ? 'Hydration preview could not be loaded.' : 'Loading hydration preview…')));
+    if (ui.error) root.append(tk.btn('Retry preview', () => void actions.hydrationAction('preview'), 'btn-sm'));
+    return root;
+  }
+  const counts = preview.counts || {};
+  const meta = tk.el('div', 'ops-hydration-meta');
+  meta.append(...[
+    tk.badge(preview.populated ? 'Projection populated' : 'Not populated yet', preview.populated ? 'ok' : 'warn'),
+    tk.badge(preview.changed ? 'Changes available from current evidence' : 'Materialized projection matches current evidence', preview.changed ? 'info' : 'ok'),
+    preview.sourceRevisionChanged ? tk.badge('Operations source revision changed', 'info') : null,
+    preview.digestChanged ? tk.badge('Projection digest changed', 'info') : null,
+    tk.el('span', 'ops-small ops-muted', `source rev ${String(preview.sourceRevision || '').slice(0, 12)} · digest ${String(preview.digest || '').slice(0, 12)}${preview.existingDigest ? ` · stored ${String(preview.existingDigest).slice(0, 12)}` : ''}`),
+  ].filter(Boolean));
+  root.append(meta);
+  const statDefs = [
+    ['Products', 'products'], ['Components', 'components'], ['Milestones', 'milestones'], ['Work packages', 'workPackages'],
+    ['Active assignments', 'activeAssignments'], ['Dependencies', 'dependencies'], ['Verification records', 'verificationRecords'],
+    ['Release blockers', 'releaseBlockers'], ['Decisions', 'decisions'], ['Unmapped or ambiguous', 'unmappedOrAmbiguous'],
+  ];
+  const grid = tk.el('div', 'ops-hydration-counts');
+  for (const [label, key] of statDefs) {
+    const value = counts[key] ?? 0;
+    const delta = preview.deltas?.[key];
+    const card = tk.el('div', 'ops-hydration-count');
+    card.append(tk.el('strong', '', String(value)), tk.el('span', '', label));
+    if (delta) card.append(tk.badge(`${delta.delta > 0 ? '+' : ''}${delta.delta} vs stored`, 'info'));
+    grid.append(card);
+  }
+  root.append(grid);
+  if (preview.populated && preview.storedCounts) {
+    const deltaKeys = Object.keys(preview.deltas || {});
+    root.append(tk.el('p', 'ops-small ops-muted', deltaKeys.length ? `Count changes from stored projection: ${deltaKeys.map(k => `${k}: ${preview.deltas[k].before} → ${preview.deltas[k].after}`).join(' · ')}` : 'Stored projection counts match the freshly computed preview.'));
+  }
+  const actionsRow = tk.el('div', 'ops-hydration-actions');
+  const busy = state.actionBusy;
+  actionsRow.append(
+    tk.btn('Preview project hydration', () => void actions.hydrationPreview(), 'btn-sm btn-quiet'),
+    tk.btn('Populate project views', () => void actions.hydrationAction('populate', {}, 'Observed projections populated.'), 'btn-primary btn-sm'),
+    tk.btn('Refresh observed projections', () => void actions.hydrationAction('refresh', {}, 'Observed projections refreshed.'), 'btn-sm'),
+    tk.btn('Inspect source mappings', () => void actions.hydrationMappings(ui.mappingsQuery || ''), 'btn-sm'),
+    tk.btn('Review conflicts', () => void actions.hydrationConflicts(), 'btn-sm'),
+    tk.btn('Reset generated projections', () => {
+      if (window.confirm('Reset generated hydration layout/filters for your views? Managed project state and human annotations/canvas copies are preserved.')) void actions.hydrationAction('reset', {confirm: true}, 'Generated projections reset.');
+    }, 'btn-sm btn-quiet'),
+    tk.navAnchor('#specification', 'Review proposed specification / adopt', 'btn btn-sm btn-quiet'),
+    tk.navAnchor('#plan', 'Open Observed Work board', 'btn btn-sm btn-quiet'));
+  root.append(actionsRow);
+  const help = tk.el('div', 'ops-hydration-explain');
+  help.append(tk.el('h3', '', 'What each operation changes'));
+  const actionList = tk.el('ul', 'ops-list');
+  for (const action of preview.actions || []) actionList.append(tk.el('li', 'ops-list-item', tk.el('strong', '', action.label), tk.el('span', 'ops-small', ` — ${action.effect}`)));
+  help.append(actionList, tk.el('p', 'ops-small ops-muted', preview.policy || 'Observed data remains read-only and separate from managed execution state.'));
+  root.append(help);
+  if (ui.conflicts) {
+    const conflicts = ui.conflicts;
+    const section = tk.el('section', 'ops-section');
+    section.append(tk.el('h2', '', `Observed vs managed reconciliation (${conflicts.conflicts?.length || 0} conflict(s))`));
+    section.append(tk.el('p', 'ops-small ops-muted', conflicts.policy || 'Deterministic read-only reconciliation.'));
+    if (conflicts.conflicts?.length) {
+      const list = tk.el('ul', 'ops-list');
+      for (const c of conflicts.conflicts) list.append(tk.el('li', 'ops-list-item', tk.badge(txt(c.severity, 'info'), c.severity === 'high' ? 'danger' : c.severity === 'medium' ? 'warn' : 'neutral'), tk.el('strong', '', txt(c.kind).replaceAll('_', ' ')), tk.el('span', 'ops-item-summary', txt(c.title)), tk.el('span', 'ops-small ops-muted', txt(c.detail, ''))));
+      section.append(list);
+    } else section.append(tk.el('p', 'ops-empty', 'No discrepancies between the observed projection, applied adoption lineage and saved layout.'));
+    root.append(section);
+  }
+  if (ui.mappings) {
+    const section = tk.el('section', 'ops-section');
+    const mappingCount = ui.mappings.total ?? ui.mappings.mappings?.length ?? 0;
+    section.append(tk.el('div', 'ops-section-head', tk.el('h2', '', `Observed source mappings (${mappingCount})`)));
+    const form = tk.el('form', 'ops-inline-form');
+    const input = tk.el('input');
+    input.type = 'search'; input.placeholder = 'Filter mappings by object type, ID or title'; input.value = ui.mappingsQuery || '';
+    input.setAttribute('aria-label', 'Filter source mappings');
+    form.append(input, tk.el('button', 'btn btn-sm', 'Search mappings'));
+    form.addEventListener('submit', event => { event.preventDefault(); void actions.hydrationMappings(input.value.trim()); });
+    section.append(form);
+    if (ui.mappings.autoRefreshed) section.append(tk.el('p', 'ops-small ops-muted', 'Projection refreshed automatically from current Operations evidence.'));
+    const list = tk.el('ul', 'ops-list');
+    for (const m of (ui.mappings.mappings || []).slice(0, 100)) {
+      const li = tk.el('li', 'ops-list-item');
+      li.append(tk.el('div', 'ops-item-title', `${txt(m.objectType).replaceAll('_', ' ')} · ${txt(m.title)}`), tk.el('div', 'ops-item-meta', tk.badge(txt(m.evidenceType), 'neutral'), tk.badge(`confidence: ${txt(m.confidence)}`, 'neutral'), tk.el('span', '', m.objectId), m.provenance?.[0]?.url ? extLink(tk, m.provenance[0].url, 'Source', 'ops-small') : null));
+      list.append(li);
+    }
+    if (!ui.mappings.mappings?.length) list.append(tk.el('li', 'ops-empty', 'No mappings match.'));
+    if ((ui.mappings.mappings?.length || 0) > 100) list.append(tk.el('li', 'ops-small ops-muted', `Showing first 100 of ${ui.mappings.mappings.length} mappings. Use search to narrow.`));
+    section.append(list);
+    root.append(section);
+  }
+  return root;
+}

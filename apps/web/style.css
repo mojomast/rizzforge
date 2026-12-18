@@ -1181,3 +1181,48 @@ dialog.modal-sheet::backdrop { background: rgba(20, 23, 26, 0.45); }
     scroll-behavior: auto !important;
   }
 }
+
+/* Unified project hydration surfaces */
+.observed-mode-tabs { margin: .5rem 0 .75rem; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); align-items: center; }
+.observed-board { display: grid; gap: .75rem; }
+.observed-board-filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; padding: .75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.observed-board-filters label { display: grid; gap: .2rem; font-size: .78rem; color: var(--ink-muted, #525a65); }
+.observed-board-filters input[type="search"], .observed-board-filters select, .observed-spec-filters input, .observed-spec-filters select { min-width: 9rem; }
+.observed-filter-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; }
+.observed-hidden-toggles label { display: inline-flex; gap: .3rem; align-items: center; font-size: .82rem; }
+.observed-board-grid { grid-template-columns: repeat(auto-fit, minmax(16.5rem, 1fr)); align-items: start; }
+.observed-lane { max-height: 80vh; overflow: auto; }
+.observed-work-card { display: grid; gap: .35rem; border-left: 4px solid #64748b; }
+.observed-work-card.observed-state-blocked { border-left-color: #dc2626; }
+.observed-work-card.observed-state-completed, .observed-work-card.observed-state-integrated { border-left-color: #16a34a; opacity: .88; }
+.observed-work-card.observed-state-in_progress, .observed-work-card.observed-state-ready { border-left-color: #2563eb; }
+.observed-card-description { margin: 0; font-size: .82rem; }
+.observed-card-facts { display: grid; grid-template-columns: auto 1fr; gap: .15rem .45rem; margin: 0; font-size: .74rem; }
+.observed-card-facts dt { color: var(--ink-muted, #64748b); }
+.observed-card-facts dd { margin: 0; overflow-wrap: anywhere; }
+.observed-card-row { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; font-size: .74rem; }
+.observed-card-row a { color: #1d4ed8; font-size: .74rem; }
+.observed-blocking { padding: .35rem .5rem; font-size: .78rem; }
+.observed-card-foot { font-size: .68rem; margin: 0; overflow-wrap: anywhere; }
+.observed-hidden-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .75rem; }
+.observed-spec-sheet { margin-top: 1rem; }
+.observed-spec-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .5rem; }
+.observed-spec-stat { padding: .55rem .65rem; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; display: grid; }
+.observed-spec-stat strong { font-size: 1.25rem; }
+.observed-spec-stat span { font-size: .74rem; color: #64748b; }
+.observed-spec-overview { display: grid; gap: .4rem; }
+.observed-spec-section { border: 1px solid var(--border); border-radius: 8px; padding: .4rem .55rem; background: var(--surface); }
+.observed-spec-section summary { cursor: pointer; font-weight: 600; }
+.observed-spec-adoption { border-top: 1px solid var(--border); padding-top: .85rem; }
+.observed-spec-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+.observed-spec-filters label { display: grid; gap: .2rem; font-size: .78rem; color: #525a65; }
+.observed-spec-items { display: grid; gap: .45rem; max-height: 42rem; overflow: auto; padding: .25rem; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
+.observed-spec-item { display: grid; gap: .3rem; padding: .55rem .65rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; }
+.observed-spec-item.is-selected { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.12); }
+.observed-spec-item-head { display: flex; gap: .5rem; align-items: flex-start; cursor: pointer; }
+.observed-spec-item-head strong { display: block; }
+.observed-spec-item-text { margin: 0; font-size: .82rem; color: #334155; white-space: pre-wrap; }
+.observed-spec-preview, .observed-spec-staged { border: 1px solid #bfdbfe; border-radius: 8px; padding: .6rem .75rem; background: #eff6ff; }
+.observed-spec-adoption select, .observed-spec-adoption input[type="search"], .observed-spec-adoption textarea { border: 1px solid var(--border-control, #7d7669); border-radius: 6px; padding: .35rem .5rem; background: #fff; color: var(--ink); }
+.observed-spec-adoption textarea { width: 100%; max-width: 100%; }
+.observed-spec-item .btn-quiet { border: 1px solid var(--border); padding: .28rem .55rem; text-decoration: none; background: #fff; }

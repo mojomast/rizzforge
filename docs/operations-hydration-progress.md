@@ -1,25 +1,40 @@
-# Unified project hydration — progress report
+# Unified project hydration — completion report
 
-Branch: `feat/project-hydration` based on merged `origin/main` (`ec693f2`).
+Branch: `feat/project-hydration` (dedicated branch, based on merged `origin/main` `ec693f2`).
 
-## Current milestones
+Full implementation, boundary and limitations: [`docs/project-hydration.md`](project-hydration.md).
 
-| Item | Status | Notes |
+## Milestones
+
+| Item | Status | Evidence |
 | --- | --- | --- |
-| Pre-migration backup | Complete | Scoped RLS dump at `/data/backups/pre-hydration-20261218T011740Z.dump` (4,117,903 bytes, mode 0600, inside container `/data` volume) |
-| Merged-main CI deterministic sheets failure | Fixed locally | Root race: initial event-sync render can replace `/#chat` island after test clicks deterministic sheet; added lazy-mount retry and test waits for live sync before opening sheet. Local `test/graph-authoring/manual.sh` 5/5 pass. |
-| Audit Board / Map / Sketch / Studio / Specification / DB models | In progress | Parallel read-only audits running |
-| Hydration projection model + schema + API | Pending | Preserve existing Operations snapshot as sole evidence source; no new GitHub sync |
-| Project Map integration | Pending | Observed perspectives, layout, evidence, user layout preservation |
-| Sketch integration | Pending | Generated observed canvases separated from user-authored/positions; freeze/reset/duplicate |
-| Board integration | Pending | Observed Work mode beside managed board; no executable cards/leases |
-| Proposed specification generation | Pending | Draft only; selective owner adoption through existing managed workflows |
-| Hydration preview/controls | Pending | Counts, source mappings, conflicts, adopt/reset |
-| Tests / screenshots / live deploy / PR | Pending | Generalization, concurrency, empty/incomplete, docs |
+| Pre-migration backup | Complete | `/home/mojo/rizz-operations/backups/pre-hydration-20261218T011740Z.dump` (4,117,903 bytes, mode 0600; copied from container `/data/backups/`) |
+| Merged-main CI deterministic sheets failure | Fixed | Root race: initial event-sync render replaces `#chat` island after test clicks; lazy-mount retry + wait-for-live in `test/graph-authoring/manual.test.mjs`. Local Chromium proof 5/5. |
+| Audit Board / Map / Sketch / Studio / Specification / DB | Complete | Parallel read-only audits; observed layer kept out of managed board reducer and managed graph/spec state. |
+| Deterministic projection model + schema + API | Complete | `apps/api/operations/hydration.mjs`, `hydration-store.mjs`, `hydration-adopt.mjs`, `schema.sql`, `http.mjs`, worker/persist refresh hook. |
+| Project Map observed mode | Complete | Five perspectives, deterministic hierarchical layout, search/filter, collapse/expand, dependency highlighting, inspector, drag-position persistence, reset layout, managed-map toggle. |
+| Sketch observed canvases | Complete | Five generated canvases, human annotations, personal positions, planning copies, regeneration preview, freeze/return live, reset, managed sketch toggle. |
+| Board Observed Work mode | Complete | Nine lanes, deferred/superseded/ambiguous visibility, filters, per-lane pagination, full card facts/source/finding links; read-only/not executable; managed board preserved. |
+| Proposed specification + adoption | Complete | Draft-only panel, edits, selection, preview/conflicts, deterministic stage as ordinary Studio proposal, apply through existing route, lineage, unapproved draft, zero cards created. |
+| Hydration controls | Complete | Operations → Hydration tab with actual counts, deltas, explanations, preview/populate/refresh/reset, source mappings, conflicts. |
+| Generalization tests | Complete | Deterministic historical replay, independent synthetic project, empty/incomplete evidence, changing assignments, renamed/removed entities, superseded candidates, managed/observed reconciliation, anti-overfitting scan. |
+| Automated E2E | Complete | Pure/local `npm run check`: 260 passed / 1 skipped; disposable API E2E 51/51; disposable UI E2E 30/30. |
+| Live deployment + populated RizzDAW views | Complete | Private loopback/tailnet unchanged; observed projections auto-populated and auto-refreshed; live screenshots in `/home/mojo/rizz-operations/screenshots/live-hydration-*.png`. |
+| Performance measurement | Complete | Stored reads 54–70 ms locally; preview build 320 ms; payloads recorded in `docs/project-hydration.md` and `/home/mojo/rizz-operations/hydration-performance.json`. |
+| Temporary validation cleanup | Complete | Temporary reviewer credential/device/actor, presentation state and test snapshot removed; coordinator/owner/real devices preserved. |
+| PR + passing CI | See PR | Dedicated branch pushed and reviewable PR opened; **not merged**. |
 
-## Constraints
+## Live RizzDAW result (observed views only)
 
-- Read-only GitHub boundary unchanged; hydrate only from existing reconciled Operations state.
-- Observed/proposed/managed separation; observed data never auto-creates executable jobs, waves, leases, permissions, approvals or merges.
-- Preserve real owner device, Linux coordinator device/role binding/cursors, all managed project data and user-authored canvas/board work.
-- No RizzDAW modifications, no public exposure, no merge of new PR without owner.
+- Products **2**, components **21**, milestones **4**, work packages **98** (**40 active / 58 completed**)
+- Active assignments **6**, roles **12**, dependencies **127**, verification records **65**
+- Release blockers **26** (open **23**), release gates **5**, private artifacts **2**
+- Decisions **14** (open **1**), findings **56** (open **28**)
+- Proposed specification items **154**, map perspectives **5**, sketch canvases **5**, unmapped/ambiguous **0**
+
+## Explicit boundaries retained
+
+- No RizzDAW repository modifications, no GitHub writes, no public exposure, no merge of PR #19 or new PR, no managed-state promotion on the live project.
+- Live read-only observed views only; adoption apply was verified in a disposable production container and left the live managed project untouched.
+- Existing owner device `429bd442-78f2-4a1e-a57b-c6a2ca194178`, Linux coordinator device `a3f61a6c-1629-4791-986d-2ab4b1221ed6`, role binding, credentials, cursors and managed project state preserved.
+- Remaining limitations are documented in `docs/project-hydration.md` (GitHub-only provider, config-dependent architecture richness, draft-only adoption, per-actor presentation overlay, no automatic edge creation for adopted artifacts, unpaginated large JSON endpoints while UI paginates/limits rendering, reconciliation scope).

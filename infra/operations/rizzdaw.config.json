@@ -1631,5 +1631,472 @@
       ],
       "productKey": "rizzdaw-desktop"
     }
-  ]
+  ],
+  "architecture": {
+    "components": [
+      {
+        "key": "rune-frontend",
+        "name": "Rune frontend",
+        "kind": "frontend",
+        "layer": 1,
+        "productKeys": [
+          "rizzdaw-desktop"
+        ],
+        "paths": [
+          "experimental/rune/",
+          "crates/rizz-ui/"
+        ],
+        "summary": "Rune-native desktop shell and Studio UI frontend candidate.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        },
+        "status": "observed"
+      },
+      {
+        "key": "legacy-egui-frontend",
+        "name": "Legacy egui frontend",
+        "kind": "frontend",
+        "layer": 1,
+        "productKeys": [
+          "rizzdaw-desktop"
+        ],
+        "paths": [
+          "crates/rizz-ui/"
+        ],
+        "summary": "Legacy egui desktop interface retained for compatibility while Rune is verified.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        },
+        "status": "legacy"
+      },
+      {
+        "key": "audio-engine",
+        "name": "Audio engine",
+        "kind": "audio_engine",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "crates/rizz-engine/"
+        ],
+        "summary": "Playback, routing, analysis, transport and host/engine integration.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "key": "shared-dsp",
+        "name": "Shared DSP",
+        "kind": "shared_technology",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "crates/rizz-dsp/"
+        ],
+        "summary": "DSP primitives and shared Forge/audio processing technology.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "key": "forge-synth",
+        "name": "Forge synthesizer",
+        "kind": "synthesizer",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "crates/rizz-dsp/src/forge/",
+          "crates/rizz-vm/src/forge/"
+        ],
+        "summary": "Forge synthesizer implementation shared between RizzDAW native use and Forge VST3.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "key": "forge-shared",
+        "name": "Shared Forge runtime",
+        "kind": "shared_technology",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "crates/rizz-dsp/src/forge/",
+          "crates/rizz-engine/src/forge_node.rs",
+          "crates/rizz-vm/src/forge.rs"
+        ],
+        "summary": "Shared Forge runtime, parameter and editor contract consumed by native RizzDAW and Forge VST3.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "key": "shared-forge-editor",
+        "name": "Shared Forge editor",
+        "kind": "shared_ui",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "crates/rizz-ui/src/views/forge/",
+          "crates/rizz-vm/src/forge/control.rs"
+        ],
+        "summary": "Shared editor controls and scalar control harness for Forge across hosts.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "key": "persistence-recovery",
+        "name": "Persistence and recovery",
+        "kind": "persistence",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "crates/rizz-persist/",
+          "crates/rizz-core/"
+        ],
+        "summary": "Project persistence, save/load, transport recovery and crash-safe state handling.",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "key": "audio-streaming",
+        "name": "Audio streaming",
+        "kind": "runtime",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop"
+        ],
+        "paths": [
+          "crates/rizz-engine/"
+        ],
+        "summary": "Playback and audio streaming path tracked by engine and runtime responsibility records.",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "key": "midi-sequencing",
+        "name": "MIDI and sequencing",
+        "kind": "runtime",
+        "layer": 2,
+        "productKeys": [
+          "rizzdaw-desktop"
+        ],
+        "paths": [
+          "crates/rizz-engine/",
+          "crates/rizz-core/"
+        ],
+        "summary": "MIDI, transport and sequencing features in the shared runtime.",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "key": "testing-verification",
+        "name": "Testing and verification",
+        "kind": "verification",
+        "layer": 3,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "docs/handoff/",
+          "docs/evidence/"
+        ],
+        "summary": "Native Windows/Linux repository gates, candidate verification and evidence checks.",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "key": "packaging-release",
+        "name": "Packaging and release engineering",
+        "kind": "release",
+        "layer": 3,
+        "productKeys": [
+          "rizzdaw-desktop",
+          "forge-vst3"
+        ],
+        "paths": [
+          "scripts/",
+          "packaging/",
+          "docs/changes/"
+        ],
+        "summary": "Packaging scripts, release readiness audits, notices and private artifact production.",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      }
+    ],
+    "relationships": [
+      {
+        "from": "rizzdaw-desktop",
+        "to": "rune-frontend",
+        "type": "uses",
+        "label": "primary frontend candidate",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "legacy-egui-frontend",
+        "type": "uses",
+        "label": "legacy compatibility frontend",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "audio-engine",
+        "type": "uses",
+        "label": "audio engine",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "persistence-recovery",
+        "type": "uses",
+        "label": "project persistence and recovery",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "audio-streaming",
+        "type": "uses",
+        "label": "audio streaming",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "midi-sequencing",
+        "type": "uses",
+        "label": "MIDI and sequencing",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "testing-verification",
+        "type": "verifies",
+        "label": "release candidate verification",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "rizzdaw-desktop",
+        "to": "packaging-release",
+        "type": "packages",
+        "label": "packaged desktop artifacts",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "forge-vst3",
+        "to": "forge-shared",
+        "type": "uses",
+        "label": "shared Forge runtime contract",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "forge-vst3",
+        "to": "shared-forge-editor",
+        "type": "uses",
+        "label": "shared Forge editor controls",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "forge-vst3",
+        "to": "shared-dsp",
+        "type": "uses",
+        "label": "shared DSP technology",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "forge-vst3",
+        "to": "testing-verification",
+        "type": "verifies",
+        "label": "independent product verification",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "forge-vst3",
+        "to": "packaging-release",
+        "type": "packages",
+        "label": "independent product packaging",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "rune-frontend",
+        "to": "audio-engine",
+        "type": "uses",
+        "label": "engine integration",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "rune-frontend",
+        "to": "persistence-recovery",
+        "type": "uses",
+        "label": "studio save and playback recovery",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      },
+      {
+        "from": "legacy-egui-frontend",
+        "to": "audio-engine",
+        "type": "uses",
+        "label": "legacy engine integration",
+        "evidenceType": "inferred"
+      },
+      {
+        "from": "legacy-egui-frontend",
+        "to": "persistence-recovery",
+        "type": "uses",
+        "label": "legacy project state",
+        "evidenceType": "inferred"
+      },
+      {
+        "from": "audio-engine",
+        "to": "shared-dsp",
+        "type": "depends_on",
+        "label": "DSP processing",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "audio-engine",
+        "to": "persistence-recovery",
+        "type": "depends_on",
+        "label": "recovery and project state",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "audio-streaming",
+        "to": "audio-engine",
+        "type": "depends_on",
+        "label": "engine playback path",
+        "evidenceType": "inferred"
+      },
+      {
+        "from": "midi-sequencing",
+        "to": "audio-engine",
+        "type": "depends_on",
+        "label": "engine transport and timing",
+        "evidenceType": "inferred"
+      },
+      {
+        "from": "midi-sequencing",
+        "to": "persistence-recovery",
+        "type": "depends_on",
+        "label": "persisted project timing data",
+        "evidenceType": "inferred"
+      },
+      {
+        "from": "forge-synth",
+        "to": "shared-dsp",
+        "type": "depends_on",
+        "label": "DSP primitives",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "forge-synth",
+        "to": "shared-forge-editor",
+        "type": "depends_on",
+        "label": "shared control contract",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "forge-synth",
+        "to": "forge-shared",
+        "type": "depends_on",
+        "label": "shared Forge runtime",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "shared-forge-editor",
+        "to": "forge-shared",
+        "type": "uses",
+        "label": "shared Forge controls",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "shared-forge-editor",
+        "to": "shared-dsp",
+        "type": "uses",
+        "label": "editor parameter surface",
+        "evidenceType": "inferred"
+      },
+      {
+        "from": "rune-frontend",
+        "to": "shared-forge-editor",
+        "type": "uses",
+        "label": "native Forge editor host",
+        "evidence": {
+          "path": "docs/handoff/091-ownership.md"
+        }
+      },
+      {
+        "from": "packaging-release",
+        "to": "testing-verification",
+        "type": "depends_on",
+        "label": "requires verified candidate evidence",
+        "evidence": {
+          "path": "docs/handoff/091-readiness.md"
+        }
+      }
+    ]
+  }
 }

@@ -412,6 +412,79 @@ CREATE TABLE IF NOT EXISTS ops_agent_role_bindings (
   PRIMARY KEY (w, p, device_id)
 );
 CREATE INDEX IF NOT EXISTS ops_agent_role_bindings_actor_idx ON ops_agent_role_bindings (w, p, actor_id);
+
+-- Materialized, deterministic read-only projections derived from the reconciled
+-- Operations shadow state. Observed rows are never managed board cards or
+-- authoritative specification artifacts. User presentation edits (positions,
+-- annotations, filters, freezes) live alongside, never inside, the generated
+-- projection data.
+CREATE TABLE IF NOT EXISTS ops_hydration_projections (
+  w text NOT NULL,
+  p text NOT NULL,
+  projection_key text NOT NULL DEFAULT 'project',
+  schema_version integer NOT NULL DEFAULT 1,
+  source_revision text NOT NULL,
+  source_observed_at timestamptz,
+  projection_digest text NOT NULL,
+  data jsonb NOT NULL,
+  summary jsonb NOT NULL DEFAULT '{}'::jsonb,
+  generated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  materialized_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, projection_key)
+);
+
+CREATE TABLE IF NOT EXISTS ops_hydration_state (
+  w text NOT NULL,
+  p text NOT NULL,
+  actor_id text NOT NULL,
+  surface text NOT NULL CHECK (surface IN ('map','sketch','board','specification','overview')),
+  state jsonb NOT NULL DEFAULT '{}'::jsonb,
+  revision integer NOT NULL DEFAULT 1,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, actor_id, surface)
+);
+
+CREATE TABLE IF NOT EXISTS ops_hydration_snapshots (
+  w text NOT NULL,
+  p text NOT NULL,
+  id text NOT NULL,
+  surface text NOT NULL CHECK (surface IN ('map','sketch','board','specification')),
+  source_revision text NOT NULL,
+  projection_digest text NOT NULL,
+  name text NOT NULL,
+  data jsonb NOT NULL,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, id)
+);
+CREATE INDEX IF NOT EXISTS ops_hydration_snapshots_surface_idx ON ops_hydration_snapshots (w, p, surface, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ops_hydration_adoptions (
+  w text NOT NULL,
+  p text NOT NULL,
+  id text NOT NULL,
+  source_revision text NOT NULL,
+  projection_digest text NOT NULL,
+  proposal_id text,
+  proposal_digest text NOT NULL,
+  source_item_id text NOT NULL,
+  source_item_key text,
+  managed_artifact_id text,
+  status text NOT NULL CHECK (status IN ('staged','applied','superseded','rejected')),
+  observed_text_digest text,
+  adopted_text_digest text,
+  adopted_text text,
+  adopted_by text,
+  adopted_at timestamptz,
+  managed_ref jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (w, p, id)
+);
+CREATE INDEX IF NOT EXISTS ops_hydration_adoptions_item_idx ON ops_hydration_adoptions (w, p, source_item_id, status);
+CREATE INDEX IF NOT EXISTS ops_hydration_adoptions_artifact_idx ON ops_hydration_adoptions (w, p, managed_artifact_id);
+
 DO $$
 DECLARE
   t text;
@@ -421,7 +494,8 @@ BEGIN
     'ops_records','ops_documents','ops_branches','ops_commits','ops_pull_requests',
     'ops_comments','ops_releases','ops_tags','ops_checks','ops_entities','ops_events',
     'ops_findings','ops_finding_events','ops_identity_corrections',
-    'ops_snapshots','ops_sync_pages','ops_view_state','ops_change_log','ops_agent_role_bindings'
+    'ops_snapshots','ops_sync_pages','ops_view_state','ops_change_log','ops_agent_role_bindings',
+    'ops_hydration_projections','ops_hydration_state','ops_hydration_snapshots','ops_hydration_adoptions'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);

@@ -1574,7 +1574,8 @@ function islandContent(view){
   const selectedRef=/^[A-Za-z0-9_-]{1,96}$/.test(currentRoute().sub)?currentRoute().sub:null;
   const bridge={actor:Object.freeze({...session.actor}),selectedRef,model:()=>active()?{...model,selectedId:selectedRef??selectedId}:null,navigate:hash=>{if(active()&&/^#(?:studio|chat|map|sketch|specification|plan|mission)(?:\/[A-Za-z0-9_-]{1,96})?$/.test(hash))setHash(hash);},
     drafts:islandDrafts,subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},async request(suffix,body){
-      if(!active()||!['conversation','conversation/action','canvas','canvas/command'].includes(suffix))throw Error('Workspace changed.');
+      const hydrationSuffix=/^operations\/hydration\/(?:map(?:\?perspective=[a-z_]+)?|sketch|board|proposed-specification|state|freeze|duplicate|reset|preview|conflicts|source-mappings|snapshots)$/.test(String(suffix));
+      if(!active()||(!['conversation','conversation/action','canvas','canvas/command'].includes(suffix)&&!hydrationSuffix))throw Error('Workspace changed.');
       if (body && (offline || (suffix === 'canvas/command' && (pendingEvent || refreshRunning !== null || needsRefresh || eventSync.resyncInFlight !== null)))) {
         throw Object.assign(new Error('Refresh and review the latest workspace state.'), {status:409});
       }
@@ -4315,6 +4316,20 @@ function applyReviewedProposal(p, expectedGraphRevision) {
 }
 
 function renderProposalCard(p) {
+  if(p.kind==='observed_adoption'){
+    const auth=getAuthority(), baseMatches=proposalBaseMatches(p);
+    const changes=arr(p.changes), sourceId=p.provenance?.sourceRevision?String(p.provenance.sourceRevision).slice(0,12):'—';
+    const card=el('article','package-item stack-sm observed-adoption-proposal',
+      el('div','row wrap',badge(readable(p.state),p.state==='open'?'warn':'ok'),badge('Observed adoption proposal','info'),badge(`source rev ${sourceId}`,'neutral')),
+      el('h3','','Adopt selected observed evidence into managed draft artifacts'),
+      muted(`${changes.length} proposed draft artifact(s) · base graph revision ${arr(p.baseRevisions)[0]?.revision ?? '—'} · observed projection ${String(p.provenance?.projectionDigest||'').slice(0,12)}`),
+      el('ul','plain-list',changes.map(c=>el('li','',`create ${readable(c.artifactType)} · ${c.title}${c.edited?' · edited text':''}`))),
+      muted('Observed/proposed data is not approved by applying. This creates managed draft artifacts with observed lineage; approve the specification separately.'));
+    card.dataset.piProposalId=p.id;
+    if(p.state==='open'&&!baseMatches)card.append(muted('A base revision or source changed. Reload the proposal queue and review the current draft.'));
+    if(p.state==='open'&&baseMatches&&auth.canApplyProposal)card.append(btn('Apply observed adoption proposal',()=>confirmAction({title:'Apply observed adoption proposal?',description:'Create managed draft artifacts from the reviewed observed/proposed items. This does not approve the specification.',summaryRows:[['Proposal ID',mono(p.id)],['Artifacts to create',String(changes.length)],['Observed source rev',sourceId]],confirmLabel:'Apply proposal',run:()=>applyReviewedProposal(p)}),'btn-primary btn-sm'));
+    return card;
+  }
   if(p.kind==='graph_plan'){
     const card=el('article','package-item stack-sm',
       el('div','row',badge(readable(p.state),p.state==='open'?'warn':'ok'),badge(`Proposal rev ${p.revision}`,'neutral')),
@@ -4759,6 +4774,238 @@ function openSnapshotDialog(snapshotDigest) {
   }, 'Approved snapshot opened.', { refresh: false, focus: '#close-snapshot' });
 }
 
+// ---------- Proposed specification from observed evidence (draft only) ----------
+const observedSpecView = {
+  projectId: null, data: null, error: '', loading: false, selected: new Set(), edits: {}, preview: null, staged: null,
+  notice: '', filter: '', category: 'all', editingId: '', busy: false, modelRevision: null, lastSaved: null,
+};
+const observedSpecCategoryLabels = {
+  purpose: 'Purpose', product: 'Products', component: 'Components', milestone: 'Milestones',
+  'release-requirement': 'Release requirements', 'drift-finding': 'Drift findings', verification: 'Verification',
+  decision: 'Recorded decisions', 'outstanding-work': 'Outstanding work',
+};
+function saveObservedSpecUi(host) {
+  const state = {selected: [...observedSpecView.selected].slice(0, 200), filter: observedSpecView.filter, category: observedSpecView.category};
+  const key = JSON.stringify(state);
+  if (key === observedSpecView.lastSaved) return;
+  observedSpecView.lastSaved = key;
+  void request(localPath('operations/hydration/state'), {surface: 'specification', state}).catch(() => {});
+}
+function observedSpecEvidence(evs) {
+  const row = el('div', 'row wrap');
+  for (const ev of arr(evs).slice(0, 4)) {
+    const url = safeObservedLink(ev.url);
+    if (url) { const a = el('a', '', ev.label || 'Source'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; row.append(a); }
+    else if (ev.label || ev.path || ev.sourceId) row.append(el('span', 'muted', ev.label || ev.path || ev.sourceId));
+  }
+  return row;
+}
+function observedSpecList(title, items, renderItem, {open = false} = {}) {
+  const details = el('details', 'observed-spec-section'); if (open) details.setAttribute('open', '');
+  details.append(el('summary', '', `${title} (${arr(items).length})`));
+  if (!items?.length) details.append(muted('None observed.'));
+  else details.append(el('ul', 'plain-list', items.map(renderItem)));
+  return details;
+}
+function paintObservedSpec(host) {
+  if (!host || !host.isConnected) return;
+  const view = observedSpecView;
+  if (view.loading && !view.data) { host.replaceChildren(el('section', 'sheet', el('div', 'sheet-body', muted('Loading proposed specification from observed evidence…')))); return; }
+  if (view.error && !view.data) { host.replaceChildren(el('section', 'sheet', el('div', 'sheet-body', el('div', 'state-banner danger', el('span', '', view.error))))); return; }
+  const data = view.data;
+  if (!data) return;
+  const spec = data.proposedSpecification;
+  const auth = getAuthority();
+  const canAdopt = auth.role === 'owner' || auth.role === 'director';
+  const adoptedApplied = new Map(arr(data.adoptions).filter(a => a.status === 'applied').map(a => [a.sourceItemId, a]));
+  const appliedItemIds = new Set(adoptedApplied.keys());
+  const scrollY = window.scrollY;
+  const sheet = el('section', 'sheet observed-spec-sheet');
+  sheet.dataset.observedSpec = 'true';
+  sheet.append(el('div', 'sheet-head',
+    el('div', 'stack-xs',
+      el('div', 'row wrap', el('h2', '', 'Proposed specification from observed evidence'), badge('PROPOSED DRAFT · NOT APPROVED', 'warn'), badge('Observed → Proposed → Managed', 'info')),
+      muted('Generated deterministically from the reconciled Operations snapshot. Review, edit, select and explicitly adopt items into the existing Studio proposal workflow. Nothing here is owner-approved, executable or a managed requirement until separately adopted and approved.')),
+    el('div', 'row wrap',
+      badge(`source rev ${shortRevision(data.sourceRevision)}`, 'neutral'),
+      badge(`digest ${String(data.projectionDigest || '').slice(0, 12)}`, 'neutral'))));
+  const body = el('div', 'sheet-body stack');
+  sheet.append(body);
+  if (view.notice) body.append(el('div', 'state-banner neutral', el('span', '', view.notice)));
+  const recon = data.reconciliation;
+  if (recon) {
+    const conflictCount = recon.summary?.conflicts || 0;
+    const reconBox = el('div', `state-banner ${conflictCount ? 'warn' : 'neutral'}`,
+      el('div', 'stack-xs',
+        el('strong', '', `Reconciliation with managed state: ${conflictCount} conflict(s) · ${recon.summary?.blocking || 0} blocking · ${recon.observed?.adoptedApplied || 0} applied adoption(s) · ${recon.observed?.unadopted || 0} unadopted observed proposal item(s)`),
+        el('span', '', 'Managed state and observed evidence are both preserved. Divergences are surfaced here instead of being silently overwritten.'),
+        recon.managed?.approvedDigest ? el('span', 'muted', `Managed specification: approved baseline exists · ${recon.managed.artifacts} managed artifacts · ${recon.managed.workPackages} work packages`) : el('span', 'muted', `Managed specification: ${recon.managed?.specificationState || 'draft'} · ${recon.managed?.artifacts || 0} managed artifacts`)));
+    if (conflictCount) reconBox.append(el('ul', 'plain-list', arr(recon.conflicts).slice(0, 12).map(c => el('li', '', `${c.severity || 'info'} · ${String(c.kind || '').replaceAll('_', ' ')} — ${c.title}${c.artifact_id || c.artifactId ? ` (${c.artifact_id || c.artifactId})` : ''}`))));
+    body.append(reconBox);
+  }
+  const counts = spec.counts || {};
+  body.append(el('div', 'observed-spec-counts', [
+    ['Proposed items', counts.items || arr(spec.items).length], ['Requirements', counts.requirements || 0], ['Acceptance', counts.acceptance || 0],
+    ['Work packages', counts.workPackages || 0], ['Completed work', arr(spec.completedWork).length], ['Open questions', arr(spec.openQuestions).length],
+  ].map(([label, value]) => el('div', 'observed-spec-stat', el('strong', '', String(value)), el('span', '', label)))));
+
+  const overview = el('div', 'observed-spec-overview');
+  overview.append(
+    el('div', 'stack-xs observed-spec-purpose', el('h3', '', 'Purpose'), el('p', '', spec.purpose?.text || spec.title || '')),);
+  overview.append(observedSpecList('Products', spec.products, p => el('li', '', `${p.name} · ${p.kind}${p.independent ? ' · independent product' : ''} — ${p.summary || 'Observed product.'}`), {open: true}));
+  overview.append(observedSpecList('Components', spec.components, c => el('li', '', `${c.name} · ${c.kind} · ${c.evidenceType || 'configured'} · confidence ${c.confidence || '—'}`)));
+  overview.append(observedSpecList('Milestones', spec.milestones, m => el('li', '', `${m.title} — ${m.counts?.accepted || 0}/${m.counts?.total || 0} accepted · ${m.counts?.active || 0} active · ${m.counts?.blocked || 0} blocked`)));
+  overview.append(observedSpecList('Known requirements (observed)', spec.knownRequirements, r => el('li', '', `${r.title} · ${r.category} · ${String(r.status || '').replaceAll('_', ' ')} · ${r.confidence || ''}`)));
+  overview.append(observedSpecList('Acceptance criteria / verification (where documented)', spec.acceptanceCriteria, r => el('li', '', `${r.title} · ${String(r.status || '').replaceAll('_', ' ')}`)));
+  overview.append(observedSpecList('Release requirements', [...(spec.releaseRequirements?.blockers || []).map(b => ({title: `Blocker: ${b.title} · ${b.status}`})), ...(spec.releaseRequirements?.gates || []).map(g => ({title: `Gate: ${g.detail}`}))], r => el('li', '', r.title)));
+  overview.append(observedSpecList('Open questions', spec.openQuestions, q => el('li', '', `${q.title}${q.blocking ? ` · blocking ${q.blocking}` : ''}${q.kind ? ` · ${q.kind}` : ''}`)));
+  overview.append(observedSpecList('Recorded decisions', spec.recordedDecisions, d => el('li', '', `${d.title} · ${d.status || 'recorded'}${d.decidedAt ? ` · ${stamp(d.decidedAt)}` : ''}`)));
+  overview.append(observedSpecList('Completed work (observed)', spec.completedWork, w => el('li', '', `${w.cardId ? `${w.cardId} · ` : ''}${w.title} · verification ${String(w.verificationStatus || '').replaceAll('_', ' ')}`)));
+  overview.append(observedSpecList('Outstanding work (observed)', spec.outstandingWork, w => el('li', '', `${w.key || w.id} · ${w.title} · ${String(w.column || '').replaceAll('_', ' ')} · ${w.productKey || ''}${w.milestoneKey ? ` · ${w.milestoneKey}` : ''}`)));
+  overview.append(observedSpecList('Dependencies (observed work)', spec.dependencies, d => el('li', '', `${d.from} depends on ${d.to} · ${d.confidence || ''}`)));
+  body.append(overview);
+
+  // Selective adoption workspace
+  const workspace = el('section', 'observed-spec-adoption stack'); workspace.setAttribute('aria-label', 'Selective observed adoption');
+  workspace.append(el('h3', '', 'Review, edit and selectively adopt observed artifacts'));
+  workspace.append(muted('Observed and proposed data remain separate. Selecting items builds a proposed adoption preview; staging creates an ordinary reviewable Studio proposal; applying it is a separate explicit owner action that creates managed draft artifacts. The specification remains unapproved until you approve it separately.'));
+  const items = arr(spec.items);
+  const categories = [...new Set(items.map(i => i.category))].sort();
+  const filterRow = el('div', 'row wrap observed-spec-filters');
+  const searchInput = el('input'); searchInput.type = 'search'; searchInput.placeholder = 'Filter proposed items…'; searchInput.value = view.filter;
+  searchInput.setAttribute('aria-label', 'Filter proposed specification items');
+  const searchLabel = el('label', '', 'Search'); searchLabel.append(searchInput); filterRow.append(searchLabel);
+  const catLabel = el('label', '', 'Category'); const catSelect = el('select');
+  catSelect.append(el('option', '', 'All categories')); catSelect.firstChild.value = 'all';
+  for (const c of categories) { const o = el('option', '', observedSpecCategoryLabels[c] || c); o.value = c; catSelect.append(o); }
+  catSelect.value = view.category; catLabel.append(catSelect); filterRow.append(catLabel);
+  const filteredItems = items.filter(i => (view.category === 'all' || i.category === view.category) && (!view.filter.trim() || `${i.title} ${i.text} ${i.kind} ${i.category}`.toLowerCase().includes(view.filter.trim().toLowerCase())));
+  const selectable = filteredItems.filter(i => !appliedItemIds.has(i.id));
+  const addBtn = (label, handler, cls = 'btn-sm') => { const b = btn(label, handler, cls); return b; };
+  filterRow.append(
+    addBtn(`Select all filtered (${selectable.length})`, () => { for (const i of selectable) observedSpecView.selected.add(i.id); saveObservedSpecUi(host); paintObservedSpec(host); }),
+    addBtn('Clear selection', () => { observedSpecView.selected.clear(); observedSpecView.preview = null; observedSpecView.staged = null; saveObservedSpecUi(host); paintObservedSpec(host); }, 'btn-sm btn-quiet'),
+    el('span', 'muted', `${observedSpecView.selected.size} selected · ${appliedItemIds.size} already adopted`));
+  searchInput.addEventListener('input', () => { observedSpecView.filter = searchInput.value; paintObservedSpec(host); });
+  catSelect.addEventListener('change', () => { observedSpecView.category = catSelect.value; saveObservedSpecUi(host); paintObservedSpec(host); });
+  workspace.append(filterRow);
+
+  const itemList = el('div', 'observed-spec-items');
+  for (const item of filteredItems.slice(0, 200)) {
+    const applied = adoptedApplied.get(item.id);
+    const row = el('article', `observed-spec-item${observedSpecView.selected.has(item.id) ? ' is-selected' : ''}${item.id === view.editingId ? ' is-editing' : ''}`);
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = observedSpecView.selected.has(item.id); cb.disabled = Boolean(applied);
+    cb.setAttribute('aria-label', `Select ${item.title}`);
+    cb.addEventListener('change', () => { if (cb.checked) observedSpecView.selected.add(item.id); else observedSpecView.selected.delete(item.id); observedSpecView.staged = null; observedSpecView.preview = null; saveObservedSpecUi(host); paintObservedSpec(host); });
+    const head = el('label', 'observed-spec-item-head'); head.append(cb);
+    const titleBlock = el('span', 'stack-xs');
+    titleBlock.append(el('strong', '', item.title), el('span', 'muted', `${String(item.kind).replaceAll('_', ' ')} · ${observedSpecCategoryLabels[item.category] || item.category} · confidence ${String(item.confidence || '').replaceAll('_', ' ')} · observed ${String(item.observedStatus || '').replaceAll('_', ' ')}`));
+    head.append(titleBlock);
+    row.append(head);
+    if (applied) row.append(el('span', 'badge', `Already adopted · ${applied.managedArtifactId || ''}`));
+    if (observedSpecView.edits[item.id] !== undefined) row.append(el('span', 'badge', 'Edited for adoption'));
+    if (item.id === view.editingId) {
+      const ta = el('textarea'); ta.rows = 5; ta.maxLength = 12000; ta.value = observedSpecView.edits[item.id] ?? item.text;
+      ta.setAttribute('aria-label', `Edit proposed text for ${item.title}`);
+      const form = el('form', 'stack-xs');
+      form.append(ta, el('div', 'row wrap',
+        addBtn('Save edit', event => { event.preventDefault(); observedSpecView.edits[item.id] = ta.value; observedSpecView.preview = null; observedSpecView.staged = null; observedSpecView.editingId = ''; paintObservedSpec(host); }),
+        addBtn('Reset edit', event => { event.preventDefault(); delete observedSpecView.edits[item.id]; observedSpecView.editingId = ''; observedSpecView.preview = null; paintObservedSpec(host); }, 'btn-sm btn-quiet'),
+        addBtn('Cancel', event => { event.preventDefault(); observedSpecView.editingId = ''; paintObservedSpec(host); }, 'btn-sm btn-quiet')));
+      // button default type submit; set explicit
+      form.querySelectorAll('button')[0].type = 'submit';
+      row.append(form);
+    } else {
+      row.append(el('p', 'observed-spec-item-text', (observedSpecView.edits[item.id] ?? item.text).slice(0, 500) + ((observedSpecView.edits[item.id] ?? item.text).length > 500 ? '…' : '')));
+      const actions = el('div', 'row wrap');
+      actions.append(addBtn('Edit proposed text', () => { observedSpecView.editingId = item.id; paintObservedSpec(host); }, 'btn-sm btn-quiet'));
+      if (observedSpecView.edits[item.id] !== undefined) actions.append(el('span', 'muted', 'Edited draft text will be adopted with lineage to the observed item.'));
+      row.append(actions);
+    }
+    if (item.evidenceRefs?.length) row.append(observedSpecEvidence(item.evidenceRefs));
+    itemList.append(row);
+  }
+  if (filteredItems.length > 200) itemList.append(muted(`Showing first 200 of ${filteredItems.length} filtered items; narrow the filter to review more.`));
+  if (!filteredItems.length) itemList.append(muted('No proposed items match the current filters.'));
+  workspace.append(itemList);
+
+  if (!canAdopt) workspace.append(el('div', 'state-banner neutral', el('span', '', 'Observed items are visible to workspace readers. Previewing and staging adoption proposals requires an owner or director session.')));
+  else {
+    const controls = el('div', 'row wrap observed-spec-adopt-controls');
+    const selectedIds = [...observedSpecView.selected].filter(id => !appliedItemIds.has(id));
+    controls.append(addBtn('Preview adoption', async () => {
+      if (!selectedIds.length || view.busy) return;
+      observedSpecView.busy = true; observedSpecView.notice = 'Building adoption preview…'; paintObservedSpec(host);
+      try { observedSpecView.preview = await request(localPath('operations/hydration/adopt/preview'), {itemIds: selectedIds, edits: observedSpecView.edits}); observedSpecView.staged = null; observedSpecView.notice = ''; }
+      catch (err) { observedSpecView.notice = err?.message || 'Could not preview adoption.'; }
+      finally { observedSpecView.busy = false; paintObservedSpec(host); }
+    }, 'btn-primary btn-sm'));
+    if (selectedIds.length) controls.append(el('span', 'muted', `${selectedIds.length} selected for preview`));
+    workspace.append(controls);
+    if (view.preview) {
+      const preview = view.preview;
+      const box = el('div', 'observed-spec-preview stack');
+      box.append(el('div', 'row wrap', el('strong', '', 'Adoption preview'), badge(`${preview.counts?.createArtifacts || 0} artifact(s) to create`, 'info'), badge(`${preview.counts?.blocks || 0} blocking conflict(s)`, preview.counts?.blocks ? 'warn' : 'ok'), badge('not yet applied', 'neutral')));
+      box.append(el('p', 'muted', preview.policy || 'Preview only. No observed item is added to managed state until staged and applied.'));
+      if (preview.changes?.length) box.append(el('ul', 'plain-list', preview.changes.map(c => el('li', '', `create ${c.type} ${c.artifactId} · ${c.title}${c.edited ? ' · edited text' : ' · observed text'} · source ${String(c.source?.sourceRevision || '').slice(0, 12)}`))));
+      if (preview.conflicts?.length) box.append(el('div', 'state-banner warn', el('div', 'stack-xs', el('strong', '', 'Conflicts / warnings'), el('ul', 'plain-list', preview.conflicts.map(c => el('li', '', `${c.blocking ? 'Blocking' : 'Warning'} · ${c.code} — ${c.title || c.detail || ''}`))))));
+      if (preview.changes?.length && !preview.conflicts?.some(c => c.blocking)) {
+        box.append(addBtn('Stage adoption proposal', async () => {
+          if (view.busy) return;
+          observedSpecView.busy = true; observedSpecView.notice = 'Staging adoption proposal…'; paintObservedSpec(host);
+          try {
+            const result = await request(localPath('operations/hydration/adopt'), {itemIds: [...observedSpecView.selected], edits: observedSpecView.edits, previewDigest: preview.previewDigest});
+            observedSpecView.staged = result; observedSpecView.notice = result.explanation || 'Adoption proposal staged.'
+          } catch (err) { observedSpecView.notice = err?.message || 'Could not stage adoption proposal.'; }
+          finally { observedSpecView.busy = false; paintObservedSpec(host); }
+        }, 'btn-primary btn-sm'));
+      }
+      workspace.append(box);
+    }
+    if (view.staged?.proposal) {
+      const proposal = view.staged.proposal;
+      const box = el('div', 'observed-spec-staged stack');
+      box.append(el('div', 'row wrap', el('strong', '', `Staged observed-adoption proposal ${proposal.id}`), badge(`state: ${proposal.state}`, proposal.state === 'open' ? 'warn' : 'ok'), badge(`rev ${proposal.revision}`, 'neutral')));
+      box.append(el('p', 'muted', view.staged.explanation || 'Staging does not modify managed artifacts. Apply the proposal explicitly through the existing proposal workflow.'));
+      box.append(el('p', 'muted', `${arr(proposal.changes).length} proposed draft artifact(s) · base graph revision ${arr(proposal.baseRevisions)[0]?.revision ?? '—'} · source rev ${shortRevision(proposal.provenance?.sourceRevision)}`));
+      if (proposal.state === 'open') box.append(addBtn('Apply staged proposal to Studio draft', async () => {
+        if (view.busy) return;
+        observedSpecView.busy = true; observedSpecView.notice = 'Applying staged proposal to managed Studio draft…'; paintObservedSpec(host);
+        const ok = await mutate(apiPath(`proposals/${pathId(proposal.id)}/apply`), {expectedRevision: proposal.revision, baseRevisions: proposal.baseRevisions}, 'Observed adoption proposal applied to Studio draft.');
+        observedSpecView.busy = false;
+        if (ok) { observedSpecView.staged = null; observedSpecView.preview = null; observedSpecView.selected.clear(); observedSpecView.modelRevision = null; observedSpecView.notice = 'Draft artifacts created in managed Studio. The specification remains unapproved until you approve it separately.'; scheduleObservedSpec(host, {force: true}); }
+        else { observedSpecView.notice = 'The proposal was not applied; review the current state and try again.'; paintObservedSpec(host); }
+      }, 'btn-primary btn-sm'));
+      else box.append(el('p', 'muted', 'This proposal has already been applied. Manage adopted draft artifacts in Studio and approve the specification separately when ready.'));
+      workspace.append(box);
+    }
+  }
+  body.append(workspace);
+  host.replaceChildren(sheet);
+  requestAnimationFrame(() => window.scrollTo(0, scrollY));
+}
+async function scheduleObservedSpec(host, {force = false} = {}) {
+  if (!host) return;
+  const view = observedSpecView;
+  if (view.projectId !== projectId) Object.assign(view, {projectId, data: null, error: '', loading: false, selected: new Set(), edits: {}, preview: null, staged: null, notice: '', filter: '', category: 'all', editingId: '', busy: false, modelRevision: null, lastSaved: null});
+  if (!force && view.data && view.modelRevision === model.revision) { paintObservedSpec(host); return; }
+  if (view.loading && !force) { paintObservedSpec(host); return; }
+  view.loading = true; view.error = ''; paintObservedSpec(host);
+  try {
+    const data = await request(localPath('operations/hydration/proposed-specification'));
+    const saved = data.observedState || {};
+    view.data = data;
+    view.modelRevision = model.revision;
+    view.selected = new Set(arr(saved.selected).filter(id => (data.proposedSpecification?.items || []).some(i => i.id === id) && !arr(data.adoptions).some(a => a.sourceItemId === id && a.status === 'applied')));
+    view.filter = typeof saved.filter === 'string' ? saved.filter : '';
+    view.category = typeof saved.category === 'string' ? saved.category : 'all';
+    view.lastSaved = JSON.stringify({selected: [...view.selected].slice(0, 200), filter: view.filter, category: view.category});
+    if (!force) { view.preview = null; view.staged = null; }
+    view.error = '';
+  } catch (err) { view.error = err?.message || 'Could not load proposed specification from observed evidence.'; }
+  finally { view.loading = false; if (host.isConnected) paintObservedSpec(host); }
+}
+
 function renderSpecification() {
   const spec = model.specification;
   const auth = getAuthority();
@@ -4855,6 +5102,11 @@ function renderSpecification() {
         })
         : muted('No snapshots approved yet.')));
 
+  if (model?.hydration?.configured === true) {
+    const observedHost = el('div', 'stack'); observedHost.id = 'observed-spec-host';
+    void scheduleObservedSpec(observedHost);
+    return [header, statusBanner, baselineSheet, artifactsSheet, historySheet, observedHost];
+  }
   return [header, statusBanner, baselineSheet, artifactsSheet, historySheet];
 }
 
@@ -4884,7 +5136,236 @@ function computeFallbackWaveEligibility(p, wave, cards) {
   return { released, batchId: released ? `wave_${wave.index}_${manifest.planDigest}` : null, canRelease: !released && reasons.length === 0, reasons, unsettledPrerequisites: [], pendingGateIds: [], unblockedBy };
 }
 
+// ---------- Observed work board (read-only hydration layer) ----------
+const observedBoardView = {projectId: null, mode: null, data: null, error: '', loading: false, filters: null, limits: {}, hiddenOpen: {deferred: false, superseded: false, ambiguous: false}, notice: ''};
+const observedBoardDefaults = () => ({q: '', agent: 'all', milestone: 'all', product: 'all', priority: 'all', verification: 'all', releaseCandidate: 'all'});
+const safeObservedLink = value => typeof value === 'string' && /^https?:\/\//i.test(value) ? value : null;
+function shortRevision(value) { const text = String(value || ''); return text ? (text.length > 16 ? `${text.slice(0, 12)}…` : text) : 'not observed'; }
+function observedCardNode(c, data) {
+  const product = arr(data.filters?.products).find(p => p.key === c.productKey);
+  const milestone = arr(data.filters?.milestones).find(m => m.key === c.milestoneKey);
+  const badges = el('div', 'row wrap');
+  badges.append(badge(String(c.column || c.status || 'observed').replaceAll('_', ' '), c.column === 'blocked' ? 'warn' : ['completed', 'integrated'].includes(c.column) ? 'ok' : 'info'));
+  if (c.hidden) badges.append(badge(`Hidden: ${c.hidden}`, 'warn'));
+  if (c.historicalCompletion) badges.append(badge('Historical completion', 'neutral'));
+  if (c.productKey) badges.append(badge(product?.label || c.productKey, 'neutral'));
+  if (c.milestoneKey) badges.append(badge(milestone?.label || c.milestoneKey, 'neutral'));
+  if (c.priority) badges.append(badge(`Priority: ${c.priority}`, 'neutral'));
+  if (c.confidence) badges.append(badge(`confidence: ${String(c.confidence).replaceAll('_', ' ')}`, 'neutral'));
+  const card = el('article', `work-card observed-work-card observed-state-${String(c.column || 'observed').replaceAll('_', '-')}`);
+  card.dataset.workId = c.id;
+  card.append(el('div', 'row-between', badges, el('span', 'mono muted', c.cardId || c.key || '')));
+  card.append(el('h4', '', c.title || c.id));
+  if (c.description) card.append(el('p', 'muted observed-card-description', c.description));
+  const facts = el('dl', 'observed-card-facts');
+  const row = (label, value) => { if (value !== null && value !== undefined && value !== '') facts.append(el('dt', '', label), el('dd', '', value)); };
+  row('Product', product?.label || c.productKey || null);
+  row('Milestone', milestone?.label || c.milestoneKey || null);
+  row('Responsible role', c.responsibleRoleName || c.responsibleRoleKey || null);
+  row('Branch', c.branch || null);
+  row('Revision', c.revision ? shortRevision(c.revision) : null);
+  row('Last activity', c.lastMeaningfulActivity ? stamp(c.lastMeaningfulActivity) : null);
+  row('Observed state', c.rawState || c.status || null);
+  if (facts.childNodes.length) card.append(facts);
+  if (c.dependencies?.length) {
+    const deps = el('div', 'row wrap observed-card-row');
+    deps.append(el('span', 'muted', 'Dependencies:'));
+    for (const dep of c.dependencies.slice(0, 8)) deps.append(el('span', 'badge', `${dep.ref} · ${dep.resolved ? dep.state : 'not observed'}`));
+    if (c.dependencies.length > 8) deps.append(el('span', 'muted', `+${c.dependencies.length - 8} more`));
+    card.append(deps);
+  }
+  const verification = c.verificationOutcome ? `${String(c.verificationOutcome.result || '').replaceAll('_', ' ')} · ${c.verificationOutcome.applicability || 'observed'}` : String(c.verificationStatus || 'not_observed').replaceAll('_', ' ');
+  const vrow = el('div', 'row wrap observed-card-row');
+  vrow.append(el('span', 'muted', 'Verification:'), badge(verification, c.verificationStatus === 'passed' ? 'ok' : c.verificationStatus === 'failed' ? 'warn' : 'neutral'));
+  if (c.verificationRequest) vrow.append(el('span', 'muted', c.verificationRequest.title));
+  card.append(vrow);
+  if (c.blockingReason) card.append(el('div', 'state-banner warn observed-blocking', el('span', '', `Attention: ${c.blockingReason}`)));
+  if (c.relatedFindings?.length) {
+    const finds = el('div', 'row wrap observed-card-row');
+    finds.append(el('span', 'muted', 'Related findings:'));
+    for (const f of c.relatedFindings.slice(0, 4)) finds.append(navAnchor('#operations/drift', `${f.severity || f.category || 'finding'}: ${f.title}`, 'btn btn-sm btn-quiet'));
+    card.append(finds);
+  }
+  if (c.sourceEvidence?.length) {
+    const sources = el('div', 'row wrap observed-card-row');
+    sources.append(el('span', 'muted', 'Source evidence:'));
+    for (const ev of c.sourceEvidence.slice(0, 5)) {
+      const href = safeObservedLink(ev.url);
+      if (href) { const a = el('a', '', ev.label || ev.sourceId || 'Observed source'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; sources.append(a); }
+      else sources.append(el('span', 'muted', ev.label || ev.path || ev.sourceId || 'Observed source'));
+    }
+    card.append(sources);
+  }
+  card.append(el('p', 'muted observed-card-foot', `Observed read-only evidence · ID ${c.id} · ${c.executable === false ? 'not executable' : 'observed'}`));
+  return card;
+}
+function observedBoardFiltered(data, filters) {
+  const q = String(filters.q || '').trim().toLowerCase();
+  return arr(data.cards).filter(c => {
+    if (q && !`${c.title} ${c.description || ''} ${c.cardId || ''} ${c.key || ''} ${c.responsibleRoleKey || ''}`.toLowerCase().includes(q)) return false;
+    if (filters.agent !== 'all' && c.responsibleRoleKey !== filters.agent) return false;
+    if (filters.milestone !== 'all' && c.milestoneKey !== filters.milestone) return false;
+    if (filters.product !== 'all' && c.productKey !== filters.product) return false;
+    if (filters.priority !== 'all' && String(c.priority) !== String(filters.priority)) return false;
+    if (filters.verification !== 'all' && c.verificationStatus !== filters.verification) return false;
+    if (filters.releaseCandidate !== 'all') {
+      const candidate = arr(data.filters?.releaseCandidates).find(x => String(x.key) === String(filters.releaseCandidate));
+      const key = candidate?.key || '';
+      const matches = c.revision && String(c.revision).startsWith(String(key).slice(0, 8)) || (c.verificationOutcome && String(c.verificationOutcome.id || '').includes(key.slice(0, 8)));
+      if (!matches) return false;
+    }
+    return true;
+  });
+}
+function paintObservedBoard(host) {
+  const data = observedBoardView.data;
+  if (!host || !host.isConnected) return;
+  if (observedBoardView.loading && !data) { host.replaceChildren(el('div', 'empty-state', muted('Loading observed work projection…'))); return; }
+  if (observedBoardView.error && !data) { host.replaceChildren(el('div', 'state-banner danger', el('span', '', observedBoardView.error))); return; }
+  if (!data) return;
+  const filters = observedBoardView.filters || observedBoardDefaults();
+  const filtered = observedBoardFiltered(data, filters);
+  const visibleIds = new Set(filtered.map(c => c.id));
+  const wrap = el('div', 'stack observed-board');
+  const banner = el('div', 'state-banner neutral observed-board-banner',
+    el('div', 'stack-xs',
+      el('strong', '', `Observed Work · read-only shadow projection (${data.totals?.all ?? data.cards?.length ?? 0} observed work packages)`),
+      el('span', '', 'Derived from reconciled Operations evidence. Observed cards are not executable assignments, reservations, leases, approvals or released waves. Managed execution board state is untouched.'),
+      el('span', 'muted', `Source rev ${shortRevision(data.sourceRevision)} · projection digest ${String(data.projectionDigest || '').slice(0, 12)} · generated ${data.generatedAt ? stamp(data.generatedAt) : '—'} · ${data.totals?.all ?? data.cards?.length ?? 0} observed work packages separated from managed cards${data.autoRefreshed ? ' · refreshed automatically' : ''}`)));
+  const actions = el('div', 'row wrap');
+  actions.append(btn('Refresh observed projection', async () => {
+    observedBoardView.notice = 'Refreshing observed projection…'; paintObservedBoard(host);
+    try { await request(localPath('operations/hydration/refresh'), {}); const next = await request(localPath('operations/hydration/board')); observedBoardView.data = next; observedBoardView.error = ''; observedBoardView.notice = 'Observed projection refreshed from current Operations evidence.'; }
+    catch (err) { observedBoardView.error = err?.message || 'Could not refresh observed projection.'; }
+    paintObservedBoard(host);
+  }, 'btn-sm', 'refresh'));
+  banner.append(actions);
+  wrap.append(banner);
+  if (observedBoardView.notice) wrap.append(el('p', 'muted', observedBoardView.notice));
+  if (observedBoardView.error) wrap.append(el('div', 'state-banner warn', el('span', '', observedBoardView.error)));
+  if (data.policy) wrap.append(el('p', 'muted observed-board-policy', data.policy));
+
+  const filterRow = el('div', 'observed-board-filters');
+  const qInput = el('input'); qInput.type = 'search'; qInput.placeholder = 'Search observed work…'; qInput.value = filters.q; qInput.setAttribute('aria-label', 'Search observed work');
+  const select = (labelText, key, options) => { const label = el('label', '', labelText); const sel = el('select'); for (const opt of options) { const o = el('option', '', opt.label); o.value = String(opt.key); sel.append(o); } sel.value = String(filters[key] ?? 'all'); sel.addEventListener('change', () => { filters[key] = sel.value; saveObservedBoardFilters(); paintObservedBoard(host); }); label.append(sel); return label; };
+  const searchLabel = el('label', '', 'Search'); searchLabel.append(qInput); filterRow.append(searchLabel);
+  filterRow.append(
+    select('Agent', 'agent', [{key:'all', label:'All agents'}, ...arr(data.filters?.agents).map(a => ({key:a.key, label:a.label}))]),
+    select('Milestone', 'milestone', [{key:'all', label:'All milestones'}, ...arr(data.filters?.milestones).map(m => ({key:m.key, label:m.label}))]),
+    select('Product', 'product', [{key:'all', label:'All products'}, ...arr(data.filters?.products).map(p => ({key:p.key, label:p.label}))]),
+    select('Priority', 'priority', [{key:'all', label:'All priorities'}, ...arr(data.filters?.priorities).map(p => ({key:p, label:p}))]),
+    select('Verification', 'verification', [{key:'all', label:'All verification states'}, ...arr(data.filters?.verificationStates).map(v => ({key:v, label:String(v).replaceAll('_', ' ')}))]),
+    select('Release candidate', 'releaseCandidate', [{key:'all', label:'All release candidates'}, ...arr(data.filters?.releaseCandidates).map(r => ({key:r.key, label:r.label}))]));
+  qInput.addEventListener('input', () => { filters.q = qInput.value; saveObservedBoardFilters(); paintObservedBoard(host); });
+  const hiddenRow = el('div', 'row wrap observed-hidden-toggles');
+  hiddenRow.append(el('span', 'muted', 'Separate visibility:'));
+  for (const key of ['deferred', 'superseded', 'ambiguous']) {
+    const label = el('label', '', key[0].toUpperCase() + key.slice(1));
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = observedBoardView.hiddenOpen[key];
+    cb.addEventListener('change', () => { observedBoardView.hiddenOpen[key] = cb.checked; paintObservedBoard(host); });
+    label.append(cb); hiddenRow.append(label);
+  }
+  const showHiddenCount = (data.hidden?.deferred?.length || 0) + (data.hidden?.superseded?.length || 0) + (data.hidden?.ambiguous?.length || 0);
+  hiddenRow.append(el('span', 'muted', `${showHiddenCount} deferred / superseded / ambiguous work item(s) kept out of active lanes`));
+  const resetBtn = btn('Reset filters', () => { observedBoardView.filters = observedBoardDefaults(); observedBoardView.limits = {}; saveObservedBoardFilters(); paintObservedBoard(host); }, 'btn-sm btn-quiet');
+  hiddenRow.append(resetBtn);
+  filterRow.append(el('div', 'observed-filter-row', hiddenRow));
+  wrap.append(filterRow);
+
+  const filteredCount = filtered.filter(c => !c.hidden).length;
+  wrap.append(el('p', 'muted', `Showing ${filteredCount} of ${(data.cards || []).filter(c => !c.hidden).length} active observed work packages; ${selectedFilterSummary(filters)}.`));
+  const grid = el('div', 'board-grid observed-board-grid');
+  for (const column of arr(data.columns)) {
+    const items = filtered.filter(c => !c.hidden && c.column === column.key);
+    const lane = el('section', 'board-lane observed-lane');
+    lane.dataset.column = column.key;
+    lane.append(el('div', 'board-lane-head', el('h3', '', column.title), badge(String(items.length), 'neutral')));
+    const limit = observedBoardView.limits[column.key] || 20;
+    const shown = items.slice(0, limit);
+    if (!items.length) lane.append(muted('No observed work packages'));
+    for (const card of shown) lane.append(observedCardNode(card, data));
+    if (items.length > shown.length) lane.append(btn(`Show ${items.length - shown.length} more observed cards`, () => { observedBoardView.limits[column.key] = limit + 20; paintObservedBoard(host); }, 'btn-sm'));
+    grid.append(lane);
+  }
+  wrap.append(grid);
+  for (const key of ['deferred', 'superseded', 'ambiguous']) {
+    if (!observedBoardView.hiddenOpen[key]) continue;
+    const list = filtered.filter(c => c.hidden === key);
+    const section = el('section', 'sheet observed-hidden-section');
+    section.append(el('div', 'sheet-head', el('h2', '', `${key[0].toUpperCase() + key.slice(1)} observed work (${list.length})`), muted(key === 'ambiguous' ? 'Insufficient or unrecognized metadata; kept out of active lanes.' : key === 'superseded' ? 'Historical superseded work; retained for lineage but not current activity.' : 'Explicitly deferred work; not current active work.')));
+    section.append(el('div', 'sheet-body', list.length ? el('div', 'observed-hidden-grid', list.slice(0, 100).map(c => observedCardNode(c, data))) : muted('No observed items in this category for the current filters.')));
+    wrap.append(section);
+  }
+  if (data.counts) {
+    wrap.append(el('p', 'muted observed-counts-foot', `Observed scope: ${data.counts.products} products · ${data.counts.components} components · ${data.counts.milestones} milestones · ${data.counts.workPackages} work packages · ${data.counts.activeAssignments} active assignments · ${data.counts.verificationRecords} verification records · ${data.counts.releaseBlockers} release blockers · ${data.counts.decisions} decisions`));
+  }
+  host.replaceChildren(wrap);
+}
+function selectedFilterSummary(filters) {
+  const parts = [];
+  for (const [k, v] of Object.entries(filters || {})) if (k !== 'q' && v && v !== 'all') parts.push(`${k}: ${v}`);
+  if (filters?.q) parts.push(`search: “${filters.q}”`);
+  return parts.length ? parts.join(' · ') : 'no filters';
+}
+let observedFilterSaveTimer = null;
+function saveObservedBoardFilters() {
+  if (observedFilterSaveTimer) clearTimeout(observedFilterSaveTimer);
+  observedFilterSaveTimer = setTimeout(() => {
+    const state = {filters: observedBoardView.filters, hiddenOpen: observedBoardView.hiddenOpen};
+    void request(localPath('operations/hydration/state'), {surface: 'board', state}).catch(() => {});
+  }, 350);
+}
+function scheduleObservedBoard(host, {force = false} = {}) {
+  if (!host) return;
+  if (!force && observedBoardView.data) { paintObservedBoard(host); return; }
+  if (observedBoardView.loading) { paintObservedBoard(host); return; }
+  observedBoardView.loading = true; observedBoardView.error = ''; paintObservedBoard(host);
+  void (async () => {
+    try {
+      const data = await request(localPath('operations/hydration/board'));
+      observedBoardView.data = data;
+      observedBoardView.filters = {...observedBoardDefaults(), ...(data.observedState?.filters || {})};
+      observedBoardView.hiddenOpen = {deferred: false, superseded: false, ambiguous: false, ...(data.observedState?.hiddenOpen || {})};
+      observedBoardView.error = '';
+    } catch (err) { observedBoardView.error = err?.message || 'Could not load observed work projection.'; }
+    finally {
+      observedBoardView.loading = false;
+      if (host.isConnected) paintObservedBoard(host);
+    }
+  })();
+}
+
 function renderPlanAndBoard() {
+  const hydrationConfigured = model?.hydration?.configured === true;
+  if (observedBoardView.projectId !== projectId) {
+    observedBoardView.projectId = projectId; observedBoardView.data = null; observedBoardView.mode = hydrationConfigured ? 'observed' : 'managed';
+    observedBoardView.filters = null; observedBoardView.error = ''; observedBoardView.notice = ''; observedBoardView.hiddenOpen = {deferred: false, superseded: false, ambiguous: false};
+  }
+  if (hydrationConfigured && observedBoardView.data && observedBoardView.data.projectionDigest !== model?.hydration?.digest && model?.hydration?.digest && !observedBoardView.loading) observedBoardView.data = null;
+  const observedMode = hydrationConfigured && (observedBoardView.mode || 'observed') === 'observed';
+  if (hydrationConfigured) {
+    const tabs = el('div', 'row wrap observed-mode-tabs');
+    tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Board mode');
+    tabs.append(btn('Observed work', () => { observedBoardView.mode = 'observed'; render(); }, `btn-sm${observedMode ? ' btn-primary' : ''}`));
+    tabs.append(btn('Managed execution board', () => { observedBoardView.mode = 'managed'; render(); }, `btn-sm${!observedMode ? ' btn-primary' : ''}`));
+    tabs.append(el('span', 'muted', 'Observed work is automatically maintained read-only evidence. Managed execution board is the existing RizzForge authority workflow.'));
+    if (observedMode) {
+      const header = el('div', 'view-header',
+        el('div', 'view-header-title',
+          el('h1', '', 'Plan & board'),
+          el('p', '', 'Observed work packages projected from reconciled Operations evidence, separate from the managed execution board.')));
+      const host = el('div', 'stack'); host.id = 'observed-work-host';
+      scheduleObservedBoard(host);
+      return [header, tabs, host];
+    }
+    const managed = renderManagedPlanAndBoard();
+    managed.splice(1, 0, tabs);
+    return managed;
+  }
+  return renderManagedPlanAndBoard();
+}
+
+function renderManagedPlanAndBoard() {
   const plans = arr(model.plans);
   const cards = arr(model.cards);
   const auth = getAuthority();
