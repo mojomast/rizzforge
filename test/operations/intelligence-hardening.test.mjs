@@ -16,7 +16,9 @@ import {buildOperationalStateSnapshot, summarizeObservedPackages, operationalSta
 import {candidateBasics, buildVerificationData} from '../../apps/api/operations/dashboard-model.mjs';
 import {boundedGitHub} from '../../apps/workers/operations/sync.mjs';
 import {parseStatusReport} from '../../apps/api/operations/parsing.mjs';
-import {reconcileWorkCounts} from '../../apps/api/operations/operational-state.mjs';
+import {extractBlobDocumentReferences, extractCommitDocumentReferences, extractDocumentAcceptanceClaims} from '../../apps/api/operations/document-discovery.mjs';
+import {normalizeCommit} from '../../apps/api/operations/evidence.mjs';
+import {reconcileWorkCounts, formatWorkCountReconciliation} from '../../apps/api/operations/operational-state.mjs';
 
 const NOW = Date.parse('2026-01-02T00:00:00.000Z');
 
@@ -359,13 +361,14 @@ test('shared package summary groups duplicate artifact hashes and preserves exac
     {id: 's3', commentId: '3', action: 'artifact_transfer', occurredAt: '2026-01-01T00:02:00Z', artifactSha256: 'b'.repeat(64), artifactNames: [], transfer: {observed: true, exactMatch: true}, nonFinal: false, result: 'observed', executionCompleted: false, sourceUrl: 'https://example.invalid/3'},
   ]};
   const packages = summarizeObservedPackages(entities, null);
-  assert.equal(packages.length, 1);
-  assert.equal(packages[0].name, 'eval.zip');
-  assert.equal(packages[0].sha256, 'a'.repeat(64));
-  assert.equal(packages[0].nonFinal, true);
-  assert.equal(packages[0].transferExactMatch, true);
-  assert.equal(packages[0].complianceOutcome, 'failed_or_blocker');
-  assert.equal(packages[0].closedForFurtherExecution, true);
+  const evalPackages = packages.filter(p => p.name === 'eval.zip');
+  assert.equal(evalPackages.length, 1);
+  assert.equal(evalPackages[0].name, 'eval.zip');
+  assert.equal(evalPackages[0].sha256, 'a'.repeat(64));
+  assert.equal(evalPackages[0].nonFinal, true);
+  assert.equal(evalPackages[0].transferExactMatch, true);
+  assert.equal(evalPackages[0].complianceOutcome, 'failed_or_blocker');
+  assert.equal(evalPackages[0].closedForFurtherExecution, true);
 });
 
 test('bounded investigation caps targets explicitly and supports deterministic local evidence continuation', () => {
@@ -548,4 +551,130 @@ test('generic acknowledgement subjects without explicit closeout scope do not be
   assert.equal(closure.commentId, '9402');
   assert.equal(closure.completed, true);
   assert.ok(!completeness.handoffs.some(h => h.commentId === '9401'));
+});
+
+
+test('referenced handoff documents are discovered and reconcile a newer reported ledger without overwriting published counts', () => {
+  const repo = {owner: 'example', name: 'atlas', htmlUrl: 'https://github.com/example/atlas'};
+  const handoffSha = 'd'.repeat(40), workingLedgerRevision = 'e'.repeat(40), workingTree = 'f'.repeat(40);
+  const links = extractBlobDocumentReferences(`See [next orders](https://github.com/example/atlas/blob/${handoffSha}/docs/handoff/next-orders.md) and [ignore](https://github.com/example/atlas/tree/${handoffSha}/src)`, repo);
+  assert.deepEqual(links.map(link => [link.path, link.refSha]), [['docs/handoff/next-orders.md', handoffSha]]);
+  const siblingDocs = extractCommitDocumentReferences([{sha: handoffSha, committedAt: '2026-01-03T00:00:00Z', files: [
+    {path: 'docs/handoff/next-orders.md', status: 'modified'},
+    {path: 'docs/handoff/other-evidence.md', status: 'added'},
+    {path: 'docs/handoff/removed.md', status: 'removed'},
+    {path: 'src/app.ts', status: 'modified'},
+  ]}], repo);
+  assert.deepEqual(siblingDocs.map(link => link.path), ['docs/handoff/next-orders.md', 'docs/handoff/other-evidence.md']);
+  assert.ok(siblingDocs.every(link => link.refSha === handoffSha && link.ref === `commit/${handoffSha}` && link.commitDocument === true));
+  const normalized = normalizeCommit({sha: handoffSha, commit: {message: 'docs update', author: {name: 'A', date: '2026-01-03T00:00:00Z'}, committer: {date: '2026-01-03T00:00:00Z'}, tree: {sha: 'a'.repeat(40)}}, parents: [], files: [{filename: 'docs/handoff/next-orders.md', status: 'modified', additions: 9, deletions: 2}, {filename: 'docs/handoff/other-evidence.md', status: 'added', additions: 5, deletions: 0}], stats: {total: 16, additions: 14, deletions: 2}});
+  assert.equal(normalized.filesComplete, true);
+  const docContent = `# Next orders\n\nWorking ledger \`${workingLedgerRevision}\`, tree \`${workingTree}\`, has 59 accepted, 16 review, 5 active, 4 deferred, 1 blocked among 85 rows. The dispatch contains 98 cards.\n\nThe older ledger predates C7 acceptance. Formal totals: **59/64 NL1, 59/98 campaign**.\n`;
+  const config = {milestones: [{key: 'NL1', patterns: ['NL1']}], repositories: [{documents: [{path: 'docs/next-level/ledger.md', kind: 'ledger-markdown'}]}]};
+  const claims = extractDocumentAcceptanceClaims([{path: 'docs/handoff/next-orders.md', ref: `commit/${handoffSha}`, refSha: handoffSha, content: docContent, sourceUrl: `https://github.com/example/atlas/blob/${handoffSha}/docs/handoff/next-orders.md`, committedAt: '2026-01-03T00:00:00.000Z', authoritative: true}], {config, repository: repo});
+  assert.equal(claims.length, 1);
+  const claim = claims[0];
+  assert.deepEqual(claim.formalTotals.map(item => [item.scope, item.accepted, item.total]), [['NL1', 59, 64], ['campaign', 59, 98]]);
+  assert.equal(claim.referencedLedgers[0].revision, workingLedgerRevision);
+  assert.equal(claim.referencedLedgers[0].treeSha, workingTree);
+  assert.equal(claim.referencedLedgers[0].acceptedFromSummary, 59);
+  assert.equal(claim.referencedLedgers[0].rowCount, 85);
+  assert.ok(claim.candidateAdditionalIdentifiers.includes('C7'));
+  const items = Array.from({length: 64}, (_, i) => ({
+    id: `card:Z${i + 1}`, cardId: i === 20 ? 'C7' : `Z${i + 1}`, taskId: i === 20 ? 'T-907' : `T-${100 + i}`,
+    title: i === 20 ? 'Synthetic review item' : `Synthetic item ${i + 1}`, milestone: 'NL1',
+    state: i < 58 || i === 20 && false ? 'accepted' : (i === 20 ? 'review' : 'planned'),
+    productKey: 'atlas-app', acceptanceEvidence: i < 58 ? {sourcePath: 'docs/next-level/ledger.md', sourceRefSha: 'b'.repeat(40), sourceUrl: 'https://example.invalid/ledger'} : null,
+    lastObservedAt: '2026-01-02T00:00:00.000Z',
+  }));
+  // Ensure exactly 58 accepted and C7 remains in review in the published ledger.
+  let accepted = 0;
+  for (const item of items) { if (item.cardId === 'C7') { item.state = 'review'; continue; } if (accepted < 58) { item.state = 'accepted'; accepted += 1; } else item.state = 'planned'; }
+  assert.equal(items.filter(item => item.state === 'accepted').length, 58);
+  assert.equal(items.find(item => item.cardId === 'C7').state, 'review');
+  const entities = {
+    work_item: items,
+    document_acceptance_claim: claims,
+    document: [{path: 'docs/next-level/ledger.md', ref: 'preview/next', refSha: 'b'.repeat(40)}],
+    status_report: [{id: 'status:older', milestone: 'NL1', accepted: 58, total: 64, occurredAt: '2026-01-02T01:00:00.000Z', sourceUrl: 'https://example.invalid/status/58', sourceId: '58', basis: 'published_or_preview_report'}],
+  };
+  const recon = reconcileWorkCounts(entities, config);
+  const nl1 = recon.milestones.find(m => m.milestone === 'NL1');
+  assert.equal(nl1.documented.accepted, 58);
+  assert.equal(nl1.documented.total, 64);
+  assert.equal(nl1.latestReported.kind, 'document_acceptance_claim');
+  assert.equal(nl1.latestReported.accepted, 59);
+  assert.equal(nl1.latestReported.total, 64);
+  assert.equal(nl1.latestReported.sourceRefSha, handoffSha);
+  assert.equal(nl1.latestReported.sourcePath, 'docs/handoff/next-orders.md');
+  assert.equal(nl1.agreement, false);
+  assert.ok(nl1.differences.some(d => d.kind === 'accepted_count_mismatch' && d.documented === 58 && d.reported === 59));
+  assert.ok(nl1.differences.some(d => d.kind === 'reported_additional_acceptance' && d.cardId === 'C7' && d.publishedState === 'review' && d.underlyingRevisionAvailable === false));
+  assert.equal(nl1.reportedAdditionalAcceptance, 1);
+  assert.equal(nl1.candidateAdditionalAcceptanceItems[0].cardId, 'C7');
+  assert.equal(nl1.candidateAdditionalAcceptanceItems[0].taskId, 'T-907');
+  assert.equal(nl1.underlyingWorkingRevision.revision, workingLedgerRevision);
+  assert.equal(nl1.underlyingWorkingRevision.available, false);
+  assert.equal(nl1.status, 'documented_reported_discrepancy_working_revision_unavailable');
+  assert.equal(nl1.reportedSources.length, 2);
+  assert.ok(nl1.reportedSources.some(source => source.kind === 'reported_status' && source.accepted === 58));
+  assert.equal(recon.reportedCampaignTotals[0].accepted, 59);
+  const formatted = formatWorkCountReconciliation(recon);
+  assert.match(formatted, /ledger 58\/64/);
+  assert.match(formatted, /latest report 59\/64 from docs\/handoff\/next-orders\.md/);
+  assert.match(formatted, /DISCREPANCY/);
+  assert.match(formatted, /reported additional acceptance=1 \[C7\/T-907 in published ledger: review\]/);
+  assert.match(formatted, /working ledger eeeeeeeeee UNAVAILABLE for independent verification/);
+  // If a document for the referenced working revision becomes available, availability is reflected while both counts remain preserved.
+  const available = reconcileWorkCounts({...entities, document: [...entities.document, {path: 'docs/next-level/ledger.md', ref: 'commit/working', refSha: workingLedgerRevision}]}, config).milestones.find(m => m.milestone === 'NL1');
+  assert.equal(available.underlyingWorkingRevision.available, true);
+  assert.equal(available.status, 'documented_reported_discrepancy');
+  assert.equal(available.documented.accepted, 58);
+  assert.equal(available.latestReported.accepted, 59);
+  const investigation = planInvestigation({
+    entities, findings: [], config, revision: 'b'.repeat(40), now: Date.parse('2026-01-04T00:00:00Z'),
+    freshness: null, completeness: {criticalOmissions: []},
+  }, {role: 'coordinator', question: '59/64', anchor: null});
+  assert.ok(investigation.localEvidence.some(item => item.kind === 'document_acceptance_claim' && item.referencedLedgers?.[0]?.revision === workingLedgerRevision));
+  assert.ok(investigation.localEvidence[0].summary.includes('NL1 59/64'));
+});
+
+test('multiple verifier capabilities reconcile the latest archive-integrity failure while preserving superseded passes and unaffected checks', () => {
+  const config = syntheticConfig();
+  const H = 'a'.repeat(64), R = 'b'.repeat(40);
+  const V1 = '1a'.repeat(20), V2 = '2b'.repeat(20), V3 = '3c'.repeat(20);
+  const mk = (id, at, body) => ({commentKey: `issue_comment:${id}`, body, authorLogin: 'qa', createdAt: at, htmlUrl: `https://example.invalid/${id}`, pullNumber: 9, attribution: {confidence: 'strongly_inferred'}});
+  const first = mk('9501', '2026-01-02T01:00:00Z', `## Package verification — widget-7.zip (not final combined candidate)\n\n- **Scope & Identity:** \`task/qa-rc4\` commit \`${R}\`, packaged artifact \`widget-7.zip\` SHA-256 \`${H}\` — exact byte-for-byte match.\n- **RE Consolidated Verifier Pin:** \`${V1}\`\n- **Result:** \`14 passed, 0 failed, 0 skipped\`\n\`archive-integrity\`, \`audit-archive\`, \`rune-notices\`, \`version\` — all passed.`);
+  const second = mk('9502', '2026-01-02T02:00:00Z', `### Addendum — widget-7.zip: \`${V2}\` Verifier Rerun + raw archive correction\n\n- Direct raw-byte parsing shows \`510/519\` raw entries contain \`0x5C\` backslashes.\n- Observed result: \`14 passed, 0 failed, 0 skipped\`. Verifier blind spot identified; prior verifier evidence preserved intact.`);
+  const third = mk('9503', '2026-01-02T03:00:00Z', `### Addendum 2 — widget-7.zip: \`${V3}\` Raw-CD Verifier Confirms archive failure\n\n- **Current Stable Helper Pin:** \`${V3}\`\n- **Result:** EXIT 1 — \`13 passed, 1 failed, 0 skipped\`\n- **First & Only Failure:** \`archive-integrity\` (\`exit=1\`) → \`portable-safe-entry-paths\` failed on raw backslash separators.\n- All 13 other checks passed (\`audit-archive\`, \`rune-notices\`, \`version\`, \`package-readme\`).\n- Prior \`${V1}\`/\`${V2}\` 14/14 runs are superseded and not final archive-layout acceptance. Extracted-tree checks remain valid supporting evidence.`);
+  const subjects = [first, second, third].map(comment => extractActionableSubject(comment, {config}));
+  assert.equal(subjects[0].action, 'verification_assessment');
+  assert.equal(subjects[0].artifactRevision, R);
+  assert.equal(subjects[1].action, 'verification_assessment');
+  assert.equal(subjects[2].action, 'verification_assessment');
+  const packages = summarizeObservedPackages({release_artifact: [], actionable_subject: subjects}, null);
+  assert.equal(packages.length, 1);
+  const pkg = packages[0];
+  assert.equal(pkg.name, 'widget-7.zip');
+  assert.equal(pkg.sha256, H);
+  assert.equal(pkg.sourceRevision, R);
+  assert.equal(pkg.transferState, 'exact_match');
+  assert.equal(pkg.executionResult, 'failed_or_partial');
+  assert.equal(pkg.complianceOutcome, 'failed_or_blocker');
+  assert.equal(pkg.packageFullyCompliant, false);
+  assert.equal(pkg.verifierRevision, V3);
+  assert.equal(pkg.currentVerificationRun.verifierRevision, V3);
+  assert.equal(pkg.currentVerificationRun.result, 'failed');
+  assert.equal(pkg.currentVerificationRun.overallPass, false);
+  assert.ok(pkg.failedScopes.includes('archive-integrity'));
+  assert.ok(pkg.unaffectedScopedChecks.includes('audit-archive'));
+  assert.ok(pkg.unaffectedScopedChecks.includes('rune-notices'));
+  assert.ok(pkg.unaffectedScopedChecks.includes('version'));
+  assert.ok(pkg.unaffectedScopedChecks.includes('package-readme'));
+  assert.ok(!pkg.unaffectedScopedChecks.includes('archive-integrity'));
+  assert.equal(pkg.historicalVerificationRuns.length, 2);
+  assert.deepEqual(pkg.historicalVerificationRuns.map(run => [run.verifierRevision, run.result, run.superseded]), [[V1, 'passed', true], [V2, 'passed', true]]);
+  assert.equal(pkg.historicalVerificationRuns[1].containerDefect.affectedEntries, 510);
+  assert.equal(pkg.historicalVerificationRuns[1].containerDefect.totalEntries, 519);
+  assert.equal(pkg.supersededOverallPass, true);
 });

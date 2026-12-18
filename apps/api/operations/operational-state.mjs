@@ -9,49 +9,69 @@ const uniq = values => [...new Set(values.filter(Boolean))];
 export function summarizeObservedPackages(entities = {}, activeCandidate = null) {
   const map = new Map();
   const keyFor = (name, sha) => sha ? `sha:${String(sha).toLowerCase()}` : `name:${String(name || '').toLowerCase()}`;
+  const baseEntry = (name, sha) => ({
+    name, sha256: sha || null, sourceRevision: null,
+    artifactKind: 'observed_artifact',
+    nonFinal: /eval|input|non[- ]final|rebuild/i.test(`${name || ''}`),
+    transferExactMatch: false, transferMismatch: false, complianceOutcome: null, scopedComplianceOutcome: null,
+    executionResult: null, packageFullyCompliant: null, sourceRevisionSource: null,
+    closedForFurtherExecution: false, closedScopes: [], sourceUrl: null, sourceCommentIds: [], verificationRuns: [],
+  });
   for (const artifact of arr(entities.release_artifact)) {
     const name = artifact.name || artifact.id || null;
     const sha = artifact.sha256 || null;
     const key = keyFor(name, sha);
     if (!name && !sha) continue;
-    map.set(key, {
-      name, sha256: sha, sourceRevision: artifact.revision || null,
-      artifactKind: artifact.kind || (artifact.distribution ? `private_${artifact.distribution}` : 'observed_artifact'),
-      nonFinal: /eval|input|non[- ]final|rebuild/i.test(`${name || ''} ${artifact.kind || ''}`),
-      transferExactMatch: false, transferMismatch: false, complianceOutcome: null, executionResult: null,
-      closedForFurtherExecution: false, closedScopes: [],
-      sourceUrl: artifact.sourceUrl || null,
-      sourceCommentIds: [],
-    });
+    map.set(key, {...baseEntry(name, sha), sourceRevision: artifact.revision || null, sourceRevisionSource: artifact.revision ? 'artifact' : null, artifactKind: artifact.kind || (artifact.distribution ? `private_${artifact.distribution}` : 'observed_artifact'), nonFinal: /eval|input|non[- ]final|rebuild/i.test(`${name || ''} ${artifact.kind || ''}`), sourceUrl: artifact.sourceUrl || null});
   }
-  const subjects = arr(entities.actionable_subject).slice().sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')));
+  const subjects = arr(entities.actionable_subject).slice().sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')) || String(a.commentId || '').localeCompare(String(b.commentId || '')));
   for (const subject of subjects) {
     if (!['artifact_transfer', 'verification_assessment', 'verification_request_and_assembly'].includes(subject.action)) continue;
     const zipNames = arr(subject.artifactNames).filter(name => /\.(?:zip|tar\.gz|tgz|7z)$/i.test(String(name)));
-    if (!zipNames.length) continue;
-    const primaryName = zipNames[0];
-    const key = subject.artifactSha256 ? keyFor(null, subject.artifactSha256) : keyFor(primaryName, null);
-    let entry = map.get(key);
-    if (!entry && !subject.artifactSha256) entry = [...map.values()].find(item => String(item.name || '').toLowerCase() === String(primaryName).toLowerCase());
+    const sha = subject.artifactSha256 || null;
+    const primaryName = zipNames[0] || null;
+    const artifactRevision = subject.artifactRevision || null;
+    let entry = null;
+    if (sha) entry = map.get(keyFor(null, sha)) || null;
+    if (!entry && primaryName) entry = [...map.values()].find(item => String(item.name || '').toLowerCase() === String(primaryName).toLowerCase()) || null;
+    if (!entry && !sha && !primaryName && artifactRevision) entry = [...map.values()].find(item => item.sourceRevision && (String(item.sourceRevision).startsWith(String(artifactRevision).slice(0, 8)) || String(artifactRevision).startsWith(String(item.sourceRevision).slice(0, 8)))) || null;
+    if (!entry && !sha && !primaryName) continue;
     if (!entry) {
+      const key = keyFor(primaryName, sha);
       entry = {
-        name: primaryName, sha256: subject.artifactSha256 || null, sourceRevision: subject.targetRevision || null,
+        ...baseEntry(primaryName, sha),
+        sourceRevision: artifactRevision || subject.targetRevision || null,
+        sourceRevisionSource: artifactRevision ? 'artifactRevision' : (subject.targetRevision ? 'targetRevision' : null),
         artifactKind: subject.nonFinal ? 'evaluation_or_input_package' : 'reported_transfer_package',
-        nonFinal: subject.nonFinal === true || /eval|input|non[- ]final/i.test(primaryName),
-        transferExactMatch: false, transferMismatch: false, complianceOutcome: null, executionResult: null,
-        closedForFurtherExecution: false, closedScopes: [], sourceUrl: subject.sourceUrl || null, sourceCommentIds: [],
+        nonFinal: subject.nonFinal === true || /eval|input|non[- ]final/i.test(primaryName || ''),
+        sourceUrl: subject.sourceUrl || null,
       };
       map.set(key, entry);
     }
     if (subject.commentId) entry.sourceCommentIds = uniq([...entry.sourceCommentIds, subject.commentId]);
-    if (!entry.sha256 && subject.artifactSha256) entry.sha256 = subject.artifactSha256;
+    if (!entry.sha256 && sha) entry.sha256 = sha;
+    if (!entry.name && primaryName) entry.name = primaryName;
     const directArtifactObservation = subject.action === 'artifact_transfer' || subject.action === 'verification_assessment';
-    if (directArtifactObservation && subject.targetRevision) entry.sourceRevision = subject.targetRevision;
+    if (directArtifactObservation && artifactRevision && (primaryName || sha)) {
+      const existing = entry.sourceRevision || '';
+      const incoming = artifactRevision;
+      const related = existing && incoming && (String(existing).startsWith(String(incoming)) || String(incoming).startsWith(String(existing)));
+      if (!existing || entry.sourceRevisionSource !== 'artifactRevision' || related) {
+        entry.sourceRevision = related ? (String(incoming).length > String(existing).length ? incoming : existing) : (String(incoming).length === 40 || !existing ? incoming : existing);
+      }
+      entry.sourceRevisionSource = 'artifactRevision';
+    } else if (directArtifactObservation && !entry.sourceRevision && subject.targetRevision && (primaryName || sha)) {
+      entry.sourceRevision = subject.targetRevision;
+      entry.sourceRevisionSource = 'targetRevision';
+    }
     if (directArtifactObservation && subject.nonFinal === true) entry.nonFinal = true;
     if (/eval|input|non[- ]final/i.test(`${entry.name || ''} ${primaryName || ''}`)) entry.nonFinal = true;
     if (subject.transfer?.exactMatch === true) entry.transferExactMatch = true;
     if (subject.transfer?.mismatch === true) entry.transferMismatch = true;
-    if (directArtifactObservation && subject.complianceOutcome) entry.complianceOutcome = subject.complianceOutcome;
+    if (directArtifactObservation && subject.complianceOutcome) {
+      entry.complianceOutcome = subject.complianceOutcome;
+      entry.scopedComplianceOutcome = subject.complianceOutcome;
+    }
     if (directArtifactObservation && (subject.action === 'verification_assessment' || subject.executionCompleted)) {
       if (['failed', 'partial', 'blocked'].includes(subject.result)) entry.executionResult = 'failed_or_partial';
       else if (subject.result && subject.result !== 'observed') entry.executionResult = subject.result;
@@ -65,6 +85,28 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
     entry.artifactKind = entry.nonFinal ? 'evaluation_or_input_package'
       : entry.closedForFurtherExecution ? 'private_or_reported_transfer_package'
         : entry.artifactKind;
+    const run = subject.verificationRun;
+    const hasRunSignal = Boolean(run && directArtifactObservation && (
+      run.verifierRevision || arr(run.failedChecks).length || arr(run.passedChecks).length ||
+      run.rawCentralDirectoryCheck || run.containerDefect ||
+      arr(run.testOutcomes).length || arr(subject.testOutcomes).length ||
+      (subject.action === 'verification_assessment' && ['passed', 'failed', 'partial', 'blocked'].includes(String(run.result || subject.result || '').toLowerCase()))
+    ));
+    if (hasRunSignal) {
+      entry.verificationRuns.push({
+        commentId: subject.commentId || null, occurredAt: subject.occurredAt || null,
+        verifierRevision: run.verifierRevision || null,
+        result: run.result || subject.result || 'observed',
+        counts: run.counts || arr(run.testOutcomes).at(-1) || arr(subject.testOutcomes).at(-1) || null,
+        testOutcomes: arr(run.testOutcomes || subject.testOutcomes),
+        passedChecks: arr(run.passedChecks), failedChecks: arr(run.failedChecks),
+        failedScopeDetail: run.failedScopeDetail || null,
+        containerDefect: run.containerDefect || null,
+        rawCentralDirectoryCheck: run.rawCentralDirectoryCheck === true,
+        supersedesPriorVerifiedResults: run.supersedesPriorVerifiedResults === true,
+        limitations: arr(run.limitations), sourceUrl: subject.sourceUrl || null,
+      });
+    }
   }
   // Propagate explicit QA closeout/no-repeat scopes to exact packages by
   // referenced source comment or artifact hash. Closeout does not imply release
@@ -85,6 +127,44 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       }
     }
   }
+  // Reconcile multiple verifier runs for the same exact artifact. The newest
+  // run supersedes earlier overall passes while preserving unaffected scoped
+  // checks and all historical evidence.
+  for (const entry of map.values()) {
+    const runs = uniqByRuns(entry.verificationRuns);
+    delete entry.verificationRuns;
+    if (!runs.length) continue;
+    const latest = runs[runs.length - 1];
+    const historical = runs.slice(0, -1).map(run => ({
+      ...run, superseded: true,
+      status: 'historical_superseded_by_newer_verifier_capability', supersededByCommentId: latest.commentId,
+    }));
+    const failedScopes = uniq(latest.failedChecks);
+    const unaffected = uniq([...latest.passedChecks, ...historical.flatMap(run => run.passedChecks)]).filter(check => !failedScopes.includes(check));
+    const latestFailed = failedScopes.length > 0 || ['failed', 'partial', 'blocked'].includes(String(latest.result).toLowerCase());
+    entry.currentVerificationRun = {
+      commentId: latest.commentId, occurredAt: latest.occurredAt, verifierRevision: latest.verifierRevision,
+      result: latest.result, overallPass: latest.result === 'passed' && failedScopes.length === 0,
+      counts: latest.counts, testOutcomes: latest.testOutcomes, failedChecks: latest.failedChecks,
+      failedScopeDetail: latest.failedScopeDetail, containerDefect: latest.containerDefect,
+      rawCentralDirectoryCheck: latest.rawCentralDirectoryCheck, limitations: latest.limitations,
+      sourceUrl: latest.sourceUrl,
+    };
+    entry.historicalVerificationRuns = historical;
+    entry.failedScopes = failedScopes;
+    entry.unaffectedScopedChecks = unaffected;
+    entry.supersededOverallPass = historical.some(run => run.result === 'passed') && latestFailed;
+    entry.verifierRevision = latest.verifierRevision || null;
+    if (latest.sourceUrl) entry.sourceUrl = latest.sourceUrl;
+    if (latestFailed) {
+      entry.executionResult = 'failed_or_partial';
+      if (failedScopes.some(check => /archive|notice|compliance|audit|pack|integrity|license/i.test(check))) entry.complianceOutcome = 'failed_or_blocker';
+      entry.packageFullyCompliant = false;
+    } else if (latest.result === 'passed' || unaffected.length) {
+      entry.executionResult = entry.executionResult === 'failed_or_partial' && latest.result === 'passed' && !failedScopes.length ? 'passed' : (latest.result === 'passed' ? 'passed' : entry.executionResult);
+      entry.packageFullyCompliant = entry.complianceOutcome === 'failed_or_blocker' ? false : (latest.result === 'passed' ? true : entry.packageFullyCompliant);
+    }
+  }
   return [...map.values()]
     .map(item => ({
       name: item.name || null, sha256: item.sha256 || null, sourceRevision: item.sourceRevision || null,
@@ -93,12 +173,28 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       transferMismatch: item.transferMismatch === true,
       transferState: item.transferExactMatch ? 'exact_match' : (item.transferMismatch ? 'mismatch' : 'not_confirmed'),
       complianceOutcome: item.complianceOutcome || null,
+      scopedComplianceOutcome: item.scopedComplianceOutcome || null,
       executionResult: item.executionResult || null,
+      packageFullyCompliant: item.packageFullyCompliant ?? null,
+      verifierRevision: item.verifierRevision || null,
+      currentVerificationRun: item.currentVerificationRun || null,
+      historicalVerificationRuns: item.historicalVerificationRuns || [],
+      failedScopes: item.failedScopes || [],
+      unaffectedScopedChecks: item.unaffectedScopedChecks || [],
+      supersededOverallPass: item.supersededOverallPass === true,
       closedForFurtherExecution: item.closedForFurtherExecution === true,
       closedScopes: item.closedScopes.slice(0, 4), sourceUrl: item.sourceUrl || null,
       sourceCommentIds: item.sourceCommentIds,
     }))
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || '')));
+}
+function uniqByRuns(runs = []) {
+  const byKey = new Map();
+  for (const run of runs) {
+    const key = `${run.commentId || ''}|${run.verifierRevision || ''}|${run.occurredAt || ''}`;
+    if (!byKey.has(key)) byKey.set(key, run);
+  }
+  return [...byKey.values()].sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')) || String(a.commentId || '').localeCompare(String(b.commentId || '')));
 }
 
 export function summarizeRecordedOwnerApproval(ctx) {
@@ -188,13 +284,17 @@ export function summarizeVerificationState(entities = {}) {
 export function reconcileWorkCounts(entities = {}, config = null) {
   const work = arr(entities.work_item);
   const reports = arr(entities.status_report).filter(report => report && report.accepted !== null && report.accepted !== undefined && report.total !== null && report.total !== undefined);
+  const documentClaims = arr(entities.document_acceptance_claim);
+  const documents = arr(entities.document);
   const milestoneKeys = uniq([
     ...arr(config?.milestones).map(item => item.key),
     ...work.map(item => item.milestone).filter(Boolean),
     ...reports.map(report => report.milestone).filter(Boolean),
   ]);
+  const ledgerDocPath = arr(config?.repositories).flatMap(repo => arr(repo.documents)).find(doc => doc.kind === 'ledger-markdown')?.path || null;
   const entries = [];
   const discrepancies = [];
+  const reportedCampaignTotals = [];
   for (const key of milestoneKeys) {
     const items = work.filter(item => item.milestone === key);
     const byState = items.reduce((acc, item) => { const state = String(item.state || 'unknown').toLowerCase(); acc[state] = (acc[state] || 0) + 1; return acc; }, {});
@@ -206,28 +306,91 @@ export function reconcileWorkCounts(entities = {}, config = null) {
       sourceUrl: evidence?.sourceUrl || items.map(item => item.sourceUrl).find(Boolean) || null,
       observedAt: items.map(item => item.lastObservedAt).filter(Boolean).sort().at(-1) || null,
       basis: 'enumerated work-item ledger states in the synchronized snapshot',
+      authority: 'published_ledger_rows_in_synchronized_snapshot',
+      scope: 'milestone work-item rows (documented state)',
     };
-    const milestoneReports = reports.filter(report => report.milestone === key).sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(b.id || '').localeCompare(String(a.id || '')));
-    const latest = milestoneReports[0] || null;
-    const latestReported = latest ? {
-      accepted: Number(latest.accepted), total: Number(latest.total), occurredAt: latest.occurredAt || null,
-      sourceUrl: latest.sourceUrl || null, sourceId: latest.sourceId || null, title: latest.title || null,
-      basis: latest.basis || 'reported_progress', summary: latest.summary || null,
-    } : null;
+    const reportedSources = [];
+    for (const report of reports.filter(report => report.milestone === key)) {
+      reportedSources.push({
+        kind: 'reported_status', accepted: Number(report.accepted), total: Number(report.total),
+        occurredAt: report.occurredAt || null, sourceUrl: report.sourceUrl || null, sourceId: report.sourceId || null,
+        title: report.title || null, basis: report.basis || 'reported_progress', summary: report.summary || null,
+      });
+    }
+    for (const claim of documentClaims) {
+      for (const total of arr(claim.formalTotals)) {
+        if (String(total.scope || '').toLowerCase() === 'campaign') {
+          reportedCampaignTotals.push({accepted: total.accepted, total: total.total, occurredAt: claim.committedAt || claim.observedAt || null, sourcePath: claim.sourcePath || null, sourceRefSha: claim.sourceRefSha || null, sourceUrl: claim.sourceUrl || null, excerpt: total.text || null});
+          continue;
+        }
+        if (String(total.scope || '').toLowerCase() !== String(key).toLowerCase()) continue;
+        const working = arr(claim.referencedLedgers)[0] || null;
+        const workingRevision = working?.revision || null;
+        const workingAvailable = Boolean(workingRevision && documents.some(doc => String(doc.refSha || '').toLowerCase().startsWith(String(workingRevision).toLowerCase()) && (!ledgerDocPath || doc.path === ledgerDocPath)));
+        const candidateItems = items.filter(item => !['accepted', 'completed', 'done'].includes(String(item.state || '').toLowerCase()) && arr(claim.candidateAdditionalIdentifiers).some(identifier => [item.cardId, item.taskId, item.id].filter(Boolean).some(ref => String(ref) === identifier || String(ref).endsWith(`:${identifier}`)))).map(item => ({cardId: item.cardId || null, taskId: item.taskId || null, title: item.title || null, publishedState: item.state || null, sourceRefSha: documented.sourceRefSha}));
+        reportedSources.push({
+          kind: 'document_acceptance_claim', accepted: Number(total.accepted), total: Number(total.total),
+          occurredAt: claim.committedAt || claim.observedAt || null,
+          sourceUrl: claim.sourceUrl || null, sourceId: claim.id || null, sourcePath: claim.sourcePath || null, sourceRefSha: claim.sourceRefSha || null,
+          title: claim.excerpt || null, basis: claim.sourceRefSha ? 'published_engineering_handoff_document' : 'documented_handoff_claim',
+          summary: claim.excerpt || total.text || null,
+          authority: claim.authoritative === false ? 'published_handoff_document_claim' : 'published_engineering_handoff_document',
+          scope: 'reported formal acceptance totals and referenced working-ledger revision; not a substitute for independently enumerating the working revision',
+          workingLedger: working ? {revision: workingRevision, qualifier: working.qualifier || null, treeSha: working.treeSha || null, rowCount: working.rowCount ?? null, stateBreakdown: working.stateBreakdown || {}, available: workingAvailable, availabilityReason: workingAvailable ? 'referenced revision document is present in synchronized evidence' : 'referenced working-ledger commit/document is not present in synchronized read-only evidence; unavailable for independent verification', sourcePath: ledgerDocPath} : null,
+          candidateAdditionalIdentifiers: arr(claim.candidateAdditionalIdentifiers), candidateAdditionalAcceptanceItems: candidateItems,
+        });
+      }
+    }
+    reportedSources.sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')) || String(b.sourceId || '').localeCompare(String(a.sourceId || '')));
+    const latestReported = reportedSources[0] || null;
     const differences = [];
     if (latestReported) {
       if (latestReported.accepted !== documented.accepted) differences.push({kind: 'accepted_count_mismatch', documented: documented.accepted, reported: latestReported.accepted});
       if (latestReported.total !== documented.total) differences.push({kind: 'total_count_mismatch', documented: documented.total, reported: latestReported.total});
+      const additionalCount = Math.max(0, latestReported.accepted - documented.accepted);
+      if (additionalCount > 0) {
+        if (arr(latestReported.candidateAdditionalAcceptanceItems).length) {
+          for (const item of arr(latestReported.candidateAdditionalAcceptanceItems)) differences.push({kind: 'reported_additional_acceptance', countDelta: additionalCount, cardId: item.cardId, taskId: item.taskId, publishedState: item.publishedState, reportedRevision: latestReported.workingLedger?.revision || null, underlyingRevisionAvailable: latestReported.workingLedger?.available ?? null});
+        } else {
+          differences.push({kind: 'reported_additional_acceptance', countDelta: additionalCount, candidatePublishedStates: [], reportedRevision: latestReported.workingLedger?.revision || null, underlyingRevisionAvailable: latestReported.workingLedger?.available ?? null});
+        }
+      }
     }
     const agreement = latestReported ? differences.length === 0 : null;
-    const entry = {milestone: key, documented, latestReported, agreement, differences, status: latestReported ? (agreement ? 'documented_matches_latest_report' : 'documented_reported_discrepancy') : 'no_matching_status_report'};
+    const workingUnavailable = Boolean(latestReported?.workingLedger && latestReported.workingLedger.available === false);
+    const entry = {
+      milestone: key, documented, latestReported, reportedSources: reportedSources.slice(0, 8), agreement, differences,
+      reportedAdditionalAcceptance: latestReported ? Math.max(0, latestReported.accepted - documented.accepted) : 0,
+      candidateAdditionalAcceptanceItems: latestReported?.candidateAdditionalAcceptanceItems || [],
+      underlyingWorkingRevision: latestReported?.workingLedger ? {revision: latestReported.workingLedger.revision, qualifier: latestReported.workingLedger.qualifier || null, treeSha: latestReported.workingLedger.treeSha, available: latestReported.workingLedger.available, reason: latestReported.workingLedger.availabilityReason, rowCount: latestReported.workingLedger.rowCount, stateBreakdown: latestReported.workingLedger.stateBreakdown, reportedBySourcePath: latestReported.sourcePath || null, reportedBySourceRefSha: latestReported.sourceRefSha || null, reportedBySourceUrl: latestReported.sourceUrl || null} : null,
+      status: !latestReported ? 'no_matching_status_report' : agreement ? 'documented_matches_latest_report' : workingUnavailable ? 'documented_reported_discrepancy_working_revision_unavailable' : 'documented_reported_discrepancy',
+    };
     entries.push(entry);
-    if (differences.length) discrepancies.push({milestone: key, documented, latestReported, differences});
+    if (differences.length) discrepancies.push({milestone: key, documented, latestReported, differences, reportedAdditionalAcceptance: entry.reportedAdditionalAcceptance, candidateAdditionalAcceptanceItems: entry.candidateAdditionalAcceptanceItems, underlyingWorkingRevision: entry.underlyingWorkingRevision});
   }
   return {
-    policy: 'Ledger work-item rows are the documented count. Latest status reports are preserved separately and mismatches are disclosed without silently overwriting either side. Historical comments distinguish locally accepted counts from published ledger counts; unsynchronized later acceptances cannot be verified from the local snapshot.',
+    policy: 'Published ledger work-item rows are the documented count. Latest status/comments and newer engineering-handoff documents are preserved separately with source revisions/scope; discrepancies, additional reported acceptances and unavailable underlying working revisions are disclosed without silently overwriting either side. Historical comments distinguish locally accepted counts from published ledger counts; unsynchronized later acceptances cannot be verified from the local snapshot.',
     milestones: entries, discrepancies,
+    reportedCampaignTotals: [...new Map(reportedCampaignTotals.map(item => [`${item.accepted}/${item.total}|${item.sourceRefSha || ''}`, item])).values()].slice(0, 6),
   };
+}
+
+export function formatWorkCountReconciliation(workCountReconciliation) {
+  const milestones = arr(workCountReconciliation?.milestones).filter(m => m.documented.total > 0 || m.latestReported);
+  return milestones.map(m => {
+    const ledger = `${m.milestone}: ledger ${m.documented.accepted}/${m.documented.total}${m.documented.sourceRefSha ? ` @${String(m.documented.sourceRefSha).slice(0, 10)}` : ''}`;
+    if (!m.latestReported) return `${ledger}; latest report none (no matching report)`;
+    const latest = m.latestReported;
+    const where = latest.sourcePath ? ` from ${latest.sourcePath}${latest.sourceRefSha ? `@${String(latest.sourceRefSha).slice(0, 10)}` : ''}` : (latest.sourceRefSha ? ` @${String(latest.sourceRefSha).slice(0, 10)}` : '');
+    const state = m.agreement === true ? 'agrees' : m.agreement === false ? 'DISCREPANCY' : 'no matching report';
+    const delta = m.reportedAdditionalAcceptance > 0
+      ? `; reported additional acceptance=${m.reportedAdditionalAcceptance}${arr(m.candidateAdditionalAcceptanceItems).length ? ` [${arr(m.candidateAdditionalAcceptanceItems).map(item => `${[item.cardId, item.taskId].filter(Boolean).join('/') || 'candidate'} in published ledger: ${item.publishedState || 'unknown'}`).join(', ')}]` : ''}`
+      : '';
+    const working = m.underlyingWorkingRevision
+      ? `; working ledger ${String(m.underlyingWorkingRevision.revision || 'unknown').slice(0, 10)} ${m.underlyingWorkingRevision.available === true ? 'available' : 'UNAVAILABLE for independent verification'}`
+      : '';
+    return `${ledger}; latest report ${latest.accepted}/${latest.total}${where} (${state})${delta}${working}`;
+  }).join('; ');
 }
 
 export function canonicalOperationalState({revision, generatedAt = null, activeCandidate = null, work = null, release = null, packages = [], recordedOwnerApproval = null, verification = null, completionEvidenceReconciliation = null, workCountReconciliation = null, freshness = null} = {}) {
@@ -251,7 +414,13 @@ export function canonicalOperationalState({revision, generatedAt = null, activeC
       transferExactMatch: p.transferExactMatch === true,
       transferMismatch: p.transferMismatch === true,
       transferState: p.transferState || (p.transferExactMatch === true ? 'exact_match' : (p.transferMismatch ? 'mismatch' : 'not_confirmed')),
-      complianceOutcome: p.complianceOutcome || null, executionResult: p.executionResult || null,
+      complianceOutcome: p.complianceOutcome || null, scopedComplianceOutcome: p.scopedComplianceOutcome || null,
+      executionResult: p.executionResult || null, packageFullyCompliant: p.packageFullyCompliant ?? null,
+      verifierRevision: p.verifierRevision || p.currentVerificationRun?.verifierRevision || null,
+      currentVerificationRun: p.currentVerificationRun || null,
+      historicalVerificationRuns: p.historicalVerificationRuns || [],
+      failedScopes: p.failedScopes || [], unaffectedScopedChecks: p.unaffectedScopedChecks || [],
+      supersededOverallPass: p.supersededOverallPass === true,
       closedForFurtherExecution: p.closedForFurtherExecution === true,
       sourceUrl: p.sourceUrl || null,
     })).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || ''))),

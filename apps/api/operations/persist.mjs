@@ -190,6 +190,7 @@ function entityList(repoId, model) {
     push('candidate_sequence', `candidate-sequence:${item.revision}`, item, { confidence: item.confidence || null, sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   }
   for (const item of model.actionableSubjects || []) push('actionable_subject', item.id, item, { confidence: item.confidence || 'strongly_inferred', sourceUrls: (item.sourceEvidence || []).map(ev => ev.url).filter(Boolean), repo: '' });
+  for (const item of model.documentAcceptanceClaims || []) push('document_acceptance_claim', item.id, item, { confidence: item.confidence || 'strongly_inferred', sourceUrls: [item.sourceUrl].filter(Boolean), repo: '' });
   for (const item of model.releaseArtifacts || []) push('release_artifact', item.id, item, { confidence: 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   for (const item of model.productDefects || []) push('product_defect', item.id, item, { confidence: item.confirmed ? 'confirmed' : 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   for (const item of model.versionDiscrepancies || []) push('version_discrepancy', item.id, item, { confidence: 'confirmed', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });

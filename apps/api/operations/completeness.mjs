@@ -258,14 +258,55 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
   for (const pkg of packageAssessments) {
     const canon = canonicalPackages.find(item => (pkg.sha256 && item.sha256 && String(item.sha256).toLowerCase() === String(pkg.sha256).toLowerCase()) || (pkg.name && item.name && norm(item.name) === norm(pkg.name)));
     const key = pkg.sha256 ? `sha:${String(pkg.sha256).toLowerCase()}` : `name:${norm(pkg.name)}`;
-    const aligned = canon ? {
+    let aligned = canon ? {
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,
       nonFinal: canon.nonFinal === true, transferExactMatch: canon.transferExactMatch === true,
       transferMismatch: canon.transferMismatch === true, transferState: canon.transferState || null,
-      complianceOutcome: canon.complianceOutcome || null, executionResult: canon.executionResult || null,
+      complianceOutcome: canon.complianceOutcome || null, scopedComplianceOutcome: canon.scopedComplianceOutcome || null,
+      executionResult: canon.executionResult || null, packageFullyCompliant: canon.packageFullyCompliant ?? null,
+      verifierRevision: canon.verifierRevision || null, currentVerificationRun: canon.currentVerificationRun || null,
+      historicalVerificationRuns: canon.historicalVerificationRuns || [], failedScopes: canon.failedScopes || [],
+      unaffectedScopedChecks: canon.unaffectedScopedChecks || [], supersededOverallPass: canon.supersededOverallPass === true,
       doNotRepeatVerification: pkg.doNotRepeatVerification === true || canon.closedForFurtherExecution === true,
     } : pkg;
+    if (canon) {
+      const setFact = (key, label, status, detail, evidence = [], blocking = null) => {
+        const existing = arr(aligned.requiredFacts).find(item => item.key === key);
+        const next = {key, label, status, detail, blocking: blocking === null ? ['missing', 'conflicting'].includes(status) : blocking, evidence, confidence: 'strongly_inferred'};
+        aligned.requiredFacts = existing ? arr(aligned.requiredFacts).map(item => item.key === key ? next : item) : [...arr(aligned.requiredFacts), next];
+        aligned.missingEvidence = arr(aligned.missingEvidence).filter(item => item.key !== key);
+        aligned.conflictingEvidence = arr(aligned.conflictingEvidence).filter(item => item.key !== key);
+        if (status === 'missing') aligned.missingEvidence = [...aligned.missingEvidence, {key, label, detail, blocking: next.blocking}];
+        if (status === 'conflicting') aligned.conflictingEvidence = [...aligned.conflictingEvidence, {key, label, detail}];
+      };
+      if (canon.transferExactMatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'observed', 'exact transferred/re-hashed artifact hash agreement observed', [], true);
+      else if (canon.transferMismatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'conflicting', 'transferred/re-hashed artifact hash mismatch observed', [], true);
+      const latestRun = canon.currentVerificationRun || null;
+      const failedScopeText = latestRun?.failedChecks?.length ? latestRun.failedChecks.join(', ') : arr(canon.failedScopes).join(', ');
+      if (canon.executionResult === 'failed_or_partial' || failedScopeText) {
+        setFact('verification_execution_result', 'Verification execution and test/compliance result', 'conflicting', `latest verifier ${latestRun?.verifierRevision || canon.verifierRevision || 'unknown'} failed scope(s): ${failedScopeText || 'verification result failed'}; unaffected scoped checks remain valid: ${arr(canon.unaffectedScopedChecks).slice(0, 16).join(', ') || 'see evidence'}${canon.supersededOverallPass ? '; earlier overall pass is historical/superseded' : ''}`, latestRun?.sourceUrl ? [{url: latestRun.sourceUrl}] : [], true);
+      } else if (canon.executionResult === 'passed') {
+        setFact('verification_execution_result', 'Verification execution and test/compliance result', 'observed', latestRun ? `latest verifier ${latestRun.verifierRevision || 'unknown'} passed (${latestRun.counts?.passed ?? '?'} passed, ${latestRun.counts?.failed ?? 0} failed)` : 'verification result passed', latestRun?.sourceUrl ? [{url: latestRun.sourceUrl}] : [], true);
+      }
+      if (canon.complianceOutcome === 'failed_or_blocker') setFact('compliance_notices', 'Compliance/notices/package outcome', 'conflicting', `package compliance outcome failed/blocker${canon.scopedComplianceOutcome === 'passed' ? '; scoped notices check passed but package not fully compliant' : ''}`, latestRun?.sourceUrl ? [{url: latestRun.sourceUrl}] : [], true);
+      else if (canon.complianceOutcome === 'passed' && !failedScopeText) setFact('compliance_notices', 'Compliance/notices/package outcome', 'observed', 'compliance outcome passed', [], true);
+      if (canon.packageFullyCompliant === false) {
+        setFact('package_full_compliance', 'Package fully compliant across current verification scopes', 'conflicting', `not fully compliant: failed scope(s) ${failedScopeText || 'see verification'}; unaffected scoped checks preserved: ${arr(canon.unaffectedScopedChecks).slice(0, 16).join(', ') || 'see evidence'}${canon.historicalVerificationRuns?.length ? `; historical verifier runs preserved: ${canon.historicalVerificationRuns.map(run => `${run.verifierRevision || run.commentId}:${run.result}`).join(', ')}` : ''}`, latestRun?.sourceUrl ? [{url: latestRun.sourceUrl}] : [], true);
+      } else if (canon.packageFullyCompliant === true) {
+        aligned.conflictingEvidence = arr(aligned.conflictingEvidence).filter(item => item.key !== 'package_full_compliance');
+      }
+      if (canon.closedForFurtherExecution === true) setFact('qa_closeout_no_repeat', 'QA assessment closure / duplicate execution avoidance', 'observed', arr(canon.closedScopes).join('; ') || 'closed for further execution / no repeat', [], false);
+      if (latestRun?.counts) {
+        aligned.testOutcomes = [latestRun.counts];
+        aligned.executionStatus = `latest verifier ${latestRun.verifierRevision || 'unknown'}: ${latestRun.counts.passed ?? 0} passed, ${latestRun.counts.failed ?? 0} failed, ${latestRun.counts.skipped ?? 0} skipped`;
+      }
+      if (latestRun?.sourceUrl) {
+        aligned.sourceEvidence = uniq([latestRun.sourceUrl, ...arr(aligned.sourceEvidence)]);
+        const latestEvidence = {id: `verification-run:${latestRun.commentId || latestRun.verifierRevision || 'latest'}`, action: 'verification_run', commentId: latestRun.commentId || null, sourceUrl: latestRun.sourceUrl, summary: `latest verifier ${latestRun.verifierRevision || 'unknown'}: ${latestRun.result || 'unknown'}${failedScopeText ? `; failed scopes: ${failedScopeText}` : ''}`};
+        aligned.applicableEvidence = [...arr(aligned.applicableEvidence).filter(item => item.id !== latestEvidence.id), latestEvidence].slice(-12);
+      }
+    }
     if (!mergedPackages.has(key)) mergedPackages.set(key, aligned);
     else {
       const existing = mergedPackages.get(key);
@@ -277,7 +318,18 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       existing.doNotRepeatVerification = existing.doNotRepeatVerification === true || aligned.doNotRepeatVerification === true;
     }
   }
-  packageAssessments = [...mergedPackages.values()];
+  packageAssessments = [...mergedPackages.values()].map(pkg => {
+    const facts = arr(pkg.requiredFacts);
+    const missing = arr(pkg.missingEvidence);
+    const conflicting = arr(pkg.conflictingEvidence);
+    const status = facts.length ? summaryStatus(facts) : pkg.status;
+    return {
+      ...pkg, status,
+      observedFacts: facts.filter(f => f.status === 'observed').map(f => ({key: f.key, detail: f.detail, evidence: compactReferences(f.evidence), confidence: f.confidence})),
+      unresolvedDependencies: missing.filter(f => f.blocking).map(f => f.key),
+      safeToUse: status === 'complete',
+    };
+  });
 
   // Verification requests / claims, including prose actionable requests not in legacy extraction.
   const requestAssessments = [];

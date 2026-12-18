@@ -8,7 +8,7 @@ import { readChangeLog, decodeChangeCursor, encodeChangeCursor } from './store.m
 import { configuredRoleBudgets, primaryProductKey, roleByKey, roleIsCoordinator, roleProductKeys } from './config.mjs';
 import { assessCompleteness } from './completeness.mjs';
 import { buildSourceFreshness } from './source-freshness.mjs';
-import { reconcileWorkCounts } from './operational-state.mjs';
+import { reconcileWorkCounts, formatWorkCountReconciliation } from './operational-state.mjs';
 
 function configuredRoles(config) {
   return Array.isArray(config?.roles) ? config.roles : [];
@@ -1064,8 +1064,8 @@ function markdownForBriefing(b) {
     lines.push('');
   }
   if (b.workCountReconciliation?.milestones?.length) {
-    const rec = b.workCountReconciliation.milestones.filter(m => m.documented.total > 0 || m.latestReported).map(m => `${m.milestone}: ledger ${m.documented.accepted}/${m.documented.total}${m.documented.sourceRefSha ? ` @${String(m.documented.sourceRefSha).slice(0, 10)}` : ''}; latest report ${m.latestReported ? `${m.latestReported.accepted}/${m.latestReported.total}` : 'none'} (${m.agreement === true ? 'agrees' : m.agreement === false ? 'DISCREPANCY' : 'no matching report'})`).join('; ');
-    lines.push(`## Work-count reconciliation\n- ${rec}\n`);
+    const rec = formatWorkCountReconciliation(b.workCountReconciliation);
+    if (rec) lines.push(`## Work-count reconciliation\n- ${rec}\n`);
   }
   if (Array.isArray(b.completedEvidence) && b.completedEvidence.length) {
     lines.push('## Completed evidence and assessments');

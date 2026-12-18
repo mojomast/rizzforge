@@ -2,6 +2,7 @@
 // Documents are untrusted data; parsers only extract structured facts and links.
 
 import { independentProducts, ownerRoleKey, primaryProductKey, productForText, productMap } from './config.mjs';
+import { extractDocumentAcceptanceClaims } from './document-discovery.mjs';
 import {
   branchNameFromText, createShaResolver, extractFullShas, extractRequestsFromText, firstLine, normalizeText,
   parseTableBlocks, parseVerificationText, stripMarkdown, tokenSet, topicOverlap,
@@ -520,9 +521,11 @@ export function parseDynamicDocuments(config, documents, { repository, resolver,
       fragments.forgeGate = { docUrl: resolveDocUrl(repository, doc), docRef: doc.ref, docRefSha: doc.refSha, requirements, text: doc.content, sourceId: docEntityId };
     }
   }
+  const documentAcceptanceClaims = extractDocumentAcceptanceClaims(documents, {config, repository});
   return {
     documentEntities, releaseBlockers, verificationRequests, knownDefects, forgeRequirements, sourceInputs, artifacts, products,
     pins, ownership, tempWorkers, fragments, parseErrors, authoritativeDocs: Object.fromEntries([...authoritative.entries()].map(([path, doc]) => [path, doc])),
+    documentAcceptanceClaims,
   };
 }
 

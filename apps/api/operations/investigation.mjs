@@ -7,7 +7,7 @@
 const arr = value => Array.isArray(value) ? value : [];
 const uniq = values => [...new Set(values.filter(Boolean))];
 const norm = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const tokens = value => uniq(norm(value).split(' ').filter(t => t.length >= 4));
+const tokens = value => uniq(norm(value).split(' ').filter(t => t.length >= 4 || /^\d{2,}$/.test(t)));
 
 export function investigationBudgets(input = {}, config = null) {
   const cfg = config?.investigation || {};
@@ -25,6 +25,7 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
   const findings = arr(ctx.findings);
   const verifications = arr(ctx.entities?.verification);
   const requests = arr(ctx.entities?.verification_request);
+  const documentClaims = arr(ctx.entities?.document_acceptance_claim);
   const queryTokens = tokens(`${question || ''} ${anchor || ''}`);
   const anchorText = String(anchor || '').trim();
   const matches = [];
@@ -42,9 +43,16 @@ export function planInvestigation(ctx, {role = null, question = null, anchor = n
     return queryTokens.filter(tok => hay.includes(tok)).length >= Math.max(1, Math.ceil(queryTokens.length / 2));
   };
   for (const subject of subjects) {
-    const hay = `${subject.commentId || ''} ${subject.targetRevision || ''} ${subject.targetBranch || ''} ${subject.artifactSha256 || ''} ${(subject.artifactNames || []).join(' ')} ${subject.whatChanged || ''} ${subject.requestedAction || ''} ${(subject.affectedRoleKeys || []).join(' ')}`;
+    const run = subject.verificationRun || null;
+    const hay = `${subject.commentId || ''} ${subject.targetRevision || ''} ${subject.artifactRevision || ''} ${subject.targetBranch || ''} ${subject.artifactSha256 || ''} ${(subject.artifactNames || []).join(' ')} ${subject.whatChanged || ''} ${subject.requestedAction || ''} ${(subject.affectedRoleKeys || []).join(' ')} ${run?.verifierRevision || ''} ${arr(run?.failedChecks).join(' ')} ${arr(run?.passedChecks).join(' ')} ${run?.failedScopeDetail || ''}`;
     if ((subject.actionable && (!anchorText && !queryTokens.length ? (!role || (subject.affectedRoleKeys || []).includes(role)) : matchesText(hay))) || (subject.affectedRoleKeys || []).includes(role) && !anchorText && !queryTokens.length) {
-      matches.push({kind: 'actionable_subject', id: subject.id, commentId: subject.commentId, action: subject.action, title: subject.whatChanged, summary: [subject.requestedAction, subject.result, subject.complianceOutcome].filter(Boolean).join('; '), sourceUrl: subject.sourceUrl, occurredAt: subject.occurredAt, targetRevision: subject.targetRevision, artifactSha256: subject.artifactSha256, closedAssessment: subject.closedAssessment === true, confidence: subject.confidence});
+      matches.push({kind: 'actionable_subject', id: subject.id, commentId: subject.commentId, action: subject.action, title: subject.whatChanged, summary: [subject.requestedAction, subject.result, subject.complianceOutcome, run?.verifierRevision ? `verifier=${run.verifierRevision}` : null, arr(run?.failedChecks).length ? `failed scopes=${arr(run.failedChecks).join(',')}` : null].filter(Boolean).join('; '), sourceUrl: subject.sourceUrl, occurredAt: subject.occurredAt, targetRevision: subject.targetRevision, artifactRevision: subject.artifactRevision || null, artifactSha256: subject.artifactSha256, closedAssessment: subject.closedAssessment === true, confidence: subject.confidence});
+    }
+  }
+  for (const claim of documentClaims) {
+    const hay = `${claim.id || ''} ${claim.sourcePath || ''} ${claim.sourceRef || ''} ${claim.sourceRefSha || ''} ${claim.excerpt || ''} ${(claim.formalTotals || []).map(total => `${total.accepted}/${total.total} ${total.scope}`).join(' ')} ${(claim.referencedLedgers || []).map(ledger => `${ledger.qualifier || ''} ${ledger.revision || ''} ${ledger.treeSha || ''} ${JSON.stringify(ledger.stateBreakdown || {})}`).join(' ')} ${(claim.candidateAdditionalIdentifiers || []).join(' ')} ${(claim.additionalAcceptanceMentions || []).map(item => item.text || '').join(' ')}`;
+    if ((anchorText || queryTokens.length) && matchesText(hay)) {
+      matches.push({kind: 'document_acceptance_claim', id: claim.id, title: claim.sourcePath || 'Cross-document acceptance claim', summary: `${(claim.formalTotals || []).map(total => `${total.scope} ${total.accepted}/${total.total}`).join('; ')}${claim.referencedLedgers?.[0] ? `; ${claim.referencedLedgers[0].qualifier || ''} ledger ${claim.referencedLedgers[0].revision}` : ''}`, sourceUrl: claim.sourceUrl || null, occurredAt: claim.committedAt || claim.observedAt || null, sourcePath: claim.sourcePath || null, sourceRefSha: claim.sourceRefSha || null, referencedLedgers: claim.referencedLedgers || [], candidateAdditionalIdentifiers: claim.candidateAdditionalIdentifiers || [], confidence: claim.confidence});
     }
   }
   for (const finding of findings) {

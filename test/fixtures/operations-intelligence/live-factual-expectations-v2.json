@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "derivation": "Independently transcribed from raw source evidence at the 2026-12-18 baseline: PR #2 comments 7826331272, 7826387504, 7826673737, 7826478883, 7826499950, 7826860057, 7827917043; PR #7 comment 7816351101 + receiving acknowledgements; ledger docs/next-level/ledger.md at 405340f3 and Linux status comments. These are not generated from normalized surface outputs.",
+  "derivation": "Independently transcribed from raw source evidence at 2026-12-18: PR #2 comments 7826331272, 7826387504, 7826673737, 7826478883, 7826499950, 7826860057, 7827917043, 7828593357, 7828649736, 7828710993; PR #7 comment 7816351101 + receiving acknowledgements; published ledger docs/next-level/ledger.md at 405340f3; published engineering handoff docs/handoff/091-next-wave.md at 95619a8d (working ledger 4c33a2df unavailable); Linux status comments. These expectations are not generated from normalized surface outputs.",
   "packages": [
     {
       "name": "rizzdaw-0.9.1-eval-usability-r2.zip",
@@ -11,7 +11,8 @@
         "complianceOutcome": "passed",
         "executionResult": "passed",
         "nonFinal": true,
-        "sourceRevision": "2b926ee5f8699d7d42e6daf141820161f1634162"
+        "sourceRevision": "2b926ee5f8699d7d42e6daf141820161f1634162",
+        "closedForFurtherExecution": true
       }
     },
     {
@@ -37,6 +38,66 @@
         "nonFinal": true,
         "closedForFurtherExecution": true
       }
+    },
+    {
+      "name": "rizzdaw-0.9.1-rc4-candidate.zip",
+      "sha256": "d3cbae9a7d0d9a3ccd8a201d7f95958d068f05f2937c3e3fd75d5a0394e94524",
+      "expect": {
+        "transferExactMatch": true,
+        "transferState": "exact_match",
+        "sourceRevision": "5d9d135c8208e25f34d82620c402f4c2a929adff",
+        "nonFinal": true,
+        "executionResult": "failed_or_partial",
+        "complianceOutcome": "failed_or_blocker",
+        "scopedComplianceOutcome": "passed",
+        "packageFullyCompliant": false,
+        "verifierRevision": "1cad54cb0d4cdea473091be708fca1b3a86fcbc2",
+        "failedScopes": {
+          "includesAny": [
+            "archive-integrity"
+          ]
+        },
+        "unaffectedScopedChecks": {
+          "everyIncludes": [
+            "audit-archive",
+            "manifest-archive",
+            "manifest-tree",
+            "rune-notices",
+            "package-readme",
+            "smoke-cli",
+            "compat",
+            "upgrade-rollback",
+            "version"
+          ]
+        },
+        "historicalVerificationRuns": {
+          "lengthAtLeast": 2,
+          "arrayContains": [
+            {
+              "verifierRevision": "fa17d1ebbc200e70758bd6aa9ae929afc41e190e",
+              "result": "passed",
+              "superseded": true
+            },
+            {
+              "verifierRevision": "a15756f6",
+              "result": "passed",
+              "superseded": true
+            }
+          ]
+        },
+        "currentVerificationRun": {
+          "verifierRevision": "1cad54cb0d4cdea473091be708fca1b3a86fcbc2",
+          "result": "failed",
+          "overallPass": false,
+          "counts": {
+            "passed": 13,
+            "failed": 1,
+            "skipped": 0
+          }
+        },
+        "supersededOverallPass": true,
+        "closedForFurtherExecution": false
+      }
     }
   ],
   "workCounts": [
@@ -45,10 +106,24 @@
       "documentedAccepted": 58,
       "documentedTotal": 64,
       "sourceRefSha": "405340f3e6e8101263a3b70c8591ad6bb5bd4bd8",
-      "latestReportedAccepted": 58,
+      "latestReportedAccepted": 59,
       "latestReportedTotal": 64,
-      "agreement": true,
-      "note": "Published ledger at 405340f3 enumerates 58 accepted NL1 rows; synchronized Linux status comments at that revision report 58/64 NL1 (58/98 campaign). No 59/64 claim exists in the synchronized evidence; a 59/64 local acceptance would be a newer/unpublished revision and must be surfaced as a reported-vs-ledger discrepancy if observed."
+      "latestReportedSourceRefSha": "95619a8d87b84130d32e77df235e4683fb153942",
+      "latestReportedSourcePath": "docs/handoff/091-next-wave.md",
+      "agreement": false,
+      "differenceKinds": [
+        "accepted_count_mismatch",
+        "reported_additional_acceptance"
+      ],
+      "workingLedgerRevision": "4c33a2dfb49906b0ed598b86e381301401dc9545",
+      "workingLedgerTreeSha": "189ac233367b75f0d4cacff92b73e5f1c3a4c92d",
+      "workingLedgerAvailable": false,
+      "reportedAdditionalAcceptance": 1,
+      "additionalCandidateIdentifiers": [
+        "Q2",
+        "T-211"
+      ],
+      "note": "Published ledger at 405340f3 enumerates 58 accepted NL1 rows. Published engineering handoff 091-next-wave.md at 95619a8d references newer working ledger 4c33a2df and reports 59/64 NL1 (59/98 campaign), explaining the delta as Q2 acceptance after the RC3 ledger; working ledger revision is unavailable for independent verification."
     }
   ],
   "handoffs": [

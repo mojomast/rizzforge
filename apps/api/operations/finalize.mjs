@@ -701,6 +701,7 @@ export function finalizeModel(config, input) {
       forgeGate: forgeGate ? { docUrl: forgeGate.docUrl, docRef: forgeGate.docRef, docRefSha: forgeGate.docRefSha, requirements: forgeGate.requirements, sourceId: forgeGate.sourceId } : null,
     },
     parseErrors: documentsResult.parseErrors || [],
+    documentAcceptanceClaims: documentsResult.documentAcceptanceClaims || [],
     timelineEvents,
     branches, commits, pulls, checks, releases, tags,
     _comments: comments.map((comment) => ({

@@ -5,7 +5,7 @@ import {buildEvidenceApplicability, projectChangeEntry} from './agent-intelligen
 import {readChangeLog, encodeChangeCursor, decodeChangeCursor} from './store.mjs';
 import {buildSourceFreshness} from './source-freshness.mjs';
 import {assessCompleteness} from './completeness.mjs';
-import {buildOperationalStateSnapshot, summarizeObservedPackages} from './operational-state.mjs';
+import {buildOperationalStateSnapshot, formatWorkCountReconciliation, summarizeObservedPackages} from './operational-state.mjs';
 
 const arr = value => Array.isArray(value) ? value : [];
 const uniq = values => [...new Set(values.filter(Boolean))];
@@ -77,7 +77,17 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     };
   });
   const packageLimit = 8;
-  const packages = allPackages.slice(0, packageLimit);
+  const packagePriority = pkg => {
+    let score = 0;
+    if (pkg.currentVerificationRun) score += 20;
+    if (pkg.currentVerificationRun?.verifierRevision) score += 5;
+    if (arr(pkg.failedScopes).length || pkg.packageFullyCompliant === false) score += 10;
+    if (pkg.nonFinal) score += 2;
+    return score;
+  };
+  const orderedPackages = allPackages.slice().sort((a, b) => packagePriority(b) - packagePriority(a)
+    || String(a.name || '').localeCompare(String(b.name || '')) || String(a.sha256 || '').localeCompare(String(b.sha256 || '')));
+  const packages = orderedPackages.slice(0, packageLimit);
   const packageOverflow = allPackages.length > packages.length ? {
     truncated: true, returned: packages.length, total: allPackages.length,
     continuation: `${completenessBase}section=packages&offset=${packages.length}&limit=20`,
@@ -117,7 +127,15 @@ export async function buildCoordination(ctx, {role = null, since = null, maxToke
     executionStatus: pkg.executionStatus || null,
     testOutcomes: pkg.testOutcomes || [],
     compliance: pkg.complianceOutcome || 'unknown',
+    scopedComplianceOutcome: pkg.scopedComplianceOutcome || null,
     complianceDetail: pkg.complianceDetail || null,
+    packageFullyCompliant: pkg.packageFullyCompliant ?? null,
+    verifierRevision: pkg.verifierRevision || null,
+    failedScopes: pkg.failedScopes || [],
+    unaffectedScopedChecks: pkg.unaffectedScopedChecks || [],
+    historicalPassSuperseded: pkg.supersededOverallPass === true,
+    currentVerificationRun: pkg.currentVerificationRun || null,
+    historicalVerificationRuns: pkg.historicalVerificationRuns || [],
     closedForFurtherExecution: pkg.closedForFurtherExecution === true,
     sourceEvidence: pkg.sourceEvidence?.slice(0, 4) || [],
   }));
@@ -321,12 +339,12 @@ function coordinationMarkdown(c) {
   lines.push('');
   lines.push(`**Baseline:** ${clip(c.baseline.statement, 240)}`);
   lines.push(`**Next pin:** ${c.nextPin.nextExpectedRevision ? `\`${c.nextPin.nextExpectedRevision}\`${c.nextPin.targetBranch ? ` on ${c.nextPin.targetBranch}` : ''}${c.nextPin.targetReason ? ` — ${clip(c.nextPin.targetReason, 120)}` : ''}${c.nextPin.targetSource?.url ? ` (${c.nextPin.targetSource.url})` : ''}` : 'no explicit next pin/amendment observed beyond current candidate sequence'}`);
-  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 42)} [${String(p.sha256 || 'unknown').slice(0, 16)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
+  lines.push(`**Package/receipt:** ${c.packageAndReceipt.length ? c.packageAndReceipt.map(p => `${clip(p.name, 42)} [${String(p.sha256 || 'unknown').slice(0, 16)}…]: transfer=${p.transferState}; exec=${p.executionResult}${p.testOutcomes?.length ? ` (${p.testOutcomes.map(t => `${t.passed || 0}p/${t.failed || 0}f/${t.skipped ?? 0}s`).join(';')})` : ''}; compliance=${p.compliance}${p.scopedComplianceOutcome && p.scopedComplianceOutcome !== p.compliance ? ` (scoped ${p.scopedComplianceOutcome})` : ''}${p.packageFullyCompliant === false ? `; NOT fully compliant [failed: ${clip((p.failedScopes || []).join(', ') || 'see evidence', 70)}; verifier ${String(p.verifierRevision || 'unknown').slice(0, 8)}; unaffected scoped checks preserved=${p.unaffectedScopedChecks?.length || 0}${p.historicalPassSuperseded ? '; earlier overall pass superseded' : ''}]` : ''}; non-final=${p.nonFinal}; no-repeat=${p.closedForFurtherExecution}`).join(' | ') : 'no exact package identity/transfer receipt observed'}${c.overflow.packageAndReceipt.truncated ? ` | +${c.overflow.packageAndReceipt.total - c.overflow.packageAndReceipt.returned} more packages (${c.overflow.packageAndReceipt.continuation})` : ''}`);
   lines.push(`**Remaining proof:** ${c.remainingProof.immediateTotal} immediate obligation(s) (${c.remainingProof.immediate.length} listed; continuation: ${c.remainingProof.immediateOverflow.continuation || 'n/a'}); ${c.remainingProof.verificationCount} verification request/amendment(s); ${c.remainingProof.criticalOmissions} critical omission(s); acknowledged published dispatches not completed=${c.remainingProof.acknowledgedRoleBoundaryDispatchesNotCompleted ?? 0}; completeness=${c.remainingProof.completenessStatus}.`);
   lines.push(`**Who owes what:** ${c.whoOwesWhat.length ? c.whoOwesWhat.slice(0, 4).map(w => `${w.role}: ${w.actions.slice(0, 2).map(a => clip(a, 64)).join('; ')}`).join(' | ') : 'no role-specific action established'}`);
   if (c.workCountReconciliation?.milestones?.length) {
-    const rec = c.workCountReconciliation.milestones.filter(m => m.documented.total > 0 || m.latestReported).map(m => `${m.milestone}: ledger ${m.documented.accepted}/${m.documented.total}${m.documented.sourceRefSha ? ` @${String(m.documented.sourceRefSha).slice(0, 10)}` : ''}; latest report ${m.latestReported ? `${m.latestReported.accepted}/${m.latestReported.total}` : 'none'} (${m.agreement === true ? 'agrees' : m.agreement === false ? 'DISCREPANCY' : 'no matching report'})`).join('; ');
-    lines.push(`**Work-count reconciliation:** ${rec}`);
+    const rec = formatWorkCountReconciliation(c.workCountReconciliation);
+    if (rec) lines.push(`**Work-count reconciliation:** ${rec}`);
   }
   lines.push(`**Completion evidence:** ${c.completionEvidenceReconciliation ? `${c.completionEvidenceReconciliation.acceptedWorkPackages} accepted; ${c.completionEvidenceReconciliation.reportedAcceptedWithLedgerAcceptanceEvidence} with ledger acceptance evidence; ${c.completionEvidenceReconciliation.linkedToVerificationResult} linked to explicit verification; ${c.completionEvidenceReconciliation.notLinkedToVerificationEntity} unlinked (primarily extraction/linking limitation); ${c.completionEvidenceReconciliation.reportedAcceptedWithResidualOpenChecks} with residual open checks` : 'not available'}.`);
   lines.push('');

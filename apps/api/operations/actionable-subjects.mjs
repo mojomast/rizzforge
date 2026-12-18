@@ -45,7 +45,10 @@ function explicitRevisions(text, sourceComment, matched = {}) {
     [/\b(?:candidate\s+source\s+checkout|candidate\s+revision|source\s+revision|exact\s+candidate(?:\s+verified)?|active\s+candidate|current\s+candidate|source\s+checkout)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'candidate', 100],
     [/\b(?:independent\s+replay\s+PASS|verified|re-?verified|pass(?:ed)?)\s+on\s+`?([0-9a-f]{7,40})`?/gi, 'verified_pin', 92],
     [/\b(?:amended\s+pin|respin\s+target|(?:target|pin)\s+(?:is\s+)?now|new\s+target|target\s+pin|current\s+pin|amend(?:ed|ment)?\s+pin)\b[^`\n]{0,30}`?([0-9a-f]{7,40})`?/gi, 'target', 95],
+    [/\b(?:task|plan|feat|fix|docs|preview|devin|release|integration)\/[A-Za-z0-9_.\-/]+`?\s+(?:commit|head)\s*`?([0-9a-f]{7,40})`?/gi, 'artifact_revision', 102],
+    [/\b(?:source\s+payload\s+pin|payload\s+pin)\b[\s\S]{0,160}?\b([0-9a-f]{40})\b/gi, 'artifact_revision', 101],
     [/`?([0-9a-f]{7,40})`?\s+(?:evaluation\s+build|candidate\s+input|respin|non[- ]final)/gi, 'evaluation_or_input_build', 76],
+    [/`?(?:[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+)`?\s*\(`?([0-9a-f]{7,40})`?\)/gi, 'labeled_artifact_revision', 78],
     [/\b(?:PR\s+head|pull\s+request\s+head)\b[^`\n]{0,20}`?([0-9a-f]{7,40})`?/gi, 'pr_head', 45],
     [/@\s*`?([0-9a-f]{7,40})`?/gi, 'at_revision', 90],
     [/\b(?:task|plan|feat|fix|docs|preview|devin|release|integration)\/[A-Za-z0-9_.\-/]+\s*(?:@|at)\s*`?([0-9a-f]{7,40})`?/gi, 'branch_revision', 88],
@@ -81,11 +84,12 @@ function extractArtifacts(text) {
     if (!/(?:sha-?256|sha256|hash|zip|artifact|package|transferred|re-hashed|reported|expected|local\/transfer)/i.test(context)) continue;
     hashes.push({sha256: match[0].toLowerCase(), context: norm(value.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60)).slice(0, 180), index: match.index});
   }
-  const names = unique([...value.matchAll(/`?([A-Za-z0-9][A-Za-z0-9_.-]{2,120}\.zip)`?/gi)].map(m => m[1]));
+  const names = unique([...value.matchAll(/`?([A-Za-z0-9][A-Za-z0-9_.-]{2,120}\.zip)(?![A-Za-z0-9_])/gi)].map(m => m[1]));
   const reportHashes = [];
   for (const name of names) {
     const index = value.indexOf(name);
-    const nearby = hashes.find(h => Math.abs(h.index - index) < Math.max(500, value.indexOf(name) + name.length * 20));
+    const nearby = hashes.filter(h => Math.abs(h.index - index) <= 650)
+      .sort((a, b) => Math.abs(a.index - index) - Math.abs(b.index - index))[0] || null;
     if (nearby) reportHashes.push({name, sha256: nearby.sha256});
   }
   return {hashes: unique(hashes.map(h => h.sha256)).map(sha => hashes.find(h => h.sha256 === sha)), names, artifacts: reportHashes};
@@ -110,14 +114,16 @@ function extractOutcome(text) {
   const complianceMention = /\b(?:compliance|notices?|license|licensing|rune-notices|audit-archive|audit-tree)\b/i.test(value);
   let complianceOutcome = null;
   if (complianceMention) {
+    // Zero-count phrases such as "0 missing" are passing evidence, not failures.
+    const complianceFailureText = value.replace(/\b(?:0|zero)\b[`*\s]{0,4}(?:mismatches?|missing|failed|errors?|extra|different)\b/gi, 'zero_ok');
     const failurePatterns = [
       /\b(?:compliance[- ]blocker|packaging[- ]compliance[- ]blocker|notice gap|not fully clean|omits)\b/i,
-      /\b(?:rune-notices|notices?|compliance|audit-(?:archive|tree))[^\n]{0,180}\b(?:FAILED|failed|blocker|blocked|missing|gap|incomplete)\b/i,
-      /\b(?:FAILED|failed|blocker|missing)[^\n]{0,100}\b(?:rune-notices|notices?|compliance)\b/i,
+      /\b(?:rune-notices|notice coverage|notices?|compliance|audit-(?:archive|tree))[^\n]{0,80}?(?<!0 )\b(?:FAILED|failed|missing|gap|incomplete)\b/i,
+      /\b(?:FAILED|failed|missing)[^\n]{0,80}\b(?:rune-notices|notices?|compliance)\b/i,
       /\b\d{1,2}\s*\/\s*(?:25|[1-9]\d{0,2})\s*(?:passed)?[^\n]{0,60}\b\d{1,2}\s*\/\s*(?:25|[1-9]\d{0,2})\s*failed\b/i,
       /\bremains? (?:an? )?(?:open|blocking)\b[^\n]{0,80}\b(?:compliance|notices?|license|licensing)\b/i,
     ];
-    if (failurePatterns.some(pattern => pattern.test(value))) complianceOutcome = 'failed_or_blocker';
+    if (failurePatterns.some(pattern => pattern.test(complianceFailureText))) complianceOutcome = 'failed_or_blocker';
     else if (/\b(?:25\/25|notices gate[^.\n]{0,80}passed|certifiable by construction|compliance[^.\n]{0,50}(?:pass|passed|verified|closed)|rune-notices[^\n]{0,400}25\/25)\b/i.test(value)) complianceOutcome = 'passed';
   }
   const outstanding = [];
@@ -129,8 +135,8 @@ function extractOutcome(text) {
   const reproducibility = [];
   if (/\breproducib/i.test(value)) reproducibility.push('reproducibility limitation recorded');
   if (/\b(?:byte differences?|bit-for-bit|exe differences?|hash mismatch)\b/i.test(value)) reproducibility.push('artifact bytes/hash differ from independent rebuild; not automatically a runtime defect');
-  const transferContext = /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|exact\s+artifact\s+transfer|artifact\s+transfer)\b/i.test(value) && /\b(?:sha-?256|zip|archive)\b/i.test(value);
   const exactMatch = /\b(?:exact(?:\s+byte-for-byte)?\s+match|matched\s+exactly|re-?hash(?:ed)?[^.\n]{0,120}(?:exact|identical|byte-for-byte|same\s+sha-?256)|hash[^.\n]{0,60}(?:exact\s+match|matches|agreement|byte-for-byte|identical)|same\s+sha-?256|byte-for-byte[^.\n]{0,48}(?:match|agreement|identical)|0\s+mismatches)\b/i.test(value);
+  const transferContext = (/\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|exact\s+artifact\s+transfer|artifact\s+transfer)\b/i.test(value) || exactMatch) && /\b(?:sha-?256|zip|archive)\b/i.test(value);
   const transferMismatch = transferContext && !exactMatch && /\b(?:hash\s+mismatch|sha-?256\s+mismatch|does\s+not\s+match|hashes?\s+differ|mismatch(?:ed)?\s+hash|different\s+sha-?256)\b/i.test(value);
   return {
     executionCompleted: hasResult && (counts.length > 0 || exitCodes.length > 0 || /completed|finished|passed|failed|verified/i.test(value)),
@@ -141,6 +147,65 @@ function extractOutcome(text) {
     publicationEligible: false,
   };
 }
+
+function extractVerificationRunDetails(text, outcome = {}) {
+  const value = String(text || '');
+  const verifierPatterns = [
+    /(?:RE\s+Consolidated\s+Verifier|Consolidated\s+Verifier|Current\s+Stable\s+Helper|Stable\s+Helper|Verifier)\s*Pin[^`\n]{0,24}`?([0-9a-f]{7,40})`?/i,
+    /`?([0-9a-f]{7,40})`?\s+(?:Raw-CD\s+)?Verifier\b/i,
+    /Verifier\s+(?:Rerun|Revision|Pin)\s*[:\-]?\s*[*`\s]*`?([0-9a-f]{7,40})`?/i,
+    /Helper\s+Pin\s*[:\-]?\s*[*`\s]*`?([0-9a-f]{7,40})`?/i,
+  ];
+  let verifierRevision = null;
+  for (const pattern of verifierPatterns) { const match = pattern.exec(value); if (match && /[a-f]/i.test(match[1])) { verifierRevision = match[1].toLowerCase(); break; } }
+  const stop = new Set(['all', 'passed', 'failed', 'checks', 'check', 'other', 'exit', 'zip', 'raw', 'entries', 'pass', 'fail', 'skip', 'skipped', 'status', 'result', 'results', 'test', 'tests', 'verification', 'release', 'package', 'notes', 'readme', 'verifier', 'rerun', 'bin', 'raw-cd', 'evidence', 'reused', 'rc3', 'rc4']);
+  const checkToken = (token, allowSingle = false) => {
+    const normalized = String(token || '');
+    return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(normalized) && (allowSingle || normalized.includes('-')) && !stop.has(normalized);
+  };
+  const failedChecks = unique([
+    ...[...value.matchAll(/(?:First\s*(?:&\s*Only)?\s*Failure|Only\s+Failure|First\s+Failure|Failure|Failed\s+check(?:s)?)\s*\*{0,2}\s*:?\s*\*{0,2}\s*`?([a-z][a-z0-9-]{2,50})`?/gi)].map(m => m[1]),
+    ...[...value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*(?:\||—|:)\s*(?:FAILED|failed\b)/g)].map(m => m[1]),
+    ...[...value.matchAll(/`?([a-z][a-z0-9-]{2,50})`?\s*\(exit\s*=?\s*1\)/g)].map(m => m[1]),
+    ...[...value.matchAll(/(?:→|->)\s*`?([a-z][a-z0-9-]{2,50})`?\s+(?:FAILED|failed\b)/gi)].map(m => m[1]),
+  ]).filter(token => checkToken(token, true));
+  const passedSet = new Set();
+  for (const line of value.split(/\n+/)) {
+    if (/All\s+\d+\s+other\s+checks?\s+passed/i.test(line)) {
+      const after = line.slice(line.search(/All\s+\d+\s+other\s+checks?\s+passed/i));
+      for (const token of after.matchAll(/`?([a-z][a-z0-9-]{2,50})`?/g)) if (checkToken(token[1], true) && !failedChecks.includes(token[1])) passedSet.add(token[1]);
+      continue;
+    }
+    if (!/(?:all\s+(?:\d+\s+)?(?:other\s+)?checks?\s+passed|—\s*all\s+`?passed`?|all\s+\d+\/\d+\s+(?:CONSOLIDATED\s+)?(?:CHECKS\s+)?PASS)/i.test(line)) continue;
+    for (const token of line.matchAll(/`([a-z][a-z0-9-]{2,50})`/g)) if (checkToken(token[1], true) && !failedChecks.includes(token[1])) passedSet.add(token[1]);
+  }
+  for (const token of [...passedSet]) if (failedChecks.includes(token)) passedSet.delete(token);
+  const limitations = [];
+  if (/blind\s*spot|normalizes?[^\n.]{0,80}backslash|pass(?:ed)?[^\n.]{0,100}despite/i.test(value)) limitations.push('verifier capability blind spot explicitly identified');
+  if (/not\s+(?:the\s+)?final\s+(?:combined\s+)?candidate|not\s+final\s+archive-layout\s+acceptance/i.test(value)) limitations.push('scope boundary: not final combined candidate / not final archive-layout acceptance');
+  if (/prior[^\n.]{0,120}(?:runs?|outputs?|evidence)[^\n.]{0,60}(?:preserved|intact)/i.test(value)) limitations.push('prior verifier evidence preserved intact');
+  if (/unaffected|remain(?:s|ed)?\s+valid\s+supporting\s+evidence/i.test(value)) limitations.push('unaffected scoped checks remain valid supporting evidence');
+  const supersedesPriorVerifiedResults = /\bsupersed(?:ed|es|ing)\b[^\n.]{0,160}(?:prior|earlier|14\/14|overall|archive-layout)|(?:prior|earlier)[^\n.]{0,120}\b(?:superseded|not final archive-layout acceptance)\b|invalidat(?:e|es|ed|ing)\s+(?:an?\s+)?earlier\s+(?:overall\s+)?pass/i.test(value);
+  const rawCentralDirectoryCheck = /raw[- ]CD|raw\s+(?:ZIP\s+)?central[- ]directory|PK\\x01\\x02|0x5C|backslash\s+separator/i.test(value);
+  const containerMatch = /(\d+)\s*\/\s*(\d+)[`*\s]+(?:raw\s+)?(?:central-directory\s+)?entries[^\n.]{0,100}(?:0x5C|backslash)/i.exec(value) || /(?:0x5C|backslash)[^\n.]{0,100}(\d+)\s*\/\s*(\d+)/i.exec(value);
+  const containerDefect = containerMatch ? {kind: 'backslash_path_separators', affectedEntries: Number(containerMatch[1]), totalEntries: Number(containerMatch[2]), rawCentralDirectoryInspected: true, detail: norm(value.slice(Math.max(0, (containerMatch.index || 0) - 120), (containerMatch.index || 0) + 260)).slice(0, 360)} : null;
+  const counts = arrOutcomeCounts(outcome);
+  const hasSignal = Boolean(verifierRevision || failedChecks.length || passedSet.size || supersedesPriorVerifiedResults || rawCentralDirectoryCheck || containerDefect || outcome.result === 'failed' || outcome.result === 'passed');
+  let failedScopeDetail = null;
+  if (failedChecks.length) {
+    const first = failedChecks[0];
+    const index = value.indexOf(first);
+    failedScopeDetail = norm(value.slice(Math.max(0, index - 80), index + 280)).slice(0, 420) || null;
+  }
+  return hasSignal ? {
+    verifierRevision, passedChecks: [...passedSet].sort(), failedChecks, failedScopeDetail,
+    limitations: unique(limitations), supersedesPriorVerifiedResults,
+    rawCentralDirectoryCheck, containerDefect,
+    result: outcome.result || null, executionCompleted: outcome.executionCompleted === true,
+    counts, testOutcomes: outcome.testOutcomes || [],
+  } : null;
+}
+function arrOutcomeCounts(outcome = {}) { return (outcome.testOutcomes || []).at(-1) || null; }
 
 function extractionContext(comment, matched, artifacts = {names: []}) {
   const text = String(comment.body || '');
@@ -170,7 +235,7 @@ function extractionContext(comment, matched, artifacts = {names: []}) {
     transferContext: /\b(?:transfer\s+provenance|local\s*\/\s*transfer|re-hashed|transfer\s+complete|transferred\s+(?:via|to)|artifact\s+transfer)\b/i.test(text) && /\.zip\b|\barchive\b|\bSHA-?256\b/i.test(text),
     assemblyContext: /\b(?:assembly|evaluation package|notice[- ]only|notices? branch|cut\s+RC\d|transfer complete|requesting[^.\n]{0,40}(?:re-run|verification))\b/i.test(text),
     acknowledgementContext: /\b(?:acknowledg(?:e|es|ed|ement|ing)|agreed\.?|release engineering acknowledgement)\b/i.test(text),
-    assessmentContext: /\b(?:QA assessment|artifact assessment|independent replay|tooling verification|release candidate gate|verification report|respin gate|assessment)\b/i.test(text),
+    assessmentContext: /\b(?:QA\s*[—–:-]|(?:package\s+verification|QA assessment|artifact assessment|independent replay|tooling verification|release candidate gate|verification report|respin gate|assessment|verifier\s+rerun|raw[- ]cd\s+verifier|verifier\s+confirms?|addendum\s+\d*\s*[—-]?[^\n]{0,100}verifier)\b)/i.test(text),
   };
 }
 
@@ -180,8 +245,10 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
   const outcome = extractOutcome(text);
   const artifacts = extractArtifacts(text);
   const context = extractionContext(comment, matched, artifacts);
+  const verificationRun = extractVerificationRunDetails(text, outcome);
   const revisions = explicitRevisions(text, comment, matched);
   const targetRevision = revisions.find(r => r.score >= 60 && !/dependency/i.test(r.label)) || revisions[0] || null;
+  const artifactRevision = revisions.find(r => ['artifact_revision', 'labeled_artifact_revision', 'candidate', 'evaluation_or_input_build'].includes(r.label) && !/verifier/i.test(r.label))?.sha || null;
   const branches = unique([...(text.matchAll(BRANCH_TOKEN) || [])].map(m => m[0]).filter(b => b.length <= 120));
   const requestedBranch = /\b(?:requesting|re-?run|verify|verification|on)\b[^`\n]{0,40}`?((?:task|plan|feat|fix|docs|preview|devin|release|integration)\/[A-Za-z0-9_.\-/]+)`?/i.exec(text)?.[1] || null;
   const branchNearTarget = targetRevision ? (branches.find(branch => {
@@ -228,8 +295,10 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     ...[...text.matchAll(/(?:#issuecomment-|comments?\s+`?)(\d{4,})/gi)].map(m => m[1]),
     ...[...text.matchAll(/\b(\d{8,12})\b/g)].map(m => m[1]),
   ]).filter(id => id !== commentId).sort();
+  const linkedArtifactHash = artifacts.artifacts.find(item => item.name === artifacts.names[0])?.sha256 || null;
+  const transferredHash = artifacts.hashes.find(h => /transferred|re-hashed|local/i.test(h.context))?.sha256 || null;
   const artifactSha256 = ['artifact_transfer', 'verification_assessment', 'verification_request_and_assembly', 'assessment_or_report', 'handoff_acknowledgement'].includes(action)
-    ? (artifacts.hashes.find(h => /transferred|re-hashed|local/i.test(h.context))?.sha256 || artifacts.hashes[0]?.sha256 || null)
+    ? (artifacts.names.length ? (linkedArtifactHash || (context.transferContext ? transferredHash : null)) : (context.transferContext ? transferredHash : null))
     : null;
   return {
     id: commentId ? `actionable:comment:${commentId}` : `actionable:${comment.commentKey || 'comment'}`,
@@ -242,13 +311,14 @@ export function extractActionableSubject(comment, {config = null, matched = {}, 
     productKey, affectedRoleKeys: roleKeys, responsibleRoleKey, targetRoleKeys: mentionedRoles,
     previousRevision: revisions.find(r => /previous|earlier|parent/i.test(r.label + ' ' + (r.excerpt || '')) && r.score < 80)?.sha || null,
     currentRevision: targetRevision?.sha || null, targetRevision: targetRevision?.sha || null, targetRevisionBasis: targetRevision?.label || null,
+    artifactRevision: artifactRevision || null,
     targetTree: revisions.find(r => r.label === 'tree')?.sha || null, targetBranch,
     supersededEvidence: context.supersededEvidence,
     verificationRequirements: unique([outcome.complianceOutcome ? 'compliance/notices' : null, outcome.testOutcomes.length ? 'test execution/result' : null, outcome.outstandingHardwareChecks.length ? 'outstanding hardware checks' : null, context.nonFinal ? 'non-final input/package status' : null]).filter(Boolean),
     artifactSha256,
     artifactSha256Candidates: artifacts.hashes.map(h => h.sha256), artifactNames: artifacts.names,
     referencedCommentIds,
-    transfer: outcome.transfer, executionCompleted: outcome.executionCompleted, executionStatus: outcome.executionStatus,
+    transfer: outcome.transfer, verificationRun, executionCompleted: outcome.executionCompleted, executionStatus: outcome.executionStatus,
     result: outcome.result, testOutcomes: outcome.testOutcomes, exitCodes: outcome.exitCodes, failedChecks: outcome.failedChecks,
     complianceOutcome: outcome.complianceOutcome, outstandingHardwareChecks: outcome.outstandingHardwareChecks,
     reproducibilityLimitations: outcome.reproducibilityLimitations, nonFinal: context.nonFinal,

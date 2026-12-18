@@ -37,6 +37,26 @@ const states = {
 const checks = [];
 const check = (name, condition, detail = null) => checks.push({name, ok: Boolean(condition), detail});
 const stable = value => JSON.stringify(value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+function matchesExpectation(actual, expectedValue) {
+  if (expectedValue && typeof expectedValue === 'object' && !Array.isArray(expectedValue)) {
+    const descriptorKeys = ['regex', 'includes', 'includesAny', 'everyIncludes', 'lengthAtLeast', 'not', 'equals', 'arrayContains', 'startsWith'];
+    if (descriptorKeys.some(key => Object.hasOwn(expectedValue, key))) {
+      let ok = true;
+      if (Object.hasOwn(expectedValue, 'regex')) ok = ok && new RegExp(expectedValue.regex).test(String(actual));
+      if (Object.hasOwn(expectedValue, 'includes')) ok = ok && Array.isArray(actual) && actual.includes(expectedValue.includes);
+      if (Object.hasOwn(expectedValue, 'includesAny')) ok = ok && Array.isArray(actual) && expectedValue.includesAny.some(item => actual.includes(item));
+      if (Object.hasOwn(expectedValue, 'everyIncludes')) ok = ok && Array.isArray(actual) && expectedValue.everyIncludes.every(item => actual.includes(item));
+      if (Object.hasOwn(expectedValue, 'lengthAtLeast')) ok = ok && Boolean(actual && actual.length >= expectedValue.lengthAtLeast);
+      if (Object.hasOwn(expectedValue, 'not')) ok = ok && actual !== expectedValue.not;
+      if (Object.hasOwn(expectedValue, 'equals')) ok = ok && JSON.stringify(actual) === JSON.stringify(expectedValue.equals);
+      if (Object.hasOwn(expectedValue, 'arrayContains')) ok = ok && Array.isArray(actual) && expectedValue.arrayContains.every(item => actual.some(entry => matchesExpectation(entry, item)));
+      if (Object.hasOwn(expectedValue, 'startsWith')) ok = ok && String(actual || '').startsWith(expectedValue.startsWith);
+      return ok;
+    }
+    return Object.entries(expectedValue).every(([key, value]) => matchesExpectation(actual?.[key], value));
+  }
+  return actual === expectedValue;
+}
 for (const [surfaceName, state] of Object.entries(states)) {
   for (const expected of expectations.packages || []) {
     const pkg = (state.packages || []).find(item => (expected.sha256 && item.sha256 === expected.sha256) || (expected.name && item.name === expected.name));
@@ -44,7 +64,7 @@ for (const [surfaceName, state] of Object.entries(states)) {
     if (!pkg) continue;
     for (const [field, expectedValue] of Object.entries(expected.expect || {})) {
       const actual = pkg[field];
-      check(`${surfaceName}: package ${expected.name}.${field} expected ${stable(expectedValue)} got ${stable(actual)}`, actual === expectedValue || (expectedValue && typeof expectedValue === 'object' && expectedValue.regex ? new RegExp(expectedValue.regex).test(String(actual)) : false), {expected: expectedValue, actual});
+      check(`${surfaceName}: package ${expected.name}.${field} expected ${stable(expectedValue)} got ${stable(actual)}`, matchesExpectation(actual, expectedValue), {expected: expectedValue, actual});
     }
   }
   for (const expected of expectations.workCounts || []) {
@@ -55,6 +75,14 @@ for (const [surfaceName, state] of Object.entries(states)) {
     if (expected.sourceRefSha) check(`${surfaceName}: milestone ${expected.milestone} documented source revision matches`, String(entry.documented?.sourceRefSha || '').startsWith(expected.sourceRefSha), {expected: expected.sourceRefSha, actual: entry.documented?.sourceRefSha});
     if (expected.latestReportedAccepted !== undefined) check(`${surfaceName}: milestone ${expected.milestone} latest reported count matches raw report expectation`, entry.latestReported?.accepted === expected.latestReportedAccepted && entry.latestReported?.total === expected.latestReportedTotal, {expected: [expected.latestReportedAccepted, expected.latestReportedTotal], actual: entry.latestReported && [entry.latestReported.accepted, entry.latestReported.total]});
     if (expected.agreement !== undefined) check(`${surfaceName}: milestone ${expected.milestone} agreement matches raw expectation`, entry.agreement === expected.agreement, {expected: expected.agreement, actual: entry.agreement, differences: entry.differences});
+    if (expected.latestReportedSourceRefSha) check(`${surfaceName}: milestone ${expected.milestone} latest reported source revision matches`, String(entry.latestReported?.sourceRefSha || '').startsWith(expected.latestReportedSourceRefSha), {expected: expected.latestReportedSourceRefSha, actual: entry.latestReported?.sourceRefSha});
+    if (expected.latestReportedSourcePath) check(`${surfaceName}: milestone ${expected.milestone} latest reported document path matches`, entry.latestReported?.sourcePath === expected.latestReportedSourcePath, {expected: expected.latestReportedSourcePath, actual: entry.latestReported?.sourcePath});
+    if (expected.workingLedgerRevision) check(`${surfaceName}: milestone ${expected.milestone} preserves referenced working ledger revision`, entry.underlyingWorkingRevision?.revision === expected.workingLedgerRevision, {expected: expected.workingLedgerRevision, actual: entry.underlyingWorkingRevision?.revision});
+    if (expected.workingLedgerAvailable !== undefined) check(`${surfaceName}: milestone ${expected.milestone} working ledger availability`, entry.underlyingWorkingRevision?.available === expected.workingLedgerAvailable, {expected: expected.workingLedgerAvailable, actual: entry.underlyingWorkingRevision?.available});
+    if (expected.workingLedgerTreeSha) check(`${surfaceName}: milestone ${expected.milestone} preserves referenced working ledger tree`, entry.underlyingWorkingRevision?.treeSha === expected.workingLedgerTreeSha, {expected: expected.workingLedgerTreeSha, actual: entry.underlyingWorkingRevision?.treeSha});
+    if (expected.reportedAdditionalAcceptance !== undefined) check(`${surfaceName}: milestone ${expected.milestone} reported additional acceptance delta`, entry.reportedAdditionalAcceptance === expected.reportedAdditionalAcceptance, {expected: expected.reportedAdditionalAcceptance, actual: entry.reportedAdditionalAcceptance});
+    if (expected.additionalCandidateIdentifiers) check(`${surfaceName}: milestone ${expected.milestone} reported additional acceptance candidates`, expected.additionalCandidateIdentifiers.every(id => (entry.candidateAdditionalAcceptanceItems || []).some(item => item.cardId === id || item.taskId === id)), {expected: expected.additionalCandidateIdentifiers, actual: entry.candidateAdditionalAcceptanceItems});
+    if (expected.differenceKinds) check(`${surfaceName}: milestone ${expected.milestone} discrepancy kinds explicit`, expected.differenceKinds.every(kind => (entry.differences || []).some(item => item.kind === kind)), {expected: expected.differenceKinds, actual: entry.differences?.map(item => item.kind)});
   }
 }
 for (const expected of expectations.handoffs || []) {
@@ -63,7 +91,7 @@ for (const expected of expectations.handoffs || []) {
   if (!handoff) continue;
   for (const [field, expectedValue] of Object.entries(expected.expect || {})) {
     const actual = handoff[field];
-    check(`completeness: handoff ${expected.id || expected.sourceCommentId}.${field} expected ${stable(expectedValue)} got ${stable(actual)}`, actual === expectedValue, {expected: expectedValue, actual});
+    check(`completeness: handoff ${expected.id || expected.sourceCommentId}.${field} expected ${stable(expectedValue)} got ${stable(actual)}`, matchesExpectation(actual, expectedValue), {expected: expectedValue, actual});
   }
   if (expected.mustNotBeCompleted) check(`completeness: handoff ${expected.id || expected.sourceCommentId} is not classified completed work`, handoff.completed === false, {status: handoff.status, completion: handoff.completion, completionInference: handoff.completionInference});
 }
