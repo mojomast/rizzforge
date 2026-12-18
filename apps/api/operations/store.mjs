@@ -141,13 +141,17 @@ export async function setSyncState(client, w, p, repoId, state) {
   const { rows } = await client.query('SELECT * FROM ops_sync_state WHERE w=$1 AND p=$2 AND repo_id=$3 AND source_key=$4', [w, p, repoId, sourceKey]);
   const prior = rows[0] || null;
   const lastAttemptAt = state.lastAttemptAt ?? new Date().toISOString();
-  const lastSuccessAt = state.lastSuccessAt !== undefined ? state.lastSuccessAt : (state.status === 'ok' || state.status === 'not_modified' ? lastAttemptAt : prior?.last_success_at || null);
+  const lastSuccessAt = state.lastSuccessAt !== undefined ? state.lastSuccessAt : (state.status === 'ok' ? lastAttemptAt : prior?.last_success_at || null);
+  const lastConditionalAt = state.lastConditionalAt !== undefined ? state.lastConditionalAt : (state.status === 'not_modified' ? lastAttemptAt : prior?.last_conditional_at || null);
+  const lastChangedAt = state.lastChangedAt !== undefined ? state.lastChangedAt : (state.status === 'ok' ? lastAttemptAt : prior?.last_changed_at || null);
   const value = {
     cursor: state.cursor !== undefined ? state.cursor : prior?.cursor ?? null,
     etag: state.etag !== undefined ? state.etag : prior?.etag ?? null,
     last_modified: state.lastModified !== undefined ? state.lastModified : prior?.last_modified ?? null,
     last_attempt_at: lastAttemptAt,
     last_success_at: lastSuccessAt,
+    last_conditional_at: lastConditionalAt,
+    last_changed_at: lastChangedAt,
     status: state.status || 'pending',
     error_code: state.errorCode !== undefined ? state.errorCode : null,
     items_seen: state.itemsSeen !== undefined ? Number(state.itemsSeen) : prior?.items_seen ?? 0,
@@ -155,15 +159,16 @@ export async function setSyncState(client, w, p, repoId, state) {
     rate_limit_reset_at: state.rateLimitResetAt !== undefined ? state.rateLimitResetAt : prior?.rate_limit_reset_at ?? null,
     details: JSON.stringify(state.details !== undefined ? state.details : prior?.details ?? {}),
   };
-  await client.query(`INSERT INTO ops_sync_state (w,p,repo_id,source_key,source_type,cursor,etag,last_modified,last_attempt_at,last_success_at,status,error_code,items_seen,rate_limit_remaining,rate_limit_reset_at,details)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+  await client.query(`INSERT INTO ops_sync_state (w,p,repo_id,source_key,source_type,cursor,etag,last_modified,last_attempt_at,last_success_at,last_conditional_at,last_changed_at,status,error_code,items_seen,rate_limit_remaining,rate_limit_reset_at,details)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
     ON CONFLICT (w,p,repo_id,source_key) DO UPDATE SET source_type=EXCLUDED.source_type, cursor=EXCLUDED.cursor,
       etag=EXCLUDED.etag, last_modified=EXCLUDED.last_modified, last_attempt_at=EXCLUDED.last_attempt_at,
-      last_success_at=EXCLUDED.last_success_at, status=EXCLUDED.status, error_code=EXCLUDED.error_code,
+      last_success_at=EXCLUDED.last_success_at, last_conditional_at=EXCLUDED.last_conditional_at,
+      last_changed_at=EXCLUDED.last_changed_at, status=EXCLUDED.status, error_code=EXCLUDED.error_code,
       items_seen=EXCLUDED.items_seen, rate_limit_remaining=EXCLUDED.rate_limit_remaining,
       rate_limit_reset_at=EXCLUDED.rate_limit_reset_at, details=EXCLUDED.details`,
   [w, p, repoId, sourceKey, sourceType, value.cursor, value.etag, value.last_modified, value.last_attempt_at,
-    value.last_success_at, value.status, value.error_code, value.items_seen, value.rate_limit_remaining,
+    value.last_success_at, value.last_conditional_at, value.last_changed_at, value.status, value.error_code, value.items_seen, value.rate_limit_remaining,
     value.rate_limit_reset_at, value.details]);
   return value;
 }
@@ -413,7 +418,8 @@ export async function loadEvidence(client, w, p, repoId, config) {
   const sources = sourceRows.map((row) => ({
     sourceKey: row.source_key, sourceType: row.source_type, status: row.status, cursor: row.cursor,
     etag: row.etag, lastModified: row.last_modified, lastAttemptAt: iso(row.last_attempt_at),
-    lastSuccessAt: iso(row.last_success_at), errorCode: row.error_code, itemsSeen: row.items_seen,
+    lastSuccessAt: iso(row.last_success_at), lastConditionalAt: iso(row.last_conditional_at), lastChangedAt: iso(row.last_changed_at),
+    errorCode: row.error_code, itemsSeen: row.items_seen,
     rateLimitRemaining: row.rate_limit_remaining, rateLimitResetAt: iso(row.rate_limit_reset_at), details: row.details || {},
   }));
   return { repository, branches, commits, pulls, issues: [], comments, documents, releases, tags, checks, sources };
@@ -567,18 +573,28 @@ export async function readChangeLog(client, w, p, { sinceSeq = 0n, limit = 100, 
   if (sinceSeq < minSeq - 1n) {
     return { entries: [], cursor: encodeChangeCursor(maxSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: true, reason: 'cursor_expired', total: count };
   }
-  const params = [w, p, String(sinceSeq), limit];
+  if (limit === 0) {
+    return { entries: [], cursor: encodeChangeCursor(maxSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: false, total: count, hasMore: maxSeq > sinceSeq, scannedThroughSeq: String(maxSeq) };
+  }
+  const params = [w, p, String(sinceSeq), Math.min(1000, Math.max(1, limit)) + 1];
   let where = 'w=$1 AND p=$2 AND seq > $3::bigint';
   if (roleKeys?.length) { params.push(roleKeys); where += ` AND (role_keys && $${params.length}::text[] OR cardinality(role_keys) = 0)`; }
   if (revision) { params.push(revision); where += ` AND revision = $${params.length}`; }
   const { rows } = await client.query(`SELECT seq, kind, subject_type, subject_id, role_keys, at, revision, payload FROM ops_change_log
     WHERE ${where} ORDER BY seq ASC LIMIT $4`, params);
-  const entries = rows.map((row) => ({
+  const hasMore = rows.length > limit;
+  const selected = rows.slice(0, limit);
+  const entries = selected.map((row) => ({
     seq: String(row.seq), cursor: encodeChangeCursor(row.seq), kind: row.kind, subjectType: row.subject_type,
     subjectId: row.subject_id, roleKeys: row.role_keys || [], at: row.at, revision: row.revision, payload: row.payload || {},
   }));
-  const cursorSeq = rows.length ? BigInt(rows[rows.length - 1].seq) : (sinceSeq >= maxSeq ? maxSeq : sinceSeq);
-  return { entries, cursor: encodeChangeCursor(cursorSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: false, total: count };
+  // Advance over scanned rows that do not match the role filter, but never
+  // skip matching entries: if no more matching rows remain after the page,
+  // advance to maxSeq; when a full page is returned, stop at its last seq.
+  let cursorSeq;
+  if (hasMore) cursorSeq = BigInt(selected[selected.length - 1].seq);
+  else cursorSeq = maxSeq >= sinceSeq ? maxSeq : sinceSeq;
+  return { entries, cursor: encodeChangeCursor(cursorSeq), latestSeq: String(maxSeq), earliestSeq: String(minSeq), resyncRequired: false, total: count, hasMore, scannedThroughSeq: String(hasMore ? selected[selected.length - 1].seq : maxSeq) };
 }
 
 function bindingRow(row) {

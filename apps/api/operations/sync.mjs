@@ -63,7 +63,7 @@ async function getCollection(context, sourceKey, path, { query = {}, headers, pe
   while (pagePath) {
     if (pageIndex >= maxPages) throw new GitHubReadError('pagination_incomplete', { pages: pageIndex, items });
     const cachedPage = cacheByIndex.get(pageIndex) || null;
-    const useConditional = mode !== 'full' && cachedPage && cachedPage.linkNext;
+    const useConditional = mode !== 'full' && cachedPage && (cachedPage.etag || cachedPage.lastModified);
     const conditional = useConditional && (cachedPage.etag || cachedPage.lastModified)
       ? { etag: cachedPage.etag, lastModified: cachedPage.lastModified } : undefined;
     const response = await github.getJson(pagePath, { query: pageQuery, headers, conditional });
@@ -116,20 +116,27 @@ async function getCollection(context, sourceKey, path, { query = {}, headers, pe
 async function withSource(context, sourceKey, sourceType, fn) {
   const { client, w, p, repoId, states, now } = context;
   const prior = states.get(sourceKey) || null;
+  if (Array.isArray(context.targetedSourceKeys) && context.targetedSourceKeys.length && !context.targetedSourceKeys.includes(sourceKey) && !context.targetedSourceKeys.includes(sourceType)) {
+    return {ok: true, skipped: true, result: {skipped: true, changed: false, notModified: true, items: [], itemsSeen: prior?.items_seen ?? 0}};
+  }
   const statsBefore = context.github.stats();
   try {
     const result = await fn(prior);
     const telemetry = statsDelta(statsBefore, context.github.stats());
     const changed = result?.changed !== undefined ? result.changed : !result?.notModified;
     if (changed) context.rawChanged = true;
+    const at = new Date(now).toISOString();
+    const partial = Boolean(result?.partialReason);
+    const status = partial ? 'partial' : (result?.notModified ? 'not_modified' : (result?.status || 'ok'));
     const updated = await setSyncState(client, w, p, repoId, {
-      sourceKey, sourceType,
-      status: result?.notModified ? 'not_modified' : (result?.status || 'ok'),
+      sourceKey, sourceType, status,
       cursor: result?.cursor,
       etag: result?.etag,
       lastModified: result?.lastModified,
-      lastAttemptAt: new Date(now).toISOString(),
-      lastSuccessAt: new Date(now).toISOString(),
+      lastAttemptAt: at,
+      lastSuccessAt: result?.notModified || partial ? (prior?.last_success_at ? iso(prior.last_success_at) : null) : at,
+      lastConditionalAt: result?.notModified || status === 'ok' ? at : (prior?.last_conditional_at ? iso(prior.last_conditional_at) : null),
+      lastChangedAt: changed && !partial ? at : (prior?.last_changed_at ? iso(prior.last_changed_at) : null),
       errorCode: result?.partialReason || null,
       itemsSeen: result?.itemsSeen ?? prior?.items_seen ?? 0,
       rateLimitRemaining: context.github.rateLimit().remaining,
@@ -159,13 +166,14 @@ async function withSource(context, sourceKey, sourceType, fn) {
   }
 }
 
-export async function syncRepository({ client, workspaceId: w, projectId: p, repo, repoConfig, config, github, mode = 'incremental', trigger = 'poll', now = Date.now() }) {
+export async function syncRepository({ client, workspaceId: w, projectId: p, repo, repoConfig, config, github, mode = 'incremental', trigger = 'poll', now = Date.now(), targetedSourceKeys = [] }) {
   const repoId = `${repo.owner}/${repo.name}`;
   const states = await getSyncStates(client, w, p, repoId);
   const runId = await startSyncRun(client, w, p, { repoId, trigger, mode });
   const telemetryStart = github.stats();
   const context = {
     client, w, p, repoId, repo, repoConfig, config, github, mode, now, states,
+    targetedSourceKeys: Array.isArray(targetedSourceKeys) ? targetedSourceKeys.slice(0, 4) : [],
     summary: {}, errors: [], rawChanged: false,
   };
   try {

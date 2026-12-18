@@ -189,7 +189,7 @@ New Operations tab **Hydration** shows actual counts (products, components, mile
 - Heavy user-specific projections (map perspective, board cards, Sketch canvases, spec items) are served from the stored JSONB; no per-page deterministic layout calculation is required on the client for node coordinates (ReactFlow uses stored coordinates; Sketch canvases use stored SVG geometry).
 - UI avoids rebuilding the managed graph or board reducer. Client retains filter/selection/scroll/annotation state; expensive diagrams are rendered only in their active view.
 - Board lanes paginate; Specification renders at most 200 filtered items at a time with an explicit "showing first 200" note, while counts include all items.
-- Measured on the private RizzDAW deployment (2 products, 21 components, 98 work packages, 154 proposed items), loopback private origin, 5 samples per endpoint (`/home/mojo/rizz-operations/hydration-performance.json`):
+- Measured on the private RizzDAW deployment at hydration delivery (2 products, 21 components, 98 work packages, 154 proposed items; post-pilot semantic reconciliation yields 20 components and 127 proposed items as noted in the follow-up section), loopback private origin, 5 samples per endpoint (`/home/mojo/rizz-operations/hydration-performance.json`):
 
 | Endpoint | Median | P95 | Response bytes |
 | --- | ---: | ---: | ---: |
@@ -202,7 +202,7 @@ New Operations tab **Hydration** shows actual counts (products, components, mile
 | `source-mappings` | 69.9 ms | — | 308,905 |
 | `conflicts` | 68.6 ms | — | 10,644 |
 
-  Stored projection reads are 50–70 ms locally without rebuilding; only `preview` (or lazy stale/version ensure) runs the full deterministic builder. Response sizes are uncompressed JSON on loopback; the UI limits rendered Specification items to 200 filtered rows and Board lanes to 20 cards with "Show more".
+  Stored projection reads are 50–70 ms locally without rebuilding; only `preview` (or lazy stale/version ensure) runs the full deterministic builder. A repeat preview resource check on the live service measured median 264 ms (min 223 / max 391 ms) across 8 sequential requests. Container memory sampled immediately after the loop was **424.7 MiB / 15.62 GiB (2.65%)** including PostgreSQL, API/worker and Node runtime, with the container at ~0.46% CPU when idle (cgroup memory.current 513,556,480 bytes). Response sizes are uncompressed JSON on loopback; the UI limits rendered Specification items to 200 filtered rows and Board lanes to 20 cards with "Show more".
 - Materialized refresh is an upsert keyed by `(w,p,projection_key)`; repeated unchanged hydration does not insert rows or duplicate objects.
 
 ## Verification record
@@ -219,12 +219,16 @@ Automated coverage added in `test/operations/hydration.test.mjs`:
 
 Additional local/private verification (2026-12-18):
 
-- `npm run check`: **260 passed / 1 skipped / 0 failed** (including hydration tests)
+- `npm run check`: **260 passed / 1 skipped / 0 failed** at hydration delivery (**272 passed / 1 skipped** after follow-up intelligence hardening; see `docs/operations-intelligence-hardening.md`)
 - `test/graph-authoring/manual.sh` Chromium proof: **5/5 passed** after CI flake fix
 - Disposable production-container API E2E: **51/51 checks passed** (populate/no-op, board lanes/hidden categories, all perspectives/canvases, state/reset/freeze/duplicate, adoption preview/stage/apply, stale/duplicate rejection, lineage, unapproved draft, zero managed cards, managed divergence, observed change, mapping)
 - Disposable production-container UI E2E: **30/30 checks passed** (map filters/inspector/drag persistence, Sketch annotations/copy/freeze/live/reset/managed switch, board hidden toggles/search/managed board, spec edit/preview/stage/apply, Operations hydration actions, zero page errors/failed requests)
 
-### Live RizzDAW snapshot (populated observed views only)
+### Post-pilot semantic reconciliation (follow-up branch)
+
+The follow-up `feat/operations-intelligence-hardening` branch keeps hydration read-only while correcting operational semantics. Current live observed reconciliation: **2 products, 20 components, 4 milestones, 98 work packages** = **40 unfinished** (5 recorded active/in-progress, 19 awaiting review, 1 awaiting verification, 10 blocked, 5 ready, 0 ready for integration/integrated) + **58 ledger-accepted/reported-complete-only**; **6 current observed role associations** (0 explicit RizzForge assignments); **127 configured prerequisites**; **65 verification records** (38 requests + 27 outcomes); **26 release-blocker records** = **5 primary open + 10 independent-product + 11 resolved/passed** with **1 conflicting duplicate canonical group**; **14 decisions** (1 open); **56 findings** (28 open); **127 proposed specification items** (40 notes, 33 requirements, 8 documented acceptance criteria, 6 verification obligations, 40 work packages) all source-linked and unapproved. All 58 accepted work packages carry ledger review/acceptance evidence links (42 mention checks, 6 record residual open checks); per-card independent verification is not linked (58 reported-complete-only; the apparent M2 link was independent-product/non-current-scope evidence and is not counted as primary-scope verification). See [`docs/operations-intelligence-hardening.md`](operations-intelligence-hardening.md) for root causes, reconciliation, cross-surface tests and measurements.
+
+### Original hydration delivery snapshot (populated observed views only; historical)
 
 - Products: **2**; Components: **21**; Milestones: **4**
 - Work packages: **98** total (**40 active**, **58 completed**; deferred/superseded/ambiguous **0** at snapshot time)

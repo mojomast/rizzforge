@@ -353,7 +353,7 @@ function ObservedMap({bridge}) {
   const matching = useMemo(() => {
     const q = query.trim().toLowerCase();
     return new Set(nodes.filter(n => {
-      if (collapseAncestor(n, nodeById, collapsedSet)) return false;
+      if (!q && collapseAncestor(n, nodeById, collapsedSet)) return false;
       if (q && !`${n.title} ${n.subtitle || ''} ${n.type} ${n.group || ''}`.toLowerCase().includes(q)) return false;
       if (typeFilter !== 'all' && n.type !== typeFilter) return false;
       if (statusFilter !== 'all' && n.status !== statusFilter) return false;

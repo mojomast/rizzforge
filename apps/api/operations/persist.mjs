@@ -189,6 +189,7 @@ function entityList(repoId, model) {
   for (const item of model.candidateSequence || []) {
     push('candidate_sequence', `candidate-sequence:${item.revision}`, item, { confidence: item.confidence || null, sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   }
+  for (const item of model.actionableSubjects || []) push('actionable_subject', item.id, item, { confidence: item.confidence || 'strongly_inferred', sourceUrls: (item.sourceEvidence || []).map(ev => ev.url).filter(Boolean), repo: '' });
   for (const item of model.releaseArtifacts || []) push('release_artifact', item.id, item, { confidence: 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   for (const item of model.productDefects || []) push('product_defect', item.id, item, { confidence: item.confirmed ? 'confirmed' : 'strongly_inferred', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
   for (const item of model.versionDiscrepancies || []) push('version_discrepancy', item.id, item, { confidence: 'confirmed', sourceUrls: item.sourceUrl ? [item.sourceUrl] : [], repo: '' });
@@ -208,6 +209,7 @@ function entityList(repoId, model) {
       handoffs: (model.handoffs || []).length, timelineEvents: (model.timelineEvents || []).length,
       candidateDeclarations: (model.candidateDeclarations || []).length, candidateGateFindings: (model.candidateGateFindings || []).length,
       integrationGaps: (model.integrationGaps || []).length, packagingReviews: (model.packagingReviews || []).length, releaseArtifacts: (model.releaseArtifacts || []).length, productDefects: (model.productDefects || []).length, forgeCombinations: (model.forgeCombinations || []).length,
+      actionableSubjects: (model.actionableSubjects || []).length,
       respinUpdates: (model.respinUpdates || []).length,
     },
   }, { confidence: 'strongly_inferred', repo: '' });
@@ -235,11 +237,14 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
     return { entities: entities.length, events: (model.timelineEvents || []).length, findings: findings.length, findingEvents: 0, revision, unchanged: true };
   }
   const types = [...new Set(entities.map((entity) => entity.type))];
-  const trackedEntityTypes = ['candidate_declaration', 'candidate_sequence', 'release_artifact', 'product_defect', 'version_discrepancy', 'forge_verification_combination', 'integration_gap', 'respin_update', 'packaging_review'];
-  const existingTracked = new Map((await client.query('SELECT entity_type, entity_id, data FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[])', [w, p, trackedEntityTypes])).rows.map((row) => [`${row.entity_type}|${row.entity_id}`, sha256(row.data)]));
+  const trackedEntityTypes = ['candidate_declaration', 'candidate_sequence', 'release_artifact', 'product_defect', 'version_discrepancy', 'forge_verification_combination', 'integration_gap', 'respin_update', 'packaging_review', 'verification', 'verification_request', 'handoff', 'decision', 'work_item', 'release_blocker', 'product'];
+  const existingTrackedRows = (await client.query('SELECT entity_type, entity_id, data FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[])', [w, p, trackedEntityTypes])).rows;
+  const existingTracked = new Map(existingTrackedRows.map((row) => [`${row.entity_type}|${row.entity_id}`, {hash: sha256(row.data), data: row.data}]));
   const existingEvents = new Map((await client.query('SELECT event_key, content_hash FROM ops_events WHERE w=$1 AND p=$2 AND repo_id=$3', [w, p, repoId])).rows.map((row) => [row.event_key, row.content_hash]));
   const existingEventKeys = new Set(existingEvents.keys());
-  await client.query('DELETE FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[]) AND (repo_id=$4 OR repo_id=\'\')', [w, p, types, repoId]);
+  const existingTypesRows = (await client.query('SELECT DISTINCT entity_type FROM ops_entities WHERE w=$1 AND p=$2 AND (repo_id=$3 OR repo_id=\'\')', [w, p, repoId])).rows;
+  const deleteTypes = [...new Set([...types, ...existingTypesRows.map((row) => row.entity_type)])];
+  await client.query('DELETE FROM ops_entities WHERE w=$1 AND p=$2 AND entity_type = ANY($3::text[]) AND (repo_id=$4 OR repo_id=\'\')', [w, p, deleteTypes, repoId]);
   for (const entity of entities) {
     await client.query(`INSERT INTO ops_entities (w,p,repo_id,entity_type,entity_id,data,confidence,source_urls,updated_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())
@@ -304,23 +309,50 @@ export async function persistModel(client, w, p, repoId, model, findings, findin
     const isNew = !existingEventKeys.has(event.eventKey);
     const changed = !isNew && existingEvents.get(event.eventKey) !== event.contentHash;
     if (!isNew && !changed) continue;
-    const roleKeys = event.roleKey ? withHuman([event.roleKey]) : [];
+    const subject = event.payload?.subject || null;
+    const audience = [...new Set([...(event.roleKeys || []), ...(event.payload?.roleKeys || []), ...(subject?.affectedRoleKeys || []), ...(event.roleKey ? [event.roleKey] : [])])];
+    const roleKeys = withHuman(audience);
     changeEntries.push({
       kind: 'timeline', subjectType: event.sourceType || 'event', subjectId: event.sourceId || event.eventKey,
       roleKeys, at: event.occurredAt,
-      payload: { eventKey: event.eventKey, eventKind: event.kind, title: event.title, summary: event.summary, sourceUrl: event.sourceUrl, revision: event.revision },
+      payload: {
+        eventKey: event.eventKey, eventKind: event.kind, title: event.title, summary: event.summary,
+        sourceUrl: event.sourceUrl, revision: event.revision, roleKeys,
+        ...(subject || {}),
+      },
     });
   }
+  // Compact field-level change summary for meaningful entity types. This
+  // emits actionable subjects for verification/request/handoff/decision/work
+  // changes rather than generic "entity updated" metadata.
+  const changedFieldsBetween = (before, after) => {
+    if (!before || !after || typeof before !== 'object' || typeof after !== 'object') return [];
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+    return [...keys].filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key])).sort().slice(0, 16);
+  };
+  const entityActionable = (entity, data, previous, changedFields) => {
+    const base = { entityType: entity.type, entityId: entity.id, title: data.title || data.name || data.key || entity.id, action: previous ? 'updated' : 'created', changedFields };
+    if (entity.type === 'verification' || entity.type === 'verification_request') return {...base, whatChanged: `${entity.type.replaceAll('_', ' ')} ${previous ? 'changed' : 'observed'}`, result: data.result || data.status || null, requestedAction: data.summary || data.title || null, targetRevision: data.primaryRevision || data.revision || null, sourceUrl: data.sourceUrl || data.source?.url || null};
+    if (entity.type === 'handoff') return {...base, whatChanged: `handoff ${data.status || 'observed'}`, requestedAction: data.title || null, fromRoleKey: data.fromRoleKey || null, toRoleKey: data.toRoleKey || null, sourceUrl: data.sourceUrl || null};
+    if (entity.type === 'decision') return {...base, whatChanged: `decision ${data.status || 'observed'}`, requestedAction: data.title || null, roleKey: data.roleKey || null, sourceUrl: data.sourceUrl || null};
+    if (entity.type === 'release_blocker' || entity.type === 'product_defect') return {...base, whatChanged: `${entity.type.replaceAll('_', ' ')} ${data.status || 'observed'}`, productKey: data.productKey || null, ownerRoleKey: data.ownerRoleKey || null, sourceUrl: data.sourceUrl || data.docUrl || null};
+    if (entity.type === 'work_item') return {...base, whatChanged: `work package ${data.state || 'observed'}`, productKey: data.productKey || null, ownerRoleKey: data.ownerRoleKey || null, milestone: data.milestone || null, targetRevision: data.sourceRef || null, sourceUrl: data.sourceUrl || null};
+    if (entity.type === 'release_artifact') return {...base, whatChanged: 'artifact identity/transfer observed', sha256: data.sha256 || null, sourceRevision: data.revision || null, distribution: data.distribution || null, sourceUrl: data.sourceUrl || null};
+    return {...base, productKey: data.productKey || null, sourceUrl: data.sourceUrl || data.docUrl || null};
+  };
   for (const entity of entities) {
     if (!trackedEntityTypes.includes(entity.type)) continue;
     const hash = sha256(entity.data);
-    const existingHash = existingTracked.get(`${entity.type}|${entity.id}`);
-    if (existingHash !== undefined && existingHash === hash) continue;
+    const previous = existingTracked.get(`${entity.type}|${entity.id}`);
+    if (previous !== undefined && previous.hash === hash) continue;
+    const changedFields = changedFieldsBetween(previous?.data, entity.data);
     const productKey = entity.data?.productKey || (entity.type === 'forge_verification_combination' ? entity.data?.productKey : null) || primaryProduct?.key || null;
-    const roleKeys = withHuman(productKey ? rolesForProduct(productKey) : []);
+    const explicitRoles = [entity.data?.ownerRoleKey, entity.data?.responsibleRoleKey, entity.data?.targetRoleKey, entity.data?.fromRoleKey, entity.data?.toRoleKey, entity.data?.roleKey].filter(Boolean);
+    const roleKeys = withHuman([...explicitRoles, ...(productKey ? rolesForProduct(productKey) : [])]);
+    const actionable = entityActionable(entity, entity.data, previous?.data, changedFields);
     changeEntries.push({
       kind: 'entity', subjectType: entity.type, subjectId: entity.id, roleKeys, at: model.generatedAt,
-      payload: { entityType: entity.type, entityId: entity.id, data: entity.data },
+      payload: { ...actionable, changedFields, roleKeys, entityType: entity.type, entityId: entity.id, data: entity.data, sourceEvidence: entity.sourceUrls || [] },
     });
   }
   await appendChangeLog(client, w, p, changeEntries, revision);
@@ -351,7 +383,19 @@ export async function loadTimeline(client, w, p, limit = 1200) {
   }));
 }
 
-export async function enqueueSyncRequest(client, w, p, { repoId = null, actorId }) {
-  const { rows } = await client.query(`INSERT INTO ops_sync_requests (w,p,repo_id,requested_by) VALUES ($1,$2,$3,$4) RETURNING id`, [w, p, repoId, actorId]);
+export async function enqueueSyncRequest(client, w, p, { repoId = null, actorId, sourceKeys = [], reason = null, targets = [], budget = {}, mode = null } = {}) {
+  const keys = [...new Set((Array.isArray(sourceKeys) ? sourceKeys : []).filter(key => typeof key === 'string' && /^[a-z][a-z0-9_:-]{1,60}$/i.test(key)))].slice(0, 4);
+  const safeTargets = (Array.isArray(targets) ? targets : []).slice(0, 8).map(target => ({
+    kind: String(target?.kind || 'source').slice(0, 40), sourceKey: target?.sourceKey || null,
+    commentId: target?.commentId || null, pullNumber: Number.isInteger(target?.pullNumber) ? target.pullNumber : null,
+    reason: String(target?.reason || '').slice(0, 240),
+  }));
+  const safeBudget = {
+    maxTargets: Math.min(8, Math.max(1, Number(budget?.maxTargets) || 4)),
+    maxSeconds: Math.min(60, Math.max(1, Number(budget?.maxSeconds) || 15)),
+    maxRequests: Math.min(20, Math.max(1, Number(budget?.maxRequests) || 8)),
+  };
+  const { rows } = await client.query(`INSERT INTO ops_sync_requests (w,p,repo_id,requested_by,source_keys,reason,targets,budget,mode)
+    VALUES ($1,$2,$3,$4,$5::text[],$6,$7::jsonb,$8::jsonb,$9) RETURNING id`, [w, p, repoId, actorId, keys, reason ? String(reason).slice(0, 240) : null, JSON.stringify(safeTargets), JSON.stringify(safeBudget), mode === 'full' ? 'full' : null]);
   return String(rows[0].id);
 }

@@ -125,6 +125,13 @@ export async function previewHydration(client, w, p, {now = Date.now()} = {}) {
     digestChanged: Boolean(existing && existing.digest !== fresh.digest),
     changed: !existing || existing.digest !== fresh.digest || existing.sourceRevision !== fresh.sourceRevision,
     counts: fresh.summary.counts, populatedCounts: fresh.summary.populated,
+    semantic: {
+      stateModel: fresh.data.stateModel,
+      entityStateSummary: fresh.data.entityStateSummary,
+      dependencyBreakdown: fresh.data.dependencyBreakdown,
+      releaseBlockerReconciliation: fresh.data.releaseBlockerReconciliation,
+      proposedSpecificationCounts: fresh.data.proposedSpecification?.counts || null,
+    },
     storedCounts, deltas,
     actions: [
       {key: 'preview', label: 'Preview project hydration', effect: 'Builds counts and changes from the reconciled Operations snapshot without writing anything.'},

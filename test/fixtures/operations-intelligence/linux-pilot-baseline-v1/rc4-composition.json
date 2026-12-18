@@ -1,0 +1,40 @@
+{
+  "commit": "224433d142784d24113506c2a4642c6c9ab6083d",
+  "tree": "e1f1e97c7ab5efb870b4cf9ff4a4d2d797a42dc1",
+  "parent": "ade891149c697030cdfde09803f814e01df3aea9",
+  "changes": [
+    "docs/handoff/check_rune_notices.py",
+    "docs/handoff/generate_rune_notices.py",
+    "docs/handoff/rune-about.toml",
+    "docs/handoff/rune-notices.hbs",
+    "experimental/rune/about.toml",
+    "scripts/package.ps1"
+  ],
+  "compared": {
+    "docs/handoff/check_rune_notices.py": {
+      "sha256": "c4eebd5b64280d09776effa60bb4218148cc6426ddc5465a7b6e259b5d0fa63b",
+      "matches_proposal": true,
+      "matches_sprint": true
+    },
+    "docs/handoff/generate_rune_notices.py": {
+      "sha256": "4fa42d103a651fa59bc48dfb56c74bcc8cc8a7b5c865ee926ed980a22cfdddeb",
+      "matches_proposal": true,
+      "matches_sprint": true
+    },
+    "docs/handoff/rune-about.toml": {
+      "sha256": "cdbda6d098737018a2ee54c20467c11ef1b3a194c4f1179a1f23184104b99a54",
+      "matches_proposal": true,
+      "matches_sprint": true
+    },
+    "docs/handoff/rune-notices.hbs": {
+      "sha256": "fdacd37520fe7fcd4384d4125331dd1d8a10b050c40a7dc863aaef233d555597",
+      "matches_proposal": true,
+      "matches_sprint": true
+    }
+  },
+  "same_about": true,
+  "sprint_tree": "6f490349b5dd660dc7f20fa39d4366cf40ec9eb5",
+  "sprint_delta": [
+    "experimental/rune/src/studio/menus.rs"
+  ]
+}

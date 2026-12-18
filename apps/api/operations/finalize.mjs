@@ -3,6 +3,7 @@
 
 import { isProductionPath, primaryProductKey, productForText, productMap, productsForBranch, repositoryList, roleProductKeys, trackedBranch } from './config.mjs';
 import { sha256, truncate } from './evidence.mjs';
+import { extractActionableSubjects } from './actionable-subjects.mjs';
 import {
   firstLine, inferProductKey, normalizeText, parseTableBlocks, stripMarkdown,
 } from './parsing.mjs';
@@ -52,6 +53,7 @@ function buildWorkItems(config, { dispatch, ledger, pulls, repository }) {
       ownerRoleKey,
       evidenceUrl: row?.evidenceUrl || (dispatch?.docUrl || null),
       sourceUrl: row?.evidenceUrl || (dispatch?.docUrl || null),
+      acceptanceEvidence: row?.acceptanceEvidence || null,
       sourceRef: dispatch?.docRefSha || null,
       firstObservedAt: null, lastObservedAt: null,
       confidence: row ? 'confirmed' : 'strongly_inferred',
@@ -103,12 +105,30 @@ function classifyComment(comment, { verificationIds, claimByComment, ackByCommen
   return 'comment';
 }
 
-function buildEvents(config, repository, { comments, pulls, commits, documents, releases, tags, verifications, decisionIds, claimIds, ackIds, statusIds, now }) {
+function rolesForPaths(config, paths = []) {
+  const keys = new Set();
+  const normalized = paths.map(p => String(p || '').replace(/^\.\//, ''));
+  for (const role of config?.roles || []) {
+    for (const component of role.components || []) {
+      if ((component.paths || []).some(prefix => normalized.some(path => path === prefix.replace(/\/$/, '') || path.startsWith(prefix)))) keys.add(role.key);
+    }
+  }
+  if (!keys.size) {
+    for (const product of config?.products || []) {
+      if ((product.productionPaths || []).some(prefix => normalized.some(path => path === prefix.replace(/\/$/, '') || path.startsWith(prefix)))) {
+        for (const role of config?.roles || []) if ((role.productKeys || []).includes(product.key)) keys.add(role.key);
+      }
+    }
+  }
+  return [...keys].sort();
+}
+
+function buildEvents(config, repository, { comments, pulls, commits, documents, releases, tags, verifications, actionableSubjects = [], decisionIds, claimIds, ackIds, statusIds, now }) {
   const events = new Map();
   const add = (eventKey, kind, occurredAt, fields = {}) => {
     if (!occurredAt) return;
     const payload = fields.payload || {};
-    const contentHash = sha256({ kind, occurredAt, title: fields.title || '', summary: fields.summary || '', roleKey: fields.roleKey || null, revision: fields.revision || null, payload });
+    const contentHash = sha256({ kind, occurredAt, title: fields.title || '', summary: fields.summary || '', roleKey: fields.roleKey || null, roleKeys: fields.roleKeys || [], revision: fields.revision || null, payload });
     const existing = events.get(eventKey);
     if (existing) {
       // Same logical event observed again: keep first observed, update content fields idempotently.
@@ -117,12 +137,14 @@ function buildEvents(config, repository, { comments, pulls, commits, documents, 
       events.set(eventKey, {
         eventKey, repoId: repository.id, kind, occurredAt, observedAt: fields.observedAt || new Date(now).toISOString(),
         actorLogin: fields.actorLogin || null, actorId: fields.actorId || null, roleKey: fields.roleKey || null,
+        roleKeys: fields.roleKeys || [],
         sourceType: fields.sourceType || null, sourceId: fields.sourceId || null, sourceUrl: fields.sourceUrl || null,
         revision: fields.revision || null, title: truncate(fields.title || '', 260), summary: truncate(fields.summary || '', 700),
         payload, contentHash,
       });
     }
   };
+  const subjectByEventKey = new Map(actionableSubjects.map(subject => [subject.eventKey, subject]));
   const verificationCommentIds = new Map();
   for (const verification of verifications) {
     if (verification.source?.type === 'comment') {
@@ -152,13 +174,30 @@ function buildEvents(config, repository, { comments, pulls, commits, documents, 
     });
     if (verificationsForComment.length) kind = 'verification_report';
     const revision = verificationsForComment[0]?.sourceRevision || verificationsForComment[0]?.primaryRevision || null;
+    const subject = subjectByEventKey.get(`comment:${comment.commentKey}`) || null;
+    const actionablePayload = subject ? {
+      action: subject.action, actionable: subject.actionable, requestedAction: subject.requestedAction,
+      productKey: subject.productKey, affectedRoleKeys: subject.affectedRoleKeys, responsibleRoleKey: subject.responsibleRoleKey,
+      previousRevision: subject.previousRevision, currentRevision: subject.currentRevision, targetRevision: subject.targetRevision,
+      targetBranch: subject.targetBranch, supersededEvidence: subject.supersededEvidence,
+      verificationRequirements: subject.verificationRequirements, artifactSha256: subject.artifactSha256, artifactNames: subject.artifactNames,
+      transfer: subject.transfer, executionCompleted: subject.executionCompleted, executionStatus: subject.executionStatus,
+      result: subject.result, testOutcomes: subject.testOutcomes, complianceOutcome: subject.complianceOutcome,
+      outstandingHardwareChecks: subject.outstandingHardwareChecks, reproducibilityLimitations: subject.reproducibilityLimitations,
+      nonFinal: subject.nonFinal, closedAssessment: subject.closedAssessment, closedScopes: subject.closedScopes, doNotRepeat: subject.doNotRepeat,
+      sourceEvidence: subject.sourceEvidence, confidence: subject.confidence, urgency: subject.urgency, dedupeKey: subject.dedupeKey,
+    } : null;
     add(`comment:${comment.commentKey}`, kind, comment.createdAt, {
-      actorLogin: comment.authorLogin, actorId: comment.authorId, roleKey: comment.roleKey,
+      actorLogin: comment.authorLogin, actorId: comment.authorId, roleKey: subject?.responsibleRoleKey || comment.roleKey,
+      roleKeys: subject?.affectedRoleKeys?.length ? subject.affectedRoleKeys : (comment.roleKey ? [comment.roleKey] : []),
       sourceType: comment.kind, sourceId: comment.commentKey, sourceUrl: comment.htmlUrl,
-      revision, title: firstLine(comment.body, 200), summary: firstLine(comment.body, 500),
+      revision: subject?.targetRevision || revision,
+      title: subject?.whatChanged || firstLine(comment.body, 200),
+      summary: subject ? truncate([subject.requestedAction, subject.targetRevision ? `@ ${subject.targetRevision.slice(0, 12)}` : null, subject.result ? `result=${subject.result}` : null].filter(Boolean).join(' — ') || firstLine(comment.body, 500), 700) : firstLine(comment.body, 500),
       payload: {
-        pullNumber: comment.pullNumber, authorLogin: comment.authorLogin, attributionConfidence: comment.attribution?.confidence,
+        commentId: subject?.commentId || commentId, pullNumber: comment.pullNumber, authorLogin: comment.authorLogin, attributionConfidence: comment.attribution?.confidence,
         attributionRationale: comment.attribution?.rationale, updatedAt: comment.updatedAt,
+        subject: actionablePayload, roleKeys: subject?.affectedRoleKeys?.length ? subject.affectedRoleKeys : (comment.roleKey ? [comment.roleKey] : []),
         verifications: verificationsForComment.map((item) => ({ id: item.id, title: item.title, result: item.result, platform: item.platform, counts: item.counts })),
       },
     });
@@ -202,20 +241,23 @@ function buildEvents(config, repository, { comments, pulls, commits, documents, 
   }
   for (const commit of commits) {
     if (!commit.sha || !commit.committedAt) continue;
+    const files = (commit.files || []).map((file) => file.path);
+    const roleKeys = rolesForPaths(config, files);
     add(`commit:${commit.sha}`, 'commit', commit.committedAt, {
-      actorLogin: commit.authorLogin, sourceType: 'commit', sourceId: commit.sha, sourceUrl: commit.htmlUrl,
+      actorLogin: commit.authorLogin, roleKeys, sourceType: 'commit', sourceId: commit.sha, sourceUrl: commit.htmlUrl,
       revision: commit.sha, title: firstLine(commit.message, 200), summary: firstLine(commit.message, 500),
-      payload: { treeSha: commit.treeSha, parents: commit.parents, files: (commit.files || []).map((file) => file.path).slice(0, 40), message: truncate(commit.message, 1000) },
+      payload: { treeSha: commit.treeSha, parents: commit.parents, files: files.slice(0, 40), changedFiles: files.length, roleKeys, message: truncate(commit.message, 1000) },
     });
   }
   for (const doc of documents) {
     if (!doc.path) continue;
     const ref = doc.refSha || doc.ref || 'main';
+    const roleKeys = rolesForPaths(config, [doc.path]);
     add(`doc:${doc.path}:${ref}:${(doc.blobSha || '').slice(0, 12)}`, 'document', doc.refHeadCommittedAt || doc.sourceTimestamp || doc.observedAt, {
-      sourceType: 'document', sourceId: `doc:${doc.path}@${doc.ref}`, sourceUrl: doc.htmlUrl,
+      sourceType: 'document', roleKeys, sourceId: `doc:${doc.path}@${doc.ref}`, sourceUrl: doc.htmlUrl,
       revision: doc.refSha || null, title: `Document observed: ${doc.path} @ ${doc.ref}`,
       summary: `Authoritative source revision ${String(doc.refSha || '').slice(0, 12) || ref} for ${doc.path}`,
-      payload: { path: doc.path, ref: doc.ref, refSha: doc.refSha, blobSha: doc.blobSha, authoritative: doc.authoritative },
+      payload: { path: doc.path, ref: doc.ref, refSha: doc.refSha, blobSha: doc.blobSha, authoritative: doc.authoritative, roleKeys },
     });
   }
   for (const release of releases) {
@@ -236,6 +278,22 @@ function buildEvents(config, repository, { comments, pulls, commits, documents, 
       sourceType: 'tag', sourceId: tag.name, sourceUrl: `${repository.htmlUrl}/releases/tag/${encodeURIComponent(tag.name)}`,
       revision: tag.commitSha, title: `Tag ${tag.name}`, summary: `Tag points at ${tag.commitSha.slice(0, 12)}`, payload: { commitSha: tag.commitSha },
     });
+  }
+  // Collapse generic PR metadata churn when a specific actionable comment or
+  // verification event describes the same PR in the same observation window.
+  const specificByPull = new Map();
+  for (const event of events.values()) {
+    if (event.kind === 'pull_request_updated') continue;
+    const pull = event.payload?.pullNumber || (String(event.sourceId || '').startsWith('pull:') ? Number(String(event.sourceId).slice(5)) : null);
+    if (!pull) continue;
+    if (!specificByPull.has(pull)) specificByPull.set(pull, []);
+    specificByPull.get(pull).push(event);
+  }
+  for (const [key, event] of [...events.entries()]) {
+    if (event.kind !== 'pull_request_updated') continue;
+    const pull = event.payload?.number;
+    const near = (specificByPull.get(pull) || []).some(other => Math.abs(Date.parse(other.occurredAt || 0) - Date.parse(event.occurredAt || 0)) <= 5000);
+    if (near) events.delete(key);
   }
   return [...events.values()].sort((a, b) => String(a.occurredAt).localeCompare(String(b.occurredAt)) || a.eventKey.localeCompare(b.eventKey));
 }
@@ -570,9 +628,16 @@ export function finalizeModel(config, input) {
     });
   }
 
+  // Actionable subjects bind extracted requests/handoffs/decisions/assessments
+  // to exact comment anchors and target roles for events, completeness and
+  // compact coordination responses.
+  const actionableSubjects = extractActionableSubjects(comments, {
+    config, requests: verificationRequests || [], handoffs: handoffs || [], verifications: verifications || [],
+    decisions: decisions || [], claims: claims || [], acknowledgements: acknowledgements || [], now,
+  });
   // Events/timeline.
   const timelineEvents = buildEvents(config, repository, {
-    comments, pulls, commits, documents, releases, tags, verifications,
+    comments, pulls, commits, documents, releases, tags, verifications, actionableSubjects,
     decisionIds: [...decisionCommentIds], claimIds: [...claimCommentIds], ackIds: [...ackCommentIds], statusIds: [...statusCommentIds], now,
   });
 
@@ -607,7 +672,7 @@ export function finalizeModel(config, input) {
       sourceRevision: verification.sourceRevision || verification.primaryRevision || verification.revisions?.primaryRevision || null,
     })),
     verificationRequests, releaseBlockers,
-    decisions, handoffs, acknowledgements: acknowledgements || [], statusReports, claims,
+    decisions, handoffs, acknowledgements: acknowledgements || [], statusReports, claims, actionableSubjects,
     release: release ? {
       ...release,
       noRcSelected: ownershipDoc?.noRcSelected === true,

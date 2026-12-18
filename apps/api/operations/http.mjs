@@ -7,11 +7,17 @@ import { fail } from '../store.mjs';
 import {
   loadConfig, listRepositories, loadRawRecord, getViewState, setViewState, bumpSnapshotRevision, loadEvidence,
   getAgentRoleBinding, listAgentRoleBindings, assignAgentRoleBinding, revokeAgentRoleBinding, listAgentDevices, getAgentDevice,
+  listSyncRequests,
 } from './store.mjs';
 import {
   applyFindingAction, addIdentityCorrection, removeIdentityCorrection,
   listIdentityCorrections, enqueueSyncRequest, persistModel, loadFindings,
 } from './persist.mjs';
+import {buildSourceFreshness} from './source-freshness.mjs';
+import {assessCompleteness} from './completeness.mjs';
+import {buildOperationalStateSnapshot, operationalStateFromProjectionData} from './operational-state.mjs';
+import {buildCoordination, collectCompletedEvidence} from './coordination.mjs';
+import {planInvestigation, investigationBudgets} from './investigation.mjs';
 import {
   buildSnapshot, buildOverview, buildAgentsTab, buildTimelinePage, buildFindingsPage,
   buildFindingDetail, buildVerificationTab, buildReleasesTab, buildGraphTab, buildDecisionsTab,
@@ -21,7 +27,7 @@ import { extractModel } from './extract.mjs';
 import { reconcile } from './drift.mjs';
 import { validateConfig } from './config.mjs';
 import {
-  loadAgentContext, buildBriefing, changesResponse, readyWorkResponse, handoffsResponse, conflictsResponse,
+  loadAgentContext, buildEvidenceApplicability, buildBriefing, changesResponse, readyWorkResponse, handoffsResponse, conflictsResponse,
   verificationNeededResponse, ownerDecisionsResponse, releaseReadinessResponse, coordinationHealthResponse,
   evidenceResponse, genericMarkdown, markdownForEndpoint, normalizeRole, roleAllowed, roleFromBinding, briefingMarkdown,
 } from './agent-intelligence.mjs';
@@ -278,6 +284,98 @@ export async function operationsHttp(ctx) {
   const query = Object.fromEntries(url.searchParams.entries());
   const instrument = instrumentQueries(client);
   try {
+    if (['operationsSourceFreshness', 'operationsCompleteness', 'operationsCoordinate', 'operationsInvestigatePlan', 'operationsInvestigate'].includes(op)) {
+      const config = await loadConfig(client, w, p);
+      if (!config) fail(409, 'operations_not_configured');
+      const binding = actor?.actorType === 'agent' ? await getAgentRoleBinding(client, w, p, actor.deviceId) : null;
+      const boundRole = actor?.actorType === 'agent' ? roleFromBinding(binding, config) : null;
+      if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
+      const requestedRole = query.role || body?.role || null;
+      const normalizedRole = requestedRole ? normalizeRole(requestedRole, config) : boundRole;
+      if (requestedRole && !normalizedRole) fail(422, 'invalid_role');
+      if (actor?.actorType === 'agent' && normalizedRole && normalizedRole !== boundRole) fail(403, 'role_forbidden');
+      const role = normalizedRole || null;
+      if (op === 'operationsSourceFreshness') {
+        const freshness = await buildSourceFreshness(client, w, p, {now, config, role});
+        return {...freshness, operationalState: {contractVersion: 1, revision: freshness.localSnapshotRevision || null, sources: buildOperationalStateSnapshot({revision: freshness.localSnapshotRevision, now, entities: {}, config: {}}, {freshness}).sources}};
+      }
+      const buildCtx = async () => {
+        const context = await loadAgentContext(client, w, p, {now});
+        context.workspaceId = w; context.projectId = p;
+        return context;
+      };
+      if (op === 'operationsCoordinate') {
+        const context = await buildCtx();
+        return await buildCoordination(context, {role, since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null, focus: query.focus || null});
+      }
+      if (op === 'operationsCompleteness') {
+        const context = await buildCtx();
+        const freshness = await buildSourceFreshness(client, w, p, {now, config, role});
+        const applicability = buildEvidenceApplicability(context);
+        const completeness = assessCompleteness(context, {applicability, freshness, role});
+        const operationalState = buildOperationalStateSnapshot(context, {applicability, completeness, freshness});
+        const section = query.section || null;
+        if (section) {
+          const offset = Math.max(0, Math.min(10000, Math.floor(Number(query.offset) || 0)));
+          const limit = Math.max(1, Math.min(200, Math.floor(Number(query.limit) || 40)));
+          const sourceList = section === 'completedEvidence' ? collectCompletedEvidence(context) : completeness[section];
+          if (!Array.isArray(sourceList)) fail(422, 'invalid_completeness_section');
+          const filtered = section === 'verificationRequests' && query.view === 'actionable'
+            ? sourceList.filter(r => r.actionable !== false && (r.actionable === true || ['pending_actionable', 'target_amendment', 'older_revision_request'].includes(r.status)))
+            : sourceList;
+          const items = filtered.slice(offset, offset + limit);
+          const hasMore = offset + items.length < filtered.length;
+          const params = new URLSearchParams();
+          if (role) params.set('role', role);
+          params.set('section', section); params.set('offset', String(offset + items.length)); params.set('limit', String(limit));
+          if (query.view) params.set('view', query.view);
+          return {
+            configured: true, revision: context.revision, generatedAt: completeness.generatedAt, role: role || completeness.role || 'all',
+            section, total: filtered.length, offset, limit, returned: items.length, hasMore,
+            nextOffset: hasMore ? offset + items.length : null,
+            continuation: hasMore ? `/operations/completeness?${params}` : null,
+            items, overall: completeness.overall, counts: completeness.counts,
+            completionEvidenceReconciliation: completeness.completionEvidenceReconciliation,
+            operationalState,
+          };
+        }
+        return {configured: true, revision: context.revision, ...completeness, operationalState};
+      }
+      // Deterministic bounded investigation planner (GET local-only plan or POST queue bounded refresh).
+      const context = await buildCtx();
+      const freshness = await buildSourceFreshness(client, w, p, {now, config, role});
+      const applicability = buildEvidenceApplicability(context);
+      const completeness = assessCompleteness(context, {applicability, freshness, role});
+      const budgets = investigationBudgets({
+        maxTargets: query.maxTargets ?? body?.maxTargets, maxSeconds: query.maxSeconds ?? body?.maxSeconds, maxRequests: query.maxRequests ?? body?.maxRequests,
+      }, config);
+      const plan = planInvestigation(context, {
+        role, question: query.question ?? body?.question ?? null, anchor: query.anchor ?? body?.anchor ?? null,
+        freshness, completeness, budgets, offset: query.offset ?? body?.offset ?? 0,
+      });
+      const operationalState = buildOperationalStateSnapshot(context, {applicability, completeness, freshness});
+      if (op === 'operationsInvestigatePlan') return {configured: true, revision: context.revision, ...plan, operationalState};
+      if (!isEditor(actor) && actor?.actorType !== 'agent') fail(403, 'owner_director_or_bound_agent_required');
+      const enqueue = body?.enqueue !== false;
+      if (!enqueue || !plan.targets.length) {
+        return {configured: true, revision: context.revision, queued: false, reason: plan.targets.length ? 'enqueue disabled by request' : 'no bounded targeted refresh required', plan, operationalState};
+      }
+      const repos = await listRepositories(client, w, p);
+      const repository = repos[0] || null;
+      if (!repository) fail(409, 'operations_repository_not_configured');
+      const pending = await listSyncRequests(client, w, p, 20);
+      const existing = pending.find(req => new Date(req.requested_at).getTime() > now - 60000 && JSON.stringify(req.source_keys || []) === JSON.stringify(plan.targets.map(t => t.sourceKey)));
+      if (existing) {
+        return {configured: true, revision: context.revision, queued: false, reused: true, syncRequestId: String(existing.id), reason: 'an equivalent bounded targeted read-only refresh is already pending or recently queued', plan, operationalState};
+      }
+      const syncRequestId = await enqueueSyncRequest(client, w, p, {
+        repoId: repository.id, actorId: actor.actorId,
+        sourceKeys: [...new Set(plan.targets.map(t => t.sourceKey).filter(Boolean))].slice(0, 4),
+        reason: String(body?.reason || query.question || body?.question || plan.relevantGaps[0]?.code || 'bounded targeted investigation').slice(0, 240),
+        targets: plan.targets, budget: budgets, mode: null,
+      });
+      return {configured: true, revision: context.revision, queued: true, reused: false, syncRequestId, plan, operationalState, note: 'Bounded GET-only targeted refresh queued through the existing read-only synchronization worker; re-run coordination/completeness after it processes. No GitHub writes or managed-state promotion.'};
+    }
     if (op?.startsWith('operationsHydration')) {
       const hydrationPolicy = 'Observed and proposed data are read-only projections. They never create executable jobs, release waves, reservations, agent permissions, approvals or merges.';
       if (op === 'operationsHydrationPreview') {
@@ -338,7 +436,8 @@ export async function operationsHttp(ctx) {
           perspective: perspectiveKey,
           perspectives: ['architecture', 'roadmap', 'dependencies', 'ownership', 'release'].filter(key => perspectives[key]).map(key => { const p = perspectives[key]; return {key: p.key, label: p.label, description: p.description, nodeCount: p.nodes.length, edgeCount: p.edges.length}; }),
           map: perspectives[perspectiveKey], observedState: state.state || {}, stateRevision: state.revision, stateUpdatedAt: state.updatedAt,
-          policy: hydrationPolicy,
+          stateModel: projection.data.stateModel, entityStateSummary: projection.data.entityStateSummary,
+          counts: projection.data.counts, policy: hydrationPolicy,
         };
       }
       if (op === 'operationsHydrationBoard') {
@@ -346,11 +445,17 @@ export async function operationsHttp(ctx) {
         if (!projection) fail(404, 'hydration_not_populated');
         const state = await loadHydrationState(client, w, p, actor.actorId, 'board');
         const boardData = projection.data.observedBoard;
+        const cfg = await loadConfig(client, w, p);
+        const freshness = cfg ? await buildSourceFreshness(client, w, p, {now, config: cfg}) : null;
         return {
           configured: true, sourceRevision: projection.sourceRevision, projectionDigest: projection.digest,
           generatedAt: projection.generatedAt, observedAt: projection.sourceObservedAt, autoRefreshed,
           ...boardData, observedState: state.state || {}, stateRevision: state.revision, stateUpdatedAt: state.updatedAt,
-          counts: projection.data.counts, policy: hydrationPolicy,
+          counts: projection.data.counts, stateModel: projection.data.stateModel, entityStateSummary: projection.data.entityStateSummary,
+          completionEvidenceReconciliation: projection.data.completionEvidenceReconciliation,
+          observedPackages: projection.data.observedPackages || [], recordedOwnerApproval: projection.data.recordedOwnerApproval || null,
+          operationalState: operationalStateFromProjectionData(projection.data, {freshness}),
+          policy: hydrationPolicy,
         };
       }
       if (op === 'operationsHydrationSketch') {
@@ -478,7 +583,21 @@ export async function operationsHttp(ctx) {
       return await respondData(ctx, { key: 'verifications', cache: true, instrument, builder: () => buildVerificationTab(client, w, p, { now }) });
     }
     if (op === 'operationsReleases') {
-      return await respondData(ctx, { key: 'releases', cache: true, instrument, builder: () => buildReleasesTab(client, w, p, { now }) });
+      return await respondData(ctx, { key: 'releases', cache: true, instrument, builder: async () => {
+        const data = await buildReleasesTab(client, w, p, { now });
+        try {
+          const config = await loadConfig(client, w, p);
+          if (config) {
+            const context = await loadAgentContext(client, w, p, { now });
+            context.workspaceId = w; context.projectId = p;
+            const freshness = await buildSourceFreshness(client, w, p, {now, config});
+            const applicability = buildEvidenceApplicability(context);
+            const completeness = assessCompleteness(context, {applicability, freshness});
+            data.operationalState = buildOperationalStateSnapshot(context, {applicability, completeness, freshness});
+          }
+        } catch { /* release tab remains available even if optional shared-state projection fails */ }
+        return data;
+      } });
     }
     if (op === 'operationsGraph') {
       const normalized = { view: query.view || 'team', focus: query.focus || '', findingId: query.findingId || '', expand: query.expand || '' };
@@ -576,9 +695,19 @@ export async function operationsHttp(ctx) {
       }
       if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
       if (op === 'operationsReleaseReadiness') {
+        const buildReleaseState = async () => {
+          const context = await buildCtx();
+          context.workspaceId = w; context.projectId = p;
+          const freshness = await buildSourceFreshness(client, w, p, {now, config});
+          const applicability = buildEvidenceApplicability(context);
+          const completeness = assessCompleteness(context, {applicability, freshness});
+          const data = releaseReadinessResponse(context);
+          data.operationalState = buildOperationalStateSnapshot(context, {applicability, completeness, freshness});
+          return data;
+        };
         return await respondAgent(ctx, { key: 'agent:release-readiness', markdown, instrument,
-          dataBuilder: async () => releaseReadinessResponse(await buildCtx()),
-          markdownBuilder: async () => markdownForEndpoint('operationsReleaseReadiness', releaseReadinessResponse(await buildCtx())) });
+          dataBuilder: buildReleaseState,
+          markdownBuilder: async () => markdownForEndpoint('operationsReleaseReadiness', await buildReleaseState()) });
       }
       if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
       if (op === 'operationsCoordinationHealth') {

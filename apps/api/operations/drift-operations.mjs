@@ -1179,7 +1179,7 @@ export function evaluateSources(config, sources, now) {
   const required = repoConfig.requiredSources || DEFAULT_REQUIRED_SOURCES;
   const sourceList = Array.isArray(sources) ? sources : [];
   const findSource = (name) => sourceList.find((source) => source.sourceType === name || source.sourceKey === name || String(source.sourceKey || '').endsWith(`:${name}`));
-  const freshnessMs = (config.freshnessMinutes || 30) * 60_000;
+  const freshnessMsFor = name => Math.max(1, Number(repoConfig.sourceFreshnessMinutes?.[name] || config.freshnessMinutes || 30)) * 60_000;
   const problems = [];
   const statuses = new Map();
   for (const name of required) {
@@ -1189,27 +1189,28 @@ export function evaluateSources(config, sources, now) {
       statuses.set(name, { name, ok: false, status: 'unavailable' });
       continue;
     }
-    const lastSuccess = source.lastSuccessAt ? Date.parse(source.lastSuccessAt) : null;
-    const lastAttempt = source.lastAttemptAt ? Date.parse(source.lastAttemptAt) : null;
     const status = source.status || 'pending';
+    const checkTimes = [source.lastAttemptAt, source.lastSuccessAt, source.lastConditionalAt].map(v => v ? Date.parse(v) : NaN).filter(Number.isFinite);
+    const lastChecked = checkTimes.length ? Math.max(...checkTimes) : null;
     if (['error', 'partial', 'pending'].includes(status)) {
       problems.push({
         name, problem: status === 'pending' ? 'never_succeeded' : status === 'error' ? 'failing' : 'incomplete',
-        required: true, source, detail: source.errorCode || 'source synchronization did not complete', lastSuccessAt: source.lastSuccessAt || null,
+        required: true, source, detail: source.errorCode || (source.details?.pending ? `incomplete coverage (${source.details.pending} pending)` : 'source synchronization did not complete'), lastSuccessAt: source.lastSuccessAt || null,
       });
       statuses.set(name, { name, ok: false, status, source });
       continue;
     }
-    if (lastSuccess === null || !Number.isFinite(lastSuccess)) {
-      problems.push({ name, problem: 'never_succeeded', required: true, source, detail: 'no successful completion timestamp', lastSuccessAt: null });
+    if (lastChecked === null || !Number.isFinite(lastChecked)) {
+      problems.push({ name, problem: 'never_succeeded', required: true, source, detail: 'no successful or conditional-check timestamp', lastSuccessAt: null });
       statuses.set(name, { name, ok: false, status, source });
       continue;
     }
-    const ageMs = now - lastSuccess;
+    const ageMs = now - lastChecked;
+    const freshnessMs = freshnessMsFor(name);
     if (ageMs > freshnessMs) {
       problems.push({
-        name, problem: 'stale', required: true, source, detail: `last successful sync was ${Math.round(ageMs / 60000)} minutes ago (freshness threshold ${config.freshnessMinutes || 30} minutes)`,
-        lastSuccessAt: source.lastSuccessAt, ageSeconds: Math.round(ageMs / 1000),
+        name, problem: 'stale', required: true, source, detail: `last check was ${Math.round(ageMs / 60000)} minutes ago (freshness threshold ${freshnessMs / 60000} minutes); local snapshot may be unchanged but upstream was not recently validated`,
+        lastSuccessAt: source.lastSuccessAt || null, lastConditionalAt: source.lastConditionalAt || null, ageSeconds: Math.round(ageMs / 1000),
       });
       statuses.set(name, { name, ok: false, status: 'stale', source });
       continue;

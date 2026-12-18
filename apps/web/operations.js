@@ -5,12 +5,13 @@
 import { renderGraphTab } from './operations-graph.js';
 import {
   renderOverviewTab, renderAgentsTab, renderTimelineTab, renderVerificationTab,
-  renderDriftTab, renderReleasesTab, renderDecisionsTab, renderHydrationTab,
+  renderDriftTab, renderReleasesTab, renderDecisionsTab, renderHydrationTab, renderIntelligenceTab,
 } from './operations-views.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'hydration', label: 'Hydration' },
+  { id: 'intelligence', label: 'Intelligence' },
   { id: 'agents', label: 'Agents' },
   { id: 'timeline', label: 'Timeline' },
   { id: 'verification', label: 'Verification' },
@@ -37,6 +38,7 @@ function freshState() {
     graphFindings: [], graphFindingsTotal: 0, graphFindingsLoaded: false, activeGraphData: null,
     verificationUi: {}, releaseProduct: null,
     hydrationUi: {preview: null, conflicts: null, mappings: null, error: null, notice: '', loading: false, mappingsQuery: ''},
+    intelligenceUi: {completeness: null, freshness: null, coordinate: null, investigation: null, error: null, notice: '', loading: false},
     activeHash: null, activeMeta: null, modalOpen: false, interacting: false, pendingRefresh: null,
     timer: null, pollTimer: null, visibilityHandler: null, markedRevision: null, seq: 0, overviewSeq: 0, graphSeq: 0,
     navigationStart: null, modalEl: null, modalOnClose: null, syncRequested: false,
@@ -483,6 +485,7 @@ function paintActiveTab({ dataOverride = null, cached = false, navStart = null, 
     const viewData = { ...data, _metrics: metricsSnapshot() };
     panel = renderOverviewTab(tk, { data: viewData, state, actions });
   } else if (tab === 'hydration') panel = renderHydrationTab(tk, { data, state, actions });
+  else if (tab === 'intelligence') panel = renderIntelligenceTab(tk, { data, state, actions });
   else if (tab === 'agents') panel = renderAgentsTab(tk, { data, state, actions });
   else if (tab === 'timeline') panel = renderTimelineTab(tk, { data, state, actions });
   else if (tab === 'verification') panel = renderVerificationTab(tk, { data, state, actions });
@@ -554,6 +557,7 @@ function paintActiveTab({ dataOverride = null, cached = false, navStart = null, 
 function activeDataFor(tab) {
   if (tab === 'overview') return state.overviewRevision === state.revision || !state.revision ? state.overview : null;
   if (tab === 'hydration') return state.hydrationUi;
+  if (tab === 'intelligence') return state.intelligenceUi;
   if (tab === 'timeline') return state.timelineUi.loadedRevision === state.revision ? state.timelineUi.data : null;
   if (tab === 'drift') return state.findingsUi.loadedRevision === state.revision ? state.findingsUi.data : null;
   if (tab === 'graph') return state.activeGraphData || cacheGet('graph', paramsKeyFor('graph'))?.data || null;
@@ -799,6 +803,26 @@ async function fetchGraph({ navStart = null, force = false, initial = false } = 
   }
 }
 
+async function loadIntelligence({ force = true } = {}) {
+  if (!force && state.intelligenceUi.completeness && state.intelligenceUi.freshness) return state.intelligenceUi;
+  const ui = state.intelligenceUi;
+  ui.loading = true; ui.error = null;
+  try {
+    const [completeness, freshness, coordinate] = await Promise.all([
+      state.tk.request(state.tk.localPath('operations/completeness')),
+      state.tk.request(state.tk.localPath('operations/source-freshness')),
+      state.tk.request(state.tk.localPath('operations/coordinate')),
+    ]);
+    ui.completeness = completeness; ui.freshness = freshness; ui.coordinate = coordinate;
+  } catch (error) {
+    ui.error = error?.message || 'Could not load operational intelligence.';
+  } finally {
+    ui.loading = false;
+    if (state.tab === 'intelligence') paintActiveTab({ dataOverride: ui, hash: 'intelligence' });
+  }
+  return ui;
+}
+
 async function loadHydrationPreview({ force = true } = {}) {
   if (!force && state.hydrationUi.preview) return state.hydrationUi.preview;
   try {
@@ -817,6 +841,7 @@ async function refreshActiveForNewRevision({ force = true } = {}) {
   if (!state.shell?.view?.isConnected) return;
   if (tab === 'overview') return fetchOverview({ force: true, silent: true });
   if (tab === 'hydration') return loadHydrationPreview({ force });
+  if (tab === 'intelligence') return loadIntelligence({ force });
   if (tab === 'timeline') return fetchTimeline({ reset: true, force: true });
   if (tab === 'drift') return fetchFindings({ reset: true, force: true });
   if (tab === 'graph') return fetchGraph({ force: true });
@@ -844,6 +869,11 @@ async function enterTab(tab, { navStart = null, initial = false, force = false }
     if (!initial) showSkeleton('hydration');
     await loadHydrationPreview({ force: true });
     if (!state.hydrationUi.preview && state.hydrationUi.error) paintActiveTab({ dataOverride: state.hydrationUi, hash: 'hydration' });
+    return;
+  }
+  if (tab === 'intelligence') {
+    if (!initial) showSkeleton('intelligence');
+    await loadIntelligence({ force: true });
     return;
   }
   if (tab === 'timeline') {
@@ -1057,6 +1087,20 @@ actions = {
     } catch (error) {
       state.tk.announce?.('', error?.message || 'Could not revoke identity correction.');
     } finally { state.actionBusy = false; updateHeader(); scheduleFlush(); }
+  },
+  async intelligenceRefresh() { await loadIntelligence({ force: true }); },
+  async intelligenceInvestigate(anchor = null, question = null, refresh = false) {
+    if (state.actionBusy) return;
+    state.actionBusy = true; state.intelligenceUi.error = null; updateHeader();
+    try {
+      const path = refresh ? 'operations/investigate' : `operations/investigate?${new URLSearchParams({ ...(anchor ? {anchor} : {}), ...(question ? {question} : {}) })}`;
+      const result = refresh
+        ? await state.tk.request(state.tk.localPath('operations/investigate'), { anchor, question, enqueue: true })
+        : await state.tk.request(state.tk.localPath(path));
+      state.intelligenceUi.investigation = result;
+      state.intelligenceUi.notice = result.queued ? `Bounded targeted refresh queued as request ${result.syncRequestId}.` : (result.plan?.status || 'Investigation plan built.');
+    } catch (error) { state.intelligenceUi.error = error?.message || 'Could not build investigation plan.'; }
+    finally { state.actionBusy = false; updateHeader(); if (state.tab === 'intelligence') paintActiveTab({ dataOverride: state.intelligenceUi, hash: 'intelligence' }); }
   },
   async hydrationPreview() {
     if (state.actionBusy) return;

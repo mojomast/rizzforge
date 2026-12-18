@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { renewDeviceToken } from './device-auth.mjs';
 
 const VERSION = '0.1.0';
-const COMMANDS = ['status', 'brief', 'changes', 'ready', 'handoffs', 'verify', 'conflicts', 'decisions', 'readiness', 'health', 'evidence', 'watch', 'doctor', 'diagnose', 'help'];
+const COMMANDS = ['status', 'brief', 'coordinate', 'complete', 'sources', 'investigate', 'changes', 'ready', 'handoffs', 'verify', 'conflicts', 'decisions', 'readiness', 'health', 'evidence', 'watch', 'doctor', 'diagnose', 'help'];
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -17,7 +17,7 @@ function parseArgs(argv) {
     if (item.startsWith('--')) {
       const [key, inline] = item.slice(2).split('=');
       if (inline !== undefined) args[key] = inline;
-      else if (['json', 'once', 'no-cursor', 'reset-cursor', 'markdown', 'insecure-loopback'].includes(key)) args[key] = true;
+      else if (['json', 'once', 'no-cursor', 'reset-cursor', 'markdown', 'insecure-loopback', 'refresh', 'enqueue'].includes(key)) args[key] = true;
       else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) { args[key] = argv[++i]; }
       else args[key] = true;
     } else args._.push(item);
@@ -55,8 +55,12 @@ async function loadConfig(args) {
   };
 }
 
-async function http(config, path, { method = 'GET', headers = {}, retries = 2 } = {}) {
+async function http(config, path, { method = 'GET', headers = {}, retries = 2, body = undefined } = {}) {
   const requestHeaders = { Accept: 'application/json', ...headers };
+  if (body !== undefined) {
+    requestHeaders['Content-Type'] = 'application/json';
+    requestHeaders['Idempotency-Key'] = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
   if (config.token) requestHeaders.Authorization = `Bearer ${config.token}`;
   let lastError;
   let renewed = false;
@@ -64,7 +68,7 @@ async function http(config, path, { method = 'GET', headers = {}, retries = 2 } 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), config.timeoutMs);
     try {
-      const res = await fetch(`${config.url}${path}`, { method, headers: requestHeaders, signal: controller.signal, redirect: 'error' });
+      const res = await fetch(`${config.url}${path}`, { method, headers: requestHeaders, signal: controller.signal, redirect: 'error', ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
       clearTimeout(timer);
       const text = await res.text();
       if (res.status === 304) return { status: 304, data: null, headers: res.headers };
@@ -125,9 +129,9 @@ async function saveCursor(key, value) {
 function cursorKey(config, role, projectId) { return `${config.url}|${projectId}|${role || 'all'}`; }
 
 function printHelp() {
-  process.stdout.write(`rizzforge ${VERSION} — read-only operations intelligence CLI\n\nUsage:\n  rizzforge <command> [options]\n\nCommands:\n  status                 Connection, credential, project and freshness status\n  doctor                 Diagnostics (never prints credentials)\n  brief [--role R]       Role-specific briefing (Markdown; --json for structured JSON)\n  changes [--role R]     Durable-cursor change feed\n  ready [--role R]       Advisory work eligibility (READY/BLOCKED/...)\n  handoffs [--role R]    Incoming/outgoing handoffs and integration decisions\n  verify [--role R]      Verification needed, stale evidence and applicability\n  conflicts [--role R]   Conflicts/contradictions grouped as incidents\n  decisions [--role R]   Pending owner decisions and recorded directives\n  readiness              Release readiness (Desktop and independent Forge)\n  health                 Coordination health and deterministic metrics\n  evidence <id>          Evidence lookup by finding/verification/entity id\n  watch [--role R]       Bounded polling for relevant changes (no execution)\n\nOptions:\n  --url URL              Rizzforge base URL/origin (env RIZZFORGE_URL)
+  process.stdout.write(`rizzforge ${VERSION} — read-only operations intelligence CLI\n\nUsage:\n  rizzforge <command> [options]\n\nCommands:\n  status                 Connection, credential, project and freshness status\n  doctor                 Diagnostics (never prints credentials)\n  brief [--role R]       Role-specific briefing (Markdown; --json for structured JSON)\n  coordinate [--role R]  Single compact coordination response ordered by decision need (--json for structured)\n  complete [--role R]    Deterministic completeness assessment and critical omissions\n  sources [--role R]     Source-specific freshness, coverage and upstream validation state\n  investigate [anchor]   Deterministic bounded investigation plan (--refresh enqueues bounded GET-only worker refresh)\n  changes [--role R]     Durable-cursor change feed\n  ready [--role R]       Advisory work eligibility (READY/BLOCKED/...)\n  handoffs [--role R]    Incoming/outgoing handoffs and integration decisions\n  verify [--role R]      Verification needed, stale evidence and applicability\n  conflicts [--role R]   Conflicts/contradictions grouped as incidents\n  decisions [--role R]   Pending owner decisions and recorded directives\n  readiness              Release readiness (Desktop and independent Forge)\n  health                 Coordination health and deterministic metrics\n  evidence <id>          Evidence lookup by finding/verification/entity id\n  watch [--role R]       Bounded polling for relevant changes (no execution)\n\nOptions:\n  --url URL              Rizzforge base URL/origin (env RIZZFORGE_URL)
   --fingerprint HEX      Expected enrollment instance fingerprint (diagnose)\n  --token-file PATH      Agent credential file (0600; env RIZZFORGE_TOKEN_FILE)
-  --device-key-file PATH Protected device key for automatic short-lived token renewal\n  --project ID           Project id (env RIZZFORGE_PROJECT_ID; auto-discovered if single)\n  --role ROLE            Role key (env RIZZFORGE_ROLE/config)\n  --json                 Structured JSON output\n  --markdown             Markdown output (brief default)\n  --since CURSOR         Explicit durable change cursor\n  --no-cursor            Ignore locally stored cursor for brief\n  --reset-cursor         Restart change cursor from current head (explicit resync)\n  --max-tokens N         Briefing token target (critical obligations retained)\n  --max-chars N          Briefing character budget\n  --interval SEC         Watch poll interval (default 15)\n  --once                 Watch one poll only\n  --timeout-ms N         Request timeout (default 15000)\n\nRead-only boundary: no GitHub writes, merges, dispatch, assignment or approval authority. Agent statements never imply owner approval.\n`);
+  --device-key-file PATH Protected device key for automatic short-lived token renewal\n  --project ID           Project id (env RIZZFORGE_PROJECT_ID; auto-discovered if single)\n  --role ROLE            Role key (env RIZZFORGE_ROLE/config)\n  --json                 Structured JSON output\n  --markdown             Markdown output (brief default)\n  --since CURSOR         Explicit durable change cursor\n  --no-cursor            Ignore locally stored cursor for brief\n  --reset-cursor         Restart change cursor from current head (explicit resync)\n  --max-tokens N         Briefing token target (critical obligations retained)\n  --max-chars N          Briefing character budget\n  --max-targets N        Bounded investigation target cap (default 4, max 8)\n  --max-seconds N        Bounded investigation target time cap (default 15, max 60)\n  --max-requests N       Bounded investigation request cap (default 8, max 20)\n  --refresh              For investigate: enqueue bounded targeted GET-only worker refresh when justified\n  --interval SEC         Watch poll interval (default 15)\n  --once                 Watch one poll only\n  --timeout-ms N         Request timeout (default 15000)\n\nRead-only boundary: no GitHub writes, merges, dispatch, assignment or approval authority. Agent statements never imply owner approval.\n`);
 }
 
 async function main() {
@@ -295,6 +299,65 @@ async function main() {
     }
     return 0;
   }
+  if (command === 'coordinate') {
+    const requestRole = config.role || args.role || null;
+    if (!requestRole) throw new Error('Pass --role or set RIZZFORGE_ROLE (for example linux-coordinator).');
+    const projectId = await resolveProject(config);
+    let since = args['no-cursor'] ? null : (args.since || null);
+    if (!args['no-cursor'] && !since) { const cursors = await loadCursors(); since = cursors[cursorKey(config, requestRole, projectId)]?.cursor || null; }
+    const read = async (cursor) => {
+      const params = new URLSearchParams({ role: requestRole });
+      if (cursor) params.set('since', cursor);
+      if (args['max-tokens']) params.set('maxTokens', args['max-tokens']);
+      if (args['max-chars']) params.set('maxChars', args['max-chars']);
+      if (args.focus) params.set('focus', args.focus);
+      return http(config, `${base}/coordinate?${params}`);
+    };
+    let res = await read(since);
+    if (res.data?.changes?.resyncRequired) res = await read(null);
+    const nextCursor = res.data?.changes?.cursor || null;
+    if (nextCursor) await saveCursor(cursorKey(config, requestRole, projectId), { cursor: nextCursor, updatedAt: new Date().toISOString() });
+    if (asJson) console.log(JSON.stringify(res.data, null, 2));
+    else console.log(res.data?.markdown || JSON.stringify(res.data, null, 2));
+    return 0;
+  }
+  if (command === 'complete') {
+    const requestRole = config.role || args.role || null;
+    const params = new URLSearchParams(); if (requestRole) params.set('role', requestRole);
+    const res = await http(config, `${base}/completeness?${params}`);
+    if (asJson) console.log(JSON.stringify(res.data, null, 2));
+    else console.log(completenessMarkdown(res.data));
+    return 0;
+  }
+  if (command === 'sources') {
+    const requestRole = config.role || args.role || null;
+    const params = new URLSearchParams(); if (requestRole) params.set('role', requestRole);
+    const res = await http(config, `${base}/source-freshness?${params}`);
+    if (asJson) console.log(JSON.stringify(res.data, null, 2));
+    else console.log(sourcesMarkdown(res.data));
+    return 0;
+  }
+  if (command === 'investigate') {
+    const requestRole = config.role || args.role || null;
+    const anchor = args._[1] || args.anchor || null;
+    const question = args.question || args._.slice(1).join(' ') || null;
+    const params = new URLSearchParams();
+    if (requestRole) params.set('role', requestRole);
+    if (anchor) params.set('anchor', anchor);
+    if (question) params.set('question', question);
+    if (args['max-targets']) params.set('maxTargets', args['max-targets']);
+    if (args['max-seconds']) params.set('maxSeconds', args['max-seconds']);
+    if (args['max-requests']) params.set('maxRequests', args['max-requests']);
+    let res;
+    if (args.refresh || args.enqueue) {
+      res = await http(config, `${base}/investigate`, { method: 'POST', body: { role: requestRole, anchor, question, enqueue: true, maxTargets: Number(args['max-targets']) || undefined, maxSeconds: Number(args['max-seconds']) || undefined, maxRequests: Number(args['max-requests']) || undefined } });
+    } else {
+      res = await http(config, `${base}/investigate?${params}`);
+    }
+    if (asJson) console.log(JSON.stringify(res.data, null, 2));
+    else console.log(investigationMarkdown(res.data));
+    return 0;
+  }
   const endpointMap = {
     changes: 'changes', ready: 'ready-work', handoffs: 'handoffs', verify: 'verification-needed',
     conflicts: 'conflicts', decisions: 'owner-decisions', readiness: 'release-readiness', health: 'coordination-health',
@@ -344,7 +407,7 @@ async function main() {
       else if (res.data.noChanges) console.log(`No changes since cursor ${res.data.previousCursor || 'start'}. Cursor: ${res.data.cursor}`);
       else {
         console.log(`# Changes since ${res.data.previousCursor || 'start'}\nRevision ${res.data.revision?.slice(0, 12)} · cursor ${res.data.cursor}`);
-        for (const entry of res.data.entries || []) console.log(`- [${entry.kind}] ${entry.at} ${entry.subjectType || ''} ${entry.subjectId || ''}: ${String(entry.payload?.title || entry.payload?.eventKind || entry.payload?.entityType || '').replace(/\s+/g, ' ').slice(0, 200)}`);
+        for (const entry of res.data.entries || []) console.log(`- [${entry.action || entry.kind}] ${entry.at} ${String(entry.whatChanged || entry.title || entry.subjectId || '').replace(/\s+/g, ' ').slice(0, 180)}${entry.requestedAction ? ` — ${String(entry.requestedAction).slice(0, 140)}` : ''}${entry.currentRevision ? ` @ ${String(entry.currentRevision).slice(0, 12)}` : ''}${entry.sourceUrl ? ` (${entry.sourceUrl})` : ''}`);
       }
       return 0;
     }
@@ -356,6 +419,37 @@ async function main() {
     return 0;
   }
   printHelp(); return 2;
+}
+
+function completenessMarkdown(data) {
+  const lines = [`# Completeness — ${data.role || 'all'}`, '', `Status: ${data.overall?.status || 'unknown'} · safeToUse=${data.overall?.safeToUse === true} · critical omissions=${data.overall?.criticalOmissionsTotal ?? 0}`, ''];
+  if (data.criticalOmissions?.length) {
+    lines.push('## Critical omissions / gaps');
+    for (const gap of data.criticalOmissions) lines.push(`- [${gap.severity}] ${gap.subjectType} ${gap.title}: ${gap.whatMissing || gap.why}${gap.sourceUrl ? ` (${gap.sourceUrl})` : ''}`);
+  } else lines.push('No role-relevant critical omissions found.');
+  if (data.sourceGaps?.length) {
+    lines.push('', '## Source gaps');
+    for (const gap of data.sourceGaps) lines.push(`- ${gap.source} status=${gap.status} state=${gap.upstreamChangeState} lastChecked=${gap.lastConditionalValidation || gap.lastSuccessfulRetrieval || gap.lastAttemptAt || 'never'}`);
+  }
+  lines.push('', 'Deterministic categorical completeness; no LLM inference, no inferred owner approval and no false release-ready conclusion.');
+  return lines.join('\n');
+}
+function sourcesMarkdown(data) {
+  const lines = [`# Source freshness — ${data.status || 'unknown'}`, '', `Revision: ${String(data.localSnapshotRevision || 'none').slice(0, 12)} · unprocessed evidence: ${data.unprocessedEvidenceCount ?? 0} · pending reconciliation: ${data.pendingReconciliation === true}`, `Local snapshot unchanged does not imply upstream unchanged. ${data.distinctions?.conditional304Meaning || ''}`, ''];
+  for (const row of data.sources || []) {
+    if (!row.required) continue;
+    lines.push(`- ${row.sourceName || row.sourceType}: required=${row.required} status=${row.status} checkedRecently=${row.checkedRecently} lastCheck=${row.lastConditionalValidation || row.lastSuccessfulRetrieval || row.lastAttemptAt || 'never'} lastSuccess=${row.lastSuccessfulRetrieval || 'never'} pending=${row.pendingCoverage || 0} state=${row.upstreamChangeState}`);
+  }
+  return lines.join('\n');
+}
+function investigationMarkdown(data) {
+  const plan = data.plan || data;
+  const lines = [`# Investigation plan — ${plan.status || data.status || 'unknown'}`, '', `Role: ${plan.role || 'all'} · anchor: ${plan.anchor || '—'} · revision: ${String(plan.revision || data.revision || '').slice(0, 12)}`, `Queued: ${data.queued === true}${data.syncRequestId ? ` · sync request ${data.syncRequestId}` : ''}${data.reused ? ' (reused pending request)' : ''}`, ''];
+  if (plan.localEvidence?.length) { lines.push('## Local evidence first'); for (const ev of plan.localEvidence.slice(0, 12)) lines.push(`- [${ev.kind}] ${ev.action || ''} ${ev.title || ev.id}${ev.result ? ` result=${ev.result}` : ''}${ev.sourceUrl ? ` (${ev.sourceUrl})` : ''}`); lines.push(''); }
+  if (plan.targets?.length) { lines.push('## Bounded targeted read-only refresh targets'); for (const t of plan.targets) lines.push(`- ${t.kind || 'source'} ${t.sourceKey || ''}${t.commentId ? ` comment ${t.commentId}` : ''}: ${t.reason || ''}`); lines.push(''); }
+  if (plan.limitations?.length) { lines.push('## Limitations'); for (const l of plan.limitations) lines.push(`- ${l.reason || l}`); lines.push(''); }
+  if (plan.uncertainties?.length) { lines.push('## Remaining uncertainty'); for (const u of plan.uncertainties) lines.push(`- ${u}`); }
+  return lines.join('\n');
 }
 
 main().then((code) => { if (typeof code === 'number') process.exitCode = code; }).catch((error) => { process.stderr.write(`rizzforge: ${error.message}\n`); process.exitCode = 1; });

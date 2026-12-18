@@ -6,6 +6,8 @@ import { buildVerificationData, groupIncidents, isFullCandidateVerification } fr
 import { buildProductStates, buildOwnerDecisions } from './dashboard-interpret.mjs';
 import { readChangeLog, decodeChangeCursor, encodeChangeCursor } from './store.mjs';
 import { configuredRoleBudgets, primaryProductKey, roleByKey, roleIsCoordinator, roleProductKeys } from './config.mjs';
+import { assessCompleteness } from './completeness.mjs';
+import { buildSourceFreshness } from './source-freshness.mjs';
 
 function configuredRoles(config) {
   return Array.isArray(config?.roles) ? config.roles : [];
@@ -840,11 +842,16 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
     }
     else if (ctx.changeLogOverride) changes = ctx.changeLogOverride;
     else {
-      const log = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: cursor.seq, limit: 8, roleKeys: [role] });
-      changes = { ...log, hasMore: (log.entries || []).length >= 8 };
+      const log = await readChangeLog(ctx.client, ctx.workspaceId, ctx.projectId, { sinceSeq: cursor.seq, limit: 20, roleKeys: [role] });
+      changes = { ...log, hasMore: log.hasMore === true };
     }
   }
   const recommended = recommendedActions(ctx, role, { relevance, verificationNeeded, handoffs, ready: eligibility, activeCandidate, decisions });
+  let sourceFreshness = null;
+  if (ctx.client && ctx.workspaceId && ctx.projectId) {
+    try { sourceFreshness = await buildSourceFreshness(ctx.client, ctx.workspaceId, ctx.projectId, { now: ctx.now, config: ctx.config, role }); } catch { sourceFreshness = null; }
+  }
+  const completeness = assessCompleteness(ctx, { applicability, freshness: sourceFreshness, role });
   const roleProductsForBrief = roleProductList(ctx, role);
   const primaryKeyForBrief = primaryKeyOf(ctx);
   const includeLicensing = !roleConfig || seesAllWork(ctx, role) || roleConfig.kind === 'human' || roleConfig.seesOwnerDecisions === true || roleConfig.requestTriage === true || roleConfig.manifestReconciliation === true;
@@ -868,6 +875,14 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
   const productKeys = roleConfig?.productKeys || [];
   const ownership = (ctx.entities.ownership || []).filter((item) => item.roleKey === role).map((item) => ({ component: item.component, paths: item.paths || [], scope: item.scope || null }));
   const currentAssignment = roleConfig?.currentObservedTask || null;
+  const completedEvidence = (Array.isArray(ctx.entities?.actionable_subject) ? ctx.entities.actionable_subject : []).filter(s => s.actionable && (s.executionCompleted || s.closedAssessment || s.doNotRepeat || s.result || ['owner_decision', 'artifact_transfer', 'verification_assessment', 'handoff_acknowledgement', 'target_amendment'].includes(s.action))).slice(-20).map(s => ({
+    id: s.id, commentId: s.commentId, action: s.action, whatChanged: s.whatChanged, result: s.result || null,
+    executionStatus: s.executionStatus || null, complianceOutcome: s.complianceOutcome || null,
+    nonFinal: s.nonFinal === true, closedAssessment: s.closedAssessment === true, closedScopes: (s.closedScopes || []).slice(0, 3),
+    targetRevision: s.targetRevision || null, artifactSha256: s.artifactSha256 || null, artifactNames: s.artifactNames || [],
+    authorizationBoundary: s.action === 'owner_decision' ? 'recorded evidence only; not independently authenticated owner authorization' : null,
+    sourceUrl: s.sourceUrl || null, occurredAt: s.occurredAt || null,
+  }));
   const briefing = {
     schemaVersion: 1, generatedAt: new Date(ctx.now).toISOString(), revision: ctx.revision,
     role: { key: role, name: roleConfig?.name || role, kind: roleConfig?.kind || 'unknown', environment: workspace, authority: roleConfig?.authority || null, productKeys },
@@ -899,7 +914,7 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
       reason: changes.reason || null,
       noChanges: !changes.initialized && !changes.resyncRequired && (changes.entries || []).length === 0,
       hasMore: changes.hasMore === true,
-      entries: (changes.entries || []).slice(0, 8).map((entry) => ({ seq: entry.seq, kind: entry.kind, subjectId: entry.subjectId, at: entry.at, summary: entry.payload?.title || entry.payload?.eventKind || entry.payload?.entityType || entry.kind })),
+      entries: (changes.entries || []).slice(0, 20).map(projectChangeEntry),
       totalReturned: (changes.entries || []).length,
     } : { available: false, noChanges: false, note: 'No since cursor supplied.' },
     relevantFindings: relevance.slice(0, 12).map((finding) => ({ id: finding.id, ruleId: finding.category, severity: finding.severity, title: trim(finding.title, 170), humanIntervention: finding.humanIntervention, primaryEvidenceUrl: finding.evidence?.[0]?.url || null })),
@@ -918,8 +933,27 @@ export async function buildBriefing(ctx, role, { since = null, maxTokens = null,
     ownerDecisions: decisions.pending,
     policyBoundary: `Recommendations, inventories and agent statements never imply approval. Recorded GitHub comments${humanLogins.length ? ` (including relayed owner decisions via shared account @${humanLogins.join(', ')})` : ' (including relayed owner decisions via shared accounts)'} are recorded evidence, not independently authenticated owner authority.`,
     confidence: { attribution: roleConfig?.attribution?.latestActivityConfidence || 'unknown', policy: 'Observed vs claimed vs recorded approval vs independently authenticated owner authorization vs configured vs generated vs packaged-verified are tracked separately.', freshness: (ctx.trust || {}).visibilityHealthy ? 'fresh' : 'incomplete' },
+    completedEvidence,
     recommendedNextActions: recommended,
-    fullEvidencePaths: { releaseReadiness: 'GET /operations/release-readiness', evidence: 'GET /operations/evidence/{id}', changes: 'GET /operations/changes?since={cursor}', verificationNeeded: 'GET /operations/verification-needed?role=' + role },
+    sourceFreshness: sourceFreshness ? {
+      status: sourceFreshness.status, visibilityHealthy: sourceFreshness.visibilityHealthy, localSnapshotRevision: sourceFreshness.localSnapshotRevision,
+      distinctions: sourceFreshness.distinctions, unprocessedEvidenceCount: sourceFreshness.unprocessedEvidenceCount,
+      pendingReconciliation: sourceFreshness.pendingReconciliation, knownSyncLagSeconds: sourceFreshness.knownSyncLagSeconds,
+      staleOrUncheckedSources: sourceFreshness.staleOrUncheckedSources?.slice(0, 8) || [],
+      missingOrInaccessibleSources: sourceFreshness.missingOrInaccessibleSources?.slice(0, 8) || [],
+      note: sourceFreshness.policy,
+    } : null,
+    completeness: { status: completeness.overall.status, safeToUse: completeness.overall.safeToUse, counts: completeness.counts, criticalOmissionsCount: completeness.counts.criticalOmissions, criticalOmissionsTotal: completeness.counts.criticalOmissionsTotal },
+    criticalOmissions: completeness.criticalOmissions.slice(0, 80).map(gap => ({code: gap.code, severity: gap.severity, subjectType: gap.subjectType, subjectId: gap.subjectId, title: gap.title, whatMissing: gap.whatMissing, why: gap.why, sourceUrl: gap.sourceUrl || null, commentId: gap.commentId || null, expandPath: gap.expandPath})),
+    criticalOmissionsTotal: completeness.criticalOmissions.length,
+    overflow: {
+      criticalOmissions: completeness.criticalOmissions.length > 80 ? {
+        truncated: true, returned: 80, total: completeness.criticalOmissions.length,
+        continuation: `/operations/completeness?role=${encodeURIComponent(role)}&section=criticalOmissions&offset=80&limit=40`,
+        note: 'Structured criticalOmissions lists the first 80; deterministic continuation returns the rest without relying on omitted Markdown.',
+      } : {truncated: false, returned: completeness.criticalOmissions.length, total: completeness.criticalOmissions.length, continuation: null},
+    },
+    fullEvidencePaths: { releaseReadiness: 'GET /operations/release-readiness', evidence: 'GET /operations/evidence/{id}', changes: 'GET /operations/changes?since={cursor}', verificationNeeded: 'GET /operations/verification-needed?role=' + role, completeness: 'GET /operations/completeness?role=' + role, sourceFreshness: 'GET /operations/source-freshness', coordinate: 'GET /operations/coordinate?role=' + role },
     limitations: ['No live execution heartbeat: observable inactivity is not proof an agent is idle or stopped.', 'Cross-platform/product combinations apply only to their exact accepted pins; later runtime changes need new verification.', 'A private artifact is not public-release evidence.'],
   };
   return applyBriefingBudget(briefing, { role, maxTokens, maxChars, config: ctx.config || null, roleConfig });
@@ -979,7 +1013,7 @@ function markdownForBriefing(b) {
     lines.push('## Changes since last briefing');
     if (b.changes.resyncRequired) lines.push(`- RESYNC REQUIRED (${b.changes.reason}); fetch a fresh full briefing/release-readiness snapshot before resuming from cursor ${b.changes.snapshotCursor || '(see /changes)'}.`);
     else if (b.changes.entries.length === 0) lines.push(`- No changes since cursor ${b.changes.cursor}.`);
-    else for (const entry of b.changes.entries.slice(0, 8)) lines.push(`- [${entry.kind}] ${entry.at} ${entry.summary}`);
+    else for (const entry of b.changes.entries) lines.push(`- [${entry.action || entry.kind}] ${entry.at} ${trim(entry.whatChanged || entry.title || entry.summary || '', 180)}${entry.currentRevision ? ` @ ${String(entry.currentRevision).slice(0, 12)}` : ''}${entry.sourceUrl ? ` (${entry.sourceUrl})` : ''}`);
     lines.push(`- Cursor: ${b.changes.cursor}`);
     lines.push('');
   }
@@ -1026,6 +1060,17 @@ function markdownForBriefing(b) {
     if (b.readyWork.length > 8) lines.push(`- … ${b.readyWork.length - 8} more work items; query /operations/ready-work?role=${b.role.key}.`);
     lines.push('');
   }
+  if (Array.isArray(b.completedEvidence) && b.completedEvidence.length) {
+    lines.push('## Completed evidence and assessments');
+    for (const ev of b.completedEvidence.slice(-12)) lines.push(`- [${ev.action}] ${trim(ev.whatChanged || '', 160)}${ev.targetRevision ? ` @ ${String(ev.targetRevision).slice(0, 12)}` : ''}${ev.result ? ` result=${ev.result}` : ''}${ev.complianceOutcome ? ` compliance=${ev.complianceOutcome}` : ''}${ev.closedAssessment ? ' — closed for further exact-scope execution' : ''}${ev.nonFinal ? ' — non-final/input package' : ''}${ev.sourceUrl ? ` (${ev.sourceUrl})` : ''}`);
+    lines.push('');
+  }
+  if (Array.isArray(b.criticalOmissions) && b.criticalOmissions.length) {
+    lines.push(`## Critical omissions / unresolved uncertainty (${b.completeness?.criticalOmissionsTotal || b.criticalOmissions.length})`);
+    for (const gap of b.criticalOmissions) lines.push(`- [${gap.severity}] ${gap.subjectType} ${gap.title}: ${gap.whatMissing || gap.why}${gap.sourceUrl ? ` (${gap.sourceUrl})` : ''}`);
+    if ((b.completeness?.criticalOmissionsTotal || 0) > b.criticalOmissions.length) lines.push(`- … ${b.completeness.criticalOmissionsTotal - b.criticalOmissions.length} more; deterministic continuation: ${b.overflow?.criticalOmissions?.continuation || b.fullEvidencePaths.completeness}.`);
+    lines.push('');
+  }
   lines.push('## Recommended next actions (deterministic rationale)');
   for (const action of b.recommendedNextActions) lines.push(`- P${action.priority}: ${action.action} — ${action.rationale}${action.evidence ? ` (${action.evidence})` : ''}`);
   lines.push('');
@@ -1053,24 +1098,27 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null, confi
   let markdown = markdownForBriefing(b);
   let truncated = false;
   const omitted = [];
+  const roleParam = role ? `?role=${encodeURIComponent(role)}` : '';
+  const continuationFor = (field) => {
+    if (field === 'readyWork') return `/operations/ready-work${roleParam}`;
+    if (field === 'relevantFindings') return `/operations/findings${roleParam}`;
+    if (field === 'incidents') return `/operations/conflicts${roleParam}`;
+    if (['outgoingHandoffs', 'incomingHandoffs', 'integrationDecisions'].includes(field)) return `/operations/handoffs${roleParam}`;
+    if (field.startsWith('verificationNeeded')) return `/operations/verification-needed${roleParam}`;
+    return `/operations/briefing/${encodeURIComponent(role || '{role}')}`;
+  };
+  const noteOmitted = (field, count) => { if (count > 0) omitted.push({ field, count, continuation: continuationFor(field) }); };
   const initialCritical = {
     ownerDecisions: b.ownerDecisions.length,
     required: b.verificationNeeded.required.length,
     pendingRequests: b.verificationNeeded.pendingRequests.length,
     unacknowledgedIncoming: b.incomingHandoffs.filter((item) => item.status === 'unacknowledged').length,
+    criticalOmissions: Array.isArray(b.criticalOmissions) ? b.criticalOmissions.length : 0,
   };
-  const setChangesKept = (limit) => {
-    if (!b.changes?.entries || b.changes.entries.length <= limit) return;
-    const kept = b.changes.entries.slice(0, limit);
-    const last = kept.at(-1);
-    if (last?.seq !== undefined) {
-      try { b.changes.cursor = encodeChangeCursor(BigInt(String(last.seq))); } catch { /* keep previous cursor */ }
-    }
-    omitted.push({ field: 'changes.entries', count: b.changes.entries.length - kept.length });
-    b.changes.entries = kept;
-    b.changes.hasMore = true;
-    b.changes.omittedCount = (b.changes.omittedCount || 0) + (b.changes.totalReturned || 0) - kept.length;
-  };
+  // Never advance the durable cursor over entries that were trimmed from the
+  // emitted response. The structured changes list is retained in full; only
+  // Markdown presentation is compacted.
+  const setChangesKept = () => { /* intentionally no-op: cursor must cover all emitted entries */ };
   const trimOptional = () => {
     const priorities = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
     if (b.incomingHandoffs.length) {
@@ -1092,16 +1140,15 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null, confi
         const unack = b[key].filter((item) => item.status === 'unacknowledged');
         const optional = b[key].filter((item) => item.status !== 'unacknowledged').slice(0, Math.max(0, limit - unack.length));
         const kept = [...unack, ...optional];
-        if (kept.length < b[key].length) { omitted.push({ field: key, count: b[key].length - kept.length }); b[key] = kept; }
+        if (kept.length < b[key].length) { noteOmitted(key, b[key].length - kept.length); b[key] = kept; }
       } else {
         const removed = b[key].length - limit;
         b[key] = b[key].slice(0, limit);
-        omitted.push({ field: key, count: removed });
+        noteOmitted(key, removed);
       }
     }
     if (b.relevantFindings.length) b.relevantFindings = b.relevantFindings.map((item) => ({ ...item, summary: trim(item.summary, 140), evidence: item.evidence?.slice(0, 1) || [] }));
-    if (b.verificationNeeded.staleEvidence.length > 5) { omitted.push({ field: 'verificationNeeded.staleEvidence', count: b.verificationNeeded.staleEvidence.length - 5 }); b.verificationNeeded.staleEvidence = b.verificationNeeded.staleEvidence.slice(0, 5); }
-    if (b.changes?.entries?.length > 6) setChangesKept(6);
+    if (b.verificationNeeded.staleEvidence.length > 5) { noteOmitted('verificationNeeded.staleEvidence', b.verificationNeeded.staleEvidence.length - 5); b.verificationNeeded.staleEvidence = b.verificationNeeded.staleEvidence.slice(0, 5); }
   };
   const noChanges = b.changes?.available && !b.changes.initialized && b.changes.entries?.length === 0;
   const noObligations = b.relevantFindings.length === 0 && b.incomingHandoffs.length === 0 && b.verificationNeeded.counts.required === 0 && b.verificationNeeded.pendingRequests.length === 0 && b.ownerDecisions.length === 0 && b.readyWork.filter((item) => ['READY', 'AWAITING_REVIEW', 'AWAITING_VERIFICATION', 'BLOCKED', 'POTENTIAL_CONFLICT'].includes(item.eligibility)).length === 0;
@@ -1109,10 +1156,16 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null, confi
     const compact = { ...b, budget: { maxTokens: budgetTokens, maxChars: budgetChars, compact: true } };
     const compactMd = markdownForBriefing(compact);
     const over = estimateTokens(compactMd) > budgetTokens || compactMd.length > budgetChars;
+    b.overflow = {
+      criticalOmissions: b.overflow?.criticalOmissions || {truncated: false, returned: b.criticalOmissions?.length || 0, total: b.completeness?.criticalOmissionsTotal || b.criticalOmissions?.length || 0, continuation: null},
+      changes: b.changes?.hasMore ? {truncated: true, returned: b.changes.entries?.length || 0, continuation: `/operations/changes?${role ? `role=${encodeURIComponent(role)}&` : ''}since=${encodeURIComponent(b.changes.cursor || '')}&limit=80`, nextSince: b.changes.cursor || null} : {truncated: false, returned: b.changes?.entries?.length || 0, continuation: null},
+      optionalFields: [],
+    };
     b.budget = {
       maxTokens: budgetTokens, maxChars: budgetChars, estimatedTokens: estimateTokens(compactMd), estimatedChars: compactMd.length,
       compact: true, truncated: false, summarized: !noObligations, omittedOptionalCount: 0,
       withinBudget: !over, overBudget: over, criticalObligationsRetained: true,
+      criticalOmissionsComplete: b.overflow.criticalOmissions.truncated !== true, overflow: b.overflow,
       note: noObligations ? 'No changes and no standing obligations.' : 'No changes; standing obligations summarized as counts. Structured JSON retains full details; expand before acting.',
     };
     b.budgetTarget = `no-change target ${config?.briefing?.noChangeTargetTokens || 150} tokens`;
@@ -1129,24 +1182,36 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null, confi
   while ((estimateTokens(markdown) > budgetTokens || markdown.length > budgetChars) && safety < 6) {
     safety += 1;
     const priority1 = b.recommendedNextActions.filter((action) => action.priority <= 1).length;
-    if (b.readyWork.length > 2) { omitted.push({ field: 'readyWork', count: b.readyWork.length - 2 }); b.readyWork = b.readyWork.slice(0, 2); }
-    else if (b.relevantFindings.length > 4) { omitted.push({ field: 'relevantFindings', count: b.relevantFindings.length - 4 }); b.relevantFindings = b.relevantFindings.slice(0, 4); }
-    else if (b.changes?.entries?.length > 3) setChangesKept(3);
-    else if (b.recommendedNextActions.length > Math.max(3, priority1)) { const keep = Math.max(3, priority1); omitted.push({ field: 'recommendedNextActions', count: b.recommendedNextActions.length - keep }); b.recommendedNextActions = b.recommendedNextActions.slice(0, keep); }
-    else if (!roleConfig?.seesAllWork && roleConfig?.kind !== 'human' && b.relevantFindings.length > 2) { omitted.push({ field: 'relevantFindings', count: b.relevantFindings.length - 2 }); b.relevantFindings = b.relevantFindings.slice(0, 2); }
-    else if (!roleConfig?.seesAllWork && roleConfig?.kind !== 'human' && b.readyWork.length > 1) { omitted.push({ field: 'readyWork', count: b.readyWork.length - 1 }); b.readyWork = b.readyWork.slice(0, 1); }
+    if (b.readyWork.length > 2) { noteOmitted('readyWork', b.readyWork.length - 2); b.readyWork = b.readyWork.slice(0, 2); }
+    else if (b.relevantFindings.length > 4) { noteOmitted('relevantFindings', b.relevantFindings.length - 4); b.relevantFindings = b.relevantFindings.slice(0, 4); }
+    else if (b.recommendedNextActions.length > Math.max(3, priority1)) { const keep = Math.max(3, priority1); noteOmitted('recommendedNextActions', b.recommendedNextActions.length - keep); b.recommendedNextActions = b.recommendedNextActions.slice(0, keep); }
+    else if (!roleConfig?.seesAllWork && roleConfig?.kind !== 'human' && b.relevantFindings.length > 2) { noteOmitted('relevantFindings', b.relevantFindings.length - 2); b.relevantFindings = b.relevantFindings.slice(0, 2); }
+    else if (!roleConfig?.seesAllWork && roleConfig?.kind !== 'human' && b.readyWork.length > 1) { noteOmitted('readyWork', b.readyWork.length - 1); b.readyWork = b.readyWork.slice(0, 1); }
     else break;
     markdown = markdownForBriefing(b);
   }
   const criticalRetained = b.ownerDecisions.length === initialCritical.ownerDecisions
     && b.verificationNeeded.required.length === initialCritical.required
     && b.verificationNeeded.pendingRequests.length === initialCritical.pendingRequests
-    && b.incomingHandoffs.filter((item) => item.status === 'unacknowledged').length === initialCritical.unacknowledgedIncoming;
+    && b.incomingHandoffs.filter((item) => item.status === 'unacknowledged').length === initialCritical.unacknowledgedIncoming
+    && (!Array.isArray(b.criticalOmissions) || b.criticalOmissions.length === initialCritical.criticalOmissions);
   const withinBudget = estimateTokens(markdown) <= budgetTokens && markdown.length <= budgetChars;
+  const changesOverflow = b.changes?.hasMore ? {
+    truncated: true, returned: b.changes.entries?.length || 0, continuation: `/operations/changes?${role ? `role=${encodeURIComponent(role)}&` : ''}since=${encodeURIComponent(b.changes.cursor || '')}&limit=80`,
+    nextSince: b.changes.cursor || null,
+    note: 'All entries fetched for this briefing page are emitted; more changes remain after cursor. Cursor never advances over unreturned entries.',
+  } : {truncated: false, returned: b.changes?.entries?.length || 0, continuation: null};
+  b.overflow = {
+    criticalOmissions: b.overflow?.criticalOmissions || {truncated: false, returned: b.criticalOmissions?.length || 0, total: b.completeness?.criticalOmissionsTotal || b.criticalOmissions?.length || 0, continuation: null},
+    changes: changesOverflow,
+    optionalFields: omitted,
+  };
   b.budget = {
     maxTokens: budgetTokens, maxChars: budgetChars, estimatedTokens: estimateTokens(markdown), estimatedChars: markdown.length,
     compact: false, truncated, summarized: truncated && omitted.length > 0, omittedOptionalCount: omitted.reduce((sum, item) => sum + item.count, 0),
-    omittedOptionalFields: omitted, criticalObligationsRetained: criticalRetained, withinBudget, overBudget: !withinBudget,
+    omittedOptionalFields: omitted, criticalObligationsRetained: criticalRetained,
+    criticalOmissionsComplete: (b.overflow.criticalOmissions.truncated !== true),
+    overflow: b.overflow, withinBudget, overBudget: !withinBudget,
   };
   b.markdown = markdownForBriefing(b);
   b.estimatedTokens = b.budget.estimatedTokens;
@@ -1154,6 +1219,47 @@ function applyBriefingBudget(b, { role, maxTokens = null, maxChars = null, confi
 }
 
 export function briefingMarkdown(briefing) { return markdownForBriefing(briefing); }
+
+export function projectChangeEntry(entry) {
+  const payload = entry.payload || {};
+  const subject = payload.subject && typeof payload.subject === 'object' ? payload.subject : null;
+  const source = subject || payload;
+  const action = source.action || (entry.kind === 'finding' ? payload.eventKind : payload.eventKind) || entry.kind;
+  const whatChanged = source.whatChanged || payload.title || (entry.kind === 'entity' ? `${payload.action || 'observed'} ${String(payload.entityType || '').replaceAll('_', ' ')}`.trim() : null) || payload.eventKind || entry.kind;
+  const affectedRoleKeys = [...new Set([...(source.affectedRoleKeys || []), ...(source.roleKeys || []), ...(entry.roleKeys || [])])];
+  return {
+    seq: entry.seq, cursor: entry.cursor, kind: entry.kind, at: iso(entry.at), revision: entry.revision,
+    subjectType: entry.subjectType, subjectId: entry.subjectId,
+    action, whatChanged, requestedAction: source.requestedAction || payload.requestedAction || null,
+    productKey: source.productKey || payload.productKey || null,
+    responsibleRoleKey: source.responsibleRoleKey || source.roleKey || source.ownerRoleKey || source.toRoleKey || payload.ownerRoleKey || null,
+    affectedRoleKeys,
+    previousRevision: source.previousRevision || null,
+    currentRevision: source.currentRevision || source.targetRevision || source.targetRevision || source.sourceRevision || payload.revision || entry.revision || null,
+    targetRevision: source.targetRevision || null, targetBranch: source.targetBranch || null,
+    supersededEvidence: source.supersededEvidence || payload.supersededEvidence || [],
+    verificationRequirements: source.verificationRequirements || [],
+    artifactSha256: source.artifactSha256 || source.sha256 || payload.sha256 || null,
+    result: source.result || payload.result || payload.status || null,
+    complianceOutcome: source.complianceOutcome || null,
+    sourceEvidence: source.sourceEvidence || payload.sourceEvidence || payload.evidence || [],
+    sourceUrl: source.sourceUrl || payload.sourceUrl || (Array.isArray(source.sourceEvidence) ? source.sourceEvidence[0]?.url : null) || null,
+    confidence: source.confidence || source.attributionConfidence || null,
+    urgency: source.urgency || (entry.kind === 'finding' && ['critical', 'high'].includes(payload.severity) ? 'high' : 'normal'),
+    dedupeKey: source.dedupeKey || payload.dedupeKey || null,
+    changedFields: payload.changedFields || [],
+    // Legacy/compact convenience fields
+    title: whatChanged,
+    summary: [source.requestedAction, source.currentRevision ? `@ ${String(source.currentRevision).slice(0, 12)}` : null, source.result ? `result=${source.result}` : null].filter(Boolean).join(' — ') || whatChanged,
+    payload: {
+      eventKind: payload.eventKind || null, severity: payload.severity || null, category: payload.category || null,
+      state: payload.state || null, eventKey: payload.eventKey || null, commentId: source.commentId || payload.commentId || null,
+      pullNumber: payload.pullNumber || null, testOutcomes: source.testOutcomes || null, artifactNames: source.artifactNames || [],
+      nonFinal: source.nonFinal === true, closedAssessment: source.closedAssessment === true,
+      executionCompleted: source.executionCompleted, executionStatus: source.executionStatus || null,
+    },
+  };
+}
 
 export async function changesResponse(ctx, { since = null, role = null, limit = 80, tail = false } = {}) {
   const roleKeys = role ? [role] : null;
@@ -1181,15 +1287,12 @@ export async function changesResponse(ctx, { since = null, role = null, limit = 
       snapshotHint: 'Change log retention passed this cursor. Fetch /operations/release-readiness or briefing snapshot, then resume from the returned cursor.', entries: [],
     };
   }
-  const entries = log.entries.map((entry) => ({
-    seq: entry.seq, cursor: entry.cursor, kind: entry.kind, subjectType: entry.subjectType, subjectId: entry.subjectId,
-    roleKeys: entry.roleKeys, at: iso(entry.at), revision: entry.revision,
-    payload: entry.kind === 'entity' ? { entityType: entry.payload.entityType, entityId: entry.payload.entityId, revision: entry.payload.data?.revision || null, status: entry.payload.data?.status || entry.payload.data?.kind || null, title: entry.payload.data?.title || entry.payload.data?.name || null, sha256: entry.payload.data?.sha256 || null } : entry.payload,
-  }));
+  const entries = log.entries.map(projectChangeEntry);
   return {
     revision: ctx.revision, generatedAt: new Date(ctx.now).toISOString(), role, cursor: log.cursor, previousCursor: since || null,
     latestSeq: log.latestSeq, earliestSeq: log.earliestSeq, noChanges: entries.length === 0,
-    hasMore: entries.length >= Math.min(200, Math.max(1, Number(limit) || 80)), entries,
+    hasMore: log.hasMore === true, entries,
+    scannedThroughSeq: log.scannedThroughSeq || log.latestSeq,
     resyncRequired: false, retention: { maxEntries: 5000, earliestSeq: log.earliestSeq, latestSeq: log.latestSeq },
   };
 }
@@ -1248,7 +1351,7 @@ export function markdownForEndpoint(op, data) {
   if (op === 'operationsChanges') {
     const lines = [`# Changes since ${data.previousCursor || 'start'}`, '', `Revision ${data.revision?.slice(0, 12)} · cursor ${data.cursor}${data.resyncRequired ? ` · RESYNC REQUIRED (${data.reason})` : data.noChanges ? ' · no changes' : ''}`];
     if (data.resyncRequired) lines.push('', data.snapshotHint || 'Resynchronize from a full snapshot.');
-    else for (const entry of data.entries || []) lines.push(`- [${entry.kind}] ${entry.at} ${entry.subjectType || ''} ${entry.subjectId || ''}: ${trim(entry.payload?.title || entry.payload?.eventKind || entry.payload?.entityType || '', 200)}`);
+    else for (const entry of data.entries || []) lines.push(`- [${entry.action || entry.kind}] ${entry.at} ${trim(entry.whatChanged || entry.title || entry.payload?.title || entry.payload?.eventKind || '', 180)}${entry.currentRevision ? ` @ ${String(entry.currentRevision).slice(0, 12)}` : ''}${entry.sourceUrl ? ` (${entry.sourceUrl})` : ''}`);
     return lines.join('\n');
   }
   return genericMarkdown(op.replace(/^operations/, '').replace(/([A-Z])/g, ' $1').trim(), data);

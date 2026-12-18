@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "baselineId": "linux-coordinator-independent-pilot-2026-12-18-v1",
+  "source": "independent Linux coordinator evaluation supplied 2026-12-18; copied from /home/mojo/rizzdaw-pilot read-only for repository preservation",
+  "immutable": true,
+  "doNotModify": "This directory preserves the independent pilot results byte-for-byte. Product code and tests must never rewrite it. Historical examples belong only in fixtures/regression tests, not production logic.",
+  "bundle": {
+    "file": "pilot-12.zip",
+    "sha256": "440c8ad716586ecc7cafd7eef03df34d416d2d1696d1d350d2eeec2c62af7488",
+    "expectedSha256": "440c8ad716586ecc7cafd7eef03df34d416d2d1696d1d350d2eeec2c62af7488",
+    "bytes": 36290
+  },
+  "generatedAt": "2026-12-18T01:15:00Z",
+  "files": [
+    {
+      "name": "INTERIM.md",
+      "bytes": 2323,
+      "sha256": "53e54c9e6b9692dee971e3bf84ef0f647e5e8778281b5e36386c7b9854c5f556"
+    },
+    {
+      "name": "REPORT.md",
+      "bytes": 17497,
+      "sha256": "c54839d84774cfba8c017f529f6c58018afd5dffe653f877628b9c5d4981f325"
+    },
+    {
+      "name": "cycles-through-12.json",
+      "bytes": 38202,
+      "sha256": "e8fa469bb5c8548c500b6da2dd617cbf56acffffc758d1f0013441e82da78883"
+    },
+    {
+      "name": "cycles.json",
+      "bytes": 33220,
+      "sha256": "24c8bd6f4d7fdcf3281af302152443effe1b22201025ddbb837b58bc122ccee4"
+    },
+    {
+      "name": "decisions.json",
+      "bytes": 17366,
+      "sha256": "27dcfab94296f46eb8b51c0e837c165a7ba7758bde5e18728d4b8ac04108e338"
+    },
+    {
+      "name": "pilot-12.zip",
+      "bytes": 36290,
+      "sha256": "440c8ad716586ecc7cafd7eef03df34d416d2d1696d1d350d2eeec2c62af7488"
+    },
+    {
+      "name": "rc4-composition.json",
+      "bytes": 1358,
+      "sha256": "317a40e59cba8a54b560aa22039843eff631bb8dfbfa95623c646c79778711b4"
+    },
+    {
+      "name": "recovery-scores.json",
+      "bytes": 1050,
+      "sha256": "f33726b8e398af0d548685713d9c1d0046c1cc0986056c48bab4177f3a6882af"
+    },
+    {
+      "name": "recovery.csv",
+      "bytes": 3645,
+      "sha256": "65eb826c1e620f579d3e55d1e6c24410bcf063cf9cd25573067db3dbb924179a"
+    },
+    {
+      "name": "scorecard-through-12.json",
+      "bytes": 3126,
+      "sha256": "aba3fd81801c4302aa90111be6349fafcb726de8a5bf056eea120725e63a952d"
+    },
+    {
+      "name": "scorecard.json",
+      "bytes": 3124,
+      "sha256": "df1b658d7f6265a277399868ec467ec593f621521a493720f01e43006b7e3528"
+    }
+  ],
+  "scorecardSummary": {
+    "A": {
+      "collectionMedianSeconds": 3.5651,
+      "retrievalP90Seconds": 4.0296,
+      "ghCallsTotal": 80,
+      "foregroundTotal": 80,
+      "outputBytesMedian": 11787,
+      "outputBytesTotal": 882132
+    },
+    "B": {
+      "collectionMedianSeconds": 0.9848,
+      "retrievalP90Seconds": 1.6484,
+      "ghCallsTotal": 0,
+      "foregroundTotal": 90,
+      "outputBytesMedian": 305884.5,
+      "outputBytesTotal": 3203869
+    },
+    "C": {
+      "collectionMedianSeconds": 2.3944,
+      "retrievalP90Seconds": 2.6453,
+      "ghCallsTotal": 23,
+      "foregroundTotal": 77,
+      "outputBytesMedian": 105929.5,
+      "outputBytesTotal": 1372091
+    }
+  },
+  "recoverySummary": {
+    "A": {
+      "tp": 24,
+      "fp": 1,
+      "fn": 4,
+      "precision": 0.96,
+      "recall": 0.8571428571428571,
+      "recall_wilson": [
+        0.6850982695512267,
+        0.9430108706929821
+      ],
+      "F1": 0.9056603773584906,
+      "FNR": 0.14285714285714285,
+      "FPR": null,
+      "critical": 13,
+      "critical_n": 15,
+      "critical_recall": 0.8666666666666667
+    },
+    "B": {
+      "tp": 11,
+      "fp": 0,
+      "fn": 17,
+      "precision": 1,
+      "recall": 0.39285714285714285,
+      "recall_wilson": [
+        0.23565451827580033,
+        0.575912739650937
+      ],
+      "F1": 0.5641025641025641,
+      "FNR": 0.6071428571428571,
+      "FPR": null,
+      "critical": 8,
+      "critical_n": 15,
+      "critical_recall": 0.5333333333333333
+    },
+    "C": {
+      "tp": 26,
+      "fp": 0,
+      "fn": 2,
+      "precision": 1,
+      "recall": 0.9285714285714286,
+      "recall_wilson": [
+        0.7735426157408215,
+        0.9801883525522292
+      ],
+      "F1": 0.9629629629629629,
+      "FNR": 0.07142857142857142,
+      "FPR": null,
+      "critical": 15,
+      "critical_n": 15,
+      "critical_recall": 1
+    }
+  },
+  "comparisonPolicy": "This immutable baseline is the coordinator-held original result. Follow-up engineering measurements are recorded separately and never overwrite this fixture; only the Linux coordinator performs the independent re-evaluation."
+}

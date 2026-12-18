@@ -3,8 +3,14 @@
 // No GitHub I/O, no LLM calls and no mutation of managed project state.
 import {createHash} from 'node:crypto';
 import {buildEvidenceApplicability, workEligibility} from './agent-intelligence.mjs';
+import {summarizeObservedPackages, summarizeRecordedOwnerApproval, summarizeVerificationState, operationalStateFromProjectionData} from './operational-state.mjs';
+import {
+  classifyWorkItem, classifyAssignment, classifyReleaseBlocker, classifyVerificationOutcome,
+  classifyVerificationRequest, classifyHandoff, classifyArtifact, classifyDecision,
+  summarizeObservedEntityStates, RECONCILED_WORK_STATES,
+} from './operational-entities.mjs';
 
-export const HYDRATION_SCHEMA_VERSION = 3;
+export const HYDRATION_SCHEMA_VERSION = 6;
 export const OBSERVED_BOARD_COLUMNS = [
   {key: 'backlog', title: 'Backlog'},
   {key: 'ready', title: 'Ready'},
@@ -196,7 +202,9 @@ function buildPeople(ctx) {
       basis: oneLine(item.basis || '', 500) || null, branch: item.branch || null,
       revision: item.revision || null, productIds: role?.productIds || [],
       sourceUrl: safeUrl(item.sourceUrl), observedAt: iso(item.observedAt || item.lastObservedAt),
-      confidence: confidenceOf(item.confidence), readOnly: true, origin: 'observed', provenance: [prov],
+      confidence: confidenceOf(item.confidence),
+      entityState: classifyAssignment(item, {now: ctx.now || Date.now(), activeBranchHours: ctx.config?.activeBranchHours || 72}),
+      readOnly: true, origin: 'observed', provenance: [prov],
     };
   }), item => item.id);
   return {roles, roleMap, assignments, activeAssignments: assignments.filter(a => a.active)};
@@ -242,7 +250,7 @@ function buildComponents(ctx, products, people, app) {
   const addComponent = (comp) => {
     const existing = components.get(comp.key);
     if (existing) {
-      const merged = {...existing, ...comp, name: existing.name && (comp.name === existing.key || !comp.name) ? existing.name : (comp.name || existing.name)};
+      const merged = {...existing, ...comp, name: existing.name || comp.name};
       merged.productKeys = [...new Set([...(existing.productKeys || []), ...(comp.productKeys || [])])].sort();
       merged.productIds = merged.productKeys.map(k => productIdByKey.get(k) || observedId('product', k));
       merged.paths = [...new Set([...(existing.paths || []), ...(comp.paths || [])])].sort();
@@ -298,15 +306,20 @@ function buildComponents(ctx, products, people, app) {
   }
   // Ownership records and configured role components enrich observed components.
   for (const own of ctx.entities?.ownership || []) {
+    // Coordination-table role declarations describe role scope/responsibility,
+    // not a discrete architecture component. Keep them on role provenance only.
+    if (own.componentKey == null && own.extractionMethod === 'coordination_table' && !(own.paths || []).length) continue;
     const roleCfg = people.roleMap.get(own.roleKey);
     const key = own.componentKey || slug(own.component || own.scope || own.roleKey || 'component');
     const prov = entityProvenance(own);
+    const configured = own.extractionMethod === 'config';
     addComponent({
       key, name: own.component || own.scope || key, kind: 'owned_component',
       summary: oneLine(own.scope || own.component || '', 500) || null,
       productKeys: own.productKey ? [own.productKey] : (roleCfg?.productKeys || []), paths: own.paths || [],
       roleKeys: own.roleKey ? [own.roleKey] : [], layer: 1, group: 'Owned components',
-      evidenceType: 'observed', confidence: confidenceOf(own.confidence), provenance: [prov], status: own.transferStatus || 'observed',
+      evidenceType: configured ? 'configured' : 'observed', confidence: configured ? 'strongly_inferred' : confidenceOf(own.confidence),
+      provenance: [prov], status: configured ? 'configured' : (own.transferStatus || 'observed'),
     });
   }
   for (const role of ctx.config?.roles || []) {
@@ -405,7 +418,7 @@ function mapFindingRefs(findings) {
 }
 
 function buildVerificationData(ctx) {
-  const requests = (ctx.verification?.requests || []).map(r => {
+  let requests = (ctx.verification?.requests || []).map(r => {
     const prov = entityProvenance(r, {sourceType: 'verification_request', sourceId: r.id});
     return {
       id: observedId('verification_request', r.id), key: r.id, title: oneLine(r.title || r.requirementId || r.id, 500),
@@ -422,7 +435,7 @@ function buildVerificationData(ctx) {
       observedAt: iso(r.requestedAt || r.claimedAt), provenance: [prov], confidence: confidenceOf(r.confidence), readOnly: true, origin: 'observed',
     };
   });
-  const outcomes = (ctx.verification?.matrix || []).map(v => {
+  let outcomes = (ctx.verification?.matrix || []).map(v => {
     const prov = provenanceOf(ctx, {type: 'ops_entity', id: v.id, sourceType: 'verification', sourceId: v.id, url: v.sourceUrl, revision: v.revision, observedAt: v.occurredAt, confidence: v.confidence, label: v.title});
     return {
       id: observedId('verification_outcome', v.id), key: v.id, title: oneLine(v.title || v.id, 500),
@@ -440,7 +453,10 @@ function buildVerificationData(ctx) {
       excerpt: oneLine(v.excerpt || '', 700) || null, provenance: [prov], readOnly: true, origin: 'observed',
     };
   });
-  const pendingRequests = requests.filter(r => !r.matchedVerificationId && !['completed', 'failed', 'passed', 'deferred'].includes(String(r.status || '').toLowerCase()));
+  outcomes = outcomes.map(o => ({...o, entityState: classifyVerificationOutcome(o)}));
+  const closedAssessments = ctx.closedAssessments || [];
+  requests = requests.map(r => ({...r, entityState: classifyVerificationRequest(r, {outcomes, closedAssessments, activeCandidate: ctx.verification?.currentCandidate || null})}));
+  const pendingRequests = requests.filter(r => !r.matchedVerificationId && !['completed', 'failed', 'passed', 'deferred'].includes(String(r.status || '').toLowerCase()) && r.entityState?.actionable !== false);
   return {
     requests: sortBy(requests, r => r.id), outcomes: sortBy(outcomes, r => r.id), pendingRequests,
     coverage: ctx.verification?.coverage || [], currentCandidateVerification: ctx.verification?.currentCandidateVerification || null,
@@ -468,6 +484,53 @@ function workVerificationStatus(verification, refs) {
   return {status, request: req, outcome, evidence: [...(req ? req.provenance : []), ...(outcome ? outcome.provenance : [])]};
 }
 
+function completionEvidenceFor(item, ver, applicableVerificationPass) {
+  const acceptance = item.acceptanceEvidence || item.documentedAcceptance || null;
+  const links = Array.isArray(acceptance?.links) ? acceptance.links : [];
+  const reviewLinks = Array.isArray(acceptance?.reviewEvidencePaths) ? acceptance.reviewEvidencePaths : [];
+  const reportedChecks = Array.isArray(acceptance?.reportedChecks) ? acceptance.reportedChecks : [];
+  const residualOpenChecks = Array.isArray(acceptance?.residualOpenChecks) ? acceptance.residualOpenChecks : [];
+  const linkedPass = ver?.status === 'passed' && applicableVerificationPass === true && Boolean(ver.outcome);
+  const hasLedgerEvidence = Boolean(links.length || reviewLinks.length || reportedChecks.length || acceptance?.hasReviewOrApprovalWording);
+  let classification;
+  if (linkedPass) classification = 'explicit_card_verification_result_linked';
+  else if (hasLedgerEvidence) classification = 'ledger_acceptance_evidence_recorded_not_linked_to_verification_entity';
+  else classification = 'reported_acceptance_without_linked_verification_or_review_evidence';
+  return {
+    classification,
+    linkedVerification: linkedPass && ver.outcome ? {
+      requestId: ver.request?.id || null, outcomeId: ver.outcome.id, result: ver.outcome.result,
+      occurredAt: ver.outcome.occurredAt || null, sourceUrl: ver.outcome.sourceUrl || null,
+      applicability: ver.outcome.applicability || null,
+    } : null,
+    ledgerAcceptanceEvidence: acceptance ? {
+      sourcePath: acceptance.sourcePath || null, sourceRef: acceptance.sourceRef || null, sourceRefSha: acceptance.sourceRefSha || null,
+      sourceUrl: acceptance.sourceUrl || item.sourceUrl || null, note: acceptance.note || null,
+      links: links.slice(0, 8), reviewEvidencePaths: reviewLinks.slice(0, 8), commitRefs: (acceptance.commitRefs || []).slice(0, 12),
+      reportedChecks: reportedChecks.slice(0, 8), residualOpenChecks: residualOpenChecks.slice(0, 4),
+      hasReviewOrApprovalWording: acceptance.hasReviewOrApprovalWording === true,
+      hasCheckWording: acceptance.hasCheckWording === true,
+    } : null,
+    independentVerificationEstablished: linkedPass,
+    residualOpenChecks,
+    linkingNote: linkedPass
+      ? 'A passed verification result is explicitly linked to this work-package card/task reference in the observed verification matrix.'
+      : hasLedgerEvidence
+        ? 'Ledger acceptance row records review/check evidence links and reported results, but those review documents are not modeled as verification entities and verification outcomes are release/candidate-scoped rather than keyed to individual card IDs. This is primarily an extraction/linking limitation, not proof that no review or tests occurred.'
+        : 'No linked verification record or ledger review/check evidence was found for this accepted card; independent verification is genuinely not established from the observed evidence.',
+  };
+}
+
+function entityStateForItem(item, elig, ver, ctx, applicableVerificationPass = true) {
+  const verificationForState = ver?.status === 'passed' && applicableVerificationPass === false
+    ? {...ver, status: 'historical_passed'}
+    : ver;
+  return classifyWorkItem(item, {
+    eligibility: elig?.eligibility || null, verification: verificationForState,
+    now: ctx.now || Date.now(), activeBranchHours: ctx.config?.activeBranchHours || 72,
+  });
+}
+
 function buildBoardAndWork(ctx, {products, milestones, verification, findings, people, architecture, branches, pulls}) {
   const productByKey = new Map(products.map(p => [p.key, p]));
   const productIdByKey = new Map(products.map(p => [p.key, p.id]));
@@ -492,6 +555,7 @@ function buildBoardAndWork(ctx, {products, milestones, verification, findings, p
     const refs = [item.cardId, item.taskId, item.id].filter(Boolean);
     const elig = eligibilityById.get(item.id) || {};
     const ver = workVerificationStatus(verification, refs);
+    const applicableVerificationPass = ver.status === 'passed' && ver.outcome?.coversCurrentCandidate !== false && ver.outcome?.isDocOnly !== true;
     const linkedPulls = (pulls || []).filter(pr => refs.some(ref => textMatchesRef(`${pr.title || ''} ${pr.body || ''}`, ref))).map(pr => ({number: pr.number, title: oneLine(pr.title, 300), state: pr.state || null, headRef: pr.headRef || null, headSha: pr.headSha || null, url: safeUrl(pr.url), observedAt: pr.observedAt || pr.updatedAt || null}));
     const linkedBranch = item.branch || linkedPulls.find(pr => pr.headRef)?.headRef || (item.sourceRef && branchByHead.get(item.sourceRef)?.name) || null;
     const depRefs = Array.isArray(item.requires) ? item.requires.map(String) : [];
@@ -504,13 +568,27 @@ function buildBoardAndWork(ctx, {products, milestones, verification, findings, p
     )).map(f => ({id: f.id, title: oneLine(f.title, 300), category: f.category || null, severity: f.severity || null, state: f.state, humanIntervention: f.humanIntervention === true}));
     const rawState = String(item.state || 'unknown').toLowerCase();
     const preColumn = rawState === 'integrated' ? 'integrated' : rawState === 'ready_for_integration' ? 'ready_for_integration'
-      : rawState === 'review' && (ver.status === 'passed') ? 'ready_for_integration'
+      : rawState === 'review' && applicableVerificationPass ? 'ready_for_integration'
       : ELIGIBILITY_COLUMN[String(elig.eligibility || '').toUpperCase()] || null;
+    const completionEvidence = completionEvidenceFor(item, ver, applicableVerificationPass);
+    const baseSemantic = entityStateForItem(item, elig, ver, ctx, applicableVerificationPass);
+    const semantic = {
+      ...baseSemantic,
+      completion: {
+        ...baseSemantic.completion,
+        acceptanceEvidence: completionEvidence,
+        level: completionEvidence.classification === 'explicit_card_verification_result_linked'
+          ? baseSemantic.completion.level
+          : completionEvidence.classification === 'ledger_acceptance_evidence_recorded_not_linked_to_verification_entity'
+            ? 'reported_complete_with_ledger_acceptance_evidence'
+            : baseSemantic.completion.level,
+      },
+    };
     let hidden = null;
-    if (['superseded', 'canceled', 'cancelled', 'retired'].includes(rawState)) hidden = 'superseded';
-    else if (rawState === 'deferred') hidden = 'deferred';
-    else if (!preColumn || rawState === 'unknown' || !RECOGNIZED_WORK_STATES.has(rawState)) hidden = 'ambiguous';
-    const column = hidden || preColumn || 'backlog';
+    if (semantic.reconciledState === 'Superseded') hidden = 'superseded';
+    else if (semantic.reconciledState === 'Deferred') hidden = 'deferred';
+    else if (semantic.reconciledState === 'Unknown' || !RECOGNIZED_WORK_STATES.has(rawState)) hidden = 'ambiguous';
+    const column = hidden || semantic.boardColumn || preColumn || 'backlog';
     const reasons = (elig.reasons || []).map(r => r.detail || r.code).filter(Boolean);
     const blockingReason = column === 'blocked' || hidden === 'ambiguous'
       ? (reasons[0] || (relatedFindings[0]?.title) || null)
@@ -532,6 +610,7 @@ function buildBoardAndWork(ctx, {products, milestones, verification, findings, p
       branch: linkedBranch, revision: item.sourceRef || item.revision || linkedPulls[0]?.headSha || null,
       dependencies: depItems, dependencyIds: depItems.map(d => d.id).filter(Boolean),
       verificationStatus: ver.status, verificationTone: statusTone(ver.status),
+      verificationApplicableToCurrentCandidate: ver.outcome ? ver.outcome.coversCurrentCandidate === true : null,
       verificationRequest: ver.request ? {id: ver.request.id, title: ver.request.title, status: ver.request.status, statusTone: ver.request.statusTone, sourceUrl: ver.request.sourceUrl} : null,
       verificationOutcome: ver.outcome ? {id: ver.outcome.id, title: ver.outcome.title, result: ver.outcome.result, occurredAt: ver.outcome.occurredAt, sourceUrl: ver.outcome.sourceUrl, applicability: ver.outcome.applicability} : null,
       lastMeaningfulActivity: later(item.lastObservedAt, item.firstObservedAt, item.sourceTimestamp, linkedPulls[0]?.observedAt),
@@ -544,6 +623,9 @@ function buildBoardAndWork(ctx, {products, milestones, verification, findings, p
       active: !hidden && !['completed', 'integrated'].includes(column),
       owns: Array.isArray(item.owns) ? item.owns.map(p => oneLine(p, 220)).slice(0, 32) : [],
       observedAt: later(item.firstObservedAt, item.lastObservedAt), provenance: prov, confidence,
+      acceptanceEvidence: completionEvidence.ledgerAcceptanceEvidence,
+      completionEvidence,
+      entityState: semantic,
       readOnly: true, origin: 'observed', executable: false,
     };
   }), w => w.id);
@@ -556,7 +638,7 @@ function buildBoardAndWork(ctx, {products, milestones, verification, findings, p
   };
   const mappedWorkIds = new Map(workPackages.flatMap(w => [w.cardId, w.taskId, w.key].filter(Boolean).map(k => [String(k), w.id])));
   const edges = [];
-  for (const w of workPackages) for (const dep of w.dependencies) if (dep.id) edges.push({id: observedId('edge', hash(`${w.id}|depends_on|${dep.id}`, 14)), from: w.id, to: dep.id, type: 'depends_on', label: 'depends on', evidenceType: 'observed', confidence: w.confidence, provenance: w.provenance, inferred: false, readOnly: true});
+  for (const w of workPackages) for (const dep of w.dependencies) if (dep.id) edges.push({id: observedId('edge', hash(`${w.id}|depends_on|${dep.id}`, 14)), from: w.id, to: dep.id, type: 'depends_on', label: 'configured prerequisite', evidenceType: 'configured', confidence: w.confidence, provenance: w.provenance, inferred: false, readOnly: true, basis: 'declared prerequisite in observed dispatch/ledger work package metadata; not proof of runtime dependency'});
   for (const m of milestones) {
     if (m.productId) edges.push({id: observedId('edge', hash(`${m.productId}|contains|${m.id}`, 14)), from: m.productId, to: m.id, type: 'contains', label: 'milestone', evidenceType: 'observed', confidence: m.confidence, provenance: m.provenance, readOnly: true});
     for (const w of workPackages.filter(x => x.milestoneId === m.id)) edges.push({id: observedId('edge', hash(`${m.id}|tracks|${w.id}`, 14)), from: m.id, to: w.id, type: 'tracks', label: 'work package', evidenceType: 'observed', confidence: w.confidence, provenance: w.provenance, readOnly: true});
@@ -611,6 +693,7 @@ function buildRelease(ctx, app, products) {
     provenance: [provenanceOf(ctx, {type: 'ops_entity', id: c.revision || null, sourceType: 'candidate_declaration', sourceId: c.revision || c.kind || null, url: c.sourceUrl, revision: c.revision, observedAt: c.declaredAt || c.observedAt, confidence: confidenceOf(c.confidence), label: 'Release candidate declaration'})],
     readOnly: true, origin: 'observed',
   }));
+  const transfers = ctx.artifactTransfers || [];
   const artifacts = (app?.artifacts || []).map(a => ({
     id: observedId('release_artifact', a.id), key: a.id, name: a.name || a.id, sha256: a.sha256 || null,
     revision: a.revision || null, tree: a.tree || null, distribution: a.distribution || null,
@@ -620,10 +703,15 @@ function buildRelease(ctx, app, products) {
     state: a.state || {}, blockedByDefect: a.blockedByDefect === true, releaseReady: false,
     reportedAt: iso(a.reportedAt), sourceUrl: safeUrl(a.sourceUrl), provenance: [provenanceOf(ctx, {type: 'ops_entity', id: a.id, sourceType: 'release_artifact', sourceId: a.id, url: a.sourceUrl, revision: a.revision, observedAt: a.reportedAt, confidence: 'confirmed', label: a.name || a.id})],
     confidence: 'confirmed', readOnly: true, origin: 'observed',
+    entityState: classifyArtifact(a, {activeCandidate: candidates.find(c => c.isActiveCandidate) || null, transfers, verifications: []}),
   }));
+  const activeCandidateForBlockers = candidates.find(c => c.isActiveCandidate) || null;
+  const primaryProductKey = (products.find(p => !p.independent) || products[0])?.key || null;
+  const independentProductKeys = products.filter(p => p.independent).map(p => p.key);
   const blockers = sortBy((ctx.entities?.release_blocker || []).map(b => {
     const prov = entityProvenance(b, {sourceType: 'release_blocker', sourceId: b.id || b.key});
     const status = b.status || 'open';
+    const classification = classifyReleaseBlocker(b, {primaryProductKey, independentProductKeys, activeCandidate: activeCandidateForBlockers});
     return {
       id: observedId('release_blocker', b.id || b.key || b.title), key: b.id || b.key || null,
       title: oneLine(b.title || b.impact || b.id, 500), summary: oneLine(b.impact || b.summary || b.resolution || '', 800) || null,
@@ -631,15 +719,44 @@ function buildRelease(ctx, app, products) {
       productKey: b.productKey || null, ownerRoleKey: b.ownerRoleKey || null, ownerLabel: b.ownerLabel || null,
       linkedBranch: b.linkedBranch || null, revision: b.primaryRevision || b.revision || null, docPath: b.docPath || null,
       sourceUrl: safeUrl(b.docUrl || b.sourceUrl), evidence: (b.evidence || []).slice(0, 6).map(e => ({label: oneLine(e.label || e.type || 'evidence', 200), url: safeUrl(e.url), path: e.path || null})),
-      observedAt: later(b.lastObservedAt, b.observedAt, b.docGeneratedAt), open: !['resolved', 'passed', 'completed', 'closed'].includes(String(status).toLowerCase()),
+      observedAt: later(b.lastObservedAt, b.observedAt, b.docGeneratedAt),
+      open: classification.open, category: classification.category, applicability: classification.applicability,
+      independentProduct: classification.independentProduct, blocksPrimaryRelease: classification.blocksPrimaryRelease,
+      historicalOrPassed: classification.historical, entityState: classification,
       provenance: [prov], confidence: confidenceOf(b.confidence), readOnly: true, origin: 'observed',
     };
   }), b => b.id);
-  const activeCandidate = candidates.find(c => c.isActiveCandidate) || null;
+  const canonicalBlockerKey = value => String(value || '').replace(/^(?:defect|blocker|requirement|gate)[-_:]/i, '').replace(/[-_]+/g, '-').toLowerCase();
+  const blockerGroups = new Map();
+  for (const blocker of blockers) {
+    blocker.canonicalKey = canonicalBlockerKey(blocker.key || blocker.id);
+    if (!blockerGroups.has(blocker.canonicalKey)) blockerGroups.set(blocker.canonicalKey, []);
+    blockerGroups.get(blocker.canonicalKey).push(blocker);
+  }
+  const duplicateBlockerGroups = [];
+  for (const [canonicalKey, list] of blockerGroups) {
+    if (list.length < 2) continue;
+    const statuses = [...new Set(list.map(b => String(b.status || '').toLowerCase()))];
+    const conflict = statuses.length > 1;
+    for (const blocker of list) {
+      blocker.duplicateGroup = canonicalKey;
+      blocker.conflictingWith = list.filter(other => other.id !== blocker.id).map(other => ({id: other.id, status: other.status, title: other.title}));
+      blocker.statusConflict = conflict;
+    }
+    if (conflict) duplicateBlockerGroups.push({canonicalKey, records: list.map(b => ({id: b.id, status: b.status, title: b.title})), reason: 'same canonical requirement key appears with different observed statuses; both records are preserved and flagged for review'});
+  }
+  const activeCandidateBase = candidates.find(c => c.isActiveCandidate) || null;
+  const activeCandidate = activeCandidateBase ? {
+    ...activeCandidateBase,
+    packagedPrivately: app?.activeCandidate?.packagedPrivately === true,
+    confirmedBlockingDefect: app?.activeCandidate?.confirmedBlockingDefect === true,
+    publicReleaseBlockedReason: app?.activeCandidate?.publicReleaseBlockedReason || null,
+  } : null;
   const readiness = ctx.releaseReadiness || null;
   const publicBlockers = (readiness?.products || {})[products.find(p => !p.independent)?.key || products[0]?.key]?.blockers || [];
   return {
     candidates, activeCandidate, artifacts, blockers,
+    duplicateBlockerGroups,
     openBlockers: blockers.filter(b => b.open),
     releaseGates: (publicBlockers || []).map((b, i) => ({id: observedId('release_gate', hash(b)), code: b.code || null, detail: oneLine(b.detail || b.title || '', 700), status: 'blocked', readOnly: true, origin: 'observed'})),
     activeCandidateVerification: app?.activeCandidate?.exactCandidateVerification || null,
@@ -649,7 +766,13 @@ function buildRelease(ctx, app, products) {
 }
 
 function buildFindings(ctx) {
-  const list = sortBy(mapFindingRefs(ctx.findings || []), f => f.id);
+  const list = sortBy(mapFindingRefs(ctx.findings || []).map(f => ({
+    ...f,
+    provenance: [
+      provenanceOf(ctx, {type: 'ops_finding', id: f.id, sourceType: 'finding', sourceId: f.id, observedAt: f.lastReconciledAt, confidence: f.confidence, label: f.title}),
+      ...(f.evidence || []).map(ev => provenanceOf(ctx, {type: 'ops_finding_evidence', id: `${f.id}:${ev.label || ev.sourceId || 'evidence'}`, sourceType: ev.sourceType || 'evidence', sourceId: ev.sourceId || null, url: ev.url, observedAt: f.lastReconciledAt, confidence: f.confidence, label: ev.label || 'Finding evidence'})),
+    ],
+  })), f => f.id);
   return {
     findings: list,
     openFindings: list.filter(f => f.state !== 'resolved'),
@@ -689,7 +812,7 @@ function buildDecisions(ctx) {
     if (!existing || !existing.text || existing.text.length < item.text.length) byId.set(id, item);
     else if (existing) byId.set(id, {...existing, ...item, text: existing.text || item.text, state: existing.open ? 'pending' : item.state, status: existing.open ? 'pending' : item.status, provenance: uniqueBy([...existing.provenance, ...item.provenance], x => x.sourceId)});
   }
-  const decisions = sortBy([...byId.values()], d => d.id);
+  const decisions = sortBy([...byId.values()], d => d.id).map(d => ({...d, entityState: classifyDecision(d)}));
   const openQuestions = decisions.filter(d => d.open).map(d => ({
     id: d.id, title: d.title, text: d.text, kind: d.kind, blocking: d.blocking, requestedAt: d.requestedAt,
     options: d.options, sourceUrl: d.sourceUrl, provenance: d.provenance, confidence: d.confidence,
@@ -714,6 +837,14 @@ function buildProposedSpecification({ctx, project, products, components, milesto
       ownerApproved: false, requiresOwnerApproval: true,
       confidence: confidenceOf(confidence), sourceUrl: safeUrl(sourceUrl),
       provenance: provenance || [], evidenceRefs: evidenceRefs(provenance || [], 8),
+      evidenceSupport: (() => {
+        const refs = evidenceRefs(provenance || [], 8);
+        if (!refs.length) return 'none';
+        if (refs.some(ref => ref.url || ref.path || ref.sourceId || ref.sourceType)) {
+          return (provenance || []).some(item => item.sourceType === 'configuration' || item.type === 'repository_configuration') ? 'configured_or_derived' : 'direct_source_linked';
+        }
+        return 'entity_reference_only';
+      })(),
       metadata, readOnlyObserved: true,
     });
   };
@@ -723,26 +854,43 @@ function buildProposedSpecification({ctx, project, products, components, milesto
   for (const m of milestones) addItem({kind: 'note', key: `milestone:${m.key}`, title: `Milestone: ${m.title}`, category: 'milestone', text: `${m.title}: ${m.counts.accepted}/${m.counts.total} accepted, ${m.counts.active} active, ${m.counts.review} review, ${m.counts.blocked} blocked, ${m.counts.remaining} remaining.`, provenance: m.provenance, confidence: m.confidence, sourceUrl: m.latestReport?.sourceUrl, metadata: {milestoneKey: m.key, productKey: m.productKey, counts: m.counts}});
   for (const b of release.blockers) {
     if (!b.open) continue;
-    addItem({kind: 'requirement', key: `blocker:${b.key || b.id}`, title: `Release requirement: ${b.title}`, category: 'release-requirement', text: `${b.title}. ${b.summary || ''}${b.status ? ` Observed status: ${b.status}.` : ''}`, provenance: b.provenance, confidence: b.confidence, status: b.status, sourceUrl: b.sourceUrl, metadata: {releaseBlockerId: b.key, productKey: b.productKey, ownerRoleKey: b.ownerRoleKey}});
+    const blockerProv = [...b.provenance, ...(b.evidence || []).map(ev => provenanceOf(ctx, {type: 'release_blocker_evidence', id: `${b.key}:${ev.label}`, sourceType: 'release_blocker_evidence', sourceId: ev.path || b.key, url: ev.url, path: ev.path, observedAt: b.observedAt, confidence: b.confidence, label: ev.label}))];
+    addItem({kind: 'requirement', key: `blocker:${b.key || b.id}`, title: `Release requirement: ${b.title}`, category: 'release-requirement', text: `${b.title}. ${b.summary || ''}${b.status ? ` Observed status: ${b.status}.` : ''}`, provenance: blockerProv, confidence: b.confidence, status: b.status, sourceUrl: b.sourceUrl, metadata: {releaseBlockerId: b.key, productKey: b.productKey, ownerRoleKey: b.ownerRoleKey, gateType: b.gateType, category: b.category, applicability: b.applicability}});
   }
   for (const f of findings.openFindings) {
     if (release.blockers.some(b => b.open && (b.title === f.title || (f.subjectKey && b.key && f.subjectKey.includes(b.key))))) continue;
-    addItem({kind: 'requirement', key: `finding:${f.id}`, title: `Finding requirement: ${f.title}`, category: 'drift-finding', text: `${f.title}. ${f.summary || ''}${f.suggestedResolution ? ` Suggested resolution: ${f.suggestedResolution}` : ''}`, provenance: [provenanceOf(ctx, {type: 'ops_finding', id: f.id, sourceType: 'finding', sourceId: f.id, observedAt: f.lastReconciledAt, confidence: f.confidence, label: f.title})], confidence: f.confidence, status: f.state, metadata: {findingId: f.id, category: f.category, severity: f.severity, productKey: f.productKey, responsibleRoleKey: f.responsibleRoleKey}});
+    addItem({kind: 'requirement', key: `finding:${f.id}`, title: `Finding requirement: ${f.title}`, category: 'drift-finding', text: `${f.title}. ${f.summary || ''}${f.suggestedResolution ? ` Suggested resolution: ${f.suggestedResolution}` : ''}`, provenance: f.provenance || [provenanceOf(ctx, {type: 'ops_finding', id: f.id, sourceType: 'finding', sourceId: f.id, observedAt: f.lastReconciledAt, confidence: f.confidence, label: f.title})], confidence: f.confidence, status: f.state, metadata: {findingId: f.id, category: f.category, severity: f.severity, productKey: f.productKey, responsibleRoleKey: f.responsibleRoleKey}});
   }
   for (const r of verification.requests) {
     if (!r.matchedVerificationId && ['completed', 'failed', 'passed', 'deferred'].includes(String(r.status || '').toLowerCase())) continue;
     if (r.matchedVerificationId) continue;
-    addItem({kind: 'acceptance', key: `verification:${r.key}`, title: `Verification: ${r.title}`, category: 'verification', text: `${r.title}. ${r.summary || ''} Observed request status: ${r.status}.`, provenance: r.provenance, confidence: r.confidence, status: r.status, sourceUrl: r.sourceUrl, metadata: {verificationRequestId: r.key, productKey: r.productKey, targetRoleKey: r.targetRoleKey, gateType: r.gateType, primaryRevision: r.primaryRevision}});
+    if (r.entityState?.actionable === false) continue;
+    const documentedCriterion = !r.isClaim && Boolean(r.requirementId || r.gateType);
+    addItem({
+      kind: documentedCriterion ? 'acceptance' : 'requirement', key: `verification:${r.key}`,
+      title: `${documentedCriterion ? 'Acceptance criterion' : 'Verification obligation'}: ${r.title}`,
+      category: documentedCriterion ? 'acceptance' : 'verification-obligation',
+      text: `${r.title}. ${r.summary || ''} Observed request status: ${r.status}.${r.isClaim ? ' This is an observed verification claim, not documented acceptance evidence.' : ''}`,
+      provenance: r.provenance, confidence: r.confidence, status: r.status, sourceUrl: r.sourceUrl,
+      metadata: {verificationRequestId: r.key, productKey: r.productKey, targetRoleKey: r.targetRoleKey, gateType: r.gateType, primaryRevision: r.primaryRevision, isClaim: r.isClaim === true, documentedCriterion},
+    });
   }
-  for (const d of decisions.recordedDecisions) addItem({kind: 'note', key: `decision:${d.key}`, title: `Recorded decision: ${d.title}`, category: 'decision', text: `${d.title}. ${d.text}`, provenance: d.provenance, confidence: d.confidence, status: d.status, sourceUrl: d.sourceUrl, metadata: {decisionId: d.key, kind: d.kind}});
+  for (const d of decisions.recordedDecisions) addItem({kind: 'note', key: `decision:${d.key}`, title: `Recorded decision: ${d.title}`, category: 'decision', text: `${d.title}. ${d.text}`, provenance: d.provenance, confidence: d.confidence, status: d.status, sourceUrl: d.sourceUrl, metadata: {decisionId: d.key, kind: d.kind, authority: d.entityState?.authority || 'recorded_evidence', independentlyAuthenticatedOwnerAuthorization: false}});
   for (const w of work.workPackages) {
     if (!w.active) continue;
-    addItem({kind: 'work_package', key: `work:${w.key}`, title: w.title, category: 'outstanding-work', text: `${w.title}. ${w.description || ''} Observed state: ${w.rawState}.${w.blockingReason ? ` Blocking/attention: ${w.blockingReason}` : ''}`, provenance: w.provenance, confidence: w.confidence, status: w.rawState, sourceUrl: w.sourceEvidence?.[0]?.url || null, metadata: {workKey: w.key, cardId: w.cardId, productKey: w.productKey, milestoneKey: w.milestoneKey, responsibleRoleKey: w.responsibleRoleKey, branch: w.branch, revision: w.revision, priority: w.priority, verificationStatus: w.verificationStatus, dependencies: w.dependencies, observedColumn: w.column, owns: w.owns, evidenceRefs: w.sourceEvidence}});
+    const workProv = [...w.provenance, ...(w.sourceEvidence || []).map(ev => provenanceOf(ctx, {type: 'work_source_evidence', id: `${w.id}:${ev.sourceId || ev.label || 'evidence'}`, sourceType: ev.sourceType || 'evidence', sourceId: ev.sourceId || null, url: ev.url, path: ev.path || null, observedAt: ev.observedAt || w.lastMeaningfulActivity, confidence: ev.confidence || w.confidence, label: ev.label || 'Work evidence'}))];
+    addItem({kind: 'work_package', key: `work:${w.key}`, title: w.title, category: 'outstanding-work', text: `${w.title}. ${w.description || ''} Latest observed state: ${w.rawState}. Reconciled state: ${w.entityState?.reconciledState || w.column}.${w.blockingReason ? ` Blocking/attention: ${w.blockingReason}` : ''}`, provenance: workProv, confidence: w.confidence, status: w.rawState, sourceUrl: w.sourceEvidence?.[0]?.url || null, metadata: {workKey: w.key, cardId: w.cardId, productKey: w.productKey, milestoneKey: w.milestoneKey, responsibleRoleKey: w.responsibleRoleKey, branch: w.branch, revision: w.revision, priority: w.priority, verificationStatus: w.verificationStatus, verificationApplicability: w.verificationApplicableToCurrentCandidate, dependencies: w.dependencies, observedColumn: w.column, reconciledState: w.entityState?.reconciledState, completion: w.entityState?.completion, owns: w.owns, evidenceRefs: w.sourceEvidence}});
   }
   const knownRequirements = items.filter(i => ['release-requirement', 'drift-finding'].includes(i.category)).map(i => ({id: i.id, title: i.title, text: i.text, category: i.category, status: i.observedStatus, confidence: i.confidence, evidenceRefs: i.evidenceRefs, sourceObserved: true}));
-  const acceptanceCriteria = items.filter(i => i.category === 'verification').map(i => ({id: i.id, title: i.title, text: i.text, status: i.observedStatus, confidence: i.confidence, evidenceRefs: i.evidenceRefs, sourceObserved: true}));
-  const completedWork = work.workPackages.filter(w => !w.active && w.column === 'completed').map(w => ({id: w.id, cardId: w.cardId, title: w.title, productKey: w.productKey, milestoneKey: w.milestoneKey, verificationStatus: w.verificationStatus, observedAt: w.lastMeaningfulActivity, sourceEvidence: w.sourceEvidence}));
+  const acceptanceCriteria = items.filter(i => i.category === 'acceptance').map(i => ({id: i.id, title: i.title, text: i.text, status: i.observedStatus, confidence: i.confidence, evidenceRefs: i.evidenceRefs, sourceObserved: true, documentedCriterion: true}));
+  const verificationObligations = items.filter(i => i.category === 'verification-obligation').map(i => ({id: i.id, title: i.title, text: i.text, status: i.observedStatus, isClaim: i.metadata?.isClaim === true, confidence: i.confidence, evidenceRefs: i.evidenceRefs, sourceObserved: true}));
+  const completedWork = work.workPackages.filter(w => !w.active && w.column === 'completed').map(w => ({id: w.id, cardId: w.cardId, title: w.title, productKey: w.productKey, milestoneKey: w.milestoneKey, verificationStatus: w.verificationStatus, completion: w.entityState?.completion || null, completionLevel: w.entityState?.completion?.level || 'reported_complete_unverified_scope', observedAt: w.lastMeaningfulActivity, sourceEvidence: w.sourceEvidence}));
   const supersededWork = work.hidden.superseded.map(w => ({id: w.id, title: w.title, reason: w.hiddenReason}));
+  const allItems = sortBy(items, i => i.id).map(item => ({
+    ...item,
+    evidenceSupport: item.evidenceSupport || (item.evidenceRefs?.length ? 'source_linked' : 'none'),
+    ownerApproved: false,
+  }));
   return {
     id: 'observed-proposed-specification', key: 'observed-proposed-specification',
     title: `${project.name} — proposed specification (observed draft)`, state: 'proposed', approved: false, ownerApproved: false,
@@ -752,14 +900,23 @@ function buildProposedSpecification({ctx, project, products, components, milesto
     products: products.map(p => ({id: p.id, key: p.key, name: p.name, summary: p.summary, kind: p.kind, independent: p.independent})),
     components: components.map(c => ({id: c.id, key: c.key, name: c.name, kind: c.kind, summary: c.summary, confidence: c.confidence, evidenceType: c.evidenceType})),
     milestones: milestones.map(m => ({id: m.id, key: m.key, title: m.title, counts: m.counts, progressPct: m.progressPct})),
-    knownRequirements, acceptanceCriteria, completedWork, outstandingWork: work.workPackages.filter(w => w.active).map(w => ({id: w.id, key: w.key, title: w.title, state: w.rawState, column: w.column, productKey: w.productKey, milestoneKey: w.milestoneKey, responsibleRoleKey: w.responsibleRoleKey, dependencies: w.dependencies, verificationStatus: w.verificationStatus})),
+    knownRequirements, acceptanceCriteria, verificationObligations, completedWork, outstandingWork: work.workPackages.filter(w => w.active).map(w => ({id: w.id, key: w.key, title: w.title, state: w.rawState, column: w.column, reconciledState: w.entityState?.reconciledState, completion: w.entityState?.completion, productKey: w.productKey, milestoneKey: w.milestoneKey, responsibleRoleKey: w.responsibleRoleKey, dependencies: w.dependencies, verificationStatus: w.verificationStatus})),
     supersededWork, deferredWork: work.hidden.deferred.map(w => ({id: w.id, title: w.title})),
     dependencies: work.dependencies.filter(e => e.type === 'depends_on').map(e => ({id: e.id, from: e.from, to: e.to, confidence: e.confidence})),
-    releaseRequirements: {candidate: release.activeCandidate ? {revision: release.activeCandidate.revision, tree: release.activeCandidate.tree, verification: release.activeCandidateVerification} : null, blockers: release.openBlockers.map(b => ({id: b.id, title: b.title, status: b.status, gateType: b.gateType})), gates: release.releaseGates, policy: release.policy},
+    releaseRequirements: {candidate: release.activeCandidate ? {revision: release.activeCandidate.revision, tree: release.activeCandidate.tree, verification: release.activeCandidateVerification} : null, blockers: release.openBlockers.map(b => ({id: b.id, title: b.title, status: b.status, gateType: b.gateType, category: b.category, applicability: b.applicability})), gates: release.releaseGates, independentProductRequirementRecords: release.blockers.filter(b => b.independentProduct).length, historicalOrResolvedRecords: release.blockers.filter(b => b.historicalOrPassed).length, policy: release.policy},
     openQuestions: decisions.openQuestions,
     recordedDecisions: decisions.recordedDecisions.map(d => ({id: d.id, title: d.title, text: d.text, status: d.status, decidedAt: d.decidedAt, sourceUrl: d.sourceUrl, confidence: d.confidence})),
-    items: sortBy(items, i => i.id),
-    counts: {items: items.length, notes: items.filter(i => i.kind === 'note').length, requirements: items.filter(i => i.kind === 'requirement').length, acceptance: items.filter(i => i.kind === 'acceptance').length, workPackages: items.filter(i => i.kind === 'work_package').length},
+    items: allItems,
+    counts: {
+      items: allItems.length, notes: allItems.filter(i => i.kind === 'note').length,
+      requirements: allItems.filter(i => i.kind === 'requirement' && i.category !== 'verification-obligation').length,
+      acceptance: allItems.filter(i => i.category === 'acceptance').length,
+      verificationObligations: allItems.filter(i => i.category === 'verification-obligation').length,
+      workPackages: allItems.filter(i => i.kind === 'work_package').length,
+      sourceLinkedItems: allItems.filter(i => ['direct_source_linked', 'configured_or_derived'].includes(i.evidenceSupport)).length,
+      entityReferenceOnlyItems: allItems.filter(i => i.evidenceSupport === 'entity_reference_only').length,
+      unsupportedItems: allItems.filter(i => i.evidenceSupport === 'none').length,
+    },
   };
 }
 
@@ -889,7 +1046,7 @@ function buildMapPerspectives(data) {
     for (const {node, children} of groupsWithWork) {
       children.sort((a, b) => String(a.key).localeCompare(String(b.key), 'en'));
       for (const w of children) {
-        const child = mapNode({id: w.id, type: 'work_package', title: w.cardId ? `${w.cardId} · ${w.title}` : w.title, subtitle: `${w.column.replaceAll('_', ' ')}${w.responsibleRoleName ? ` · ${w.responsibleRoleName}` : ''}`, status: w.column, confidence: w.confidence, evidenceType: 'observed', provenance: w.provenance, layer: 2, group: node.title, parentId: node.id, metadata: {cardId: w.cardId, workId: w.key, column: w.column, productKey: w.productKey, milestoneKey: w.milestoneKey, verificationStatus: w.verificationStatus, blockingReason: w.blockingReason}});
+        const child = mapNode({id: w.id, type: 'work_package', title: w.cardId ? `${w.cardId} · ${w.title}` : w.title, subtitle: `${w.entityState?.reconciledState || w.column.replaceAll('_', ' ')}${w.responsibleRoleName ? ` · ${w.responsibleRoleName}` : ''}`, status: w.column, confidence: w.confidence, evidenceType: 'observed', provenance: w.provenance, layer: 2, group: node.title, parentId: node.id, metadata: {cardId: w.cardId, workId: w.key, column: w.column, documentedState: w.entityState?.documentedState, latestObservedState: w.entityState?.latestObservedState, reconciledState: w.entityState?.reconciledState, completion: w.entityState?.completion, productKey: w.productKey, milestoneKey: w.milestoneKey, verificationStatus: w.verificationStatus, verificationApplicability: w.verificationApplicableToCurrentCandidate, blockingReason: w.blockingReason}});
         child.x = MAP_LAYER_PAD + (childIndex % childCols) * childColW;
         child.y = childStartY + Math.floor(childIndex / childCols) * childRowH;
         nodes.push(child);
@@ -905,7 +1062,7 @@ function buildMapPerspectives(data) {
   {
     const nodeMap = new Map();
     const addWorkNode = (w) => {
-      if (!nodeMap.has(w.id)) nodeMap.set(w.id, mapNode({id: w.id, type: 'work_package', title: w.cardId ? `${w.cardId} · ${w.title}` : w.title, subtitle: `${w.column.replaceAll('_', ' ')} · ${w.responsibleRoleName || 'role not observed'}`, status: w.column, confidence: w.confidence, evidenceType: 'observed', provenance: w.provenance, layer: 0, group: 'Work packages', metadata: {cardId: w.cardId, workId: w.key, column: w.column, productKey: w.productKey, milestoneKey: w.milestoneKey, blockingReason: w.blockingReason}}));
+      if (!nodeMap.has(w.id)) nodeMap.set(w.id, mapNode({id: w.id, type: 'work_package', title: w.cardId ? `${w.cardId} · ${w.title}` : w.title, subtitle: `${w.entityState?.reconciledState || w.column.replaceAll('_', ' ')} · ${w.responsibleRoleName || 'role not observed'}`, status: w.column, confidence: w.confidence, evidenceType: 'configured', provenance: w.provenance, layer: 0, group: 'Work packages', metadata: {cardId: w.cardId, workId: w.key, column: w.column, documentedState: w.entityState?.documentedState, latestObservedState: w.entityState?.latestObservedState, reconciledState: w.entityState?.reconciledState, completion: w.entityState?.completion, productKey: w.productKey, milestoneKey: w.milestoneKey, blockingReason: w.blockingReason}}));
     };
     for (const w of focusWork) addWorkNode(w);
     const edges = [];
@@ -1284,6 +1441,19 @@ export function buildHydrationProjection(ctx) {
     configured: ctx.configured !== false,
   };
   const dependencyEdges = work.dependencies.filter(e => ['depends_on', 'consumes'].includes(e.type));
+  const handoffs = sortBy((ctx.entities?.handoff || []).map(h => {
+    const prov = entityProvenance(h, {sourceType: 'handoff', sourceId: h.id});
+    return {
+      id: observedId('handoff', h.id || h.key || h.title), key: h.id || h.key || null,
+      title: oneLine(h.title || h.id || '', 500), summary: oneLine(h.summary || '', 700) || null,
+      fromRoleKey: h.fromRoleKey || null, toRoleKey: h.toRoleKey || null, status: h.status || 'unacknowledged',
+      acknowledgement: h.acknowledgement || null, claim: h.claim || null, completion: h.completion || null,
+      sourceUrl: safeUrl(h.sourceUrl), observedAt: later(h.requestedAt, h.completion?.occurredAt, h.acknowledgement?.at),
+      provenance: [prov], confidence: confidenceOf(h.confidence),
+      entityState: classifyHandoff(h, {closures: ctx.handoffClosures || []}),
+      readOnly: true, origin: 'observed',
+    };
+  }), h => h.id);
   const baseData = {
     products, components: architecture.components, architectureEdges: architecture.architectureEdges,
     roles: people.roles, assignments: people.assignments, activeAssignments: people.activeAssignments,
@@ -1293,11 +1463,42 @@ export function buildHydrationProjection(ctx) {
     verificationCoverage: verificationRaw.coverage, currentCandidateVerification: verificationRaw.currentCandidateVerification,
     releaseCandidates: release.candidates, activeReleaseCandidate: release.activeCandidate,
     releaseArtifacts: release.artifacts, releaseBlockers: release.blockers, openReleaseBlockers: release.openBlockers,
+    releaseBlockerReconciliation: {duplicateConflictingGroups: release.duplicateBlockerGroups, totalRecords: release.blockers.length, primaryApplicable: release.blockers.filter(b => b.applicability === 'current_release_scope').length, independentProductRecords: release.blockers.filter(b => b.independentProduct).length, resolvedOrHistoricalRecords: release.blockers.filter(b => b.historicalOrPassed).length},
+    primaryOpenReleaseBlockers: release.blockers.filter(b => b.blocksPrimaryRelease),
     releaseGates: release.releaseGates, releaseReadiness: {activeCandidateVerification: release.activeCandidateVerification, publicReleaseReady: false, releaseReady: false, policy: release.policy},
     decisions: decisions.decisions, openQuestions: decisions.openQuestions, recordedDecisions: decisions.recordedDecisions,
+    handoffs,
     findings: findings.findings, openFindings: findings.openFindings, resolvedFindings: findings.resolvedFindings,
     branches, pullRequests: pulls,
   };
+  const acceptedWork = work.workPackages.filter(w => w.rawState === 'accepted');
+  baseData.completionEvidenceReconciliation = {
+    acceptedWorkPackages: acceptedWork.length,
+    reportedAcceptedWithLedgerAcceptanceEvidence: acceptedWork.filter(w => w.completionEvidence?.ledgerAcceptanceEvidence && (w.completionEvidence.ledgerAcceptanceEvidence.links?.length || w.completionEvidence.ledgerAcceptanceEvidence.reportedChecks?.length || w.completionEvidence.ledgerAcceptanceEvidence.hasReviewOrApprovalWording)).length,
+    reportedAcceptedWithCheckMentions: acceptedWork.filter(w => w.completionEvidence?.ledgerAcceptanceEvidence?.hasCheckWording === true).length,
+    reportedAcceptedWithResidualOpenChecks: acceptedWork.filter(w => (w.completionEvidence?.residualOpenChecks || []).length > 0).length,
+    linkedToVerificationResult: acceptedWork.filter(w => w.completionEvidence?.classification === 'explicit_card_verification_result_linked').length,
+    notLinkedToVerificationEntity: acceptedWork.filter(w => w.completionEvidence?.classification === 'ledger_acceptance_evidence_recorded_not_linked_to_verification_entity').length,
+    noLinkedVerificationOrAcceptanceEvidence: acceptedWork.filter(w => w.completionEvidence?.classification === 'reported_acceptance_without_linked_verification_or_review_evidence').length,
+    interpretation: 'Accepted is a ledger-reported state, not independent verification. Missing per-card verification links are primarily an extraction/linking limitation when ledger review/check evidence exists; residual open checks remain explicit obligations.',
+  };
+  baseData.observedPackages = summarizeObservedPackages(ctx.entities, release.activeCandidate);
+  baseData.recordedOwnerApproval = summarizeRecordedOwnerApproval(ctx);
+  baseData.verificationState = summarizeVerificationState(ctx.entities);
+  baseData.entityStateSummary = summarizeObservedEntityStates({
+    workPackages: work.workPackages, verificationOutcomes: verificationRaw.outcomes, releaseBlockers: release.blockers,
+    assignments: people.assignments, artifacts: release.artifacts, requests: verificationRaw.requests,
+    handoffs, decisions: decisions.decisions,
+  });
+  const dependencyBreakdown = {
+    total: dependencyEdges.length,
+    byEvidenceType: dependencyEdges.reduce((acc, edge) => { acc[edge.evidenceType] = (acc[edge.evidenceType] || 0) + 1; return acc; }, {}),
+    byType: dependencyEdges.reduce((acc, edge) => { acc[edge.type] = (acc[edge.type] || 0) + 1; return acc; }, {}),
+    workPackageRequires: work.workPackages.reduce((sum, w) => sum + w.dependencies.length, 0),
+    architectureConfiguredOrDocumented: dependencyEdges.filter(e => !e.provenance?.some?.(p => p.sourceType === 'work_item')).length,
+    note: 'Counts include explicit work-package dependency declarations and configured/documented/inferred architecture dependency or consumption edges; they are not all explicit runtime dependencies.',
+  };
+  baseData.dependencyBreakdown = dependencyBreakdown;
   const proposedSpecification = buildProposedSpecification({ctx, project, products, components: architecture.components, milestones, work, verification: verificationRaw, findings, decisions, release, architecture});
   const mapPerspectives = buildMapPerspectives({...baseData, verification: verificationRaw, release, decisions, findings});
   const sketchCanvases = buildSketchCanvases({...baseData, verification: verificationRaw, release, decisions, findings});
@@ -1307,11 +1508,30 @@ export function buildHydrationProjection(ctx) {
     milestones: milestones.length,
     workPackages: work.workPackages.length,
     activeWorkPackages: work.workPackages.filter(w => w.active).length,
+    unfinishedWorkPackages: work.workPackages.filter(w => w.entityState?.unfinished).length,
+    inProgressWorkPackages: work.workPackages.filter(w => w.entityState?.inProgress).length,
+    plannedWorkPackages: work.workPackages.filter(w => w.entityState?.reconciledState === 'Ready' || w.entityState?.reconciledState === 'Backlog').length,
+    awaitingReviewWorkPackages: work.workPackages.filter(w => w.entityState?.reconciledState === 'Awaiting review').length,
+    awaitingVerificationWorkPackages: work.workPackages.filter(w => w.entityState?.reconciledState === 'Awaiting verification').length,
+    readyForIntegrationWorkPackages: work.workPackages.filter(w => w.entityState?.reconciledState === 'Ready for integration').length,
+    blockedWorkPackages: work.workPackages.filter(w => w.entityState?.reconciledState === 'Blocked').length,
     completedWorkPackages: work.workPackages.filter(w => !w.hidden && w.column === 'completed').length,
+    reportedCompleteOnlyWorkPackages: work.workPackages.filter(w => w.entityState?.completion?.reported && !w.entityState?.completion?.independentlyVerified).length,
+    acceptedWithLedgerAcceptanceEvidenceWorkPackages: acceptedWork.filter(w => w.completionEvidence?.ledgerAcceptanceEvidence).length,
+    acceptedWithLinkedVerificationWorkPackages: acceptedWork.filter(w => w.completionEvidence?.classification === 'explicit_card_verification_result_linked').length,
+    acceptedNotLinkedToVerificationEntityWorkPackages: acceptedWork.filter(w => w.completionEvidence?.classification === 'ledger_acceptance_evidence_recorded_not_linked_to_verification_entity').length,
+    acceptedWithResidualOpenChecksWorkPackages: acceptedWork.filter(w => (w.completionEvidence?.residualOpenChecks || []).length > 0).length,
     activeAssignments: people.activeAssignments.length,
+    currentObservedAssociations: people.assignments.filter(a => a.entityState?.current).length,
+    historicalObservedAssociations: people.assignments.filter(a => a.entityState?.superseded).length,
+    explicitAssignmentsInRizzForge: 0,
     assignments: people.assignments.length,
     roles: people.roles.length,
     dependencies: dependencyEdges.length,
+    primaryOpenReleaseBlockers: release.blockers.filter(b => b.blocksPrimaryRelease).length,
+    independentProductBlockers: release.blockers.filter(b => b.independentProduct).length,
+    resolvedReleaseBlockers: release.blockers.filter(b => b.historicalOrPassed).length,
+    conflictingReleaseBlockerGroups: release.duplicateBlockerGroups.length,
     relationships: work.dependencies.length,
     verificationRecords: verificationRaw.counts.records,
     verificationRequests: verificationRaw.counts.requests,
@@ -1347,9 +1567,26 @@ export function buildHydrationProjection(ctx) {
   };
   const core = {
     schemaVersion: HYDRATION_SCHEMA_VERSION, source, project,
+    stateModel: {
+      reconciledStates: RECONCILED_WORK_STATES,
+      dimensions: {
+        documented: 'state recorded in the source document/ledger at extraction time',
+        latestObserved: 'latest observed entity state in Operations evidence',
+        reconciled: 'deterministic normalization of observed state plus dependencies and verification/integration evidence',
+      },
+      caveats: [
+        'Unfinished work packages include planned, in-progress, review, blocked and awaiting-verification work; they are not 40 live execution assignments.',
+        'Observed role associations are branch/comment evidence, not explicit RizzForge assignments or leases.',
+        'Release blocker records include resolved historical records and independent-product requirements; only primaryCurrentOpen counts block the primary release scope.',
+        'Dependency counts include explicit work-package declarations and configured/documented/inferred architecture edges.',
+        'Reported completion is not equivalent to independent verification or integration.',
+        'Accepted work packages include ledger review/evidence links in their source rows; these are reported acceptance evidence and are not yet extracted as verification records or linked by card ID. The completion-evidence reconciliation distinguishes recorded-but-unlinked acceptance evidence from missing evidence and residual open checks.',
+      ],
+    },
     ...baseData, observedBoard, proposedSpecification, mapPerspectives, sketchCanvases, counts,
   };
   core.sourceMappings = buildSourceMappings(core);
+  core.operationalState = operationalStateFromProjectionData(core);
   const digestSource = {...core, source: {kind: core.source.kind, repository: core.source.repository, configured: core.source.configured}, project: {...core.project}};
   const digest = sha(digestSource);
   const data = {...core, digest, projectionGeneratedAt: new Date(now).toISOString()};

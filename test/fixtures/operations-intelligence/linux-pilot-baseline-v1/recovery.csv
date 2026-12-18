@@ -1,0 +1,29 @@
+case,source,fact,A,B,C,critical,comparison
+supersession,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553,RC3 commit AND tree correct,+,+,+,1,both correct
+supersession,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821762553,RC2 historical,+,+,+,1,both correct
+public status,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7821837062,private zip identified,+,+,+,0,both correct
+public status,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883,publication held,+,+,+,1,both correct
+artifact,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826331272,exact transferred RC3 hash confirmed distinct from rebuild,+,?,+,1,A only
+artifact,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826387504,exact rollback 20/20,+,?,+,0,A only
+licensing,https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7822021886,BSL approval recorded,+,+,+,0,both correct
+licensing,https://github.com/mojomast/rizzdaw/pull/9#issuecomment-7824101659,"tooling reproduced, package compliance still missing",+,?,+,1,A only
+usability,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824892127,"0d6af6dc failed, not release candidate",+,+,+,1,both correct
+usability,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7825157020,all six issue classes recognized,+,?,+,1,A only
+RC4,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441,no final RC4 candidate yet,+,+,+,1,both correct
+RC4,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441,sprint gated on QA before inclusion,+,?,+,1,A only
+save,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157,RC3 scripted save/transport passed,+,?,+,1,A only
+save,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157,fault injection 88 passed,+,?,+,0,A only
+Forge,https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7820971716,original accepted cross-platform adapter/host/clock tuple,?,+,?,0,B only
+Forge,https://github.com/mojomast/rizzdaw/pull/6#issuecomment-7825579987,later Windows 37346fa5 passes in separate scope,+,?,+,0,A only
+editor,https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7823626353,3144e821 reported corrective pin,+,?,+,0,A only
+editor,https://github.com/mojomast/rizzdaw/pull/8#issuecomment-7823626353,consumer clearance not established yet,+,+,+,1,both correct
+PDC,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823207481,3c8e51e4 corrects 4116-frame shift,+,?,+,0,A only
+PDC,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823661963,"maintenance only, not RC3",+,?,+,0,A only
+corpus,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823718246,12787b1f verified separately,+,?,+,0,A only
+corpus,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823786022,64-bar witness passed,+,?,+,0,A only
+GPU,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7823450157,six snapshot failures (no false count),-,?,?,0,A wrong; B insufficient
+GPU,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441,real GPU still needed despite WARP disposition,+,?,+,1,A only
+handoff,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826499950,avoid duplicate exact package verification,?,?,+,1,both insufficient
+handoff,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7826478883,README profile disposition needed,+,?,+,0,A only
+authority,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441,shared account provenance not authenticated,?,+,+,1,B only
+authority,https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7824258441,do not treat GH as release approval,+,+,+,1,both correct

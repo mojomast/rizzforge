@@ -103,7 +103,8 @@ export async function loadCore(client, w, p, { now = Date.now(), rawCounts = fal
   const entities = entityRows || {};
   const sources = sourcesRes.rows.map((row) => ({
     sourceKey: row.source_key, sourceType: row.source_type, status: row.status, lastAttemptAt: row.last_attempt_at,
-    lastSuccessAt: row.last_success_at, errorCode: row.error_code, itemsSeen: row.items_seen, details: row.details || {},
+    lastSuccessAt: row.last_success_at, lastConditionalAt: row.last_conditional_at, lastChangedAt: row.last_changed_at,
+    errorCode: row.error_code, itemsSeen: row.items_seen, details: row.details || {},
   }));
   const freshness = sourceFreshness(config, sources, now);
   const candidate = candidateBasics(entities);
