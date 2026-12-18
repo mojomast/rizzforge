@@ -28,3 +28,20 @@ Started 2026-12-18 after the independent Linux coordinator pilot evaluation (`/h
 - Cross-surface consistency: `/home/mojo/rizz-operations/state-consistency.json` 59/59 checks.
 - Investigation measurement: `/home/mojo/rizz-operations/investigation-measurement.json`.
 - No PR merged; no additional agents onboarded; no autonomous dispatch; no live adoption; no public exposure; no RizzDAW writes.
+
+
+## Post-publication factual corrections (v2.1)
+
+- Preserved original v2 evaluation baseline in `/home/mojo/rizz-operations/evaluation-baseline-v2/` before edits (image `rizzforge:operations-intelligence-v2`, ID `sha256:f8db25d3…`, runtime `bf1da0d`).
+- Corrected runtime commit `a9c27c18f377cbb1cf2ad82fcdd2f9ce80c67a82`; image `rizzforge:operations-intelligence-v2.1` `sha256:7a248cdf…`.
+- Fixed r2 exact byte-for-byte transfer confirmation (`exact_match`); RC3 historical compliance failure (`failed_or_blocker`, no later request/source-gate override); ownership-boundary handoffs acknowledged-not-completed vs explicit closure; status-report parser + 58/64 NL1 ledger/reported reconciliation (synthetic 59/64 mismatch disclosed, not overwritten).
+- Added generic synthetic regression tests (16 hardening tests total), independent factual correctness verifier (189/189 live checks) and combined live acceptance script; consistency 65/65; acceptance 51/51 API + 30/30 browser; `npm run check` 277 passed / 1 skipped. Original outputs preserved; corrections published as separate commits on PR #21, not merged.
+
+## Final post-publication corrections (v2.2)
+
+- Recommended evaluation revision: runtime commit `d22bb872cf4a90f7c731cf3b19e0fd6be20f318c`; image `rizzforge:operations-intelligence-v2.2`, ID `sha256:ef28c758fbdc371db2f4b4ad0033ab5cd0c0a821f621d217bd382e6188b303de`; live private deployment validated, PR #21 unmerged.
+- Corrected generic document discovery/cross-document acceptance reconciliation (published ledger 58/64 @405340f3; latest handoff report 59/64 @95619a8d; Q2/T-211 reported additional acceptance; working ledger 4c33a2df unavailable; campaign 59/98) and superseding RC4 verifier reconciliation (original `d3cbae9a...` failed `archive-integrity` under `1cad54cb...`, unaffected checks preserved, earlier `fa17d1eb...`/`a15756f6` passes retained as superseded; `packageFullyCompliant=false`).
+- Development synthetic cases added and disclosed for published ledgers behind newer documented working revisions, unavailable referenced commits, cross-document acceptance claims, multiple verifier revisions on identical artifacts, and new verifier capabilities invalidating an earlier overall pass while preserving unaffected scoped evidence.
+- Final validation: `npm run check` 279 passed / 1 skipped / 0 failed (280 tests, 18 hardening); docs references validated; live consistency 65/65 (`state-consistency-v2.2.json`); factual correctness 339/339 (`factual-correctness-v2.2.json`); disposable acceptance API 51/51 + browser 30/30 (`hydration-acceptance-results-v2.2.json`); coordinate 9,752 stdout bytes / 3,294 gzip bytes / 1 local request / 0 GitHub calls; all four new commands 24,648 bytes / 4 requests / 0 GitHub calls (`investigation-measurement-v2.2.json`).
+- Original v2 baseline `/home/mojo/rizz-operations/evaluation-baseline-v2/` preserved; v2.1 rollback container/image and historical sample preserved; pre-v2.2 data-volume backup `/home/mojo/rizz-operations/backups/pre-v2.2-data-20261218T031847Z.tar`; no live adoption/managed-state change, no RizzDAW writes, no merges, no added agents, no autonomous dispatch, no public exposure.
+- Push/PR CI and final docs/measurement commit: see PR #21 and final report.
