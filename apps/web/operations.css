@@ -278,3 +278,14 @@ button.ops-kpi:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ops-hydration-count span { font-size: .76rem; color: var(--ink-muted, #525a65); }
 .ops-hydration-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
 .ops-hydration-explain { border: 1px solid var(--border, #d5cfc3); border-radius: 8px; padding: .6rem .75rem; background: #f8fafc; }
+
+
+/* v2.5 deterministic decision inspector */
+.ops-explain-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+.ops-explain-input { min-width:280px; flex:1 1 320px; padding:7px 9px; border:1px solid var(--border, #cbd5e1); border-radius:6px; background:var(--surface, #fff); color:inherit; }
+.ops-explain-quick { display:flex; flex-wrap:wrap; gap:6px; width:100%; }
+.ops-explanation { border:1px solid var(--border, #cbd5e1); border-radius:8px; padding:12px 14px; margin:12px 0; background:var(--surface-muted, #f8fafc); }
+.ops-explain-answers { display:grid; gap:8px; margin:10px 0; }
+.ops-explain-answer { display:grid; grid-template-columns:minmax(180px, 230px) 1fr; gap:10px; padding:6px 8px; border-radius:6px; background:var(--surface, #fff); border:1px solid var(--border-subtle, #e2e8f0); }
+.ops-explain-answer strong { font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(--text-muted, #475569); }
+@media (max-width: 720px) { .ops-explain-answer { grid-template-columns:1fr; } }

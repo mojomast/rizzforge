@@ -1547,6 +1547,56 @@ export function renderIntelligenceTab(tk, { data, state, actions }) {
   if (ui.notice) root.append(tk.el('div', 'state-banner neutral', tk.el('span', '', ui.notice)));
   if (ui.error) root.append(tk.el('div', 'state-banner danger', tk.el('span', '', ui.error)));
   root.append(tk.el('div', 'ops-hydration-actions', tk.btn('Refresh intelligence', () => void actions.intelligenceRefresh(), 'btn-sm'), tk.btn('Plan local investigation', () => void actions.intelligenceInvestigate(), 'btn-sm btn-quiet')));
+  const explainInput = tk.el('input', 'ops-explain-input');
+  explainInput.type = 'text'; explainInput.placeholder = 'Inspect target id, comment #, artifact SHA-256 or finding'; explainInput.setAttribute('aria-label', 'Decision inspection target');
+  const explainRow = tk.el('div', 'ops-explain-controls', explainInput, tk.btn('Explain decision', () => void actions.intelligenceExplain(explainInput.value.trim()), 'btn-sm'));
+  if (ui.coordinate) {
+    const quick = tk.el('div', 'ops-explain-quick');
+    for (const action of (ui.coordinate.recommendedActions || []).slice(0, 5)) {
+      const target = action.obligationId || action.commentId || action.sourceUrl || action.action;
+      quick.append(tk.btn(`Explain #${action.rank}`, () => void actions.intelligenceExplain(target), 'btn-sm btn-quiet'));
+    }
+    for (const blocker of (ui.coordinate.prioritization?.confirmedBlockers || []).filter(b => b.classification === 'legitimately_unresolved').slice(0, 3)) {
+      const target = blocker.id || blocker.artifactSha256 || blocker.artifactName;
+      if (target) quick.append(tk.btn(`Explain blocker ${String(blocker.artifactName || blocker.id || 'item').slice(0, 24)}`, () => void actions.intelligenceExplain(target), 'btn-sm btn-quiet'));
+    }
+    if (quick.childNodes.length) explainRow.append(quick);
+  }
+  root.append(explainRow);
+  if (ui.explanation) {
+    const ex = ui.explanation;
+    const panel = tk.el('section', 'ops-explanation');
+    if (!ex.found) {
+      panel.append(tk.el('h3', '', 'Decision inspection — target not found'), tk.el('p', 'ops-small', ex.message || 'No matching target in the current materialized snapshot.'), tk.el('div', 'ops-small ops-muted', `Available targets: ${(ex.availableTargets || []).slice(0, 12).map(t => `${t.id} (${t.queue})`).join(' · ') || 'none'}`));
+    } else {
+      panel.append(tk.el('div', 'ops-section-head', tk.el('h3', '', `Decision inspection — ${ex.summary.title}`), tk.badge(ex.summary.queue, ex.eligibilityDetermination.eligible ? 'ok' : (ex.eligibilityDetermination.historicalOrExcluded ? 'info' : 'warn'))));
+      panel.append(tk.el('p', 'ops-small ops-muted', `Target ${ex.target} · kind=${ex.summary.kind} · lifecycle=${ex.summary.lifecycleState || 'unknown'} · recipient=${ex.finalRecipient.receiverRoleKey || (ex.finalRecipient.receiverCandidates || []).join(', ') || 'unresolved'} (${ex.finalRecipient.confidence}) · revision=${String(ex.revision || '').slice(0, 12)}`));
+      const answers = tk.el('div', 'ops-explain-answers');
+      for (const [label, value] of [
+        ['Why open / current state', ex.answers.whyStillOpen],
+        ['Why recommended / not executable', ex.answers.whyRecommended],
+        ['Why verification is insufficient', (ex.answers.whyVerificationInsufficient || []).join('; ')],
+        ['What changed since previous observation', (ex.answers.whatChangedSincePreviousObservation?.changes || []).map(c => `${c.at || 'time unknown'} ${c.kind || ''} ${c.title || ''}`).join(' | ') || 'No matching materialized change in bounded view.'],
+        ['What evidence would close it', ex.answers.whatEvidenceWouldCloseIt],
+      ]) answers.append(tk.el('div', 'ops-explain-answer', tk.el('strong', '', label), tk.el('span', '', String(value || ''))));
+      panel.append(answers);
+      panel.append(tk.el('p', 'ops-small ops-muted', `Eligibility: ${(ex.eligibilityDetermination.reasons || []).join(' · ')}`));
+      panel.append(tk.el('p', 'ops-small ops-muted', `Identity: artifact=${ex.normalizedIdentities.artifact.name || 'unknown'} SHA-256=${ex.normalizedIdentities.artifact.sha256 || 'unresolved'} · commit=${ex.normalizedIdentities.targetCommit || 'unresolved'} · tree=${ex.normalizedIdentities.targetTree || 'unresolved'} · product=${ex.normalizedIdentities.productKey || 'unresolved'}`));
+      panel.append(tk.el('p', 'ops-small ops-muted', `Scope: platform=${JSON.stringify(ex.applicableVerificationDimensions.platform)} hardware=${JSON.stringify(ex.applicableVerificationDimensions.hardware)} execution=${JSON.stringify(ex.applicableVerificationDimensions.executionScope)} profile=${JSON.stringify(ex.applicableVerificationDimensions.profile)} capability=${JSON.stringify(ex.applicableVerificationDimensions.verifierCapability)} missing=${(ex.applicableVerificationDimensions.missingDimensions || []).join(', ') || 'none recorded'}`));
+      panel.append(tk.el('p', 'ops-small', `Priority: ${ex.priorityCalculation.explanation}`));
+      panel.append(tk.el('p', 'ops-small', `Suggested action: ${ex.suggestedAction}`));
+      if ((ex.originalEvidence || []).length) {
+        const list = tk.el('ul', 'ops-list');
+        for (const ev of ex.originalEvidence.slice(0, 8)) list.append(tk.el('li', 'ops-list-item', tk.el('strong', '', `${ev.kind}${ev.commentId ? ` #${ev.commentId}` : ''}`), tk.el('span', 'ops-item-summary', `${ev.occurredAt || 'time unknown'} · ${String(ev.excerpt || ev.title || '').slice(0, 180)}`), ev.sourceUrl ? extLink(tk, ev.sourceUrl, 'Source', 'ops-small') : null));
+        panel.append(tk.el('h4', '', `Original evidence (${ex.originalEvidence.length})`), list);
+      }
+      if ((ex.lifecycleTransitions || []).length) panel.append(tk.el('p', 'ops-small ops-muted', `Lifecycle: ${ex.lifecycleTransitions.slice(-8).map(t => `${t.to}${t.evidenceCommentId ? ` #${t.evidenceCommentId}` : ''}`).join(' → ')}`));
+      if ((ex.rejectedEvidence || []).length) panel.append(tk.el('p', 'ops-small ops-muted', `Rejected/non-transferable: ${ex.rejectedEvidence.map(r => `${r.kind}: ${r.reason}`).join(' · ')}`));
+      if ((ex.supersedingEvidence || []).length) panel.append(tk.el('p', 'ops-small ops-muted', `Superseding evidence: ${ex.supersedingEvidence.map(s => `${s.kind}${s.commentId ? ` #${s.commentId}` : ''}`).join(' · ')}`));
+      panel.append(tk.el('p', 'ops-small ops-muted', 'Read-only deterministic advisory inspection. No write, dispatch, approval or assignment authority.'));
+    }
+    root.append(panel);
+  }
   if (ui.investigation) {
     const plan = ui.investigation.plan || ui.investigation;
     root.append(tk.el('div', 'ops-closure stack-xs', tk.el('strong', '', `Investigation plan: ${plan.status || 'unknown'}${ui.investigation.queued ? ` · queued request ${ui.investigation.syncRequestId || ''}` : ''}`), tk.el('span', 'ops-item-summary', `${(plan.localEvidence || []).length} local evidence item(s); ${(plan.targets || []).length} bounded target(s); ${(plan.limitations || []).length} limitation(s); recursive=${plan.recursion === true ? 'yes' : 'no'}.`), ...(plan.targets || []).slice(0, 6).map(t => tk.el('span', 'ops-small ops-muted', `target: ${t.sourceKey || t.kind}${t.commentId ? ` comment ${t.commentId}` : ''} — ${t.reason || ''}`))));

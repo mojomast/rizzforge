@@ -38,7 +38,7 @@ function freshState() {
     graphFindings: [], graphFindingsTotal: 0, graphFindingsLoaded: false, activeGraphData: null,
     verificationUi: {}, releaseProduct: null,
     hydrationUi: {preview: null, conflicts: null, mappings: null, error: null, notice: '', loading: false, mappingsQuery: ''},
-    intelligenceUi: {completeness: null, freshness: null, coordinate: null, investigation: null, error: null, notice: '', loading: false},
+    intelligenceUi: {completeness: null, freshness: null, coordinate: null, investigation: null, explanation: null, error: null, notice: '', loading: false},
     activeHash: null, activeMeta: null, modalOpen: false, interacting: false, pendingRefresh: null,
     timer: null, pollTimer: null, visibilityHandler: null, markedRevision: null, seq: 0, overviewSeq: 0, graphSeq: 0,
     navigationStart: null, modalEl: null, modalOnClose: null, syncRequested: false,
@@ -1100,6 +1100,18 @@ actions = {
       state.intelligenceUi.investigation = result;
       state.intelligenceUi.notice = result.queued ? `Bounded targeted refresh queued as request ${result.syncRequestId}.` : (result.plan?.status || 'Investigation plan built.');
     } catch (error) { state.intelligenceUi.error = error?.message || 'Could not build investigation plan.'; }
+    finally { state.actionBusy = false; updateHeader(); if (state.tab === 'intelligence') paintActiveTab({ dataOverride: state.intelligenceUi, hash: 'intelligence' }); }
+  },
+  async intelligenceExplain(target) {
+    if (!target) { state.intelligenceUi.error = 'Enter or select an obligation, recommendation, package digest, comment id or finding to inspect.'; if (state.tab === 'intelligence') paintActiveTab({ dataOverride: state.intelligenceUi, hash: 'intelligence' }); return; }
+    if (state.actionBusy) return;
+    state.actionBusy = true; state.intelligenceUi.error = null; state.intelligenceUi.notice = '';
+    try {
+      const params = new URLSearchParams({ target: String(target) });
+      const result = await state.tk.request(state.tk.localPath(`operations/explain?${params}`));
+      state.intelligenceUi.explanation = result;
+      state.intelligenceUi.notice = result.found ? `Decision inspection loaded for ${result.summary?.title || target}.` : `No current target matched “${target}”.`;
+    } catch (error) { state.intelligenceUi.error = error?.message || 'Could not load decision explanation.'; }
     finally { state.actionBusy = false; updateHeader(); if (state.tab === 'intelligence') paintActiveTab({ dataOverride: state.intelligenceUi, hash: 'intelligence' }); }
   },
   async hydrationPreview() {

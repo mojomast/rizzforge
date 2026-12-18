@@ -19,6 +19,8 @@ import {buildOperationalStateSnapshot, operationalStateFromProjectionData, summa
 import {buildOperationalPrioritization} from './prioritization.mjs';
 import {buildCoordination, compactCoordinationResponse, collectCompletedEvidence} from './coordination.mjs';
 import {planInvestigation, investigationBudgets} from './investigation.mjs';
+import {explainOperationalItem, decisionInspectionTargets, explanationMarkdown} from './decision-inspector.mjs';
+import {reconstructOperationalHistory, compareHistoricalStates, historyComparisonMarkdown} from './history-replay.mjs';
 import {
   buildSnapshot, buildOverview, buildAgentsTab, buildTimelinePage, buildFindingsPage,
   buildFindingDetail, buildVerificationTab, buildReleasesTab, buildGraphTab, buildDecisionsTab,
@@ -255,6 +257,59 @@ function requestRole(ctx, config, requested, { strictAgent = true, required = fa
   return normalized;
 }
 
+export function compactCompleteness(response) {
+  const sections = ['candidates','packages','verificationRequests','handoffs','decisions','workPackages'];
+  const continuations = {};
+  for (const section of sections) continuations[section] = `/operations/completeness?${new URLSearchParams({ ...(response.role && response.role !== 'all' ? {role: response.role} : {}), section, offset: '0', limit: '40' }).toString()}`;
+  return {
+    configured: response.configured, compact: true, revision: response.revision, generatedAt: response.generatedAt, role: response.role,
+    overall: response.overall, counts: response.counts, criticalOmissions: response.criticalOmissions,
+    sourceGaps: response.sourceGaps, completionEvidenceReconciliation: response.completionEvidenceReconciliation,
+    workCountReconciliation: response.workCountReconciliation,
+    continuations, fullEndpointNote: 'Relevant critical omissions and source gaps are complete in this compact response; detailed section lists remain available on demand or with --json.',
+  };
+}
+export function compactSources(response) {
+  return {
+    configured: response.configured, compact: true, status: response.status, localSnapshotRevision: response.localSnapshotRevision || null,
+    unprocessedEvidenceCount: response.unprocessedEvidenceCount ?? null, requiredUnprocessedEvidenceCount: response.requiredUnprocessedEvidenceCount ?? null,
+    optionalUnprocessedEvidenceCount: response.optionalUnprocessedEvidenceCount ?? null, pendingReconciliation: response.pendingReconciliation === true,
+    distinctions: response.distinctions || null, policy: response.policy || null,
+    sources: arr(response.sources).filter(row => row.required).map(row => ({
+      sourceName: row.sourceName, sourceType: row.sourceType, required: row.required, status: row.status, checkedRecently: row.checkedRecently,
+      lastAttemptAt: row.lastAttemptAt, lastSuccessfulRetrieval: row.lastSuccessfulRetrieval, lastConditionalValidation: row.lastConditionalValidation,
+      pendingCoverage: row.pendingCoverage, upstreamChangeState: row.upstreamChangeState, knownSyncLagSeconds: row.knownSyncLagSeconds,
+    })),
+    optionalSourcesOmitted: arr(response.sources).filter(row => !row.required).length,
+  };
+}
+export function compactInvestigation(response) {
+  const plan = response.plan || response;
+  return {
+    configured: response.configured, compact: true, revision: response.revision || plan.revision || null,
+    queued: response.queued === true, syncRequestId: response.syncRequestId || null, reused: response.reused === true, reason: response.reason || null,
+    plan: {
+      schemaVersion: plan.schemaVersion, generatedAt: plan.generatedAt, revision: plan.revision, role: plan.role, question: plan.question, anchor: plan.anchor,
+      status: plan.status, localEvidenceFirst: plan.localEvidenceFirst, recursion: plan.recursion, depth: plan.depth, budgets: plan.budgets,
+      steps: plan.steps, localEvidence: arr(plan.localEvidence).slice(0, 12), localEvidenceTotal: plan.localEvidenceTotal,
+      targets: plan.targets, targetCount: plan.targetCount, targetsPlanned: plan.targetsPlanned, targetsOmittedByBudget: plan.targetsOmittedByBudget,
+      limitations: arr(plan.limitations).slice(0, 20), limitationsTotal: plan.limitationsTotal,
+      uncertainties: plan.uncertainties, overflow: plan.overflow,
+      prioritization: plan.prioritization ? {counts: plan.prioritization.counts, evidenceAvailability: plan.prioritization.evidenceAvailability} : undefined,
+      readOnly: true, noLlm: true, noRecursiveRequests: true, policy: plan.policy,
+    },
+  };
+}
+export function compactBriefing(response) {
+  return {
+    schemaVersion: response.schemaVersion, generatedAt: response.generatedAt, revision: response.revision, role: response.role, roleName: response.roleName,
+    markdown: response.markdown || '', budget: response.budget || null,
+    changes: response.changes ? {cursor: response.changes.cursor || null, snapshotCursor: response.changes.snapshotCursor || null, resyncRequired: response.changes.resyncRequired === true, noChanges: response.changes.noChanges === true} : null,
+    compact: true, fullEndpointNote: 'Markdown and cursor are complete; use coordinate --json or briefing with JSON for full structured sections.',
+  };
+}
+function arr(value) { return Array.isArray(value) ? value : []; }
+
 function isMarkdown(ctx, query) {
   return query.format === 'markdown' || /text\/markdown/i.test(String(ctx.req.headers.accept || ''));
 }
@@ -298,7 +353,8 @@ export async function operationsHttp(ctx) {
       const role = normalizedRole || null;
       if (op === 'operationsSourceFreshness') {
         const freshness = await buildSourceFreshness(client, w, p, {now, config, role});
-        return {...freshness, operationalState: {contractVersion: 1, revision: freshness.localSnapshotRevision || null, sources: buildOperationalStateSnapshot({revision: freshness.localSnapshotRevision, now, entities: {}, config: {}}, {freshness}).sources}};
+        const response = {...freshness, operationalState: {contractVersion: 1, revision: freshness.localSnapshotRevision || null, sources: buildOperationalStateSnapshot({revision: freshness.localSnapshotRevision, now, entities: {}, config: {}}, {freshness}).sources}};
+        return query.compact === '1' ? compactSources(response) : response;
       }
       const buildCtx = async () => {
         const context = await loadAgentContext(client, w, p, {now});
@@ -341,7 +397,8 @@ export async function operationsHttp(ctx) {
             operationalState,
           };
         }
-        return {configured: true, revision: context.revision, ...completeness, operationalState, workCountReconciliation: operationalState.workCountReconciliation};
+        const response = {configured: true, revision: context.revision, ...completeness, operationalState, workCountReconciliation: operationalState.workCountReconciliation};
+        return query.compact === '1' ? compactCompleteness(response) : response;
       }
       // Deterministic bounded investigation planner (GET local-only plan or POST queue bounded refresh).
       const context = await buildCtx();
@@ -364,7 +421,8 @@ export async function operationsHttp(ctx) {
       if (!isEditor(actor) && actor?.actorType !== 'agent') fail(403, 'owner_director_or_bound_agent_required');
       const enqueue = body?.enqueue !== false;
       if (!enqueue || !plan.targets.length) {
-        return {configured: true, revision: context.revision, queued: false, reason: plan.targets.length ? 'enqueue disabled by request' : 'no bounded targeted refresh required', plan, operationalState};
+        const response = {configured: true, revision: context.revision, queued: false, reason: plan.targets.length ? 'enqueue disabled by request' : 'no bounded targeted refresh required', plan, operationalState};
+        return query.compact === '1' ? compactInvestigation(response) : response;
       }
       const repos = await listRepositories(client, w, p);
       const repository = repos[0] || null;
@@ -380,7 +438,7 @@ export async function operationsHttp(ctx) {
         reason: String(body?.reason || query.question || body?.question || plan.relevantGaps[0]?.code || 'bounded targeted investigation').slice(0, 240),
         targets: plan.targets, budget: budgets, mode: null,
       });
-      return {configured: true, revision: context.revision, queued: true, reused: false, syncRequestId, plan, operationalState, note: 'Bounded GET-only targeted refresh queued through the existing read-only synchronization worker; re-run coordination/completeness after it processes. No GitHub writes or managed-state promotion.'};
+      const response = {configured: true, revision: context.revision, queued: true, reused: false, syncRequestId, plan, operationalState, note: 'Bounded GET-only targeted refresh queued through the existing read-only synchronization worker; re-run coordination/completeness after it processes. No GitHub writes or managed-state promotion.'}; return query.compact === '1' ? compactInvestigation(response) : response;
     }
     if (op?.startsWith('operationsHydration')) {
       const hydrationPolicy = 'Observed and proposed data are read-only projections. They never create executable jobs, release waves, reservations, agent permissions, approvals or merges.';
@@ -614,7 +672,7 @@ export async function operationsHttp(ctx) {
     if (op === 'operationsDecisions') {
       return await respondData(ctx, { key: 'decisions', cache: true, instrument, builder: () => buildDecisionsTab(client, w, p, { now }) });
     }
-    if (op.startsWith('operations') && ['operationsBriefing', 'operationsChanges', 'operationsReadyWork', 'operationsHandoffs', 'operationsConflicts', 'operationsVerificationNeeded', 'operationsOwnerDecisions', 'operationsReleaseReadiness', 'operationsCoordinationHealth', 'operationsEvidence', 'operationsAgentBindingSelf', 'operationsAgentBindings', 'operationsAgentBindingAssign', 'operationsAgentBindingRevoke'].includes(op)) {
+    if (op.startsWith('operations') && ['operationsBriefing', 'operationsChanges', 'operationsReadyWork', 'operationsHandoffs', 'operationsConflicts', 'operationsVerificationNeeded', 'operationsOwnerDecisions', 'operationsReleaseReadiness', 'operationsCoordinationHealth', 'operationsEvidence', 'operationsExplain', 'operationsHistoryCompare', 'operationsAgentBindingSelf', 'operationsAgentBindings', 'operationsAgentBindingAssign', 'operationsAgentBindingRevoke'].includes(op)) {
       const config = await loadConfig(client, w, p);
       if (!config) fail(409, 'operations_not_configured');
       const markdown = isMarkdown(ctx, query);
@@ -657,7 +715,7 @@ export async function operationsHttp(ctx) {
         const key = `agent:briefing:${role}:${query.since || ''}:${query.maxTokens || ''}:${query.maxChars || ''}`;
         return await respondAgent(ctx, {
           key, markdown, instrument,
-          dataBuilder: async () => { const c = await buildCtx(); return await buildBriefing(c, role, { since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null }); },
+          dataBuilder: async () => { const c = await buildCtx(); const data = await buildBriefing(c, role, { since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null }); return query.compact === '1' ? compactBriefing(data) : data; },
           markdownBuilder: async () => { const c = await buildCtx(); const data = await buildBriefing(c, role, { since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null }); return data.markdown || briefingMarkdown(data); },
         });
       }
@@ -723,6 +781,79 @@ export async function operationsHttp(ctx) {
           markdownBuilder: async () => markdownForEndpoint('operationsCoordinationHealth', coordinationHealthResponse(await buildCtx())) });
       }
       if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
+      const buildExplainData = async (requestedTarget) => {
+        const context = await buildCtx();
+        const freshness = await buildSourceFreshness(client, w, p, {now, config, role});
+        const applicability = buildEvidenceApplicability(context);
+        const completeness = assessCompleteness(context, {applicability, freshness, role});
+        const canonicalPackages = summarizeObservedPackages(context.entities, applicability.activeCandidate || null);
+        const prioritization = buildOperationalPrioritization({config, role, now, revision: context.revision, subjects: Array.isArray(context.entities?.actionable_subject) ? context.entities.actionable_subject : [], completeness, freshness, applicability, canonicalPackages});
+        const target = requestedTarget || query.target || body?.target || null;
+        if (!target && (query.list === '1' || body?.list === true)) return {schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision: context.revision, role: role || null, targets: decisionInspectionTargets({subjects: context.entities?.actionable_subject || [], prioritization, findings: context.findings || [], canonicalPackages, completeness}).slice(0, 200), readOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval'};
+        if (!target) fail(422, 'target_required');
+        let recentChanges = [];
+        try {
+          const rows = await client.query(`SELECT seq, kind, subject_type, subject_id, at, revision, payload FROM ops_change_log
+            WHERE w=$1 AND p=$2 AND (subject_id = $3 OR payload::text ILIKE $4) ORDER BY seq DESC LIMIT 20`, [w, p, String(target), `%${String(target).replace(/[%_]/g, '')}%`]);
+          recentChanges = rows.rows.reverse().map(row => ({seq: String(row.seq), at: row.at, kind: row.kind, subjectType: row.subject_type, subjectId: row.subject_id, revision: row.revision, payload: row.payload}));
+        } catch { /* optional bounded change history */ }
+        const explanation = explainOperationalItem({target, role: role || null, revision: context.revision, now, subjects: context.entities?.actionable_subject || [], completeness, prioritization, canonicalPackages, findings: context.findings || [], freshness, recentChanges});
+        return explanation;
+      };
+      if (op === 'operationsExplain') {
+        const requestedTarget = params.targetId ? decodeURIComponent(params.targetId) : null;
+        const key = `agent:explain:${role || 'all'}:${requestedTarget || query.target || body?.target || 'list'}:${query.at || ''}`;
+        return await respondAgent(ctx, { key, markdown, instrument,
+          dataBuilder: async () => await buildExplainData(requestedTarget),
+          markdownBuilder: async () => explanationMarkdown(await buildExplainData(requestedTarget)) });
+      }
+      if (op === 'operationsHistoryCompare') {
+        const readHistory = async () => {
+          const laterAt = query.compareAt || query.at || new Date(now).toISOString();
+          const laterObserved = query.compareObservedBefore || query.observedBefore || new Date(now).toISOString();
+          const laterAtMs = Date.parse(laterAt), laterObsMs = Date.parse(laterObserved);
+          if (!Number.isFinite(laterAtMs) || !Number.isFinite(laterObsMs)) fail(422, 'invalid_parameter');
+          const limit = Math.max(1, Math.min(5000, Math.floor(Number(query.limit) || 2000)));
+          // Bounded read from existing history tables only; no new unbounded history storage is created.
+          const eventRows = (await client.query(`SELECT event_key, kind, occurred_at, observed_at, source_type, source_id, source_url, revision, title, summary, payload
+            FROM ops_events WHERE w=$1 AND p=$2 AND occurred_at <= $3 AND observed_at <= $4
+            ORDER BY occurred_at ASC, observed_at ASC LIMIT $5`, [w, p, new Date(laterAtMs).toISOString(), new Date(laterObsMs).toISOString(), limit])).rows;
+          const recordRows = (await client.query(`SELECT source_type, source_id, source_url, revision, source_timestamp, first_observed_at, observed_at, body
+            FROM ops_records WHERE w=$1 AND p=$2 AND deleted_at IS NULL AND observed_at <= $3
+            ORDER BY observed_at ASC LIMIT $4`, [w, p, new Date(laterObsMs).toISOString(), Math.max(1, limit - eventRows.length)])).rows;
+          const mapEvent = row => {
+            const payload = row.payload || {};
+            let kind = row.kind || 'event';
+            if (/verification/i.test(kind) && payload.result) kind = 'verification';
+            else if (/candidate/i.test(kind)) kind = 'candidate';
+            else if (/candidate/i.test(kind)) kind = 'candidate';
+            else if (/defect|blocker/i.test(kind)) kind = 'defect';
+            else if (/decision/i.test(kind)) kind = 'decision';
+            else if (/handoff|ownership|assignment/i.test(kind)) kind = 'ownership';
+            const commentMatch = /issuecomment-(\d+)/.exec(String(row.source_url || ''));
+            return {id: row.event_key, kind, occurredAt: row.occurred_at, observedAt: row.observed_at, sourceRevision: row.revision, sourceUrl: row.source_url, commentId: payload.commentId || commentMatch?.[1] || null, data: payload, title: row.title, summary: row.summary};
+          };
+          const mapRecord = row => {
+            const body = row.body || {};
+            let kind = row.source_type || 'record';
+            if (row.source_type === 'issue_comment' || body.action) kind = 'subject';
+            else if (/verification/.test(kind)) kind = 'verification';
+            else if (/candidate/.test(kind)) kind = 'candidate';
+            else if (/decision/.test(kind)) kind = 'decision';
+            else if (/defect|blocker/.test(kind)) kind = 'defect';
+            const commentMatch = /issuecomment-(\d+)/.exec(String(row.source_url || ''));
+            return {id: row.source_id, kind, occurredAt: row.source_timestamp, observedAt: row.observed_at, sourceRevision: row.revision, sourceUrl: row.source_url, commentId: body.commentId || commentMatch?.[1] || null, data: body};
+          };
+          const records = [...eventRows.map(mapEvent), ...recordRows.map(mapRecord)];
+          const earlier = reconstructOperationalHistory({records, at: query.at || null, observedBefore: query.observedBefore || null, sourceRevision: query.sourceRevision || null});
+          const later = reconstructOperationalHistory({records, at: laterAt, observedBefore: laterObserved, sourceRevision: query.compareSourceRevision || query.sourceRevision || null});
+          const comparison = compareHistoricalStates(earlier, later);
+          return {schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision: null, earlier, later, comparison, retention: {boundedReadLimit: limit, eventRowsRead: eventRows.length, recordRowsRead: recordRows.length, storagePolicy: 'Read-only bounded reconstruction from existing ops_events/ops_records; no new unbounded historical storage; deployment retention follows existing sync/database backup policies.'}, readOnly: true};
+        };
+        return await respondAgent(ctx, { key: `agent:history:${role || 'all'}:${query.at || ''}:${query.observedBefore || ''}:${query.compareAt || ''}:${query.compareObservedBefore || ''}:${query.sourceRevision || ''}`, markdown, instrument,
+          dataBuilder: async () => await readHistory(),
+          markdownBuilder: async () => historyComparisonMarkdown((await readHistory()).comparison) });
+      }
       if (op === 'operationsEvidence') {
         const key = `agent:evidence:${params.evidenceId}`;
         return await respondAgent(ctx, { key, markdown, instrument,
