@@ -311,6 +311,7 @@ async function main() {
       if (args['max-tokens']) params.set('maxTokens', args['max-tokens']);
       if (args['max-chars']) params.set('maxChars', args['max-chars']);
       if (args.focus) params.set('focus', args.focus);
+      if (!asJson) params.set('compact', '1');
       return http(config, `${base}/coordinate?${params}`);
     };
     let res = await read(since);

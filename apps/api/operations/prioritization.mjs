@@ -172,7 +172,13 @@ function findClosureForRequest(request, subject, closureSubjects) {
     const branchMatch = targetBranch && s.targetBranch && lower(s.targetBranch) === lower(targetBranch);
     if (!revMatch && !branchMatch) return false;
     const author = s.evidenceAuthorRoleKey || s.authorRoleKey || null;
-    return !receiver || !author || author === receiver;
+    const requestProduct = subject.productKey || request.productKey || null;
+    const resultProduct = s.productKey || null;
+    if (requestProduct && resultProduct && lower(requestProduct) !== lower(resultProduct)) return false;
+    // A verification result for the exact target revision is closure evidence
+    // even when a different qualified role executed the validation; receiver
+    // attribution is preserved separately and never inferred as assignment.
+    return Boolean(author || receiver || targetBranch);
   }).sort((a, b) => timeMs(a.subject.occurredAt) - timeMs(b.subject.occurredAt));
   return sameScope.length ? {...sameScope.at(-1), match: 'same_revision_or_branch_verified_result'} : null;
 }
@@ -470,8 +476,9 @@ export function buildOperationalPrioritization({
     if (age !== null) entry.ageHours = Number(age.toFixed(2));
     // Semantic duplicate detection: same receiver + same concrete revision or
     // readiness id; keep the latest occurrence as canonical.
-    const semantic = request.id?.startsWith('readiness:') ? `readiness:${request.id}` : (entry.targetRevision || entry.targetBranch
-      ? `${receiverRoleKey || 'unassigned'}|${lower(entry.targetRevision || entry.targetBranch)}|${entry.requestId || entry.commentId}` : null);
+    const semantic = request.id?.startsWith('readiness:') ? `readiness:${request.id}` : (commentId
+      ? `comment:${commentId}|${receiverRoleKey || 'unassigned'}|${lower(entry.targetRevision || entry.targetBranch || '')}`
+      : (entry.targetRevision || entry.targetBranch ? `${receiverRoleKey || 'unassigned'}|${lower(entry.targetRevision || entry.targetBranch)}` : null));
     if (semantic && seenSemantic.has(semantic) && ['actionable', 'legitimately_unresolved'].includes(entry.classification)) {
       entry.classification = 'duplicate'; entry.category = 'semantic_duplicate_request';
       entry.reason = `Duplicate of obligation ${seenSemantic.get(semantic)}.`;
@@ -489,7 +496,14 @@ export function buildOperationalPrioritization({
   const packageAuditByArtifact = new Map();
   for (const pkg of arr(completeness?.packages)) {
     const artifactKey = pkg.sha256 ? `sha:${lower(pkg.sha256)}` : `name:${lower(pkg.name || pkg.id)}`;
-    const canonical = packages.find(item => (pkg.sha256 && item.sha256 && lower(item.sha256) === lower(pkg.sha256)) || (pkg.name && item.name && lower(item.name) === lower(pkg.name))) || null;
+    const canonical = pkg.sha256
+      ? (packages.find(item => item.sha256 && lower(item.sha256) === lower(pkg.sha256)) || null)
+      : (() => {
+          const named = packages.filter(item => !item.sha256 && pkg.name && item.name && lower(item.name) === lower(pkg.name));
+          if (named.length === 1) return named[0];
+          const anyNamed = packages.filter(item => pkg.name && item.name && lower(item.name) === lower(pkg.name));
+          return named.length === 0 && anyNamed.length === 1 ? anyNamed[0] : null;
+        })();
     const canonicalName = canonical?.name || pkg.name || pkg.id;
     const canonicalSha = canonical?.sha256 || pkg.sha256 || null;
     const productKey = productKeyForRequest(config, {}, {whatChanged: canonicalName, productKey: null}, primaryKey);
@@ -500,7 +514,7 @@ export function buildOperationalPrioritization({
     const candidateStatus = arr(applicability?.candidates).find(candidate => revisionRelated(candidate.revision, pkg.sourceRevision || canonical?.sourceRevision))?.status || null;
     const olderCandidate = candidateStatus && /superseded/i.test(candidateStatus) && !/active/i.test(candidateStatus);
     const closed = canonical?.closedForFurtherExecution === true || pkg.doNotRepeatVerification === true;
-    const failed = canonical?.packageFullyCompliant === false || arr(canonical?.failedScopes).length > 0 || canonical?.executionResult === 'failed_or_partial' || canonical?.complianceOutcome === 'failed_or_blocker' || pkg.status === 'conflicting';
+    const failed = canonical?.packageFullyCompliant === false || arr(canonical?.failedScopes).length > 0 || canonical?.executionResult === 'failed_or_partial' || canonical?.complianceOutcome === 'failed_or_blocker';
     const allGaps = [
       ...arr(pkg.missingEvidence).map(gap => ({...gap, status: 'missing'})),
       ...arr(pkg.conflictingEvidence).map(gap => ({...gap, status: 'conflicting'})),
@@ -537,7 +551,10 @@ export function buildOperationalPrioritization({
       let classification = 'legitimately_unresolved', category = 'missing_or_conflicting_evidence', reason = 'Required artifact evidence is missing or conflicting.';
       const failedOrMismatch = failed || canonical?.transferMismatch === true || canonical?.complianceOutcome === 'failed_or_blocker';
       const derivedFailureGap = failedOrMismatch && ['compliance_notices', 'verification_execution_result', 'package_full_compliance', 'transfer_receipt'].includes(gapKey);
-      if (gapKey === 'package_identity' && canonicalName && canonicalSha) {
+      if (gapKey === 'transfer_receipt' && canonical?.receiptLifecycle?.receiverHashVerified === true) {
+        classification = 'historical'; category = 'receiver_hash_verified_receipt';
+        reason = `Receiver hash-verification receipt observed${canonical.receiptLifecycle.latestAt ? ` at ${canonical.receiptLifecycle.latestAt}` : ''}; delivery receipt obligation is satisfied without implying verification acceptance or product failure.`;
+      } else if (gapKey === 'package_identity' && canonicalName && canonicalSha) {
         classification = 'false_positive'; category = 'canonical_identity_observed_elsewhere';
         reason = 'Canonical artifact identity is observed on the consolidated package record; the missing identity fact comes from a duplicate subject-only assessment.';
       } else if (derivedFailureGap && primaryGap && gapKey !== primaryGap) {
@@ -549,15 +566,21 @@ export function buildOperationalPrioritization({
       } else if ((failed || canonical?.transferMismatch === true) && replacement) {
         classification = 'superseded'; category = 'replaced_by_newer_verified_artifact';
         reason = `Newer verified artifact ${replacement.name || replacement.sha256?.slice(0, 12)} with the same source revision supersedes this failed container artifact; the failure remains preserved.`;
-      } else if ((failed || canonical?.transferMismatch === true || (gapKey === 'compliance_notices' && canonical?.complianceOutcome === 'failed_or_blocker')) && activeCandidate && revisionRelated(canonical?.sourceRevision || pkg.sourceRevision, activeCandidate.revision)) {
-        classification = 'legitimately_unresolved'; category = 'confirmed_blocker';
-        reason = 'Confirmed failure/conflict applies to the active formal candidate artifact; closing exact-scope execution does not clear the blocker. Requires a replacement or corrected submission.';
       } else if (closed && (failed || canonical?.transferMismatch === true)) {
         classification = 'historical'; category = 'closed_failed_artifact_evidence';
-        reason = 'Confirmed failure is retained for the artifact, but the artifact is closed/rejected and not the active candidate; historical for prioritization.';
+        reason = 'Confirmed failure is retained for the artifact, but the artifact is closed/rejected for further execution; historical for prioritization rather than a new replacement action.';
+      } else if ((failed || canonical?.transferMismatch === true || (gapKey === 'compliance_notices' && canonical?.complianceOutcome === 'failed_or_blocker')) && activeCandidate && revisionRelated(canonical?.sourceRevision || pkg.sourceRevision, activeCandidate.revision)) {
+        classification = 'legitimately_unresolved'; category = 'confirmed_blocker';
+        reason = 'Confirmed failure/conflict applies to an open active-candidate artifact; closing exact-scope execution does not clear the blocker. Requires a replacement or corrected submission.';
       } else if (failed || canonical?.transferMismatch === true || (gapKey === 'compliance_notices' && canonical?.complianceOutcome === 'failed_or_blocker')) {
         classification = 'legitimately_unresolved'; category = 'confirmed_blocker';
         reason = 'Confirmed failure/conflict on this artifact requires owner action or replacement; not merely missing evidence.';
+      } else if (!failed && canonical?.transferMismatch !== true && pkg.status === 'conflicting') {
+        classification = 'legitimately_unresolved'; category = 'conflicting_evidence_requires_review';
+        reason = 'Conflicting or incomplete evidence exists without an observed verification failure; reconcile provenance and identity instead of treating this as a product defect or replacement build.';
+      } else if (!failed && canonical?.transferMismatch !== true && gapKey === 'transfer_receipt') {
+        classification = 'legitimately_unresolved'; category = 'missing_transfer_receipt';
+        reason = 'A missing artifact transfer receipt/acknowledgement does not establish a product defect and never independently justifies requesting a replacement build; track delivery/acknowledgement with sender, intermediary and intended receiver.';
       } else if (olderCandidate) {
         classification = 'superseded'; category = 'older_candidate_artifact';
         reason = `Artifact belongs to an older superseded candidate (${candidateStatus}); retained as historical evidence.`;
@@ -733,7 +756,10 @@ export function buildOperationalPrioritization({
     if (item.kind === 'candidate_gate' || item.category === 'confirmed_blocker') score += 10;
     item.priorityScore = score;
   }
-  const eligible = liveObligations.filter(item => ['actionable', 'legitimately_unresolved'].includes(item.classification) && item.awaitingVerification !== true && (item.receiverRoleKey || arr(item.receiverCandidates).length));
+  const monitoringCategories = new Set(['missing_transfer_receipt','conflicting_evidence_requires_review','missing_compliance_evidence','missing_or_conflicting_evidence']);
+  const monitoringObligations = liveObligations.filter(item => monitoringCategories.has(item.category)).map(item => ({id: item.id, title: item.title, category: item.category, classification: item.classification, lifecycleState: item.lifecycleState, receiverRoleKey: item.receiverRoleKey || null, receiverCandidates: item.receiverCandidates || [], sourceUrl: item.sourceUrl || null, commentId: item.commentId || null, reason: item.reason, executable: false}));
+  const blockedObligations = liveObligations.filter(item => ['unverified_required_gate','structured_requirement_or_gate','missing_packaged_verification','pending_hardware_checks','candidate_confirmed_or_conflicting_evidence'].includes(item.category)).map(item => ({id: item.id, title: item.title, category: item.category, classification: item.classification, lifecycleState: item.lifecycleState, receiverRoleKey: item.receiverRoleKey || null, sourceUrl: item.sourceUrl || null, reason: item.reason, executable: false}));
+  const eligible = liveObligations.filter(item => ['actionable', 'legitimately_unresolved'].includes(item.classification) && item.awaitingVerification !== true && !monitoringCategories.has(item.category) && (item.receiverRoleKey || arr(item.receiverCandidates).length));
   const recommended = eligible.slice().sort((a, b) => b.priorityScore - a.priorityScore
     || timeMs(b.occurredAt) - timeMs(a.occurredAt) || String(a.id).localeCompare(String(b.id))).slice(0, 8);
   const recommendedActions = recommended.map((item, index) => {
@@ -791,16 +817,24 @@ export function buildOperationalPrioritization({
     claimSourceUrl: item.closureClaim?.sourceUrl || null, receiverRoleKey: item.receiverRoleKey || null,
     sourceUrl: item.sourceUrl || null, reason: item.reason,
   }));
+  const nonExecutableLive = liveObligations.filter(item => monitoringCategories.has(item.category) || ['unverified_required_gate','structured_requirement_or_gate','missing_packaged_verification','pending_hardware_checks','candidate_confirmed_or_conflicting_evidence'].includes(item.category) || item.awaitingVerification === true);
+  const executableUnresolved = liveObligations.filter(item => !nonExecutableLive.includes(item) && ['actionable','legitimately_unresolved','ambiguous'].includes(item.classification));
+  const smallestInvestigation = (monitoringObligations[0] || blockedObligations[0] || releaseGates[0]) ? {
+    sourceUrl: (monitoringObligations[0] || blockedObligations[0] || releaseGates[0]).sourceUrl || null,
+    commentId: (monitoringObligations[0] || blockedObligations[0] || releaseGates[0]).commentId || null,
+    why: (monitoringObligations[0] || blockedObligations[0] || releaseGates[0]).reason || 'Inspect the exact source evidence and current applicability before assigning work.',
+  } : null;
   const recommendation = recommendedActions.length ? {
     type: 'action', count: recommendedActions.length,
     note: 'Actions are deterministic advisory proposals with explicit recipient, evidence, completion criteria and invalidators; no assignment authority.',
   } : {
     type: 'no_action',
-    justified: liveObligations.length === 0 && confirmedBlockers.length === 0 && uncertainties.length === 0,
-    unresolvedCounts: {liveObligations: liveObligations.length, confirmedBlockers: confirmedBlockers.length, uncertainties: uncertainties.length},
-    rationale: liveObligations.length || confirmedBlockers.length || uncertainties.length
+    justified: executableUnresolved.length === 0,
+    unresolvedCounts: {liveObligations: liveObligations.length, executableUnresolved: executableUnresolved.length, confirmedBlockers: confirmedBlockers.length, releaseGates: releaseGates.length, blocked: blockedObligations.length, monitoring: monitoringObligations.length, uncertainties: uncertainties.length},
+    rationale: executableUnresolved.length
       ? 'No safe executable recommendation can be issued: unresolved obligations lack a uniquely resolved receiver/scope or remain awaiting external evidence.'
-      : 'No current executable obligation, confirmed blocker or unresolved uncertainty is observed in this evidence scope; abstention is justified by the current snapshot only and does not imply global quietness.',
+      : 'No genuinely executable assignment or confirmed blocker is currently supported; gates, blocked work, monitoring obligations and historical information are reported separately. Abstention is justified by the current snapshot only and identifies the smallest useful investigation.',
+    smallestInvestigation,
   };
   const excluded = [...auditOnly, ...liveObligations.filter(item => ['historical', 'duplicate', 'superseded', 'ambiguous', 'false_positive'].includes(item.classification))];
   const classificationCounts = Object.fromEntries(['actionable', 'legitimately_unresolved', 'historical', 'duplicate', 'superseded', 'ambiguous', 'false_positive'].map(key => [key, obligations.filter(item => item.classification === key).length]));
@@ -834,6 +868,8 @@ export function buildOperationalPrioritization({
     recommendedActions,
     recommendation,
     releaseGates,
+    blockedObligations,
+    monitoringObligations,
     awaitingVerificationObligations,
     lifecycleCounts,
     actionableObligations: liveObligations.filter(item => item.classification === 'actionable'),
@@ -865,6 +901,8 @@ export function buildOperationalPrioritization({
       informationalFindings: informationalFindings.length,
       recommendedActions: recommendedActions.length,
       releaseGates: releaseGates.length,
+      blockedObligations: blockedObligations.length,
+      monitoringObligations: monitoringObligations.length,
       awaitingVerification: awaitingVerificationObligations.length,
       lifecycleCounts,
       classifications: classificationCounts,

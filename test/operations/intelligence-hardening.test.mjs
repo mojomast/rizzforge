@@ -201,9 +201,10 @@ test('bounded investigation plans local evidence first, enforces budgets and rep
   assert.equal(plan.localEvidenceFirst, true);
   assert.equal(plan.recursion, false);
   assert.ok(plan.localEvidence.some(e => e.commentId === '401'));
-  assert.equal(plan.targets.length, 0);
+  assert.ok(plan.targets.length >= 1, 'unresolved gap produces a targeted read-only inspection even when source freshness is recent');
+  assert.ok(plan.targets.every(t => t.readOnly === true && t.requestBudget === 1 && t.expectedInformation));
   assert.ok(plan.limitations.length > 0);
-  assert.equal(plan.status, 'limited_evidence_unavailable');
+  assert.equal(plan.status, 'targeted_inspection_planned');
   const stale = {...fresh, sources: [{...fresh.sources[0], checkedRecently: false, upstreamChangeState: 'checked_but_stale_or_unverified'}]};
   const withRefresh = planInvestigation(ctx, {role: 'verifier', anchor: 'missing', freshness: stale, completeness: {criticalOmissions: [{code: 'verification_obligation_open', severity: 'high', subjectType: 'verification_request', subjectId: 'req-999', title: 'Missing evidence', whatMissing: 'no local detail', roleKeys: ['verifier']}]}, budgets: {maxTargets: 2}});
   assert.equal(withRefresh.status, 'targeted_refresh_recommended');

@@ -11,6 +11,58 @@ const normalizeCheckToken = value => String(value || '').trim().toLowerCase().re
 const normalizeDigest = value => { const text = String(value || '').trim().toLowerCase(); return /^[0-9a-f]{16,128}$/.test(text) ? text : null; };
 const digestAlgorithmOf = value => String(value || 'sha256').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'sha256';
 
+const RECEIPT_STAGE_ORDER = ['BUILD_COMPLETE','ARTIFACT_HASHED','TRANSFER_INITIATED','AVAILABLE_TO_RECEIVER','RECEIVER_HASH_VERIFIED','VERIFICATION_CLAIMED','VERIFICATION_COMPLETE','ACCEPTED','REJECTED'];
+const RECEIPT_STAGE_PATTERNS = [
+  ['BUILD_COMPLETE', /\bBUILD_COMPLETE\b|\bbuild\s+(?:is\s+)?complete(?:d)?\b/i],
+  ['ARTIFACT_HASHED', /\bARTIFACT_HASHED\b|\b(?:artifact|package)\s+(?:was\s+)?hashed\b/i],
+  ['TRANSFER_INITIATED', /\bTRANSFER_INITIATED\b|\btransfer\s+(?:was\s+)?initiated\b|\bdelivery\s+(?:started|initiated)\b/i],
+  ['AVAILABLE_TO_RECEIVER', /\bAVAILABLE_TO_RECEIVER\b|\bavailable\s+to\s+(?:the\s+)?(?:receiver|recipient)\b|\battached\s+(?:the\s+)?(?:artifact|zip|package)\b/i],
+  ['RECEIVER_HASH_VERIFIED', /\bRECEIVER_HASH_VERIFIED\b|\breceiver\s+(?:independently\s+)?(?:re-?hash(?:ed)?|hash\s+verified|verified\s+hash)\b|\b(?:receiver|recipient)\s+(?:confirmed|verified)\s+(?:sha-?256|hash)/i],
+  ['VERIFICATION_CLAIMED', /\bVERIFICATION_CLAIMED\b|\b(?:claiming|claimed)\s+(?:native\s+)?(?:windows\s+)?(?:qa|verification|review)\b/i],
+  ['VERIFICATION_COMPLETE', /\bVERIFICATION_COMPLETE\b|\bverification\s+(?:complete|completed|finished)\b/i],
+  ['ACCEPTED', /\bACCEPTED\b|\b(?:verdict|assessment|result)\s*[:—-]?\s*ACCEPTED\b|\bmarked\s+accepted\b/i],
+  ['REJECTED', /\bREJECTED\b|\b(?:verdict|assessment|result)\s*[:—-]?\s*REJECTED\b|\bmarked\s+rejected\b/i],
+];
+function parseReceiptSignalsInline(text, existing = null) {
+  if (existing?.stages?.length) return existing;
+  const value = String(text || ''); const stages = [];
+  for (const [stage, pattern] of RECEIPT_STAGE_PATTERNS) if (pattern.test(value)) stages.push(stage);
+  const actor = pattern => { const v = String(pattern.exec(value)?.[1] || '').trim().toLowerCase(); return v && !/^(the|a|an|receiver|recipient|artifact|package|build|test|this|that)$/.test(v) ? v : null; };
+  const actors = {
+    sender: actor(/\b(?:sender|sent\s+by)\s*(?:[:=—-]\s*|\s+)([a-z][a-z0-9-]{1,40})\b/i),
+    intermediary: actor(/\b(?:intermediary|relayed\s+by)\s*(?:[:=—-]\s*|\s+)([a-z][a-z0-9-]{1,40})\b/i),
+    intendedReceiver: actor(/\b(?:intended[- ]receiver|receiver|recipient)\s*(?:[:=—-]\s*|\s+)([a-z][a-z0-9-]{1,40})\b/i),
+    verifier: actor(/\b(?:independent[- ]verifier|verifier|qa)\s*[:=—-]\s*([a-z][a-z0-9-]{1,40})\b/i),
+  };
+  const filtered = Object.fromEntries(Object.entries(actors).filter(([, v]) => v));
+  return {stages: uniq(stages), actors: Object.keys(filtered).length ? filtered : null};
+}
+function buildReceiptLifecycle(observations = []) {
+  const ordered = observations.slice().sort((a, b) => String(a.occurredAt || '').localeCompare(String(b.occurredAt || '')) || String(a.commentId || '').localeCompare(String(b.commentId || '')));
+  const stages = [];
+  for (const obs of ordered) {
+    const signals = parseReceiptSignalsInline(`${obs.whatChanged || ''} ${obs.requestedAction || ''} ${obs.sourceEvidenceText || ''}`, obs.receiptSignals);
+    for (const stage of arr(signals.stages)) if (RECEIPT_STAGE_ORDER.includes(stage)) stages.push({stage, commentId: obs.commentId || null, sourceUrl: obs.sourceUrl || null, occurredAt: obs.occurredAt || null, actors: signals.actors || null});
+  }
+  if (!stages.length) return null;
+  const byStage = {}; for (const item of stages) byStage[item.stage] = item;
+  const available = Boolean(byStage.AVAILABLE_TO_RECEIVER), receiverHashVerified = Boolean(byStage.RECEIVER_HASH_VERIFIED);
+  const deliveryBlocked = !receiverHashVerified && (byStage.TRANSFER_INITIATED || !available) ? (available ? 'awaiting_receiver_hash_verification' : 'awaiting_artifact_attachment_or_receipt') : null;
+  const latest = stages.at(-1);
+  return {
+    stages, stageStates: Object.fromEntries(Object.entries(byStage).map(([k, v]) => [k, {commentId: v.commentId, occurredAt: v.occurredAt, sourceUrl: v.sourceUrl, actors: v.actors}])),
+    currentStage: latest.stage, latestAt: latest.occurredAt || null,
+    sender: stages.map(x => x.actors?.sender).find(Boolean) || null,
+    intermediary: stages.map(x => x.actors?.intermediary).find(Boolean) || null,
+    intendedReceiver: stages.map(x => x.actors?.intendedReceiver).find(Boolean) || null,
+    independentVerifier: stages.map(x => x.actors?.verifier).find(Boolean) || null,
+    availableToReceiver: available, receiverHashVerified, verificationClaimed: Boolean(byStage.VERIFICATION_CLAIMED), verificationComplete: Boolean(byStage.VERIFICATION_COMPLETE),
+    accepted: Boolean(byStage.ACCEPTED && !byStage.REJECTED), rejected: Boolean(byStage.REJECTED && !byStage.ACCEPTED),
+    deliveryBlocked, note: deliveryBlocked ? 'Delivery/attachment or receiver hash verification is incomplete; this does not establish a product defect or justify a replacement build.' : null,
+  };
+}
+
+
 const WILDCARD_SCOPE = new Set(['', 'any', '*', 'all', 'platform-independent', 'environment-independent', 'unknown-unspecified']);
 const scopeToken = value => String(value || '').trim().toLowerCase().replace(/[\s_/]+/g, '-').replace(/[^a-z0-9.+-]/g, '');
 const scopeList = value => {
@@ -330,6 +382,32 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       });
     }
   }
+  // Receipt lifecycle reconciliation (separate sender/intermediary/receiver/verifier).
+  // Missing receipts are delivery state only, never product defects.
+  const receiptObservations = new Map();
+  for (const subject of subjects) {
+    const sha = normalizeDigest(subject.artifactSha256 || null);
+    const names = arr(subject.artifactNames).map(name => String(name).trim()).filter(Boolean);
+    let target = null;
+    if (sha) target = map.get(exactKey(sha, digestAlgorithmOf(subject.digestAlgorithm || subject.artifactDigestAlgorithm || 'sha256'))) || null;
+    if (!target && names.length) {
+      const candidates = [...map.values()].filter(item => item.sha256 && item.names.some(n => names.some(n2 => String(n2).toLowerCase() === String(n).toLowerCase())));
+      if (candidates.length === 1) target = candidates[0];
+    }
+    if (!target) continue;
+    const sourceEvidenceText = arr(subject.sourceEvidence).map(item => `${item.excerpt || ''}`).join(' ');
+    const text = `${subject.whatChanged || ''} ${subject.requestedAction || ''} ${sourceEvidenceText}`;
+    if (!subject.receiptSignals?.stages?.length && !RECEIPT_STAGE_PATTERNS.some(([, pattern]) => pattern.test(text))) continue;
+    const key = target.sha256 || target.name;
+    if (!receiptObservations.has(key)) receiptObservations.set(key, []);
+    receiptObservations.get(key).push({...subject, sourceEvidenceText});
+  }
+  for (const entry of map.values()) {
+    const list = receiptObservations.get(entry.sha256 || entry.name);
+    if (!list?.length) continue;
+    entry.receiptLifecycle = buildReceiptLifecycle(list);
+    if (entry.receiptLifecycle?.receiverHashVerified) entry.receiptHashVerified = true;
+  }
   // Unresolved-identity evidence cannot grant a verdict, but conflicting
   // failure/blocked evidence with the same descriptive label must not allow a
   // named exact-digest package to become more permissive.
@@ -544,6 +622,9 @@ export function summarizeObservedPackages(entities = {}, activeCandidate = null)
       relationships: item.relationships || [],
       unresolvedEvidence: item.unresolvedEvidence || [],
       identityUnresolvedEvidence: item.identityUnresolvedEvidence === true,
+      receiptLifecycle: item.receiptLifecycle || null,
+      receiptHashVerified: item.receiptHashVerified === true,
+      receiptTransferState: item.receiptLifecycle?.receiverHashVerified ? 'receiver_hash_verified' : (item.receiptLifecycle?.availableToReceiver ? 'available_to_receiver' : (item.receiptLifecycle?.deliveryBlocked ? item.receiptLifecycle.deliveryBlocked : null)),
       unresolvedFailureScopes: item.unresolvedFailureScopes || [],
       failedScopeProvenance: item.identityUnresolvedEvidence === true ? 'unresolved_identity_conflict_fail_closed' : 'exact_scoped_verification',
       closedForFurtherExecution: item.closedForFurtherExecution === true,
@@ -790,6 +871,7 @@ export function canonicalOperationalState({revision, generatedAt = null, activeC
       closedForFurtherExecution: p.closedForFurtherExecution === true,
       identityResolution: p.identityResolution || null,
       identityUnresolvedEvidence: p.identityUnresolvedEvidence === true,
+      receiptLifecycle: p.receiptLifecycle || null, receiptHashVerified: p.receiptHashVerified === true, receiptTransferState: p.receiptTransferState || null,
       failedScopeProvenance: p.failedScopeProvenance || null,
       unresolvedFailureScopes: p.unresolvedFailureScopes || [],
       activeFailureScopes: p.activeFailureScopes || [],

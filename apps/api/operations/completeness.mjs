@@ -264,6 +264,8 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
       ...pkg, name: canon.name || pkg.name, sha256: canon.sha256 || pkg.sha256,
       identityResolution: canon.identityResolution || pkg.identityResolution || null,
       identityUnresolvedEvidence: canon.identityUnresolvedEvidence === true,
+      receiptLifecycle: canon.receiptLifecycle || null, receiptHashVerified: canon.receiptHashVerified === true,
+      receiptTransferState: canon.receiptTransferState || null,
       failedScopeProvenance: canon.failedScopeProvenance || null,
       unresolvedFailureScopes: canon.unresolvedFailureScopes || [],
       sourceRevision: canon.sourceRevision || pkg.sourceRevision || null, artifactKind: canon.artifactKind || pkg.artifactKind || null,
@@ -287,8 +289,10 @@ export function assessCompleteness(ctx, {applicability = null, freshness = null,
         if (status === 'conflicting') aligned.conflictingEvidence = [...aligned.conflictingEvidence, {key, label, detail}];
       };
       if (canon.name && canon.sha256) setFact('package_identity', 'Package name and SHA-256 identity', 'observed', `${canon.name}: ${canon.sha256}`, canon.sourceUrl ? [{url: canon.sourceUrl}] : [], true);
-      if (canon.transferExactMatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'observed', 'exact transferred/re-hashed artifact hash agreement observed', [], true);
+      if (canon.receiptLifecycle?.receiverHashVerified === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'observed', `receiver hash verified receipt observed${canon.receiptLifecycle.intendedReceiver ? ` by ${canon.receiptLifecycle.intendedReceiver}` : ''}${canon.receiptLifecycle.latestAt ? ` at ${canon.receiptLifecycle.latestAt}` : ''}; sender=${canon.receiptLifecycle.sender || 'unknown'}; intermediary=${canon.receiptLifecycle.intermediary || 'unknown'}; independentVerifier=${canon.receiptLifecycle.independentVerifier || 'unclaimed'}`, [], true);
+      else if (canon.transferExactMatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'observed', 'exact transferred/re-hashed artifact hash agreement observed', [], true);
       else if (canon.transferMismatch === true) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'conflicting', 'transferred/re-hashed artifact hash mismatch observed', [], true);
+      else if (canon.receiptLifecycle?.deliveryBlocked) setFact('transfer_receipt', 'Artifact transfer/receipt re-hash identity', 'missing', canon.receiptLifecycle.note || 'delivery/attachment receipt incomplete; not a product defect', [], true);
       const latestRun = canon.currentVerificationRun || null;
       const failedScopeText = latestRun?.failedChecks?.length ? latestRun.failedChecks.join(', ') : arr(canon.failedScopes).join(', ');
       if (canon.executionResult === 'failed_or_partial' || failedScopeText) {

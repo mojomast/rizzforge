@@ -17,7 +17,7 @@ import {buildSourceFreshness} from './source-freshness.mjs';
 import {assessCompleteness} from './completeness.mjs';
 import {buildOperationalStateSnapshot, operationalStateFromProjectionData, summarizeObservedPackages} from './operational-state.mjs';
 import {buildOperationalPrioritization} from './prioritization.mjs';
-import {buildCoordination, collectCompletedEvidence} from './coordination.mjs';
+import {buildCoordination, compactCoordinationResponse, collectCompletedEvidence} from './coordination.mjs';
 import {planInvestigation, investigationBudgets} from './investigation.mjs';
 import {
   buildSnapshot, buildOverview, buildAgentsTab, buildTimelinePage, buildFindingsPage,
@@ -307,7 +307,8 @@ export async function operationsHttp(ctx) {
       };
       if (op === 'operationsCoordinate') {
         const context = await buildCtx();
-        return await buildCoordination(context, {role, since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null, focus: query.focus || null});
+        const response = await buildCoordination(context, {role, since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null, focus: query.focus || null});
+        return query.compact === '1' ? compactCoordinationResponse(response) : response;
       }
       if (op === 'operationsCompleteness') {
         const context = await buildCtx();
