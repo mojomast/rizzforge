@@ -421,7 +421,7 @@ export async function operationsHttp(ctx) {
         freshness, completeness, prioritization, budgets, offset: query.offset ?? body?.offset ?? 0,
       });
       const operationalState = buildOperationalStateSnapshot(context, {applicability, completeness, freshness});
-      if (op === 'operationsInvestigatePlan') return {configured: true, revision: context.revision, ...plan, operationalState};
+      if (op === 'operationsInvestigatePlan') { const response = {configured: true, revision: context.revision, ...plan, operationalState}; return query.compact === '1' ? compactInvestigation(response) : response; }
       if (!isEditor(actor) && actor?.actorType !== 'agent') fail(403, 'owner_director_or_bound_agent_required');
       const enqueue = body?.enqueue !== false;
       if (!enqueue || !plan.targets.length) {
@@ -683,6 +683,7 @@ export async function operationsHttp(ctx) {
       const buildCtx = () => loadAgentContext(client, w, p, { now });
       const binding = actor?.actorType === 'agent' ? await getAgentRoleBinding(client, w, p, actor.deviceId) : null;
       const boundRole = actor?.actorType === 'agent' ? roleFromBinding(binding, config) : null;
+      const operationRole = requestRole(ctx, config, query.role || null, { strictAgent: true, required: false, boundRole });
       if (op === 'operationsAgentBindingSelf') {
         return {
           actorType: actor.actorType, actorId: actor.actorId, deviceId: actor.deviceId || null,
@@ -716,7 +717,7 @@ export async function operationsHttp(ctx) {
         const role = normalizeRole(params.role, config);
         if (!role) fail(404, 'unknown_role');
         if (!roleAllowed(actor, config, role, boundRole)) fail(403, actor?.actorType === 'agent' && !boundRole ? 'role_binding_required' : 'role_forbidden');
-        const key = `agent:briefing:${role}:${query.since || ''}:${query.maxTokens || ''}:${query.maxChars || ''}`;
+        const key = `agent:briefing:${role}:${query.since || ''}:${query.maxTokens || ''}:${query.maxChars || ''}:${query.compact || ''}`;
         return await respondAgent(ctx, {
           key, markdown, instrument,
           dataBuilder: async () => { const c = await buildCtx(); const data = await buildBriefing(c, role, { since: query.since || null, maxTokens: query.maxTokens || null, maxChars: query.maxChars || null }); return query.compact === '1' ? compactBriefing(data) : data; },
@@ -787,13 +788,13 @@ export async function operationsHttp(ctx) {
       if (actor?.actorType === 'agent' && !boundRole) fail(403, 'role_binding_required');
       const buildExplainData = async (requestedTarget) => {
         const context = await buildCtx();
-        const freshness = await buildSourceFreshness(client, w, p, {now, config, role});
+        const freshness = await buildSourceFreshness(client, w, p, {now, config, role: operationRole});
         const applicability = buildEvidenceApplicability(context);
-        const completeness = assessCompleteness(context, {applicability, freshness, role});
+        const completeness = assessCompleteness(context, {applicability, freshness, role: operationRole});
         const canonicalPackages = summarizeObservedPackages(context.entities, applicability.activeCandidate || null);
-        const prioritization = buildOperationalPrioritization({config, role, now, revision: context.revision, subjects: Array.isArray(context.entities?.actionable_subject) ? context.entities.actionable_subject : [], completeness, freshness, applicability, canonicalPackages});
+        const prioritization = buildOperationalPrioritization({config, role: operationRole, now, revision: context.revision, subjects: Array.isArray(context.entities?.actionable_subject) ? context.entities.actionable_subject : [], completeness, freshness, applicability, canonicalPackages});
         const target = requestedTarget || query.target || body?.target || null;
-        if (!target && (query.list === '1' || body?.list === true)) return {schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision: context.revision, role: role || null, targets: decisionInspectionTargets({subjects: context.entities?.actionable_subject || [], prioritization, findings: context.findings || [], canonicalPackages, completeness}).slice(0, 200), readOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval'};
+        if (!target && (query.list === '1' || body?.list === true)) return {schemaVersion: 1, generatedAt: new Date(now).toISOString(), revision: context.revision, role: operationRole || null, targets: decisionInspectionTargets({subjects: context.entities?.actionable_subject || [], prioritization, findings: context.findings || [], canonicalPackages, completeness}).slice(0, 200), readOnly: true, authority: 'advisory_only_no_write_dispatch_or_approval'};
         if (!target) fail(422, 'target_required');
         let recentChanges = [];
         try {
@@ -801,12 +802,12 @@ export async function operationsHttp(ctx) {
             WHERE w=$1 AND p=$2 AND (subject_id = $3 OR payload::text ILIKE $4) ORDER BY seq DESC LIMIT 20`, [w, p, String(target), `%${String(target).replace(/[%_]/g, '')}%`]);
           recentChanges = rows.rows.reverse().map(row => ({seq: String(row.seq), at: row.at, kind: row.kind, subjectType: row.subject_type, subjectId: row.subject_id, revision: row.revision, payload: row.payload}));
         } catch { /* optional bounded change history */ }
-        const explanation = explainOperationalItem({target, role: role || null, revision: context.revision, now, subjects: context.entities?.actionable_subject || [], completeness, prioritization, canonicalPackages, findings: context.findings || [], freshness, recentChanges});
+        const explanation = explainOperationalItem({target, role: operationRole || null, revision: context.revision, now, subjects: context.entities?.actionable_subject || [], completeness, prioritization, canonicalPackages, findings: context.findings || [], freshness, recentChanges});
         return explanation;
       };
       if (op === 'operationsExplain') {
         const requestedTarget = params.targetId ? decodeURIComponent(params.targetId) : null;
-        const key = `agent:explain:${role || 'all'}:${requestedTarget || query.target || body?.target || 'list'}:${query.at || ''}`;
+        const key = `agent:explain:${operationRole || 'all'}:${requestedTarget || query.target || body?.target || 'list'}:${query.at || ''}`;
         return await respondAgent(ctx, { key, markdown, instrument,
           dataBuilder: async () => await buildExplainData(requestedTarget),
           markdownBuilder: async () => explanationMarkdown(await buildExplainData(requestedTarget)) });
@@ -892,7 +893,7 @@ export async function operationsHttp(ctx) {
           const comparison = compareHistoricalStates(earlier, later);
           return {schemaVersion: 2, generatedAt: new Date(now).toISOString(), revision: null, completeness: suppliedCompleteness, pagination, earlier, later, comparison, retention: suppliedCompleteness.retention, readOnly: true};
         };
-        return await respondAgent(ctx, { key: `agent:history:${role || 'all'}:${query.at || ''}:${query.observedBefore || ''}:${query.compareAt || ''}:${query.compareObservedBefore || ''}:${query.sourceRevision || ''}:${query.eventOffset || ''}:${query.recordOffset || ''}:${query.limit || ''}`, markdown, instrument,
+        return await respondAgent(ctx, { key: `agent:history:${operationRole || 'all'}:${query.at || ''}:${query.observedBefore || ''}:${query.compareAt || ''}:${query.compareObservedBefore || ''}:${query.sourceRevision || ''}:${query.eventOffset || ''}:${query.recordOffset || ''}:${query.limit || ''}`, markdown, instrument,
           dataBuilder: async () => await readHistory(),
           markdownBuilder: async () => historyComparisonMarkdown((await readHistory()).comparison) });
       }

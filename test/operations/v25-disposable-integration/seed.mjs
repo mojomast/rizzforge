@@ -18,7 +18,7 @@ const config = {
   description: 'Disposable synthetic project for v2.5 integration verification.',
   repositories: [{provider: 'github', owner: 'acme-robotics', name: 'relay-mesh', alias: 'relay', defaultBranch: 'trunk'}],
   roles: [
-    {key: 'linux-coordinator', name: 'Relay Coordinator', kind: 'coordinator', responsibilities: ['Coordination'], productKeys: ['gateway-core', 'mesh-cli'], seesAllWork: true, canVerify: false, workVisibility: {all: true}},
+    {key: 'linux-coordinator', name: 'Relay Coordinator', kind: 'persistent', responsibilities: ['Coordination'], productKeys: ['gateway-core', 'mesh-cli'], seesAllWork: true, canVerify: false, workVisibility: {all: true}},
     {key: 'verifier', name: 'Firmware Verifier', kind: 'persistent', responsibilities: ['Verification'], productKeys: ['gateway-core'], canVerify: true, workVisibility: {products: ['gateway-core']}},
     {key: 'release-engineering', name: 'Release Assembly', kind: 'persistent', responsibilities: ['Release assembly'], productKeys: ['gateway-core', 'mesh-cli'], releaseAssemblyAuthority: true, workVisibility: {all: true}},
     {key: 'owner-human', name: 'Owner', kind: 'human', responsibilities: ['Owner review'], seesAllWork: true, seesOwnerDecisions: true, workVisibility: {all: true}},
@@ -28,13 +28,13 @@ const config = {
     {key: 'mesh-cli', name: 'Mesh CLI', kind: 'cli', aliases: ['Mesh CLI', 'meshctl'], matchTerms: ['meshctl'], platforms: ['linux'], independent: true},
   ],
   milestones: [{key: 'M1', label: 'M1 Foundation', patterns: ['M1'], productKey: 'gateway-core'}],
-  architecture: {components: [], relationships: []},
+  architecture: {components: [], relationships: []}, sharedSurfaces: [], documents: [],
 };
 const repoId = 'acme-robotics/relay-mesh';
 const evidence = {
   meta: {generatedAt: now}, repository: {id: repoId, fullName: repoId, htmlUrl: 'https://example.invalid/acme-robotics/relay-mesh'},
   branches: [], pulls: [], issues: [], commits: [], documents: [], checks: [], reviews: [], reviewComments: [], releases: [], tags: [],
-  comments: [{commentKey: 'issue_comment:880001', body: '## Firmware package verification — relay-mesh-2.4.1.tar.gz\n\n- SHA-256: `' + sha('a') + '`\n- Exact Source Identity: commit `' + rev('b') + '`\n- Result: `7 passed, 0 failed, 0 skipped`\n- Passed checks: `boot-selftest`, `signature-envelope`\n- Verifier: firmware-verifier', authorLogin: 'fixture-bot', createdAt: '2026-12-18T13:30:00Z', htmlUrl: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001', pullNumber: 7}],
+  comments: [{commentKey: 'issue_comment:870001', body: '## Firmware package verification — relay-mesh-2.4.1.tar.gz\n\n- SHA-256: `' + sha('a') + '`\n- Exact Source Identity: commit `' + rev('b') + '`\n- Result: `7 passed, 0 failed, 0 skipped`\n- Passed checks: `boot-selftest`, `signature-envelope`\n- Verifier: firmware-verifier', authorLogin: 'fixture-bot', createdAt: '2026-12-18T13:30:00Z', htmlUrl: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-870001', pullNumber: 7}],
 };
 try {
   await client.query('BEGIN');
@@ -42,7 +42,7 @@ try {
   await saveProjectConfig(client, {workspaceId: w, projectId: p}, config);
   // Production extraction + persistence path exercised on synthetic extracted input.
   const model = extractModel(config, evidence, {now});
-  await persistModel(client, w, p, repoId, model, [], model.timelineEvents || []);
+  await persistModel(client, w, p, repoId, model, [], []);
   // Normalized persisted entities for explain/ambiguity/eligibility scenarios.
   const subjects = [
     {id: 'actionable:comment:880001', commentId: '880001', action: 'verification_request', actionable: true, whatChanged: 'Verify gateway firmware archive integrity', requestedAction: 'Please verify exact gateway firmware package on Linux for gateway-core.', requestedReceiverRoleKey: 'verifier', responsibleRoleKey: 'verifier', requestedReceiverRoleKeys: ['verifier'], evidenceAuthorRoleKey: 'release-engineering', affectedRoleKeys: ['verifier', 'release-engineering'], productKey: 'gateway-core', targetRevision: rev('b'), targetTree: rev('c'), artifactNames: ['relay-mesh-2.4.1.tar.gz'], artifactSha256: sha('a'), occurredAt: '2026-12-18T13:30:00Z', observedAt: '2026-12-18T13:30:05Z', sourceUrl: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001', sourceEvidence: [{type: 'comment', commentId: '880001', url: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001', excerpt: 'Please verify exact gateway firmware package on Linux for gateway-core.'}], statementClaims: [{kind: 'requirement_or_expectation', activeFailure: false, text: 'must fail on corrupt input'}], confidence: 'strongly_inferred'},
@@ -51,7 +51,7 @@ try {
   ];
   const requestEntities = [
     {id: 'verify:880001', commentId: '880001', title: 'Verify gateway firmware archive integrity', action: 'verification_request', status: 'pending_actionable', actionable: true, productKey: 'gateway-core', targetRoleKey: 'verifier', primaryRevision: rev('b'), targetRevision: rev('b'), occurredAt: '2026-12-18T13:30:00Z', sourceUrl: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001', source: {url: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001'}},
-    {id: 'verify:880004', commentId: '880004', title: 'Duplicate verify request', action: 'verification_request', status: 'pending_actionable', actionable: true, productKey: 'gateway-core', targetRoleKey: 'verifier', targetRevision: rev('b'), occurredAt: '2026-12-18T13:33:00Z', sourceUrl: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001', source: {url: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880001'}},
+    {id: 'verify:880004', commentId: '880004', title: 'Second gateway verification request', action: 'verification_request', status: 'pending_actionable', actionable: true, productKey: 'gateway-core', targetRoleKey: 'verifier', targetRevision: rev('b'), occurredAt: '2026-12-18T13:33:00Z', sourceUrl: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880004', source: {url: 'https://example.invalid/acme-robotics/relay-mesh/issues/1#issuecomment-880004'}},
   ];
   for (const entity of subjects) await client.query(`INSERT INTO ops_entities (w,p,repo_id,entity_type,entity_id,data,confidence,source_urls) VALUES ($1,$2,'',$3,$4,$5::jsonb,$6,$7::jsonb)`, [w, p, 'actionable_subject', entity.id, JSON.stringify(entity), entity.confidence || 'strongly_inferred', JSON.stringify([entity.sourceUrl])]);
   for (const entity of requestEntities) await client.query(`INSERT INTO ops_entities (w,p,repo_id,entity_type,entity_id,data,confidence,source_urls) VALUES ($1,$2,'',$3,$4,$5::jsonb,$6,$7::jsonb)`, [w, p, 'verification_request', entity.id, JSON.stringify(entity), 'strongly_inferred', JSON.stringify([entity.sourceUrl])]);
